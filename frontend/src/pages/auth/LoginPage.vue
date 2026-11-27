@@ -82,12 +82,13 @@
 <script setup lang="ts">
 import { ref, reactive } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElNotification, type FormInstance } from 'element-plus'
 import { useAuthStore } from '../../stores/auth'
 import AppLogo from '../../components/common/AppLogo.vue'
 import GridBackground from '../../components/common/GridBackground.vue'
 import { parseLoginError, type LoginFailureCategory } from '../../api/auth'
+import { greetingFor } from '../../utils/greeting'
 import { safeGetItem, safeRemoveItem, safeSetItem } from '../../utils/safeStorage'
-import type { FormInstance } from 'element-plus'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -137,6 +138,17 @@ async function handleLogin() {
     } else {
       safeRemoveItem(REMEMBERED_USERNAME_KEY)
     }
+    const name = auth.user?.display_name || auth.user?.username || form.username
+    const greeting = greetingFor(new Date())
+    ElNotification({
+      title: `${greeting.salutation}，${name}`,
+      message: greeting.message,
+      type: 'success',
+      duration: 5000,
+      offset: 64,
+      showClose: true,
+      customClass: 'dp-welcome-notification',
+    })
     router.push('/dashboard')
   } catch (e: unknown) {
     const info = parseLoginError(e)
@@ -381,5 +393,30 @@ async function handleLogin() {
   .login-title {
     font-size: var(--p-fs-display);
   }
+}
+</style>
+
+<!-- 通知 teleport 到 body，scoped 样式命中不了；只用语义 token，两套主题自动成立。 -->
+<style>
+.dp-welcome-notification {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--brand);
+  border-radius: 10px;
+  box-shadow: var(--shadow-lg);
+}
+
+.dp-welcome-notification .el-notification__title {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.dp-welcome-notification .el-notification__content {
+  color: var(--text-2);
+  line-height: 1.6;
+}
+
+.dp-welcome-notification .el-notification__icon {
+  color: var(--brand);
 }
 </style>

@@ -1,9 +1,9 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
-from rest_framework_simplejwt.views import TokenRefreshView
 
 from .serializers import RememberAwareTokenRefreshSerializer
 from .audit_summary_views import AuditEventSummaryView
+from .token_views import LastLoginTokenRefreshView
 from .views import (
     AuditEventListView,
     ChangePasswordView,
@@ -25,7 +25,7 @@ urlpatterns = [
     # config/settings/base.py (ROTATE_REFRESH_TOKENS / BLACKLIST_AFTER_ROTATION).
     path(
         'refresh/',
-        TokenRefreshView.as_view(
+        LastLoginTokenRefreshView.as_view(
             serializer_class=RememberAwareTokenRefreshSerializer
         ),
         name='token-refresh',

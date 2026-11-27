@@ -37,6 +37,14 @@ test.describe('认证与路由守卫', { tag: ['@auth'] }, () => {
     await expect(page.locator('.main-layout')).toBeVisible()
   })
 
+  test('@p1 登录成功显示按时段问候的欢迎提示', async ({ page }) => {
+    await uiLogin(page, ACCOUNTS.admin.username, ACCOUNTS.admin.password)
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 15_000 })
+    const notice = page.locator('.dp-welcome-notification')
+    await expect(notice).toBeVisible()
+    await expect(notice).toContainText(/(早上好|中午好|下午好|晚上好|夜深了)/)
+  })
+
   test('@p1 错误密码登录失败、停留登录页且未获得登录态', async ({ page }) => {
     // 注意：登录接口 401 会被 api/index.ts 的全局响应拦截器捕获并
     // window.location.href='/login'，导致 LoginPage 的内联 error-msg 来不及展示
