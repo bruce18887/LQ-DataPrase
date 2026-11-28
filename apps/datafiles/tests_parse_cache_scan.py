@@ -168,6 +168,8 @@ class SharedFailCellsSafetyTests(SimpleTestCase):
         'apps/datafiles/views/browse_views.py',
         # 2026-11-27：普查缓存把共享 fail 四元组只读传给 calculate_test_item_census
         'apps/datafiles/census_cache.py',
+        # 2026-11-28：wafer 悬停首/末 fail 项，只读取 fail_cells 交给点位构建
+        'apps/analysis/views/_helpers.py',
     ]
     CALL = 'get_cached_fail_data'
     DEFINITION_SITE = 'apps/datafiles/services.py'
