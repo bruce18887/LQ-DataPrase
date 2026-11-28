@@ -150,7 +150,7 @@ e2e 只断页面渲染出 CPK 且非空）。**不要在浏览器里逐组合点
 - 打包期图标工具：`scripts/icon-lib.cjs`（判据已由 `iconLib.spec.ts` / `appIcon.spec.ts` 钉住）、
   `icon-audit.cjs`、`icon-metrics.cjs`、`gen-icon.ico.js`、`generate_icon.py`；
 - 门禁自己的判据与编排器：`nightly-gates.mjs`（`e2eNightlyGates.spec.ts`）、`pool-core.mjs`
-  （`e2ePoolCore.spec.ts` 42 例）、`scripts/e2e_*`。
+  （`e2ePoolCore.spec.ts` 50 例）、`scripts/e2e_*`。
   2026-10-20 起编排**判据**（`planStages` / `executePlan` / `gateVerdict`）已从 `e2e_affected.mjs`
   搬进 `affected-rules.mjs`、由 `e2eAffectedDecide.spec.ts` 钉住；脚本里只剩 IO 壳
   （取改动集、探测解释器、spawn）。⚠ **IO 壳仍没有单测**，改完必须自证 `--dry-run` 并核对打印的
@@ -175,7 +175,9 @@ e2e 只断页面渲染出 CPK 且非空）。**不要在浏览器里逐组合点
 ## 4. 退化阈值
 
 单源在 `frontend/e2e/helpers/nightly-gates.mjs`，改阈值只改那里（`e2e_nightly.mjs` 与池都引它）：
-墙钟 >12min、单价 >4.5s/例、效率 <0.7×N、用例 >450、flake >5。
+墙钟 >12min、单价 >4.5s/例（告警）、效率 <0.7×N（告警）、用例 >660、flake >5。
+硬门槛 = 墙钟 / 用例数 / flake / 真红，参与池与夜跑退出码；单价与效率只进趋势账本。
+用例阈值 660 的依据：2026-11-28 `npx playwright test --list` 实测 614 例（其中 2 条 setup，业务 612），留 ~8% 余量。
 
 - **崩池轮什么都不判**：池自判 `verdict=VOID (infra)`（退出码 3、现场不清），那种轮的单价/红数不可信，
   **重跑才是结论**，别当退化读、更别去改用例。判据三条任一：拒连 ≥5、红占比 ≥50% 且绝对数 ≥20、

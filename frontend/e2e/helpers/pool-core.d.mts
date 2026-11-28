@@ -1,6 +1,7 @@
 // frontend/e2e/helpers/pool-core.d.mts
 // pool-core.mjs 的类型面。**SlotManifest 的字段就是 slot.json 的形状** ——
 // TS 侧（e2e/helpers/slot.ts）从这里 import type，契约只有一份声明。
+import type { GateBreach, GateReport } from './nightly-gates.mjs'
 export interface SlotPortPair {
   backend: number
   frontend: number
@@ -162,3 +163,18 @@ export declare function slotEnv(
 ): Record<string, string | undefined>
 
 export declare function mergeRunStats(reports: SlotReport[]): MergedStats
+
+/** 池的退化闸口结果：affected 子集与崩池轮一律 `gated=false`/`exitCode=0` */
+export interface PoolGateOutcome {
+  gated: boolean
+  hard: GateBreach[]
+  advisory: GateBreach[]
+  exitCode: 0 | 1
+}
+
+/** 只有全量轮（调用方没给文件表）才套退化阈值；硬门槛非空即 exitCode=1 */
+export declare function poolGateOutcome(
+  rep: GateReport,
+  slots: number,
+  opts: { fullRun: boolean },
+): PoolGateOutcome

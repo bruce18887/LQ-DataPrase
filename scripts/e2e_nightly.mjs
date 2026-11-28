@@ -18,7 +18,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  THRESHOLDS, blockingReds, evaluateGates, flakeTotal, isVoided,
+  THRESHOLDS, blockingReds, flakeTotal, gateBreaches, isVoided,
 } from '../frontend/e2e/helpers/nightly-gates.mjs'
 // 端口基址只有一份来源：池用它分配，夜间轮用它探测占用（两处各写一遍必然漂，
 // 而漂了的后果是「探测永远说端口空闲」—— 见 portsBusy 的注释）。
@@ -73,7 +73,7 @@ if (REPORT_ONLY) {
       (rep.recheck ? ` · 复跑：真红${rep.recheck.confirmed.length} 抖动${rep.recheck.loadFlakes.length} 未决${rep.recheck.unresolved.length}` : ''),
   )
   if (rep.voidInfra) console.log(`判 VOID(infra)：连接级错误占 ${(rep.infraShare * 100).toFixed(1)}%，本轮指标不可信`)
-  else console.log(b.length ? `判 DEGRADED：${b.join('；')}` : '不判 DEGRADED')
+  else console.log(b.length ? `判 DEGRADED：${b.map((x) => x.message).join('；')}` : '不判 DEGRADED')
   for (const [f, ms] of rep.top.slice(0, 5)) console.log(`  ${(ms / 1000).toFixed(0).padStart(5)}s  ${f}`)
   process.exit(0)
 }
@@ -198,7 +198,7 @@ function parseMerged(file) {
 }
 
 function breach(rep, slots = 1) {
-  return evaluateGates(rep, slots)
+  return gateBreaches(rep, slots)
 }
 
 const now = new Date()
@@ -256,6 +256,7 @@ if (skip) {
         const rep = parseMerged(mergedFile)
         const slotsUsed = rep.slotsPlanned ?? rep.slots ?? SLOTS
         const breaches = breach(rep, slotsUsed)
+        const hard = breaches.filter((b) => b.hard)
         const red = blockingReds(rep)
         console.log(
           `T3: ${rep.specs} 例 / ${(rep.wallMs / 60000).toFixed(1)}min / ${slotsUsed} slot | 单价 ${(rep.perSpecMs / 1000).toFixed(2)}s/例 · 效率 ${(rep.efficiency ?? 0).toFixed(2)} | unexpected=${rep.stats?.unexpected} flaky=${rep.stats?.flaky} skipped=${rep.stats?.skipped}` +
@@ -271,15 +272,17 @@ if (skip) {
               `现场保留在 ${path.relative(ROOT, outDir)}`,
           )
         } else if (breaches.length) {
-          console.log(`⚠ DEGRADED: ${breaches.join('; ')}`)
+          console.log(`⚠ DEGRADED: ${breaches.map((b) => b.message).join('; ')}`)
         }
         series.push({
           date: today,
           stamp,
           result: isVoided(rep)
             ? 'VOID-INFRA'
-            : blockingReds(rep).count > 0 || t1.status || unit.status ? 'FAILED' : 'PASSED',
-          breaches: isVoided(rep) ? [] : breaches,
+            : (blockingReds(rep).count > 0 || t1.status || unit.status || hard.length)
+              ? 'FAILED' : 'PASSED',
+          breaches: isVoided(rep) ? [] : breaches.map((b) => b.message),
+          hardBreaches: isVoided(rep) ? [] : hard.map((b) => b.message),
           slots: slotsUsed,
           efficiency: rep.efficiency ?? null,
           flakeTotal: flakeTotal(rep),
@@ -347,8 +350,8 @@ fs.writeFileSync(
   path.join(OUT_ROOT, 'LATEST.md'),
   `# 夜间全量兜底轮（最近 ${history.length} 轮）
 
-阈值：墙钟 ${THRESHOLDS.wallMs / 60000}min（目标兼挂死）· 单价 ${THRESHOLDS.perSpecMs / 1000}s/例 · 用例 ${THRESHOLDS.specs} · flaky ${THRESHOLDS.flakes} · 效率 ≥${THRESHOLDS.efficiencyFloorFactor}×slot
-判级：负载抖动（红文件独占 slot 复跑转绿）算 flaky 不拦门禁；真红与"复跑没验成"拦。崩池轮 verdict=VOID 不计退化。
+阈值：墙钟 ${THRESHOLDS.wallMs / 60000}min（目标兼挂死）· 单价 ${THRESHOLDS.perSpecMs / 1000}s/例（告警）· 用例 ${THRESHOLDS.specs} · flaky ${THRESHOLDS.flakes} · 效率 ≥${THRESHOLDS.efficiencyFloorFactor}×slot（告警）
+判级：硬门槛 = 墙钟 / 用例数 / flaky / 真红；单价与效率只记趋势。真红与"复跑没验成"拦。崩池轮 verdict=VOID 不计退化。
 最近一轮明细：\`tasks/e2e-nightly/${stamp}/\`（merged.json + slot<i>.run.log + slot<i>.results.json + 合并 HTML）
 
 | 日期 | 结果 | 墙钟 | 规模 |

@@ -1,7 +1,7 @@
 // frontend/test/unit/e2eNightlyGates.spec.ts
 // 并行时代的退化判据。基准全是实测数：N=4 干净轮 6.2min / 单价 3.10s / 效率 3.04（串行 19.7min / 2.89s）。
 import { describe, expect, it } from 'vitest'
-import { THRESHOLDS, blockingReds, evaluateGates, flakeTotal } from '../../e2e/helpers/nightly-gates.mjs'
+import { THRESHOLDS, blockingReds, evaluateGates, flakeTotal, gateBreaches } from '../../e2e/helpers/nightly-gates.mjs'
 
 const clean = {
   specs: 384, wallMs: 6.2 * 60_000, perSpecMs: 3_100, efficiency: 3.04,
@@ -9,10 +9,10 @@ const clean = {
 }
 
 describe('阈值就是实测标定', () => {
-  it('墙钟 12min（10min 级目标 + 余量），单价 4.5s，用例 450，flake 5，效率下限 0.7N', () => {
+  it('墙钟 12min，单价 4.5s，用例 660，flake 5，效率下限 0.7N', () => {
     expect(THRESHOLDS.wallMs).toBe(12 * 60_000)
     expect(THRESHOLDS.perSpecMs).toBe(4_500)
-    expect(THRESHOLDS.specs).toBe(450)
+    expect(THRESHOLDS.specs).toBe(660)
     expect(THRESHOLDS.flakes).toBe(5)
     expect(THRESHOLDS.efficiencyFloorFactor).toBe(0.7)
   })
@@ -98,6 +98,26 @@ describe('evaluateGates', () => {
   })
 
   it('用例数超上限单独报（套件变大是另一件事）', () => {
-    expect(evaluateGates({ ...clean, specs: 451 }, 4).join()).toMatch(/用例数/)
+    expect(evaluateGates({ ...clean, specs: 661 }, 4).join()).toMatch(/用例数/)
+  })
+})
+
+describe('硬门槛与趋势告警', () => {
+  it('墙钟 / 用例数 / flake / 真红是硬门槛', () => {
+    expect(gateBreaches({ ...clean, wallMs: 13 * 60_000 }, 4)
+      .find((b) => b.key === 'wall')?.hard).toBe(true)
+    expect(gateBreaches({ ...clean, specs: 661 }, 4)
+      .find((b) => b.key === 'specs')?.hard).toBe(true)
+    expect(gateBreaches({ ...clean, stats: { unexpected: 0, flaky: 6 } }, 4)
+      .find((b) => b.key === 'flakes')?.hard).toBe(true)
+    expect(gateBreaches({ ...clean, stats: { unexpected: 1, flaky: 0 } }, 4)
+      .find((b) => b.key === 'red')?.hard).toBe(true)
+  })
+
+  it('单价与效率只是趋势告警，不拦退出码', () => {
+    expect(gateBreaches({ ...clean, perSpecMs: 4_600 }, 4)
+      .every((b) => b.hard === false)).toBe(true)
+    expect(gateBreaches({ ...clean, efficiency: 2.0 }, 4)
+      .every((b) => b.hard === false)).toBe(true)
   })
 })

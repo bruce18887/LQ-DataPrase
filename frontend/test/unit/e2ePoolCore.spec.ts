@@ -6,7 +6,7 @@ import {
   SLOT_BACKEND_BASE, SLOT_FRONTEND_BASE, DEFAULT_SLOTS, MAX_SLOTS, SLOT_TARGET_MS,
   autoSlots, allocatePortBlock, partitionFiles, assertSafeRelPath, buildSlotManifest, slotEnv, mergeRunStats, parseArgs,
   normalizeTotalMs, SERIAL_REF_PER_SPEC_MS, classifySlotHealth, roundVerdict,
-  nextLivenessState, LIVENESS_MISSES, LIVENESS_TIMEOUT_MS, classifyReds, parsePassthrough,
+  nextLivenessState, LIVENESS_MISSES, LIVENESS_TIMEOUT_MS, classifyReds, parsePassthrough, poolGateOutcome,
 } from '../../e2e/helpers/pool-core.mjs'
 
 describe('classifyReds（红文件自动复跑判级）', () => {
@@ -336,5 +336,39 @@ describe('mergeRunStats', () => {
   it('空输入不炸（全 slot 都 INFRA 时）', () => {
     expect(mergeRunStats([]).efficiency).toBe(0)
     expect(mergeRunStats([]).specs).toBe(0)
+  })
+})
+
+describe('poolGateOutcome（池的退化闸口）', () => {
+  const rep = {
+    specs: 600, wallMs: 7 * 60_000, perSpecMs: 3_000,
+    efficiency: 3.0, stats: { unexpected: 0, flaky: 0 },
+  }
+
+  it('affected 的模块子集不判退化', () => {
+    expect(poolGateOutcome(rep, 4, { fullRun: false })).toEqual({
+      gated: false, hard: [], advisory: [], exitCode: 0,
+    })
+  })
+
+  it('全量档的硬门槛参与退出码', () => {
+    const out = poolGateOutcome({ ...rep, specs: 661 }, 4, { fullRun: true })
+    expect(out.gated).toBe(true)
+    expect(out.hard.map((b) => b.key)).toEqual(['specs'])
+    expect(out.exitCode).toBe(1)
+  })
+
+  it('只有趋势告警时退 0', () => {
+    const out = poolGateOutcome({ ...rep, perSpecMs: 4_600 }, 4, { fullRun: true })
+    expect(out.hard).toEqual([])
+    expect(out.advisory.map((b) => b.key)).toEqual(['perSpec'])
+    expect(out.exitCode).toBe(0)
+  })
+
+  it('崩池轮不判退化', () => {
+    const out = poolGateOutcome(
+      { ...rep, verdict: 'VOID (infra)' }, 4, { fullRun: true })
+    expect(out.hard).toEqual([])
+    expect(out.exitCode).toBe(0)
   })
 })

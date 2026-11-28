@@ -20,7 +20,7 @@ import {
   MAX_SLOTS, SERIAL_REF_PER_SPEC_MS, SLOT_BACKEND_BASE, SLOT_FRONTEND_BASE,
   allocatePortBlock, assertSafeRelPath, autoSlots, buildSlotManifest, classifyReds, classifySlotHealth, mergeRunStats,
   LIVENESS_MISSES, LIVENESS_TIMEOUT_MS, nextLivenessState,
-  normalizeTotalMs, parseArgs, parsePassthrough, partitionFiles, roundVerdict, slotEnv,
+  normalizeTotalMs, parseArgs, parsePassthrough, partitionFiles, poolGateOutcome, roundVerdict, slotEnv,
 } from '../frontend/e2e/helpers/pool-core.mjs'
 
 // Windows 上 npx/npm 是 .cmd，必须经 cmd.exe 起；一律用 argv 数组而不是拼 shell 字符串 ——
@@ -454,6 +454,8 @@ async function main() {
   merged.health = health
   merged.recheck = recheck
   if (only !== null) merged.partial = true
+  const gate = poolGateOutcome(merged, buckets.length, { fullRun: FILES.length === 0 })
+  merged.gate = { gated: gate.gated, hard: gate.hard, advisory: gate.advisory }
   const outDir = process.env.LQDP_E2E_OUTDIR || path.join(ROOT, 'tasks', 'e2e-pool', 'latest')
   fs.mkdirSync(outDir, { recursive: true })
   fs.writeFileSync(path.join(outDir, 'merged.json'), JSON.stringify(merged, null, 2), 'utf-8')
@@ -475,6 +477,8 @@ async function main() {
     + ` · unexpected ${merged.stats.unexpected} · flaky ${merged.stats.flaky} · skipped ${merged.stats.skipped}`)
   log(`结论 ${verdict}` + (infraSlots.length
     ? ` —— slot${infraSlots.join('/slot')} 带连接级错误或红占比过半，指标不可信，别当退化读；现场已保留` : ''))
+  if (gate.hard.length) log(`门禁硬门槛未过：${gate.hard.map((b) => b.message).join('; ')}`)
+  if (gate.advisory.length) log(`趋势告警（不拦）：${gate.advisory.map((b) => b.message).join('; ')}`)
   if (recheck) {
     log(`复跑判级：真红 ${recheck.confirmed.length} · 负载抖动 ${recheck.loadFlakes.length} · 悬而未决 ${recheck.unresolved.length}`)
     if (recheck.loadFlakes.length) log(`  判为负载抖动（记 flaky，不拦门禁）：${recheck.loadFlakes.join(' ')}`)
@@ -487,6 +491,7 @@ async function main() {
   if (verdict !== 'MEASURED') return 3
   // 有复跑判级时以它为准：子进程 exit 1 可能只是那些「一隔离就绿」的抖动
   if (recheck) return recheck.countsBlock ? 1 : 0
+  if (gate.exitCode) return 1
   return codes.some((c) => c !== 0) ? 1 : (merged.stats.unexpected > 0 ? 1 : 0)
 }
 

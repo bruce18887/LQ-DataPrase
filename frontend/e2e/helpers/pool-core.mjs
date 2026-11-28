@@ -3,6 +3,7 @@
 // 消费方有两个：scripts/e2e_pool.mjs（编排）与 frontend/e2e/helpers/slot.ts（harness 读清单）。
 // 判据见 docs/superpowers/specs/2026-10-14-e2e-slot-pool-parallel-design.md
 import path from 'node:path'
+import { gateBreaches, isVoided } from './nightly-gates.mjs'
 
 /**
  * slot 端口块。选 21001/22001 是**端口卫生**，不是「修好了掉线」——
@@ -270,4 +271,18 @@ export function mergeRunStats(reports) {
     efficiency: wallMs ? passMs / wallMs : 0,
     slots: reports.length,
   }
+}
+
+/**
+ * 池的退化闸口。只有全量轮（调用方没给文件表）才套退化阈值；
+ * affected 的模块子集用 specs/效率阈值会必然误报。
+ */
+export function poolGateOutcome(rep, slots, { fullRun }) {
+  if (!fullRun || isVoided(rep)) {
+    return { gated: !!fullRun, hard: [], advisory: [], exitCode: 0 }
+  }
+  const breaches = gateBreaches(rep, slots)
+  const hard = breaches.filter((b) => b.hard)
+  const advisory = breaches.filter((b) => !b.hard)
+  return { gated: true, hard, advisory, exitCode: hard.length ? 1 : 0 }
 }

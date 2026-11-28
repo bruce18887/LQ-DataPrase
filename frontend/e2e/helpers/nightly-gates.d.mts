@@ -46,4 +46,13 @@ export declare function blockingReds(rep?: GateReport): {
 }
 export declare function flakeTotal(rep?: GateReport): number
 export declare function hasRetries(rep?: GateReport): boolean
+
+/** 一条退化判据：`hard=true` 参与退出码；`hard=false` 只进趋势账本（单轮不足以判产品退化） */
+export interface GateBreach {
+  key: 'wall' | 'perSpec' | 'specs' | 'flakes' | 'efficiency' | 'red'
+  hard: boolean
+  message: string
+}
+
+export declare function gateBreaches(rep: GateReport, slots?: number): GateBreach[]
 export declare function evaluateGates(rep: GateReport, slots?: number): string[]
