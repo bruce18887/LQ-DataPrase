@@ -63,9 +63,6 @@ export function useTabFileParams(opts: {
   let currentRequest: { key: string; pending: boolean } | null = null
   // 文件请求会先清空选择；筛选请求若取代它，仍需同文件的预设值来自愈。
   let pendingPreset: { fileId: number; value: string } | null = null
-  // reset 的 null 边界被 memory 回填后，禁止旧 files 上的筛选重置再补发请求；
-  // 只有用户改选其它文件，或文件列表真正换新后才解除。
-  let invalidatedFileId: number | null = null
 
   /** 一次读取当前文件与筛选口径；同一个快照同时用于派发和去重。 */
   function requestSnapshot() {
@@ -167,10 +164,6 @@ export function useTabFileParams(opts: {
       ctx.loading.value = false
       return
     }
-    if (snapshot.fileId === invalidatedFileId) {
-      ctx.loading.value = false
-      return
-    }
     // 文件 watcher 可能刚派发了当前口径；随后程序化清规则触发的 deep watch
     // 不能再排一次相同请求。已成功应用或仍在途的同 key 请求都可去重；B→A
     // 回退若没有可落地的原 A（已过期或从未派发），必须重新排请求。
@@ -186,15 +179,10 @@ export function useTabFileParams(opts: {
     ctx.loading.value = true
   }
 
-  // reset 会先把 fileId 置 null；默认 pre watcher 随后可能用旧 files/memory 填回原 id，
-  // 让 fileId watcher 看到前后值相同而跳过。必须在 null 的同步边界先失效旧请求，
-  // 且不能为了 abort 额外补发一次旧文件请求。
-  watch(() => ctx.fileId.value, (id, previousId) => {
-    if (id !== null) {
-      if (invalidatedFileId !== null && id !== invalidatedFileId) invalidatedFileId = null
-      return
-    }
-    if (previousId !== null) invalidatedFileId = previousId
+  // reset 会先把 fileId 置 null；必须在 null 的同步边界先失效旧请求，且不能为了
+  // abort 额外补发一次旧文件请求。是否回退由下方 pre watcher 依据 oldId/oldList 判断。
+  watch(() => ctx.fileId.value, (id) => {
+    if (id !== null) return
     invalidatePendingRequest()
     ctx.params.value = []
     if (ctx.selectedParam) ctx.selectedParam.value = ''
@@ -202,25 +190,17 @@ export function useTabFileParams(opts: {
   }, { flush: 'sync' })
 
   // 文件：优先跟随用户已选；失效或为空时先试本 tab 记忆的上次选择，记忆也失效才回退最新。
+  // 同列表上的显式 null（reset/取消选择）必须保持为空；只有初始挂载或新列表引用到达才自动选。
   // 记忆只在用户交互时写（AnalysisFilePicker @change），此处的自动回退不落盘。
   watch(
     [() => ctx.fileId.value, files],
-    ([id, list], [, oldList]) => {
-      if (list !== oldList && invalidatedFileId !== null) {
-        const blockedId = invalidatedFileId
-        invalidatedFileId = null
-        // 新列表仍明确包含同一文件时才恢复请求；否则交给下方失效回退，
-        // 由 fileId watcher 只派发一次新文件请求。
-        if (id === blockedId && list.some((file) => file.id === id)) {
-          loadParams('file')
-          return
-        }
-      }
+    ([id, list], [oldId, oldList]) => {
       if (!list.length) {
         if (id !== null) ctx.fileId.value = null
         return
       }
-      if (id === null || !list.some((f) => f.id === id)) {
+      const explicitNullOnSameList = id === null && oldId !== undefined && list === oldList
+      if (!explicitNullOnSameList && (id === null || !list.some((f) => f.id === id))) {
         const remembered = memoryKey ? recallFileId(memoryKey) : null
         ctx.fileId.value = pickFallbackFile(list, remembered)
       }

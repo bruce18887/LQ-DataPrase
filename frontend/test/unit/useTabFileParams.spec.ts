@@ -123,6 +123,64 @@ async function respond(call: HistogramCall, fileId: number, params: string[]) {
 }
 
 describe('useTabFileParams 请求生命周期', () => {
+  it.each([null, 99])('初始无效 fileId=%s 挂载时自动选择首个文件', async (fileId) => {
+    const ctx = createCtx()
+    ctx.fileId.value = fileId
+    const filters = ref<TabFilterPayload>(FILTER_A)
+    mount(ctx, filters)
+
+    expect(ctx.fileId.value).toBe(1)
+    expect(histogramCalls).toHaveLength(1)
+    expect(histogramCalls[0].payload.file_id).toBe(1)
+  })
+
+  it('同列表显式 reset 保持 null，只有新列表引用到达才 fallback', async () => {
+    const ctx = createCtx()
+    const filters = ref<TabFilterPayload>(FILTER_A)
+    const files = ref([dataFile(1), dataFile(2)])
+    mount(ctx, filters, files)
+    await respond(histogramCalls[0], 1, ['P'])
+
+    ctx.fileId.value = null
+    await nextTick()
+    expect(ctx.fileId.value).toBeNull()
+    expect(ctx.params.value).toEqual([])
+    expect(ctx.selectedParam.value).toBe('')
+    expect(ctx.loading.value).toBe(false)
+    expect(histogramCalls).toHaveLength(1)
+
+    files.value = [dataFile(1), dataFile(3)]
+    await nextTick()
+    expect(ctx.fileId.value).toBe(1)
+    expect(histogramCalls).toHaveLength(2)
+    expect(histogramCalls[1].payload.file_id).toBe(1)
+  })
+
+  it('reset 后在旧列表重选同一文件立即请求，后续筛选防抖不再被阻塞', async () => {
+    const ctx = createCtx()
+    const filters = ref<TabFilterPayload>(FILTER_A)
+    mount(ctx, filters)
+    await respond(histogramCalls[0], 1, ['P'])
+
+    ctx.fileId.value = null
+    await nextTick()
+    ctx.fileId.value = 1
+    await nextTick()
+    expect(histogramCalls).toHaveLength(2)
+    expect(histogramCalls[1].payload.file_id).toBe(1)
+    await respond(histogramCalls[1], 1, ['P', 'Q'])
+
+    filters.value = FILTER_B
+    await nextTick()
+    expect(ctx.loading.value).toBe(true)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(histogramCalls).toHaveLength(3)
+    expect(histogramCalls[2].payload).toMatchObject({ file_id: 1, data_only_bin1: true })
+    await respond(histogramCalls[2], 1, ['P', 'Q'])
+    expect(ctx.selectedParam.value).toBe('P')
+    expect(ctx.loading.value).toBe(false)
+  })
+
   it('F0 在途时挂 F1 防抖，F0 先返回不得写列表或提前结束 loading', async () => {
     const ctx = createCtx()
     const filters = ref<TabFilterPayload>(FILTER_A)
@@ -262,7 +320,7 @@ describe('useTabFileParams 请求生命周期', () => {
     expect(ctx.selectedParam.value, '成功消费后不得再次恢复旧 preset').toBe('Q')
   })
 
-  it('账号 reset 清掉 pending preset，销毁后重挂载不得恢复旧参数', async () => {
+  it('账号 reset 清掉 pending preset 并保持 null，新列表到达后不恢复旧参数', async () => {
     const ctx = createCtx()
     const filters = ref<TabFilterPayload>(FILTER_A)
     const files = ref([dataFile(1), dataFile(2)])
@@ -272,7 +330,8 @@ describe('useTabFileParams 请求生命周期', () => {
     ctx.params.value = []
     ctx.selectedParam.value = ''
     await nextTick()
-    expect(ctx.fileId.value, '仍复现旧 files/memory 的回填交错').toBe(1)
+    expect(ctx.fileId.value, '同列表 reset 不得用 memory 回填').toBeNull()
+    expect(histogramCalls[0].signal?.aborted).toBe(true)
 
     oldInstance.scope.stop()
     expect(ctx.selectedParam.value, 'reset 后销毁不得把旧 preset 写回').toBe('')

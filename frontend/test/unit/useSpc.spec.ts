@@ -183,10 +183,7 @@ async function setup(opts: { param?: string; rules?: ExclusionRule[] } = {}) {
   const initialFileId = store.fileId
   expect(initialFileId, '初始文件应保持选中').toBe(1)
   expect(histogramCalls).toHaveLength(1)
-  histogramCalls[0].pending.resolve({
-    data: { file_id: initialFileId, results: { P: {}, Q: {} } },
-  })
-  await settleMicrotasks()
+  await respondHistogram(histogramCalls[0], initialFileId, ['P', 'Q'])
   await nextTick()
   await settleMicrotasks()
   expect(capabilityCalls, '初始参数恢复后应立即发出能力趋势请求').toHaveLength(1)
@@ -199,6 +196,17 @@ async function settleMicrotasks() {
   await vi.advanceTimersByTimeAsync(0)
 }
 
+async function respondHistogram(call: HistogramCall, fileId: number, params: string[]) {
+  call.pending.resolve({
+    data: { file_id: fileId, results: Object.fromEntries(params.map((param) => [param, {}])) },
+  })
+  await settleMicrotasks()
+}
+
+function expectLaneCounts(capabilityCount: number, imrCount = capabilityCount) {
+  expect(capabilityCalls).toHaveLength(capabilityCount)
+  expect(imrCalls).toHaveLength(imrCount)
+}
 describe('useSpc 请求失效', () => {
   it('普通 reload 发两条请求；窗口内手动 reload 先清结果/错误再补发最新请求', async () => {
     const { spc } = await setup()
@@ -208,8 +216,7 @@ describe('useSpc 请求失效', () => {
     expect(spc.selectedParam.value).toBe('P')
 
     spc.reload()
-    expect(capabilityCalls).toHaveLength(2)
-    expect(imrCalls).toHaveLength(2)
+    expectLaneCounts(2)
     expect(capabilityCalls[1].payload).toEqual({
       file_id: 1, param: 'P', bucket_size: 100, bin1_only: false, exclusions: [],
     })
@@ -232,12 +239,10 @@ describe('useSpc 请求失效', () => {
     expect(spc.imr.data.value).toBeNull()
     expect(spc.imr.error.value).toBeNull()
     expect(spc.imr.errorCode.value).toBeNull()
-    expect(capabilityCalls).toHaveLength(2)
-    expect(imrCalls).toHaveLength(2)
+    expectLaneCounts(2)
 
     await vi.advanceTimersByTimeAsync(150)
-    expect(capabilityCalls).toHaveLength(3)
-    expect(imrCalls).toHaveLength(3)
+    expectLaneCounts(3)
     capabilityCalls[2].pending.resolve({ data: capabilityData })
     imrCalls[2].pending.resolve({ data: imrData })
     await settleMicrotasks()
@@ -258,8 +263,7 @@ describe('useSpc 请求失效', () => {
     // 关掉首轮合并窗口，让接下来的普通 reload 立即发出 leading 请求。
     await vi.advanceTimersByTimeAsync(150)
     spc.reload()
-    expect(capabilityCalls).toHaveLength(2)
-    expect(imrCalls).toHaveLength(2)
+    expectLaneCounts(2)
     expect(capabilityCalls[0].signal?.aborted).toBe(true)
     expect(imrCalls[0].signal?.aborted).toBe(true)
 
@@ -290,8 +294,7 @@ describe('useSpc 请求失效', () => {
       await settleMicrotasks()
       expect(capabilityCalls[0].signal?.aborted, `${label} 应立即使能力趋势失效`).toBe(true)
       expect(imrCalls[0].signal?.aborted, `${label} 应立即使 I-MR 失效`).toBe(true)
-      expect(capabilityCalls).toHaveLength(1)
-      expect(imrCalls).toHaveLength(1)
+      expectLaneCounts(1)
     }
   })
 
@@ -305,8 +308,7 @@ describe('useSpc 请求失效', () => {
     await nextTick()
     // 换文件会先清参数；还回新文件列表，trailing 才能携带用户最新选择的 Q。
     expect(histogramCalls).toHaveLength(2)
-    histogramCalls[1].pending.resolve({ data: { file_id: 2, results: { P: {}, Q: {} } } })
-    await settleMicrotasks()
+    await respondHistogram(histogramCalls[1], 2, ['P', 'Q'])
     await nextTick()
 
     capabilityCalls[0].pending.resolve({ data: capabilityData })
@@ -316,12 +318,10 @@ describe('useSpc 请求失效', () => {
     expect(spc.imr.data.value).toBeNull()
     expect(spc.imr.error.value).toBeNull()
     expect(spc.imr.errorCode.value).toBeNull()
-    expect(capabilityCalls).toHaveLength(1)
-    expect(imrCalls).toHaveLength(1)
+    expectLaneCounts(1)
 
     await vi.advanceTimersByTimeAsync(150)
-    expect(capabilityCalls).toHaveLength(2)
-    expect(imrCalls).toHaveLength(2)
+    expectLaneCounts(2)
     expect(capabilityCalls[1].payload).toEqual({
       file_id: 2, param: 'Q', bucket_size: 200, bin1_only: true, exclusions: [],
     })
@@ -347,8 +347,7 @@ describe('useSpc 请求失效', () => {
     expect(spc.capability.data.value).toBeNull()
     expect(spc.imr.error.value).toBeNull()
     await vi.advanceTimersByTimeAsync(150)
-    expect(capabilityCalls).toHaveLength(1)
-    expect(imrCalls).toHaveLength(1)
+    expectLaneCounts(1)
   })
 
   it('账号重置使两条 lane 立即失效，并阻止 trailing 请求', async () => {
@@ -363,12 +362,16 @@ describe('useSpc 请求失效', () => {
     expect(spc.capability.data.value).toBeNull()
     expect(spc.imr.error.value).toBeNull()
     await vi.advanceTimersByTimeAsync(150)
-    expect(capabilityCalls).toHaveLength(1)
-    expect(imrCalls).toHaveLength(1)
+    expectLaneCounts(1)
   })
 
-  it('账号 reset 回填旧 fileId 时，在途 histogram 失效且迟到响应不触发 SPC', async () => {
+  it('同 tick 选 2 后 reset 不派发 file2，旧请求与迟到响应不得触发 SPC', async () => {
     const { store, spc } = await setup()
+    store.bin1Only = true
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(histogramCalls).toHaveLength(2)
+    const stale = histogramCalls[1]
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => key === 'analysis.lastFile.spc' ? '2' : null,
       setItem: () => {},
@@ -376,49 +379,88 @@ describe('useSpc 请求失效', () => {
     })
 
     store.fileId = 2
-    await nextTick()
-    expect(histogramCalls).toHaveLength(2)
-    const stale = histogramCalls[1]
-
     store.reset()
     await nextTick()
-    expect(spc.fileId.value, 'reset 后旧 files 与 memory 仍会把原 fileId 填回').toBe(2)
-    expect(spc.selectedParam.value).toBe('')
-
-    stale.pending.resolve({ data: { file_id: 2, results: { P: {}, Q: {} } } })
-    await settleMicrotasks()
-    await nextTick()
-    await settleMicrotasks()
-
+    expect(spc.fileId.value).toBeNull()
+    expect(histogramCalls).toHaveLength(2)
+    expect(stale.signal?.aborted).toBe(true)
     expect(spc.params.value).toEqual([])
     expect(spc.selectedParam.value).toBe('')
-    expect(stale.signal?.aborted).toBe(true)
+
+    await respondHistogram(stale, 2, ['P', 'Q'])
+    await nextTick()
+    await settleMicrotasks()
+    expect(spc.params.value).toEqual([])
+    expect(spc.selectedParam.value).toBe('')
     expect(spc.capability.data.value).toBeNull()
     expect(spc.imr.data.value).toBeNull()
     await vi.advanceTimersByTimeAsync(150)
-    expect(capabilityCalls).toHaveLength(1)
-    expect(imrCalls).toHaveLength(1)
+    expectLaneCounts(2)
   })
 
-  it('账号 reset 不补发旧文件参数请求，新列表到达后恢复', async () => {
+  it('reset 后旧列表不补发，新列表按 memory fallback 并立即请求', async () => {
     const { store, files } = await setup()
-
-    store.bin1Only = true
-    await nextTick()
-    await vi.advanceTimersByTimeAsync(250)
-    expect(histogramCalls).toHaveLength(2)
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === 'analysis.lastFile.spc' ? '2' : null,
+      setItem: () => {},
+      removeItem: () => {},
+    })
 
     store.reset()
     await nextTick()
+    expect(store.fileId).toBeNull()
+    expect(histogramCalls).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(250)
+    expect(histogramCalls).toHaveLength(1)
 
-    expect(histogramCalls[1].signal?.aborted).toBe(true)
-    expect(histogramCalls).toHaveLength(2)
-
-    files.value = [dataFile(1), dataFile(3)]
+    files.value = [dataFile(2), dataFile(3)]
     await nextTick()
+    expect(store.fileId).toBe(2)
+    expect(histogramCalls).toHaveLength(2)
+    expect(histogramCalls[1].payload.file_id).toBe(2)
+  })
+
+  it('reset 后旧列表重选同文件立即请求，Bin1/排除规则防抖刷新正常落地', async () => {
+    const { store, spc } = await setup()
+    await vi.advanceTimersByTimeAsync(150)
+    store.reset()
+    await nextTick()
+    expect(store.fileId).toBeNull()
+
+    store.fileId = 1
+    await nextTick()
+    expect(histogramCalls).toHaveLength(2)
+    expect(histogramCalls[1].payload.file_id).toBe(1)
+    await respondHistogram(histogramCalls[1], 1, ['P', 'Q'])
+    await nextTick()
+    expect(spc.selectedParam.value).toBe('P')
+
+    const rule: ExclusionRule = { kind: 'serials', serials: ['S1'], serial_col: 'Serial_No' }
+    store.bin1Only = true
+    store.exclusionRules = [rule]
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
     expect(histogramCalls).toHaveLength(3)
-    expect(histogramCalls[2].payload.file_id).toBe(1)
+    expect(histogramCalls[2].payload).toMatchObject({
+      file_id: 1, data_only_bin1: true, exclusions: [rule],
+    })
+    expectLaneCounts(2)
+    expect(capabilityCalls[1].payload).toEqual({
+      file_id: 1, param: 'P', bucket_size: 100, bin1_only: true, exclusions: [rule],
+    })
+    expect(imrCalls[1].payload).toEqual({
+      file_id: 1, param: 'P', bin1_only: true, exclusions: [rule],
+    })
+
+    await respondHistogram(histogramCalls[2], 1, ['P', 'Q'])
+    await nextTick()
+    expect(spc.params.value).toEqual(['P', 'Q'])
+    expect(spc.selectedParam.value).toBe('P')
+    capabilityCalls[1].pending.resolve({ data: capabilityData })
+    imrCalls[1].pending.resolve({ data: imrData })
+    await settleMicrotasks()
+    expect(spc.capability.data.value).toEqual(capabilityData)
+    expect(spc.imr.data.value).toEqual(imrData)
   })
 
   it('scope 销毁立即 abort 初始在途 capability/I-MR', async () => {
@@ -431,8 +473,7 @@ describe('useSpc 请求失效', () => {
     expect(capabilityCalls[0].signal?.aborted).toBe(true)
     expect(imrCalls[0].signal?.aborted).toBe(true)
     await vi.advanceTimersByTimeAsync(150)
-    expect(capabilityCalls).toHaveLength(1)
-    expect(imrCalls).toHaveLength(1)
+    expectLaneCounts(1)
   })
 
   it('scope 销毁后不执行 trailing 窗口内的 reload', async () => {
@@ -447,8 +488,7 @@ describe('useSpc 请求失效', () => {
     scope.stop()
     await vi.advanceTimersByTimeAsync(150)
 
-    expect(capabilityCalls).toHaveLength(capabilityCount)
-    expect(imrCalls).toHaveLength(imrCount)
+    expectLaneCounts(capabilityCount, imrCount)
   })
 })
 
@@ -479,10 +519,7 @@ describe('useSpc 文件切换与筛选防抖', () => {
       file_id: 1,
       data_only_bin1: true,
     })
-    histogramCalls[1].pending.resolve({
-      data: { file_id: 1, results: { P: {}, Q: {} } },
-    })
-    await settleMicrotasks()
+    await respondHistogram(histogramCalls[1], 1, ['P', 'Q'])
     await nextTick()
     await settleMicrotasks()
 
@@ -504,8 +541,7 @@ describe('useSpc 文件切换与筛选防抖', () => {
     await nextTick()
     await settleMicrotasks()
     expect(histogramCalls, '换文件应立即携带最新筛选快照重取参数').toHaveLength(2)
-    histogramCalls[1].pending.resolve({ data: { file_id: 2, results: { P: {}, Q: {} } } })
-    await settleMicrotasks()
+    await respondHistogram(histogramCalls[1], 2, ['P', 'Q'])
     await nextTick()
     await settleMicrotasks()
     expect(spc.selectedParam.value).toBe('P')
@@ -533,16 +569,14 @@ describe('useSpc 文件级排除规则', () => {
     expect(histogramCalls).toHaveLength(2)
     expect(histogramCalls[1].payload).toMatchObject({ file_id: 2, exclusions: [] })
 
-    histogramCalls[1].pending.resolve({ data: { file_id: 2, results: { P: {} } } })
-    await settleMicrotasks()
+    await respondHistogram(histogramCalls[1], 2, ['P'])
     await nextTick()
     expect(spc.selectedParam.value, '新文件参数列表应恢复 P').toBe('P')
     expect(store.fileId).toBe(2)
     await vi.advanceTimersByTimeAsync(250)
 
     expect(histogramCalls, '程序化清空排除规则不应重复派发相同筛选载荷').toHaveLength(2)
-    expect(capabilityCalls).toHaveLength(2)
-    expect(imrCalls).toHaveLength(2)
+    expectLaneCounts(2)
     expect(capabilityCalls[1].payload).toEqual({
       file_id: 2, param: 'P', bucket_size: 100, bin1_only: false, exclusions: [],
     })
