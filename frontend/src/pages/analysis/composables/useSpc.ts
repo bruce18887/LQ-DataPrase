@@ -16,6 +16,11 @@ export function useSpc(files: Ref<DataFile[]>) {
     bucketSize, bin1Only, exclusionRules,
   } = storeToRefs(store)
 
+  // 排除规则绑定文件；换文件后的同步参数列表请求必须先看到空规则。
+  watch(fileId, () => {
+    if (exclusionRules.value.length > 0) exclusionRules.value = []
+  })
+
   useTabFileParams({
     ctx: { fileId, params, loading, selectedParam },
     files,
@@ -36,14 +41,9 @@ export function useSpc(files: Ref<DataFile[]>) {
   })
 
   async function loadCapability() {
-    capability.data.value = null
     const selectedFileId = fileId.value
     const param = selectedParam.value
-    if (!selectedFileId || !param) {
-      // 复用 run() 中止并作废上一发；否则旧请求仍可能在清空后回写旧文件数据。
-      await capability.run(() => Promise.resolve(null))
-      return
-    }
+    if (!selectedFileId || !param) return
     await capability.run((signal) => analysisApi.postSpcCapability(
       buildSpcCapabilityRequest({
         fileId: selectedFileId,
@@ -57,13 +57,9 @@ export function useSpc(files: Ref<DataFile[]>) {
   }
 
   async function loadImr() {
-    imr.data.value = null
     const selectedFileId = fileId.value
     const param = selectedParam.value
-    if (!selectedFileId || !param) {
-      await imr.run(() => Promise.resolve(null))
-      return
-    }
+    if (!selectedFileId || !param) return
     await imr.run((signal) => analysisApi.postSpcImr(
       buildSpcImrRequest({
         fileId: selectedFileId,
@@ -75,9 +71,17 @@ export function useSpc(files: Ref<DataFile[]>) {
     ))
   }
 
-  const reload = useCoalescedCall(async () => {
+  const dispatchReload = useCoalescedCall(async () => {
     await Promise.all([loadCapability(), loadImr()])
   }, 150)
+
+  // 失效必须发生在合并器外：窗口内的每次 watched change / 手动 reload 都立即
+  // abort 并推进序号，只有真正的网络派发才做首尾合并。
+  function reload() {
+    void capability.run(() => Promise.resolve(null))
+    void imr.run(() => Promise.resolve(null))
+    dispatchReload()
+  }
 
   watch(
     [fileId, selectedParam, bucketSize, bin1Only, exclusionRules],
