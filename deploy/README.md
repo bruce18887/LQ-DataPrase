@@ -8,6 +8,7 @@
 |---|---|
 | `server.env.example` | `/etc/lqdp/server.env`（`root:lqdp`、`640`） |
 | `lqdp.service` | `/etc/systemd/system/lqdp.service` |
+| `nginx-lqdp.conf.example` | `/etc/nginx/conf.d/lqdp.conf` |
 | `lqdp-backup.service` | `/etc/systemd/system/lqdp-backup.service` |
 | `lqdp-backup.timer` | `/etc/systemd/system/lqdp-backup.timer` |
 | `lqdp-backup-media.service` | `/etc/systemd/system/lqdp-backup-media.service` |
@@ -39,6 +40,8 @@ install -m 644 deploy/lqdp-prune-jobs.service /etc/systemd/system/lqdp-prune-job
 install -m 644 deploy/lqdp-prune-jobs.timer /etc/systemd/system/lqdp-prune-jobs.timer
 systemctl daemon-reload
 systemctl enable --now lqdp
+install -m 644 deploy/nginx-lqdp.conf.example /etc/nginx/conf.d/lqdp.conf
+nginx -t && systemctl reload nginx
 systemctl enable --now lqdp-backup.timer
 systemctl enable --now lqdp-backup-media.timer
 systemctl enable --now lqdp-prune-jobs.timer

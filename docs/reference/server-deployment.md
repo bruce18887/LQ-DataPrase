@@ -1,4 +1,4 @@
-# 服务器形态部署指南（局域网 · 单进程 · 无 nginx）
+# 服务器形态部署指南（局域网 · 单进程 · nginx TLS 反代）
 
 适用：把 LQ-DataPrase 后端部署到一台局域网服务器上，约 20 人用浏览器访问。
 形态依据见 `docs/specs/2026-10-14-server-deployment-first-run-design.md`（单进程 + Django 同源服务 SPA）。
@@ -156,10 +156,10 @@ journalctl -u lqdp -f          # 看 bootstrap 与访问日志，见 §7 验收
 
 首启日志里还会有一条 `RuntimeWarning: Accessing the database during app initialization`。
 它不是部署故障：`apps/jobs/apps.py` 的 `ready()` 在**服务启动路径**上会查一次库，
-把上次崩溃/重启留下的 `running` 僵尸作业判成 `error`（否则前端会永远轮询一个已死的作业）。
+把上次崩溃/重启留下的 `running`/`pending` 僵尸作业判成 `error`（否则前端会永远轮询一个已死的作业）。
 判据取的是 `manage.py` 的第二个词去撞「离线命令」名单，而 `python standalone.py --host …`
 的第二个词是 `--host`（或根本没有），名单里都没有 ⇒ 每次开机都会打这条警告。取舍写在 `apps/jobs/apps.py`
-的模块头里：宁可多做一次无害 UPDATE，也不留一个永远 `running` 的作业。
+的模块头里：宁可多做一次无害 UPDATE，也不留一个永远 `running`/`pending` 的作业。
 
 
 ## 4. 备份
@@ -216,8 +216,9 @@ cd /srv/lqdp-src && .venv/bin/python manage.py migrate --run-syncdb
 
 ## 5. 已知限制（上线前请逐条确认接受）
 
-1. **内网明文传输**。没有 nginx 就没有 TLS，口令与 JWT 在局域网上是明文。可选：接受（受信网段）
-   / 找一台反代 / 其它。这是一个安全姿态决定，需要负责人拍板，不由代码默认替您决定。
+1. **传输加密由 nginx TLS 反代提供**。1.0 目标拓扑见 §9：后端只绑 `127.0.0.1:8000`，
+   对外由 nginx 443 终止 TLS。若现场选择不启用 TLS（受信网段），必须由负责人签认并
+   写入交付记录；代码不替现场决定。
 2. **已存的 SFTP 口令不会跟着库走**。2026-10-14 实测：既有那条存密是用 `base.py` 里写死的
    **开发期默认密钥**加密的；而且开发档与打包档的 KDF 参数不同
    （`apps/sftp/crypto.py:32-33` 的 `dataphrase.sftp.config`/390k vs 打包档
@@ -234,7 +235,9 @@ cd /srv/lqdp-src && .venv/bin/python manage.py migrate --run-syncdb
    也只取 88 行一块；窄文件（列数少）不受影响，仍是纯的行上限。驻留的历史块数同样按单元格预算封顶（最多 20 块）。
    百兆链路下前端默认块 100 行 ≈1.2MB ≈0.1–0.2s，够用；大文件的导出下载才是真流量，导出侧的
    定向压缩尚未做（见 spec §5）。
-4. **没有备份过的 media 不恢复**：media 是缓存，丢了就重新从 SFTP 源服务器取。
+4. **浏览器上传与作业产物必须备份**：这两类不能从源服务器重取。SFTP 取回文件理论上
+   可重取，但 1.0 不区分来源，统一由 `backup_media` 备份。恢复顺序见 §4 与
+   `docs/reference/observability-1.0.md`。
 5. **非管理员看不到存储路径**。桌面形态「设置 → 存储路径」对所有角色展示（那一行写的是用户
    自己的磁盘）；服务器形态这几个字段披露的是**服务器**的目录结构、库文件与配置文件位置，
    所以 `SYSTEM_PATHS_VISIBLE_TO_ALL=False` 让 `GET /api/v1/system/paths/` 对非管理员返回 403，
@@ -252,8 +255,10 @@ cd /srv/lqdp-src && .venv/bin/python manage.py migrate --run-syncdb
    的**作业产物**，不动 SFTP 取回的数据文件；调度是 `deploy/lqdp-prune-jobs.service` +
    `.timer`（每天 04:10，模板用 `--days=7`；保留期已定 7 天（2026-11-22 拍板），改口径只改 `ExecStart`），
    安装步骤见 `deploy/README.md`。所以磁盘的**取回文件那一半**仍按**取回量 × 保留期**线性增长
-   （按每天几十 GB 估，30 天就是 TB 级），不是按「缓存窗口」自动收敛；上线前要么按保留期把盘配够，
-   要么先定「取回文件何时可删」这条策略并做成第二个管理命令。
+   （按每天几十 GB 估，30 天就是 TB 级），不是按「缓存窗口」自动收敛；
+   1.0 的保留期策略是 **30 天人工清理**：不自动删除（`DataFile` 尚无来源字段），
+   管理员每月按批次清理，磁盘水位 ≥80% 时优先清理最旧批次；告警口径见
+   `docs/reference/observability-1.0.md`。
 
 ## 6. 已定 / 还等哪些拍板
 
@@ -449,9 +454,9 @@ sudo systemctl restart lqdp
 
 - **不要热替换、不要指望零停机。** `systemctl restart` 会断掉在途请求；LAN 20 人档接受
   秒级中断（§5/§6）。
-- **不要在还有作业在跑时升级。** 重启会把所有 `running` 作业判成 `error`
-  （`apps/jobs/apps.py:31-47`），提示「进程重启，作业中断，请重试」。要么等它们跑完，
-  要么接受用户重试。
+- **不要在还有作业在跑时升级。** 重启会把所有 `running`/`pending` 作业判成 `error`
+  （`apps/jobs/apps.py:44-50`），分别提示「进程重启，作业中断，请重试」与「进程重启，排队作业未执行，请重试」。
+  要么等它们跑完，要么接受用户重试。
 - **不要把 service 复制成多份或加 worker。** 理由同 §3：SQLite 写并发 + 两处进程内状态。
 - **不要用旧库覆盖服务器库来「升级」。** schema 变更由启动时的 migrate 完成；手工替换库
   只会丢服务器数据。
@@ -465,3 +470,65 @@ sudo systemctl restart lqdp
 在**构建前端之前**改 `frontend/package.json` 的 `version`（单一事实源，见
 `docs/reference/version-management.md`）；根目录 `package.json` 的 `version` 固定 `0.0.0`，
 不要动。
+
+## 9. 1.0 RC 目标拓扑（2026-11-28 定）
+
+**进程模型不变（方案 A），对外增加 nginx TLS。** 目标机全新安装按本节执行；§1–§6 的
+环境变量、字体与备份判断仍然适用。
+
+### 9.1 安装顺序
+
+```bash
+# 1) 代码与虚拟环境（略，见 §3）
+# 2) 后端只绑回环
+install -m 644 deploy/lqdp.service /etc/systemd/system/lqdp.service
+systemctl daemon-reload
+systemctl enable --now lqdp
+
+# 3) nginx 与证书
+install -m 644 deploy/nginx-lqdp.conf.example /etc/nginx/conf.d/lqdp.conf
+$EDITOR /etc/nginx/conf.d/lqdp.conf            # 改 server_name 与证书路径
+nginx -t && systemctl reload nginx
+
+# 4) 防火墙只放 80/443；8000 不对外
+ufw allow 80/tcp
+ufw allow 443/tcp
+ufw deny 8000/tcp
+```
+
+### 9.2 验收（全部在服务器本机执行）
+
+```bash
+systemctl is-active lqdp nginx
+curl -fsS http://127.0.0.1:8000/api/v1/health/
+curl -fsS -k https://127.0.0.1/api/v1/health/ -H 'Host: lqdp.example.internal'
+curl -fsS -k -o /dev/null -w '%{http_code}\n' https://127.0.0.1/analysis -H 'Host: lqdp.example.internal'
+journalctl -u lqdp -n 100 --no-pager | grep -E 'Traceback|ERROR' || true
+```
+
+**SPA 深链**：`/analysis` 返回 200 只证明外壳；必须在浏览器里看到分析页渲染（见 2026-11-23 教训）。
+
+### 9.3 崩溃自愈与优雅停机
+
+```bash
+systemctl kill -s SIGKILL lqdp
+sleep 6
+systemctl is-active lqdp                     # 应为 active（Restart=always）
+systemctl kill -s SIGTERM lqdp
+sleep 3
+journalctl -u lqdp -n 50 --no-pager          # 应看到优雅关闭，不是 traceback
+```
+
+### 9.4 升级与回滚
+
+1. 备份：`systemctl start lqdp-backup.service` + `systemctl start lqdp-backup-media.service`，确认两个 `journalctl` 都有成功行。
+2. 停服：`systemctl stop lqdp`。
+3. 代码：`git fetch && git merge --ff-only origin/master`（或部署包解压）；`manage.py migrate --check`。
+4. 前端：把 `frontend/dist` 同步到 `/srv/lqdp-src/frontend/dist`（服务器无 Node 时）。
+5. 起服：`systemctl start lqdp`，按 §9.2 验收。
+6. 回滚：`git checkout <上一 RC SHA>` + 恢复上一份 `frontend/dist` + 重启；库按 §4 的 `backup_db` 快照回退（停服后替换）。
+
+### 9.5 责任人与告警
+
+- 发布/回滚、备份恢复、SFTP 密钥、磁盘水位四类责任人写进交付值班表。
+- 告警命令与水位线见 `docs/reference/observability-1.0.md`。

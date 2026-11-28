@@ -1,0 +1,31 @@
+# LQ-DataPrase 1.0 目标拓扑：nginx TLS 反代 → systemd standalone（127.0.0.1:8000）
+# 安装到 /etc/nginx/conf.d/lqdp.conf；证书路径按现场替换。
+server {
+    listen 80;
+    server_name lqdp.example.internal;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name lqdp.example.internal;
+
+    ssl_certificate     /etc/nginx/certs/lqdp.crt;
+    ssl_certificate_key /etc/nginx/certs/lqdp.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # 浏览器上传 ZIP/CSV 与作业产物下载；按现场最大上传调整。
+    client_max_body_size 2g;
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # SSE 进度流（SFTP 下载 / 作业）不能被 nginx 缓冲，否则进度会整段卡住。
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+}
