@@ -39,6 +39,14 @@
       </template>
     </section>
 
+    <AdminUserUsageTable
+      :users="users"
+      :loading="usersLoading"
+      :error="usersErrored"
+      :selected-id="ownerId"
+      @select="ownerId = $event"
+    />
+
     <el-form :model="filters" inline class="admin-files-filter" @submit.prevent="applySearch">
       <AdminPageToolbar>
         <template #left>
@@ -167,6 +175,7 @@ import { formatSize, formatTime } from '../../utils/format'
 import Empty from '../../components/common/Empty.vue'
 
 import AdminPageToolbar from './components/AdminPageToolbar.vue'
+import AdminUserUsageTable from './components/AdminUserUsageTable.vue'
 
 /** 列表信封（DRF PageNumberPagination）：count 是筛选后的总条数，不是当页条数。 */
 interface FilePage {

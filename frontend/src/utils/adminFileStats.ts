@@ -20,3 +20,21 @@ export function visibleFormatStats(byFormat: Record<string, number>): FormatStat
     .sort((a, b) => b[1] - a[1])
     .map(([format, count]) => ({ format, count }))
 }
+
+export interface UsageSortable {
+  username: string
+  usage: { total_bytes: number } | null
+}
+
+/**
+ * 全部用户占用表的次序：总占用降序；usage=null 表示后端拒绝计算（不是 0），
+ * 排在所有可计算用户之后；同值按用户名稳定排序，且不改入参数组。
+ */
+export function sortUsersByUsage<T extends UsageSortable>(users: T[]): T[] {
+  return [...users].sort((a, b) => {
+    const av = a.usage ? a.usage.total_bytes : -1
+    const bv = b.usage ? b.usage.total_bytes : -1
+    if (av !== bv) return bv - av
+    return a.username.localeCompare(b.username)
+  })
+}

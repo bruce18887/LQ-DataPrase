@@ -172,6 +172,40 @@ test.describe('全部文件 / 管理员跨用户只读', { tag: ['@admin'] }, ()
     }
   })
 
+  test('@p1 全部用户占用表：列出账号，点行即选中该用户', async ({ page }) => {
+    await loginAs(page, 'admin')
+    const [usersResp] = await Promise.all([
+      page.waitForResponse(
+        (r) => r.url().includes('/admin/files/users/') && r.request().method() === 'GET',
+        { timeout: 20_000 },
+      ),
+      sidebarLink(page, '全部文件').click(),
+    ])
+    const usersBody = (await usersResp.json()) as {
+      results: Array<{ id: number; username: string }>
+    }
+    const target = usersBody.results.find((u) => u.username === 'user')
+    expect(target, '用户清单里没有种子账号 user').toBeTruthy()
+
+    const usageTable = page.getByTestId('admin-usage-table')
+    await expect(usageTable).toBeVisible()
+    const row = usageTable.locator('tbody tr').filter({ hasText: /^user/ }).first()
+    await expect(row).toBeVisible()
+    await expect(row).toContainText('普通用户')
+
+    const [listResp] = await Promise.all([
+      page.waitForResponse(
+        (r) => r.url().includes('/api/v1/files/')
+          && r.request().method() === 'GET'
+          && r.url().includes('owner_id='),
+        { timeout: 20_000 },
+      ),
+      row.click(),
+    ])
+    expect(decodeURIComponent(listResp.request().url())).toContain(`owner_id=${target!.id}`)
+    await expect(page.locator('[data-testid="admin-files-user"] .el-select')).toContainText('user')
+  })
+
   /**
    * 统计带随用户选择更新：未选用户时只有一句引导，选中后才去 `/admin/files/stats/` 取
    * 文件数与格式分布。这里证的是「格式芯片确实由统计响应喂出来」（选 admin 后出现），
