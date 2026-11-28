@@ -314,6 +314,8 @@ export interface SpcCapabilityPoint {
   cpk: number | null
   cp_level: string
   cpk_level: string
+  cp_color?: string
+  cpk_color?: string
   is_tail: boolean
   below_threshold: boolean
 }
@@ -355,6 +357,7 @@ export interface SpcImrLimits {
   i_cl: number
   i_ucl: number
   i_lcl: number
+  mr_bar: number
   mr_cl: number
   mr_ucl: number
   mr_lcl: number
