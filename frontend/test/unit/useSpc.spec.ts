@@ -57,6 +57,7 @@ interface HistogramResponse {
 
 interface HistogramCall {
   payload: Record<string, unknown> & { file_id: number; exclusions?: ExclusionRule[] }
+  signal?: AbortSignal
   pending: Deferred<{ data: HistogramResponse }>
 }
 
@@ -138,9 +139,10 @@ beforeEach(() => {
   apiMocks.histogram.mockImplementation((
     _url: string,
     payload: HistogramCall['payload'],
+    config?: { signal?: AbortSignal },
   ) => {
     const pending = deferred<{ data: HistogramResponse }>()
-    histogramCalls.push({ payload, pending })
+    histogramCalls.push({ payload, signal: config?.signal, pending })
     return pending.promise
   })
   apiMocks.capability.mockImplementation((
@@ -363,6 +365,60 @@ describe('useSpc 请求失效', () => {
     await vi.advanceTimersByTimeAsync(150)
     expect(capabilityCalls).toHaveLength(1)
     expect(imrCalls).toHaveLength(1)
+  })
+
+  it('账号 reset 回填旧 fileId 时，在途 histogram 失效且迟到响应不触发 SPC', async () => {
+    const { store, spc } = await setup()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === 'analysis.lastFile.spc' ? '2' : null,
+      setItem: () => {},
+      removeItem: () => {},
+    })
+
+    store.fileId = 2
+    await nextTick()
+    expect(histogramCalls).toHaveLength(2)
+    const stale = histogramCalls[1]
+
+    store.reset()
+    await nextTick()
+    expect(spc.fileId.value, 'reset 后旧 files 与 memory 仍会把原 fileId 填回').toBe(2)
+    expect(spc.selectedParam.value).toBe('')
+
+    stale.pending.resolve({ data: { file_id: 2, results: { P: {}, Q: {} } } })
+    await settleMicrotasks()
+    await nextTick()
+    await settleMicrotasks()
+
+    expect(spc.params.value).toEqual([])
+    expect(spc.selectedParam.value).toBe('')
+    expect(stale.signal?.aborted).toBe(true)
+    expect(spc.capability.data.value).toBeNull()
+    expect(spc.imr.data.value).toBeNull()
+    await vi.advanceTimersByTimeAsync(150)
+    expect(capabilityCalls).toHaveLength(1)
+    expect(imrCalls).toHaveLength(1)
+  })
+
+  it('账号 reset 不补发旧文件参数请求，新列表到达后恢复', async () => {
+    const { store, files } = await setup()
+
+    store.bin1Only = true
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(histogramCalls).toHaveLength(2)
+
+    store.reset()
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+
+    expect(histogramCalls[1].signal?.aborted).toBe(true)
+    expect(histogramCalls).toHaveLength(2)
+
+    files.value = [dataFile(1), dataFile(3)]
+    await nextTick()
+    expect(histogramCalls).toHaveLength(3)
+    expect(histogramCalls[2].payload.file_id).toBe(1)
   })
 
   it('scope 销毁立即 abort 初始在途 capability/I-MR', async () => {

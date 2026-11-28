@@ -235,6 +235,57 @@ describe('useTabFileParams 请求生命周期', () => {
     expect(ctx.loading.value).toBe(false)
   })
 
+  it('同 store 重挂载恢复同文件 pending preset，旧响应不覆盖且只消费一次', async () => {
+    const ctx = createCtx()
+    const filters = ref<TabFilterPayload>(FILTER_A)
+    const files = ref([dataFile(1), dataFile(2)])
+    const oldInstance = mount(ctx, filters, files)
+    expect(ctx.selectedParam.value).toBe('')
+
+    oldInstance.scope.stop()
+    expect(ctx.selectedParam.value, '销毁时应保留同文件尚未完成的预设').toBe('P')
+    expect(histogramCalls).toHaveLength(1)
+
+    const remounted = mount(ctx, filters, files)
+    expect(histogramCalls).toHaveLength(2)
+    await respond(histogramCalls[1], 1, ['Q', 'P'])
+    expect(ctx.selectedParam.value).toBe('P')
+
+    await respond(histogramCalls[0], 1, ['OLD'])
+    expect(ctx.params.value).toEqual(['Q', 'P'])
+    expect(ctx.selectedParam.value).toBe('P')
+
+    remounted.scope.stop()
+    ctx.selectedParam.value = ''
+    mount(ctx, filters, files)
+    await respond(histogramCalls[2], 1, ['Q', 'P'])
+    expect(ctx.selectedParam.value, '成功消费后不得再次恢复旧 preset').toBe('Q')
+  })
+
+  it('账号 reset 清掉 pending preset，销毁后重挂载不得恢复旧参数', async () => {
+    const ctx = createCtx()
+    const filters = ref<TabFilterPayload>(FILTER_A)
+    const files = ref([dataFile(1), dataFile(2)])
+    const oldInstance = mount(ctx, filters, files)
+
+    ctx.fileId.value = null
+    ctx.params.value = []
+    ctx.selectedParam.value = ''
+    await nextTick()
+    expect(ctx.fileId.value, '仍复现旧 files/memory 的回填交错').toBe(1)
+
+    oldInstance.scope.stop()
+    expect(ctx.selectedParam.value, 'reset 后销毁不得把旧 preset 写回').toBe('')
+
+    mount(ctx, filters, files)
+    expect(histogramCalls).toHaveLength(2)
+    await respond(histogramCalls[1], 1, ['Q', 'P'])
+    expect(ctx.selectedParam.value).toBe('Q')
+    await respond(histogramCalls[0], 1, ['OLD'])
+    expect(ctx.params.value).toEqual(['Q', 'P'])
+    expect(ctx.selectedParam.value).toBe('Q')
+  })
+
   it('筛选刷新不清空原参数，仍有效则保留，否则回退首项', async () => {
     const ctx = createCtx()
     const filters = ref<TabFilterPayload>(FILTER_A)

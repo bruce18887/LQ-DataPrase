@@ -63,6 +63,9 @@ export function useTabFileParams(opts: {
   let currentRequest: { key: string; pending: boolean } | null = null
   // 文件请求会先清空选择；筛选请求若取代它，仍需同文件的预设值来自愈。
   let pendingPreset: { fileId: number; value: string } | null = null
+  // reset 的 null 边界被 memory 回填后，禁止旧 files 上的筛选重置再补发请求；
+  // 只有用户改选其它文件，或文件列表真正换新后才解除。
+  let invalidatedFileId: number | null = null
 
   /** 一次读取当前文件与筛选口径；同一个快照同时用于派发和去重。 */
   function requestSnapshot() {
@@ -74,6 +77,16 @@ export function useTabFileParams(opts: {
   function clearRefreshTimer() {
     if (refreshTimer !== null) clearTimeout(refreshTimer)
     refreshTimer = null
+  }
+
+  function invalidatePendingRequest() {
+    loadSeq++
+    clearRefreshTimer()
+    controller?.abort()
+    controller = null
+    currentRequest = null
+    pendingPreset = null
+    lastLoadKey = null
   }
 
   async function loadParams(mode: 'file' | 'filter' = 'file') {
@@ -154,6 +167,10 @@ export function useTabFileParams(opts: {
       ctx.loading.value = false
       return
     }
+    if (snapshot.fileId === invalidatedFileId) {
+      ctx.loading.value = false
+      return
+    }
     // 文件 watcher 可能刚派发了当前口径；随后程序化清规则触发的 deep watch
     // 不能再排一次相同请求。已成功应用或仍在途的同 key 请求都可去重；B→A
     // 回退若没有可落地的原 A（已过期或从未派发），必须重新排请求。
@@ -169,11 +186,36 @@ export function useTabFileParams(opts: {
     ctx.loading.value = true
   }
 
+  // reset 会先把 fileId 置 null；默认 pre watcher 随后可能用旧 files/memory 填回原 id，
+  // 让 fileId watcher 看到前后值相同而跳过。必须在 null 的同步边界先失效旧请求，
+  // 且不能为了 abort 额外补发一次旧文件请求。
+  watch(() => ctx.fileId.value, (id, previousId) => {
+    if (id !== null) {
+      if (invalidatedFileId !== null && id !== invalidatedFileId) invalidatedFileId = null
+      return
+    }
+    if (previousId !== null) invalidatedFileId = previousId
+    invalidatePendingRequest()
+    ctx.params.value = []
+    if (ctx.selectedParam) ctx.selectedParam.value = ''
+    ctx.loading.value = false
+  }, { flush: 'sync' })
+
   // 文件：优先跟随用户已选；失效或为空时先试本 tab 记忆的上次选择，记忆也失效才回退最新。
   // 记忆只在用户交互时写（AnalysisFilePicker @change），此处的自动回退不落盘。
   watch(
     [() => ctx.fileId.value, files],
-    ([id, list]) => {
+    ([id, list], [, oldList]) => {
+      if (list !== oldList && invalidatedFileId !== null) {
+        const blockedId = invalidatedFileId
+        invalidatedFileId = null
+        // 新列表仍明确包含同一文件时才恢复请求；否则交给下方失效回退，
+        // 由 fileId watcher 只派发一次新文件请求。
+        if (id === blockedId && list.some((file) => file.id === id)) {
+          loadParams('file')
+          return
+        }
+      }
       if (!list.length) {
         if (id !== null) ctx.fileId.value = null
         return
@@ -197,13 +239,15 @@ export function useTabFileParams(opts: {
   }
 
   onScopeDispose(() => {
+    const preset = pendingPreset
     disposed = true
-    loadSeq++
-    clearRefreshTimer()
-    controller?.abort()
-    controller = null
-    currentRequest = null
-    pendingPreset = null
+    invalidatePendingRequest()
+    // 文件列表刷新会卸载/重建组件；同文件且尚未消费的仪表板预设写回共享 ctx，
+    // 让新 scope 继续自愈，而不是退化成首项。reset 的同步 null 边界已清掉 preset，
+    // 且这里不覆盖用户/新 scope 已写入的选择，因此不会跨账号复活旧参数。
+    if (preset && ctx.selectedParam && !ctx.selectedParam.value && ctx.fileId.value === preset.fileId) {
+      ctx.selectedParam.value = preset.value
+    }
   })
 
   return { loadParams, scheduleRefresh }
