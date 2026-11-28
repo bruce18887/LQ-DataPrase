@@ -1,6 +1,7 @@
 import type { AxiosRequestConfig } from 'axios'
 
 import api from './index'
+import type { SpcCapabilityRequest } from '../types'
 
 // 仅保留有调用点的 helper：getHistogram/getWaferMap(GET)/getSerialDistribution/
 // getCorrelation/getMultiLotData/getCorrelationMatrix/getBinTrend/getParamTrend/
@@ -44,5 +45,11 @@ export const analysisApi = {
     if (testTimeCol) query.test_time_col = testTimeCol
     if (manualTestTimeSec != null) query.manual_test_time_sec = manualTestTimeSec
     return api.get('/analysis/uph/', { params: query })
+  },
+  postSpcCapability(payload: SpcCapabilityRequest, config?: AxiosRequestConfig) {
+    return api.post('/analysis/spc/capability/', payload, config)
+  },
+  postSpcImr(payload: Omit<SpcCapabilityRequest, 'bucket_size'>, config?: AxiosRequestConfig) {
+    return api.post('/analysis/spc/imr/', payload, config)
   },
 }

@@ -290,3 +290,87 @@ export interface FileCorrelationSerialsResponse {
   serials: number[]
   total: number
 }
+
+// SPC：能力趋势与 I-MR 控制图的请求/响应契约。
+export interface SpcCapabilityRequest {
+  file_id: number
+  param: string
+  bucket_size?: number
+  bin1_only?: boolean
+  exclusions?: unknown[]
+}
+
+export interface SpcCapabilityPoint {
+  bucket_index: number
+  row_start: number
+  row_end: number
+  serial_start: number | string | null
+  serial_end: number | string | null
+  total_n: number
+  valid_n: number
+  mean: number | null
+  std: number | null
+  cp: number | null
+  cpk: number | null
+  cp_level: string
+  cpk_level: string
+  is_tail: boolean
+  below_threshold: boolean
+}
+
+export interface SpcCapabilityResponse {
+  file_id: number
+  filename: string
+  excluded_row_count: number
+  meta: {
+    param: string
+    lsl: number | null
+    usl: number | null
+    bucket_size: number
+    cpk_a: number
+    cpk_b: number
+    cpk_c: number
+    spec_valid: boolean
+    bin1_only: boolean
+    formula_note: string
+  }
+  points: SpcCapabilityPoint[]
+  summary: { total_rows: number; valid_values: number; bucket_count: number }
+}
+
+export interface SpcImrPoint {
+  row_index: number
+  serial: number | string | null
+  value: number
+  beyond_i_limit?: boolean
+}
+
+export interface SpcImrMovingRange {
+  row_index: number
+  value: number
+  beyond_mr_limit?: boolean
+}
+
+export interface SpcImrLimits {
+  i_cl: number
+  i_ucl: number
+  i_lcl: number
+  mr_cl: number
+  mr_ucl: number
+  mr_lcl: number
+  sigma_hat: number
+}
+
+export interface SpcImrResponse {
+  file_id: number
+  filename: string
+  param: string
+  excluded_row_count: number
+  bin1_only: boolean
+  points: SpcImrPoint[]
+  moving_ranges: SpcImrMovingRange[]
+  limits: SpcImrLimits | null
+  violations: Array<{ kind: 'I' | 'MR'; row_index: number; reason: string; value: number }>
+  insufficient_data: boolean
+  sampling: { total_points: number; returned_points: number; downsampled: boolean }
+}
