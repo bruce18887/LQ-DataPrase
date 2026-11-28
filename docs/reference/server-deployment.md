@@ -16,7 +16,7 @@ gunicorn 那一档（方案 B）记在 §6，本轮不做。本文的命令行�
 |---|---|---|
 | `DJANGO_SETTINGS_MODULE` | 是 | 固定 `config.settings.server` |
 | `LQDP_SERVER_BASE_DIR` | 是 | 可写**本地盘**。决定 `db.sqlite3` / `media/` / `staticfiles/` 的位置。**不能指网络盘**（WAL 依赖共享内存映射，NFS/SMB 上不安全） |
-| `DJANGO_ALLOWED_HOSTS` | 是 | 逗号分隔的具体 IP/主机名，例：`10.0.0.9,server01`。忘记设就不启动；填 `*` 也需要另外设 `LQDP_ALLOW_WILDCARD_HOSTS=1` |
+| `DJANGO_ALLOWED_HOSTS` | 是 | 逗号分隔的具体 IP/主机名，例：`lqdp.example.internal,127.0.0.1`。**必须包含 nginx 的 `server_name`**（它原样转发 Host，见 §9），否则所有请求被判 400；忘记设就不启动；填 `*` 也需要另外设 `LQDP_ALLOW_WILDCARD_HOSTS=1` |
 | `SECRET_KEY` | 是 | 不能用 `base.py` 里那个 `django-insecure-…` 开发默认值（它随源码分发，等同没有密钥） |
 | `SFTP_CONFIG_KEY` | 是 | Fernet 密钥：`python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"`。**必须环境给定，本档不提供从 SECRET_KEY 派生的回落**（见 §5 缺陷说明） |
 | `LQDP_BOOTSTRAP_ADMIN_PASSWORD` | 首次启动必填 | 见 §2；建完管理员就可以撤掉 |
@@ -70,13 +70,16 @@ sudo -u lqdp MPLCONFIGDIR=/srv/lqdp/.mpl /srv/lqdp-src/.venv/bin/python -c \
 候选列表里 JP 排在 SC 之后就是为了这种情况；如果两个都没有，说明字体包没装对或
 fontconfig 没索引到，**继续往列表里加名字是没用的**。
 
-## 2. 首次启动会撞的那道互锁（务必先读）
+## 2. 首次启动必须显式给管理员口令（务必先读）
 
-服务器上的库是空的 → 首次启动时 `_bootstrap` 现场创建管理员账号。此时若绑定的是非回环地址
-而没设 `LQDP_BOOTSTRAP_ADMIN_PASSWORD`，进程会**直接拒绝启动**并提示原因
-（`standalone.py` 里的互锁：内置默认口令 `admin123` 是公开已知的，不能挂到网口上）。
+服务器上的库是空的 → 首次启动时 `_bootstrap` 现场创建管理员账号。服务器档
+（`config.settings.server`）设 `REQUIRE_BOOTSTRAP_ADMIN_PASSWORD = True`，所以**没设
+`LQDP_BOOTSTRAP_ADMIN_PASSWORD` 时进程会直接拒绝启动**并提示原因（`standalone.py` 里的互锁：
+内置默认口令 `admin123` 是公开已知的，不能交给任何真实部署）。
 
-所以第一次启动前先设好一个真实口令。这不是 bug，是设计。
+1.0 拓扑把后端固定在回环（§9），互锁**不再**靠 bind host 触发 —— 「绑回环所以安全」这个旧前提
+已被 nginx 反代推翻（回环经 nginx 对局域网可达）。所以口令是必填项，不是可选动作：
+第一次启动前先设好一个真实口令。这不是 bug，是设计。
 
 同理，`seed_users` 命令在非开发档也会拒绝执行（它硬编码三个演示口令）。给真实用户开号请走
 管理界面「用户管理」，不要用 `seed_users`。
@@ -133,7 +136,7 @@ journalctl -u lqdp -f          # 看 bootstrap 与访问日志，见 §7 验收
 前端产物必须先构建：服务器档从**源码树里的** `frontend/dist` 同源发送 SPA
 （`config/settings/server.py` 按代码位置算这个路径，**不看** `LQDP_SERVER_BASE_DIR`，
 所以 `dist` 必须和 `manage.py` 在同一棵目录里；实测：`/` 返回 200（1719 字节的 `index.html`），
-前端路由 `/pages/analysis` 同样 200，不会 404）。没有 nginx，静态资源也归 Django 发。
+前端路由 `/pages/analysis` 同样 200，不会 404）。nginx 只做 TLS 与反代，静态资源仍归 Django 发。
 目录不存在时会在启动时给一条可见警告，届时浏览器打开根路径会 404。
 
 **升级前端的正确顺序：`npm run build` → 重启服务。**（完整升级发布流程见 §8。）
@@ -164,13 +167,16 @@ journalctl -u lqdp -f          # 看 bootstrap 与访问日志，见 §7 验收
 
 ## 4. 备份
 
-只备三样，`media/` **不备**（原始数据在另一台服务器上且那边自带备份，本服务器的 media 是缓存）：
+备份三样再**加一份 media**：浏览器上传与作业产物不能从源服务器重取；SFTP 取回文件理论上
+可重取，但 1.0 不区分来源，统一由 `backup_media` 打包（`media/temp/` 排除，`media/data`、
+`media/jobs` 全量入包）：
 
 ```
 cd /srv/lqdp-src
 .venv/bin/python manage.py backup_db                        # 备到 <BASE_DIR>/backups，默认保留 14 份
 .venv/bin/python manage.py backup_db --dest /srv/lqdp-backup --keep 30
 LQDP_BACKUP_KEEP=30 .venv/bin/python manage.py backup_db     # 保留份数也可以走环境变量
+.venv/bin/python manage.py backup_media --dest /srv/lqdp-backup --keep 7   # 产 media-<UTC时间戳>.tar.gz
 ```
 
 保留份数的优先级是 `--keep` > `LQDP_BACKUP_KEEP` > 14；`--dest` 缺省用 `LQDP_SERVER_BASE_DIR/backups`。
@@ -202,6 +208,19 @@ journalctl -u lqdp-backup.service --no-pager     # 看到 [backup] ok 才算数
 ```
 
 `RandomizedDelaySec` 避开整点、`Persistent=true` 让关机错过的日子在开机后补跑（两条都在 timer 模板里）。
+
+`media/` 的调度是 `deploy/lqdp-backup-media.service` + `.timer`（每天 03:50、`RandomizedDelaySec=600`、
+`Persistent=true`，模板用 `--keep 7`），安装与首跑同形态：
+
+```
+install -m 644 deploy/lqdp-backup-media.service /etc/systemd/system/lqdp-backup-media.service
+install -m 644 deploy/lqdp-backup-media.timer /etc/systemd/system/lqdp-backup-media.timer
+systemctl daemon-reload
+systemctl enable --now lqdp-backup-media.timer
+systemctl start lqdp-backup-media.service
+journalctl -u lqdp-backup-media.service --no-pager   # 看到 [backup_media] 才算数
+```
+
 作业产物清理用同一形态的 oneshot timer：`deploy/lqdp-prune-jobs.service` + `.timer`（见 §4.4-6）。
 
 - **没做过恢复演练的备份等于没有备份**。
@@ -212,6 +231,13 @@ journalctl -u lqdp-backup.service --no-pager     # 看到 [backup] ok 才算数
 ```
 set -a; . /etc/lqdp/server.env; set +a
 cd /srv/lqdp-src && .venv/bin/python manage.py migrate --run-syncdb
+```
+
+media 归档（`backup_media` 产物，归档内顶层目录就是 `media/`）同样在停服后解回
+`LQDP_SERVER_BASE_DIR`：
+
+```
+tar -xzf /srv/lqdp-backup/media-<时间戳>.tar.gz -C /srv/lqdp
 ```
 
 ## 5. 已知限制（上线前请逐条确认接受）
@@ -236,8 +262,8 @@ cd /srv/lqdp-src && .venv/bin/python manage.py migrate --run-syncdb
    百兆链路下前端默认块 100 行 ≈1.2MB ≈0.1–0.2s，够用；大文件的导出下载才是真流量，导出侧的
    定向压缩尚未做（见 spec §5）。
 4. **浏览器上传与作业产物必须备份**：这两类不能从源服务器重取。SFTP 取回文件理论上
-   可重取，但 1.0 不区分来源，统一由 `backup_media` 备份。恢复顺序见 §4 与
-   `docs/reference/observability-1.0.md`。
+   可重取，但 1.0 不区分来源，统一由 `backup_media` 备份。备份与恢复步骤见 §4
+   （media 归档解回 `LQDP_SERVER_BASE_DIR`）。
 5. **非管理员看不到存储路径**。桌面形态「设置 → 存储路径」对所有角色展示（那一行写的是用户
    自己的磁盘）；服务器形态这几个字段披露的是**服务器**的目录结构、库文件与配置文件位置，
    所以 `SYSTEM_PATHS_VISIBLE_TO_ALL=False` 让 `GET /api/v1/system/paths/` 对非管理员返回 403，
@@ -283,7 +309,7 @@ cd /srv/lqdp-src && .venv/bin/python manage.py migrate --run-syncdb
 
 **还等的两件**：
 
-- 无 TLS 的安全姿态（§5.1）。
+- 现场是否启用 TLS 的签认与交付记录（§5.1，默认拓扑已含 nginx TLS）。
 - 自助找回密码：现状只有管理员能给别人重置口令（`/api/v1/auth/users/{id}/reset_password/`），
   没有「忘记密码」入口。20 人共用一台服务器时这是运营摩擦。
 
@@ -304,7 +330,7 @@ cd /srv/lqdp-src && .venv/bin/python manage.py migrate --run-syncdb
 第 6 条只能真机验（下面单独说）。
 
 ```
-BASE=http://127.0.0.1:8000      # 或 http://<服务器IP>:8000
+BASE=http://127.0.0.1:8000      # 服务器本机直连；经 nginx 的地址见 §9.2
 PW='<管理员口令>'                # 环境文件里那行用完就删了（§3.1），所以这里手填或从密钥管理器取
 
 # 1) SPA 同源可达（未构建前端产物时这里会 404）
@@ -479,15 +505,26 @@ sudo systemctl restart lqdp
 ### 9.1 安装顺序
 
 ```bash
-# 1) 代码与虚拟环境（略，见 §3）
+# 1) 代码与虚拟环境（略，见 §3）+ 环境文件：服务器档必须显式给首启口令，不给就拒启（§2）
+install -d -o root -g lqdp -m 750 /etc/lqdp
+install -o root -g lqdp -m 640 deploy/server.env.example /etc/lqdp/server.env
+$EDITOR /etc/lqdp/server.env     # 填 SECRET_KEY / SFTP_CONFIG_KEY / LQDP_BOOTSTRAP_ADMIN_PASSWORD
+grep -n CHANGE_ME /etc/lqdp/server.env         # 必须无输出
+
 # 2) 后端只绑回环
 install -m 644 deploy/lqdp.service /etc/systemd/system/lqdp.service
 systemctl daemon-reload
 systemctl enable --now lqdp
 
-# 3) nginx 与证书
+# 3) nginx 与证书：模板默认读 /etc/nginx/ssl，现场没有正式证书就先生成自签
+install -d -m 750 /etc/nginx/ssl
+openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=LQ-DataPrase" \
+  -addext "subjectAltName=DNS:lqdp.example.internal,IP:<LAN_IP>,IP:127.0.0.1" \
+  -keyout /etc/nginx/ssl/lqdp.key -out /etc/nginx/ssl/lqdp.crt
+chmod 600 /etc/nginx/ssl/lqdp.key
+openssl x509 -in /etc/nginx/ssl/lqdp.crt -noout -ext subjectAltName   # 核对 SAN
 install -m 644 deploy/nginx-lqdp.conf.example /etc/nginx/conf.d/lqdp.conf
-$EDITOR /etc/nginx/conf.d/lqdp.conf            # 改 server_name 与证书路径
+$EDITOR /etc/nginx/conf.d/lqdp.conf            # 改 server_name 时同步改 server.env 的 DJANGO_ALLOWED_HOSTS
 nginx -t && systemctl reload nginx
 
 # 4) 防火墙只放 80/443；8000 不对外
@@ -496,13 +533,22 @@ ufw allow 443/tcp
 ufw deny 8000/tcp
 ```
 
+客户端必须能解析 `lqdp.example.internal`（hosts 或内网 DNS）；解析不到就把 `server_name` 与
+`DJANGO_ALLOWED_HOSTS` 一起改成实际使用的名字/IP。自签证书首次访问浏览器会拦一次，确认继续即可
+（现场换正式证书时只改模板里 `ssl_certificate{,_key}` 两行）。
+
 ### 9.2 验收（全部在服务器本机执行）
 
 ```bash
 systemctl is-active lqdp nginx
 curl -fsS http://127.0.0.1:8000/api/v1/health/
-curl -fsS -k https://127.0.0.1/api/v1/health/ -H 'Host: lqdp.example.internal'
-curl -fsS -k -o /dev/null -w '%{http_code}\n' https://127.0.0.1/analysis -H 'Host: lqdp.example.internal'
+# --resolve 把 SNI 与 Host 一起钉到本机（只看 Host 会落到别人的 vhost）；
+# --cacert 直接信任 §9.1 生成的那张自签证书 —— 换正式证书后去掉它走系统 CA。
+CACERT=/etc/nginx/ssl/lqdp.crt
+curl -fsS --resolve lqdp.example.internal:443:127.0.0.1 --cacert $CACERT \
+  https://lqdp.example.internal/api/v1/health/
+curl -fsS --resolve lqdp.example.internal:443:127.0.0.1 --cacert $CACERT \
+  -o /dev/null -w '%{http_code}\n' https://lqdp.example.internal/analysis
 journalctl -u lqdp -n 100 --no-pager | grep -E 'Traceback|ERROR' || true
 ```
 
@@ -523,7 +569,9 @@ journalctl -u lqdp -n 50 --no-pager          # 应看到优雅关闭，不是 tr
 
 1. 备份：`systemctl start lqdp-backup.service` + `systemctl start lqdp-backup-media.service`，确认两个 `journalctl` 都有成功行。
 2. 停服：`systemctl stop lqdp`。
-3. 代码：`git fetch && git merge --ff-only origin/master`（或部署包解压）；`manage.py migrate --check`。
+3. 代码：`git fetch && git merge --ff-only origin/master`（或部署包解压）；载入环境后查迁移：
+   `set -a; . /etc/lqdp/server.env; set +a`，`cd /srv/lqdp-src && .venv/bin/python manage.py migrate --check`
+   （不载环境文件时 `manage.py` 默认走 `config.settings.development`，查的是开发档的库）。
 4. 前端：把 `frontend/dist` 同步到 `/srv/lqdp-src/frontend/dist`（服务器无 Node 时）。
 5. 起服：`systemctl start lqdp`，按 §9.2 验收。
 6. 回滚：`git checkout <上一 RC SHA>` + 恢复上一份 `frontend/dist` + 重启；库按 §4 的 `backup_db` 快照回退（停服后替换）。

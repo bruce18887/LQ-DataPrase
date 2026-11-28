@@ -1,6 +1,6 @@
 # 服务器部署资产（方案 A：systemd + standalone）
 
-这些文件是 `docs/reference/server-deployment.md` §3/§4 的**可执行正文**：配置只维护在这里，
+这些文件是 `docs/reference/server-deployment.md` §3/§4/§9 的**可执行正文**：配置只维护在这里，
 指南只写判断依据与验收步骤。目标机按 Linux、服务账号 `lqdp`、代码 `/srv/lqdp-src`、
 数据 `/srv/lqdp` 写；路径不同就同时改模板与指南，不要只改一边。
 
@@ -41,6 +41,7 @@ install -m 644 deploy/lqdp-prune-jobs.timer /etc/systemd/system/lqdp-prune-jobs.
 systemctl daemon-reload
 systemctl enable --now lqdp
 install -m 644 deploy/nginx-lqdp.conf.example /etc/nginx/conf.d/lqdp.conf
+# 证书先按指南 §9.1 生成到 /etc/nginx/ssl（模板默认路径），否则 nginx -t 会因缺证书失败
 nginx -t && systemctl reload nginx
 systemctl enable --now lqdp-backup.timer
 systemctl enable --now lqdp-backup-media.timer
@@ -54,8 +55,9 @@ journalctl -u lqdp-prune-jobs.service --no-pager
 systemctl list-timers lqdp-prune-jobs.timer
 ```
 
-首次启动前必须设 `LQDP_BOOTSTRAP_ADMIN_PASSWORD`（绑非回环又没有它时进程会拒绝启动）；
-建完管理员后从环境文件删掉该行并 `systemctl restart lqdp`。
+首次启动前必须设 `LQDP_BOOTSTRAP_ADMIN_PASSWORD`：服务器档不设它会直接拒绝启动
+（1.0 拓扑后端只绑回环，互锁按档位判，不再靠 bind host）；建完管理员后从环境文件删掉该行并
+`systemctl restart lqdp`。
 
 前端产物必须位于 `/srv/lqdp-src/frontend/dist`（与 `manage.py` 同树）。
 升级顺序固定为 `npm run build` → `systemctl restart lqdp`：只换磁盘文件会继续发旧 `index.html`，
@@ -78,4 +80,4 @@ systemctl list-timers lqdp-prune-jobs.timer
 ## 验收与恢复
 
 首启六条验收、字体自检、SIGTERM 路径与恢复演练见指南 §1.2、§4、§7。
-`media/` 由 `backup_media` 每日 03:50 备份到 `/srv/lqdp-backup`（保留 7 份）；作业产物由 `lqdp-prune-jobs.timer` 按 `--days` 回收；SFTP 取回的数据文件仍不自动回收，上线前按保留期把盘配够。
+`media/` 由 `backup_media` 每日 03:50 备份到 `/srv/lqdp-backup`（保留 7 份）；作业产物由 `lqdp-prune-jobs.timer` 按 `--days` 回收；SFTP 取回的数据文件仍不自动回收，1.0 口径是 **30 天人工清理**（不自动删除，磁盘水位 ≥80% 时优先清理最旧批次），详见指南 §5.6。
