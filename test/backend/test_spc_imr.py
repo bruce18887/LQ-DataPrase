@@ -24,7 +24,10 @@ class ImrTests(SimpleTestCase):
         self.assertAlmostEqual(limits['sigma_hat'], 1.0 / 1.128)
         self.assertAlmostEqual(limits['i_cl'], 3.0)
         self.assertAlmostEqual(limits['i_ucl'], 3.0 + 3 * (1.0 / 1.128))
+        self.assertAlmostEqual(limits['i_lcl'], 3.0 - 3 * (1.0 / 1.128))
+        self.assertAlmostEqual(limits['mr_cl'], 1.0)
         self.assertAlmostEqual(limits['mr_ucl'], 3.267)
+        self.assertAlmostEqual(limits['mr_lcl'], 0.0)
 
     def test_missing_value_breaks_moving_range(self):
         df = pd.DataFrame({'P': [1.0, 2.0, np.nan, 4.0]})
@@ -41,6 +44,85 @@ class ImrTests(SimpleTestCase):
         result = compute_imr(pd.DataFrame({'P': np.arange(19, dtype=float)}), 'P')
         self.assertTrue(result['insufficient_data'])
         self.assertIsNone(result['limits'])
+        self.assertEqual(result['sampling'], {
+            'total_points': 19, 'returned_points': 0, 'downsampled': True,
+        })
+
+    def test_constant_column_has_zero_control_limits_and_no_violations(self):
+        result = compute_imr(pd.DataFrame({'P': np.full(20, 7.0)}), 'P')
+        self.assertFalse(result['insufficient_data'])
+        self.assertEqual(result['limits']['mr_bar'], 0.0)
+        self.assertEqual(result['limits']['i_ucl'], 7.0)
+        self.assertEqual(result['limits']['i_cl'], 7.0)
+        self.assertEqual(result['limits']['i_lcl'], 7.0)
+        self.assertEqual(result['limits']['mr_cl'], 0.0)
+        self.assertEqual(result['limits']['mr_ucl'], 0.0)
+        self.assertEqual(result['limits']['mr_lcl'], 0.0)
+        self.assertEqual(result['violations'], [])
+
+    def test_alternating_invalid_rows_have_no_moving_range(self):
+        values = np.full(39, np.nan)
+        values[::2] = np.arange(20, dtype=float)
+        result = compute_imr(pd.DataFrame({'P': values}), 'P')
+        self.assertTrue(result['insufficient_data'])
+        self.assertIsNone(result['limits'])
+        self.assertEqual(result['moving_ranges'], [])
+        self.assertEqual(result['sampling'], {
+            'total_points': 20, 'returned_points': 0, 'downsampled': True,
+        })
+
+    def test_max_points_boundary(self):
+        for count, returned, downsampled in ((20, 20, False), (21, 20, True)):
+            with self.subTest(count=count):
+                result = compute_imr(
+                    pd.DataFrame({'P': np.arange(count) % 2}),
+                    'P', max_points=20,
+                )
+                self.assertEqual(result['sampling'], {
+                    'total_points': count,
+                    'returned_points': returned,
+                    'downsampled': downsampled,
+                })
+                self.assertEqual(len(result['points']), returned)
+
+    def test_duplicate_integer_index_with_serial_uses_row_positions(self):
+        values = np.arange(21, dtype=float)
+        values[5] = np.nan
+        df = pd.DataFrame({
+            'Serial_No': [f'S{i}' for i in range(21)],
+            'P': values,
+        }, index=[7] * 21)
+        result = compute_imr(df, 'P')
+        expected_serials = [f'S{i}' for i in range(21) if i != 5]
+        self.assertEqual([p['serial'] for p in result['points']], expected_serials)
+        self.assertEqual([p['row_index'] for p in result['points']], [7] * 20)
+        self.assertEqual([p['row_index'] for p in result['moving_ranges']], [7] * 18)
+
+    def test_duplicate_index_preserves_internal_i_and_mr_outliers(self):
+        values = np.ones(100, dtype=float)
+        values[50] = 100.0
+        df = pd.DataFrame({'P': values}, index=[7] * 100)
+        result = compute_imr(df, 'P', max_points=20, min_points=2)
+        self.assertIn(100.0, [p['value'] for p in result['points']])
+        self.assertEqual([p['value'] for p in result['moving_ranges']].count(99.0), 2)
+        self.assertEqual(
+            [v['kind'] for v in result['violations']],
+            ['I', 'MR', 'MR'],
+        )
+
+    def test_non_integer_index_falls_back_to_zero_based_positions(self):
+        cases = (
+            ('string', ['row-0', 'row-1', 'row-2', 'row-3']),
+            ('float', [10.5, 20.5, 30.5, 40.5]),
+            ('numeric-string', ['10', '20', '30', '40']),
+            ('bool', [False, True, False, True]),
+        )
+        for name, index in cases:
+            with self.subTest(index=name):
+                df = pd.DataFrame({'P': [1.0, np.nan, 3.0, 4.0]}, index=index)
+                result = compute_imr(df, 'P', min_points=2)
+                self.assertEqual([p['row_index'] for p in result['points']], [0, 2, 3])
+                self.assertEqual([p['row_index'] for p in result['moving_ranges']], [3])
 
     def test_outlier_is_preserved_when_downsampled(self):
         values = np.ones(100, dtype=float)
@@ -59,3 +141,8 @@ class ImrTests(SimpleTestCase):
         self.assertEqual(three_sigma_violation(11, 0, 10), 'above_ucl')
         self.assertEqual(three_sigma_violation(-1, 0, 10), 'below_lcl')
         self.assertIsNone(three_sigma_violation(5, 0, 10))
+
+    def test_three_sigma_equal_limits_are_not_violations(self):
+        self.assertIsNone(three_sigma_violation(0, 0, 0))
+        self.assertIsNone(three_sigma_violation(10, 0, 10))
+        self.assertIsNone(three_sigma_violation(0, 0, 10))

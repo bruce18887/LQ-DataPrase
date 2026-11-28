@@ -5,40 +5,58 @@ from apps.analysis.services.statistics.downsample import MAX_POINTS, uniform_ind
 from apps.analysis.services.statistics.helpers import get_serial_column
 
 from .rules import three_sigma_violation
-from .subgroups import coerce_finite_series
+
+
+def _row_number(label, fallback: int) -> int:
+    if isinstance(label, (int, np.integer)) and not isinstance(label, (bool, np.bool_)):
+        return int(label)
+    return fallback
+
+
+def _sampling(total_points: int, returned_points: int) -> dict:
+    return {
+        'total_points': total_points,
+        'returned_points': returned_points,
+        'downsampled': returned_points < total_points,
+    }
 
 
 def compute_imr(df: pd.DataFrame, param: str, max_points: int = MAX_POINTS, min_points: int = 20) -> dict:
     serial_col = get_serial_column(df)
-    valid = coerce_finite_series(df, param)
+    numeric = pd.to_numeric(df[param], errors='coerce').astype(float)
+    valid_positions = np.flatnonzero(np.isfinite(numeric.to_numpy()))
+    valid = numeric.iloc[valid_positions]
     result = {
         'points': [],
         'moving_ranges': [],
         'limits': None,
         'violations': [],
         'insufficient_data': len(valid) < min_points,
-        'sampling': {'total_points': int(len(valid)), 'returned_points': 0, 'downsampled': False},
+        'sampling': _sampling(len(valid), 0),
     }
     if result['insufficient_data']:
         return result
 
     points = []
-    for idx, value in valid.items():
-        serial = df.loc[idx, serial_col] if serial_col is not None else None
+    for source_pos, value in zip(valid_positions, valid):
+        serial = df[serial_col].iloc[source_pos] if serial_col is not None else None
         if serial is None or bool(pd.isna(serial)):
             serial = None
         elif hasattr(serial, 'item'):
             serial = serial.item()
-        points.append({'row_index': int(idx), 'serial': serial, 'value': float(value)})
+        points.append({
+            'row_index': _row_number(df.index[source_pos], int(source_pos)),
+            'serial': serial,
+            'value': float(value),
+        })
 
     moving_ranges = []
-    numeric = pd.to_numeric(df[param], errors='coerce').astype(float)
     for pos in range(1, len(numeric)):
         prev_val = numeric.iloc[pos - 1]
         curr_val = numeric.iloc[pos]
         if np.isfinite(prev_val) and np.isfinite(curr_val):
             moving_ranges.append({
-                'row_index': int(df.index[pos]),
+                'row_index': _row_number(df.index[pos], pos),
                 'value': abs(float(curr_val - prev_val)),
             })
 
@@ -73,9 +91,8 @@ def compute_imr(df: pd.DataFrame, param: str, max_points: int = MAX_POINTS, min_
         if reason:
             violations.append({'kind': 'MR', 'row_index': point['row_index'], 'reason': reason, 'value': point['value']})
 
-    index_to_pos = {p['row_index']: i for i, p in enumerate(points)}
     keep = set(uniform_indices(len(points), max_points).tolist())
-    keep.update(index_to_pos[v['row_index']] for v in violations if v['kind'] == 'I')
+    keep.update(i for i, point in enumerate(points) if point['beyond_i_limit'])
     keep.add(0)
     keep.add(len(points) - 1)
     kept_points = [points[i] for i in sorted(keep)]
@@ -91,10 +108,6 @@ def compute_imr(df: pd.DataFrame, param: str, max_points: int = MAX_POINTS, min_
         points=kept_points,
         moving_ranges=kept_mr,
         violations=violations,
-        sampling={
-            'total_points': len(points),
-            'returned_points': len(kept_points),
-            'downsampled': len(kept_points) < len(points),
-        },
+        sampling=_sampling(len(points), len(kept_points)),
     )
     return result
