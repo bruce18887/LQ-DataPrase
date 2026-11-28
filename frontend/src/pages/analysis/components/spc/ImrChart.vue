@@ -33,6 +33,20 @@ export function buildImrChartProjection(response: SpcImrResponse) {
       .map((violation) => coord(violation.row_index, violation.value)),
   }
 }
+
+export function calculateImrAxisBounds(values: readonly number[], controlLimits: readonly number[]) {
+  let min = Infinity
+  let max = -Infinity
+  for (const value of [...values, ...controlLimits]) {
+    if (!Number.isFinite(value)) continue
+    min = Math.min(min, value)
+    max = Math.max(max, value)
+  }
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return null
+  const range = max - min
+  const padding = range > 0 ? range * 0.1 : Math.max(Math.abs(min) * 0.1, 1)
+  return { min: min - padding, max: max + padding }
+}
 </script>
 
 <script setup lang="ts">
@@ -41,6 +55,7 @@ import { useChart } from '../../../../composables/useChart'
 import { useEChartsTheme } from '../../../../utils/echarts-theme'
 import { buildChartToolbox, formatAxisValue } from '../../../../utils/chart-bar'
 import { imrChartModel } from '../../spc/spcModel'
+import { formatImrTooltip } from './spcPresentation'
 
 const props = defineProps<{ response: SpcImrResponse }>()
 const { colors, getBaseOption } = useEChartsTheme()
@@ -52,6 +67,14 @@ function buildOption() {
   const rowCategories = projection.categories
   const base = getBaseOption.value
   const limits = model.limits
+  const iBounds = calculateImrAxisBounds(
+    [...projection.iData, ...projection.iViolationData].map((point) => point[1]),
+    limits ? [limits.i_lcl, limits.i_cl, limits.i_ucl] : [],
+  )
+  const mrBounds = calculateImrAxisBounds(
+    [...projection.mrData, ...projection.mrViolationData].map((point) => point[1]),
+    limits ? [limits.mr_lcl, limits.mr_cl, limits.mr_ucl] : [],
+  )
   const violationReasons = new Map(
     model.violations.map((violation) => [`${violation.kind}:${violation.row_index}`, violation.reason]),
   )
@@ -86,16 +109,7 @@ function buildOption() {
       ...base.tooltip,
       trigger: 'item',
       textStyle: { ...base.tooltip.textStyle, fontFamily: fontFamily.sans, fontSize: chartFontSize.dense },
-      formatter: (params: any) => {
-        const kind = params.seriesName?.startsWith('MR') ? 'MR' : 'I'
-        const value = Array.isArray(params.value) ? params.value : params.data?.value
-        const rowNumber = value ? rowCategories[Number(value[0])] : undefined
-        const reason = rowNumber == null ? undefined : violationReasons.get(`${kind}:${rowNumber - 1}`)
-        return `<strong>${kind}</strong><br/>` +
-          `行号: ${rowNumber ?? '—'}<br/>` +
-          `数值: ${value?.[1] == null ? 'N/A' : formatAxisValue(Number(value[1]))}<br/>` +
-          `越限方向: ${reason ?? '正常'}`
-      },
+      formatter: (params: any) => formatImrTooltip(params, rowCategories, violationReasons, formatAxisValue),
     },
     toolbox: buildChartToolbox({ name: `${response.param}_SPC_IMR`, right: 8, top: 4 }),
     grid: [
@@ -117,11 +131,13 @@ function buildOption() {
     yAxis: [
       {
         ...base.yAxis, type: 'value', gridIndex: 0, name: '单值', nameLocation: 'middle', nameGap: 38,
+        ...(iBounds ? { min: iBounds.min, max: iBounds.max } : {}),
         axisLabel: { ...base.yAxis.axisLabel, formatter: formatAxisValue, fontFamily: fontFamily.sans, fontSize: chartFontSize.micro },
         nameTextStyle: { ...base.yAxis.nameTextStyle, fontFamily: fontFamily.sans, fontSize: chartFontSize.dense },
       },
       {
         ...base.yAxis, type: 'value', gridIndex: 1, name: '移动极差', nameLocation: 'middle', nameGap: 42,
+        ...(mrBounds ? { min: mrBounds.min, max: mrBounds.max } : {}),
         axisLabel: { ...base.yAxis.axisLabel, formatter: formatAxisValue, fontFamily: fontFamily.sans, fontSize: chartFontSize.micro },
         nameTextStyle: { ...base.yAxis.nameTextStyle, fontFamily: fontFamily.sans, fontSize: chartFontSize.dense },
       },
@@ -132,14 +148,14 @@ function buildOption() {
         data: projection.iData, connectNulls: false, symbol: 'circle', symbolSize: 4,
         lineStyle: { color: colors.value.seriesColors[0], width: 1.5 },
         itemStyle: { color: colors.value.seriesColors[0] },
-        ...(limits ? { markLine: { symbol: 'none', label: limitLabel, data: iLines } } : {}),
+        ...(limits ? { markLine: { symbol: 'none', silent: true, label: limitLabel, data: iLines } } : {}),
       },
       {
         name: 'MR', type: 'line', xAxisIndex: 1, yAxisIndex: 1,
         data: projection.mrData, connectNulls: false, symbol: 'circle', symbolSize: 4,
         lineStyle: { color: colors.value.seriesColors[1], width: 1.5 },
         itemStyle: { color: colors.value.seriesColors[1] },
-        ...(limits ? { markLine: { symbol: 'none', label: limitLabel, data: mrLines } } : {}),
+        ...(limits ? { markLine: { symbol: 'none', silent: true, label: limitLabel, data: mrLines } } : {}),
       },
       {
         name: 'I 超限', type: 'scatter', xAxisIndex: 0, yAxisIndex: 0,

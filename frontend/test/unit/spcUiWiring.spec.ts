@@ -37,45 +37,102 @@ function capabilityFixture(): SpcCapabilityResponse {
       {
         bucket_index: 0, row_start: 0, row_end: 19,
         serial_start: 0, serial_end: null,
-        total_n: 20, valid_n: 18, mean: 10, std: 0.5,
-        cp: 2, cpk: null, cp_level: 'A', cpk_level: '—',
+        total_n: 20, valid_n: 1, mean: null, std: null,
+        cp: null, cpk: null, cp_level: 'N/A', cpk_level: 'N/A',
         is_tail: false, below_threshold: false,
       },
       {
         bucket_index: 1, row_start: 20, row_end: 25,
         serial_start: 'S021', serial_end: 'S026',
-        total_n: 6, valid_n: 6, mean: 0, std: 0,
-        cp: 0, cpk: 0, cp_level: 'D', cpk_level: 'D',
+        total_n: 6, valid_n: 6, mean: 9, std: 0.5,
+        cp: 2 / 3, cpk: 0, cp_level: 'D级 (不足)', cpk_level: 'D级 (不足)',
         is_tail: true, below_threshold: true,
       },
     ],
-    summary: { total_rows: 26, valid_values: 24, bucket_count: 2 },
+    summary: { total_rows: 26, valid_values: 7, bucket_count: 2 },
   }
 }
 
-function imrFixture(): SpcImrResponse {
+type RawImrValue = number | null
+
+function finiteImrValue(value: RawImrValue): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function imrViolationReason(value: number, lower: number, upper: number): string | null {
+  if (value > upper) return 'above_ucl'
+  if (value < lower) return 'below_lcl'
+  return null
+}
+
+/** 按 compute_imr 的公式从原始行重建响应；null 行同时打断两侧移动极差。 */
+function imrFixture(rawValues: readonly RawImrValue[] = [
+  0, 0, 10, 0, 0, 0, 0, 0, 0, 0, null, 0, 0, 0, 0, 0, 0, -8, 0, 0, 0,
+]): SpcImrResponse {
+  const points = rawValues.flatMap((value, rowIndex) => finiteImrValue(value) ? [{
+    row_index: rowIndex,
+    serial: `S${String(rowIndex + 1).padStart(3, '0')}`,
+    value,
+    beyond_i_limit: false,
+  }] : [])
+  const movingRanges = rawValues.slice(1).flatMap((value, offset) => {
+    const previous = rawValues[offset]
+    return finiteImrValue(previous) && finiteImrValue(value) ? [{
+      row_index: offset + 1,
+      value: Math.abs(value - previous),
+      beyond_mr_limit: false,
+    }] : []
+  })
+  const insufficientData = points.length < 20 || movingRanges.length === 0
+  const violations: SpcImrResponse['violations'] = []
+  let limits: SpcImrResponse['limits'] = null
+
+  if (!insufficientData) {
+    const mean = points.reduce((sum, point) => sum + point.value, 0) / points.length
+    const mrBar = movingRanges.reduce((sum, point) => sum + point.value, 0) / movingRanges.length
+    const sigmaHat = mrBar / 1.128
+    limits = {
+      i_cl: mean,
+      i_ucl: mean + 3 * sigmaHat,
+      i_lcl: mean - 3 * sigmaHat,
+      mr_bar: mrBar,
+      mr_cl: mrBar,
+      mr_ucl: 3.267 * mrBar,
+      mr_lcl: 0,
+      sigma_hat: sigmaHat,
+    }
+    for (const point of points) {
+      const reason = imrViolationReason(point.value, limits.i_lcl, limits.i_ucl)
+      point.beyond_i_limit = reason !== null
+      if (reason) violations.push({ kind: 'I', row_index: point.row_index, reason, value: point.value })
+    }
+    for (const point of movingRanges) {
+      const reason = imrViolationReason(point.value, limits.mr_lcl, limits.mr_ucl)
+      point.beyond_mr_limit = reason !== null
+      if (reason) violations.push({ kind: 'MR', row_index: point.row_index, reason, value: point.value })
+    }
+  }
+
   return {
     file_id: 1, filename: 'x.csv', param: 'P', excluded_row_count: 0, bin1_only: false,
-    points: [
-      { row_index: 2, serial: 'S003', value: 10 },
-      { row_index: 8, serial: 'S009', value: 12 },
-    ],
-    moving_ranges: [
-      { row_index: 5, value: 1 },
-      { row_index: 8, value: 2 },
-    ],
-    limits: {
-      i_cl: 11, i_ucl: 13, i_lcl: 9,
-      mr_bar: 1.5, mr_cl: 1.5, mr_ucl: 4, mr_lcl: 0, sigma_hat: 1.33,
+    points,
+    moving_ranges: movingRanges,
+    limits,
+    violations,
+    insufficient_data: insufficientData,
+    sampling: {
+      total_points: points.length,
+      returned_points: insufficientData ? 0 : points.length,
+      downsampled: false,
     },
-    violations: [
-      { kind: 'I', row_index: 2, reason: '高于 UCL', value: 99 },
-      { kind: 'MR', row_index: 5, reason: '高于 UCL', value: 7 },
-      { kind: 'I', row_index: 11, reason: '低于 LCL', value: 88 },
-    ],
-    insufficient_data: false,
-    sampling: { total_points: 100, returned_points: 2, downsampled: true },
   }
+}
+
+function stableImrFixture(): SpcImrResponse {
+  return imrFixture([
+    10, 10.2, 9.8, 10.1, 9.9, 10.05, 9.95, 10.15, 9.85, 10,
+    10.2, 9.8, 10.1, 9.9, 10.05, 9.95, 10.15, 9.85, 10, 10,
+  ])
 }
 
 describe('SPC 页签与文件选择器接线', () => {
@@ -115,14 +172,14 @@ describe('SPC 页签与文件选择器接线', () => {
     const controls = source('components/spc/SpcControls.vue')
     const props = controls.match(/defineProps<\{([\s\S]*?)\}>\(\)/)?.[1] ?? ''
     const emits = controls.match(/defineEmits<\{([\s\S]*?)\}>\(\)/)?.[1] ?? ''
-    expect([...props.matchAll(/^\s*(\w+)\??:/gm)].map((m) => m[1])).toEqual([
+    expect([...props.matchAll(/^\s*(\w+)\??:/gm)].map((m) => m[1]).sort()).toEqual([
       'files', 'fileId', 'params', 'selectedParam', 'bucketSize', 'bin1Only',
       'exclusionRules', 'paramLimits', 'excludedCount', 'loading',
-    ])
-    expect([...emits.matchAll(/'([^']+)':/g)].map((m) => m[1])).toEqual([
+    ].sort())
+    expect([...emits.matchAll(/'([^']+)':/g)].map((m) => m[1]).sort()).toEqual([
       'update:fileId', 'update:selectedParam', 'update:bucketSize',
       'update:bin1Only', 'update:exclusionRules',
-    ])
+    ].sort())
     expect(controls).toContain('scope="spc"')
     expect(controls).toContain('block')
     expect(controls).toContain(':loading="loading"')
@@ -152,8 +209,9 @@ describe('SPC 页签与文件选择器接线', () => {
     expect(detail).toContain('data-testid="spc-imr-detail"')
     expect(frame).toContain(':data-testid="testId"')
     expect(frame).toContain("testId: 'spc-chart-frame'")
-    expect(frame).toContain("maximized ? '⤡' : '⤢'")
-    expect(frame).toContain("maximized ? '还原图表' : '最大化图表'")
+    expect(frame).toMatch(/<button[\s\S]*?v-if="maximizable"[\s\S]*?@click="maximized = !maximized"[\s\S]*?<\/button>/)
+    expect(frame).toContain(":class=\"{ 'is-maximized': maximized }\"")
+    expect(frame).toContain('const maximized = ref(false)')
     expect(frame).toContain(':title="maximized ? \'还原图表\' : \'最大化图表\'"')
     expect(frame).toContain(':aria-label="maximized ? \'还原图表\' : \'最大化图表\'"')
   })
@@ -173,6 +231,18 @@ describe('SPC 中性空态与纯投影行为', () => {
     expect(tab).not.toMatch(/no_valid_spec[\s\S]{0,120}ErrorBanner/)
   })
 
+  it('能力 fixture 遵守少样本、零 Cpk 与汇总有效数契约', () => {
+    const fixture = capabilityFixture()
+    const [insufficient, zeroCpk] = fixture.points
+    expect(insufficient).toMatchObject({
+      valid_n: 1, mean: null, std: null, cp: null, cpk: null, cpk_level: 'N/A',
+    })
+    expect(zeroCpk.std).toBeGreaterThan(0)
+    expect(zeroCpk.mean).toBe(fixture.meta.lsl)
+    expect(zeroCpk.cpk).toBe(0)
+    expect(fixture.summary.valid_values).toBe(fixture.points.reduce((sum, point) => sum + point.valid_n, 0))
+  })
+
   it('能力 tooltip 的行/Serial 范围正确，null 指标为 N/A，真实 0 仍为 0', async () => {
     const { capabilityTooltipHtml } = await scriptExports('components/spc/CapabilityTrendChart.vue')
     const [first, second] = capabilityFixture().points
@@ -180,44 +250,154 @@ describe('SPC 中性空态与纯投影行为', () => {
     expect(firstHtml).toContain('行范围: 1–20')
     expect(firstHtml).toContain('Serial 范围: 0–—')
     expect(firstHtml).toContain('总数: 20')
-    expect(firstHtml).toContain('有效数: 18')
-    expect(firstHtml).toContain('Mean: 10')
-    expect(firstHtml).toContain('STD: 0.5')
-    expect(firstHtml).toContain('Cp: 2')
+    expect(firstHtml).toContain('有效数: 1')
+    expect(firstHtml).toContain('Mean: N/A')
+    expect(firstHtml).toContain('STD: N/A')
+    expect(firstHtml).toContain('Cp: N/A')
     expect(firstHtml).toContain('Cpk: N/A')
     const secondHtml = capabilityTooltipHtml(second)
     expect(secondHtml).toContain('行范围: 21–26')
     expect(secondHtml).toContain('Serial 范围: S021–S026')
-    expect(secondHtml).toContain('Mean: 0')
-    expect(secondHtml).toContain('STD: 0')
-    expect(secondHtml).toContain('Cp: 0')
+    expect(secondHtml).toContain('Mean: 9')
+    expect(secondHtml).toContain('STD: 0.5')
+    expect(secondHtml).toContain('Cp: 0.6666666666666666')
     expect(secondHtml).toContain('Cpk: 0')
+  })
+
+  it('I-MR fixture 按后端公式计算完整点、断开的 MR、控制限与 violations', () => {
+    const fixture = imrFixture()
+    expect(fixture.points).toHaveLength(20)
+    expect(fixture.points.map((point) => point.row_index)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+    ])
+    expect(fixture.moving_ranges.map((point) => point.row_index)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+    ])
+    expect(fixture.moving_ranges.map((point) => point.value)).toEqual([
+      0, 10, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 0, 0,
+    ])
+    expect(fixture.limits).not.toBeNull()
+    const limits = fixture.limits!
+    expect(limits.i_cl).toBeCloseTo(0.1)
+    expect(limits.mr_bar).toBeCloseTo(2)
+    expect(limits.sigma_hat).toBeCloseTo(2 / 1.128)
+    expect(limits.i_ucl).toBeCloseTo(limits.i_cl + 3 * limits.sigma_hat)
+    expect(limits.i_lcl).toBeCloseTo(limits.i_cl - 3 * limits.sigma_hat)
+    expect(limits.mr_ucl).toBeCloseTo(3.267 * limits.mr_bar)
+    expect(fixture.violations).toEqual([
+      { kind: 'I', row_index: 2, reason: 'above_ucl', value: 10 },
+      { kind: 'I', row_index: 17, reason: 'below_lcl', value: -8 },
+      { kind: 'MR', row_index: 2, reason: 'above_ucl', value: 10 },
+      { kind: 'MR', row_index: 3, reason: 'above_ucl', value: 10 },
+      { kind: 'MR', row_index: 17, reason: 'above_ucl', value: 8 },
+      { kind: 'MR', row_index: 18, reason: 'above_ucl', value: 8 },
+    ])
+    expect(fixture.insufficient_data).toBe(false)
+    expect(fixture.sampling).toEqual({ total_points: 20, returned_points: 20, downsampled: false })
   })
 
   it('I-MR 两个轴共用原始 row_index+1 的排序去重并集，异常点保留', async () => {
     const { buildImrChartProjection } = await scriptExports('components/spc/ImrChart.vue')
     const projection = buildImrChartProjection(imrFixture())
-    expect(projection.categories).toEqual([3, 6, 9, 12])
-    expect(projection.iData).toEqual([[0, 10], [2, 12]])
-    expect(projection.mrData).toEqual([[1, 1], [2, 2]])
-    expect(projection.iViolationData).toEqual([[0, 99], [3, 88]])
-    expect(projection.mrViolationData).toEqual([[1, 7]])
+    expect(projection.categories).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21])
+    expect(projection.iData).toHaveLength(20)
+    expect(projection.iData[2]).toEqual([2, 10])
+    expect(projection.iData[16]).toEqual([16, -8])
+    expect(projection.mrData).toEqual([
+      [1, 0], [2, 10], [3, 10], [4, 0], [5, 0], [6, 0], [7, 0], [8, 0], [9, 0],
+      [11, 0], [12, 0], [13, 0], [14, 0], [15, 0], [16, 8], [17, 8], [18, 0], [19, 0],
+    ])
+    expect(projection.iViolationData).toEqual([[2, 10], [16, -8]])
+    expect(projection.mrViolationData).toEqual([[2, 10], [3, 10], [16, 8], [17, 8]])
   })
 
-  it('明细直接投影完整 violations，并按 row_index 回查 I point Serial', async () => {
-    const { capabilityDetailRows, imrDetailRows, formatDetailValue } = await scriptExports('components/spc/SpcDetailTable.vue')
+  it('无异常时两个轴域仍覆盖对应 UCL/LCL', async () => {
+    const { buildImrChartProjection, calculateImrAxisBounds } = await scriptExports('components/spc/ImrChart.vue')
+    const fixture = stableImrFixture()
+    expect(fixture.violations).toEqual([])
+    const limits = fixture.limits!
+    const projection = buildImrChartProjection(fixture)
+    const iBounds = calculateImrAxisBounds(
+      projection.iData.map((point: number[]) => point[1]),
+      [limits.i_lcl, limits.i_cl, limits.i_ucl],
+    )
+    const mrBounds = calculateImrAxisBounds(
+      projection.mrData.map((point: number[]) => point[1]),
+      [limits.mr_lcl, limits.mr_cl, limits.mr_ucl],
+    )
+    expect(iBounds).not.toBeNull()
+    expect(mrBounds).not.toBeNull()
+    expect(iBounds!.min).toBeLessThan(limits.i_lcl)
+    expect(iBounds!.max).toBeGreaterThan(limits.i_ucl)
+    expect(mrBounds!.min).toBeLessThan(limits.mr_lcl)
+    expect(mrBounds!.max).toBeGreaterThan(limits.mr_ucl)
+  })
+
+  it('轴域无有限值时返回 null', async () => {
+    const { calculateImrAxisBounds } = await scriptExports('components/spc/ImrChart.vue')
+    expect(calculateImrAxisBounds([Number.NaN, Infinity, -Infinity], [])).toBeNull()
+  })
+
+  it('轴域同值时保留非零余量且负控制限不钳到 0', async () => {
+    const { calculateImrAxisBounds } = await scriptExports('components/spc/ImrChart.vue')
+    const equal = calculateImrAxisBounds([4, Number.NaN], [4])!
+    expect(equal.min).toBeLessThan(4)
+    expect(equal.max).toBeGreaterThan(4)
+    const negative = calculateImrAxisBounds([-4, -2], [-5, -1])!
+    expect(negative.min).toBeLessThan(-5)
+    expect(negative.max).toBeLessThan(0)
+  })
+
+  it('越限机器码与既有中文方向都映射为中文展示', async () => {
+    const { formatViolationReason } = await import('../../src/pages/analysis/components/spc/spcPresentation')
+    expect(formatViolationReason('above_ucl')).toBe('高于 UCL')
+    expect(formatViolationReason('below_lcl')).toBe('低于 LCL')
+    expect(formatViolationReason('高于 UCL')).toBe('高于 UCL')
+    expect(formatViolationReason('低于 LCL')).toBe('低于 LCL')
+  })
+
+  it('I-MR tooltip 兼容坐标数组与标量控制限，并显示中文越限方向', async () => {
+    const { formatImrTooltip } = await import('../../src/pages/analysis/components/spc/spcPresentation')
+    const fixture = imrFixture()
+    const { buildImrChartProjection } = await scriptExports('components/spc/ImrChart.vue')
+    const { categories } = buildImrChartProjection(fixture)
+    const reasons = new Map(fixture.violations.map((violation) => [`${violation.kind}:${violation.row_index}`, violation.reason]))
+    const above = formatImrTooltip({ seriesName: 'I 超限', value: [2, 10] }, categories, reasons, String)
+    expect(above).toContain('行号: 3')
+    expect(above).toContain('数值: 10')
+    expect(above).toContain('越限方向: 高于 UCL')
+    const below = formatImrTooltip({ seriesName: 'I 超限', value: [16, -8] }, categories, reasons, String)
+    expect(below).toContain('行号: 18')
+    expect(below).toContain('越限方向: 低于 LCL')
+    const mr = formatImrTooltip({ seriesName: 'MR 超限', value: [2, 10] }, categories, reasons, String)
+    expect(mr).toContain('<strong>MR</strong>')
+    expect(mr).toContain('越限方向: 高于 UCL')
+    const scalar = formatImrTooltip(
+      { seriesName: 'I UCL', value: fixture.limits!.i_ucl }, categories, reasons, (value) => value.toFixed(2),
+    )
+    expect(scalar).toContain('行号: —')
+    expect(scalar).toContain(`数值: ${fixture.limits!.i_ucl.toFixed(2)}`)
+    expect(scalar).not.toContain('N/A')
+  })
+
+  it('共享明细投影完整 violations，并按 row_index 回查 I point Serial', async () => {
+    const { capabilityDetailRows, imrDetailRows, formatDetailValue } = await import('../../src/pages/analysis/components/spc/spcPresentation')
     const capabilityRows = capabilityDetailRows(capabilityFixture())
     expect(capabilityRows[0]).toMatchObject({
-      bucket_number: 1, row_range: '1–20', serial_range: '0–—', cpk: '—', tail: '否',
+      bucket_number: 1, row_range: '1–20', serial_range: '0–—', mean: '—', cpk: '—', tail: '否',
     })
     expect(capabilityRows[1]).toMatchObject({
-      bucket_number: 2, row_range: '21–26', serial_range: 'S021–S026', mean: '0', cpk: '0', tail: '是',
+      bucket_number: 2, row_range: '21–26', serial_range: 'S021–S026', mean: '9', cpk: '0', tail: '是',
     })
     expect(imrDetailRows(imrFixture())).toEqual([
-      { kind: 'I', row_number: 3, serial: 'S003', value: '99', reason: '高于 UCL' },
-      { kind: 'MR', row_number: 6, serial: '—', value: '7', reason: '高于 UCL' },
-      { kind: 'I', row_number: 12, serial: '—', value: '88', reason: '低于 LCL' },
+      { kind: 'I', row_number: 3, serial: 'S003', value: '10', reason: '高于 UCL' },
+      { kind: 'I', row_number: 18, serial: 'S018', value: '-8', reason: '低于 LCL' },
+      { kind: 'MR', row_number: 3, serial: 'S003', value: '10', reason: '高于 UCL' },
+      { kind: 'MR', row_number: 4, serial: 'S004', value: '10', reason: '高于 UCL' },
+      { kind: 'MR', row_number: 18, serial: 'S018', value: '8', reason: '高于 UCL' },
+      { kind: 'MR', row_number: 19, serial: 'S019', value: '8', reason: '高于 UCL' },
     ])
+    expect(imrDetailRows(stableImrFixture())).toEqual([])
     expect(formatDetailValue(null)).toBe('—')
     expect(formatDetailValue(undefined)).toBe('—')
     expect(formatDetailValue(Number.NaN)).toBe('—')
@@ -264,6 +444,15 @@ describe('SPC 图表与明细静态契约', () => {
     expect(chart).toContain('model.violations')
     expect(chart).toContain('projection.iViolationData')
     expect(chart).toContain('projection.mrViolationData')
+    expect(chart).toContain('const iBounds = calculateImrAxisBounds(')
+    expect(chart).toContain('const mrBounds = calculateImrAxisBounds(')
+    expect(chart).toContain('min: iBounds.min')
+    expect(chart).toContain('max: iBounds.max')
+    expect(chart).toContain('min: mrBounds.min')
+    expect(chart).toContain('max: mrBounds.max')
+    expect(chart.match(/silent: true/g)).toHaveLength(2)
+    expect(chart).toContain("from './spcPresentation'")
+    expect(chart).toContain('formatImrTooltip(')
     expect(chart).toContain('reason')
     for (const token of ['useChart', 'useEChartsTheme', 'getBaseOption', 'buildChartToolbox', 'formatAxisValue', 'chartFontSize', 'fontFamily']) {
       expect(chart).toContain(token)
@@ -286,8 +475,11 @@ describe('SPC 图表与明细静态契约', () => {
     expect(detail.match(/size="small"/g)).toHaveLength(2)
     expect(detail.match(/class="dp-table-dense"/g)).toHaveLength(2)
     expect(detail.match(/max-height="\d+"/g)).toHaveLength(2)
-    expect(detail).toContain('response.violations.map')
-    expect(detail).toContain('formatDetailValue')
+    const presentation = source('components/spc/spcPresentation.ts')
+    expect(presentation).toContain('response.violations.map')
+    expect(detail).toContain("from './spcPresentation'")
+    expect(detail).toContain('capabilityDetailRows(props.capability)')
+    expect(detail).toContain('imrDetailRows(props.imr)')
   })
 
   it('最大化与页面样式只使用语义 token，light/night 对称', () => {

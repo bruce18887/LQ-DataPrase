@@ -60,47 +60,10 @@
   </div>
 </template>
 
-<script lang="ts">
-import type { SpcCapabilityResponse, SpcImrResponse } from '../../../../types'
-
-export function formatDetailValue(value: number | string | null | undefined): string {
-  if (value == null) return '—'
-  if (typeof value === 'number' && !Number.isFinite(value)) return '—'
-  return String(value)
-}
-
-export function capabilityDetailRows(response: SpcCapabilityResponse | null) {
-  if (!response) return []
-  return response.points.map((point) => ({
-    bucket_number: point.bucket_index + 1,
-    row_range: `${point.row_start + 1}–${point.row_end + 1}`,
-    serial_range: `${point.serial_start ?? '—'}–${point.serial_end ?? '—'}`,
-    total_n: formatDetailValue(point.total_n),
-    valid_n: formatDetailValue(point.valid_n),
-    mean: formatDetailValue(point.mean),
-    std: formatDetailValue(point.std),
-    cp: formatDetailValue(point.cp),
-    cpk: formatDetailValue(point.cpk),
-    level: formatDetailValue(point.cpk_level),
-    tail: point.is_tail ? '是' : '否',
-  }))
-}
-
-export function imrDetailRows(response: SpcImrResponse | null) {
-  if (!response) return []
-  const serialByRow = new Map(response.points.map((point) => [point.row_index, point.serial]))
-  return response.violations.map((violation) => ({
-    kind: violation.kind,
-    row_number: violation.row_index + 1,
-    serial: formatDetailValue(serialByRow.get(violation.row_index)),
-    value: formatDetailValue(violation.value),
-    reason: violation.reason,
-  }))
-}
-</script>
-
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { SpcCapabilityResponse, SpcImrResponse } from '../../../../types'
+import { capabilityDetailRows, imrDetailRows } from './spcPresentation'
 
 const props = defineProps<{
   capability: SpcCapabilityResponse | null
