@@ -4,6 +4,8 @@ import { h } from 'vue'
 import './custom.css'
 import UiHost from './components/UiHost.vue'
 import MockFrame from './components/MockFrame.vue'
+import DocHeader from './components/DocHeader.vue'
+import ChapterNav from './components/ChapterNav.vue'
 import FeatureCards from './components/FeatureCards.vue'
 import ShotFigure from './components/ShotFigure.vue'
 import LoginMock from './components/LoginMock.vue'
@@ -31,7 +33,7 @@ export default {
   Layout: () => h(DefaultTheme.Layout, null, { 'layout-bottom': () => h(UiHost) }),
   enhanceApp({ app }) {
     const comps: Record<string, unknown> = {
-      MockFrame, FeatureCards, ShotFigure, LoginMock, BatchYieldMock, FileListMock,
+      MockFrame, DocHeader, ChapterNav, FeatureCards, ShotFigure, LoginMock, BatchYieldMock, FileListMock,
       BatchDataMock, ViewDataMock, ExportWizardMock, CompareMock, GageMock, BuyoffMock,
       SftpBrowserMock, SftpSearchMock, SettingsMock, UsersMock, AuditMock,
       HistDemo, WaferDemo, CorrDemo, WeightDemo, AdminPanel,

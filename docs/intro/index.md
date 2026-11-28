@@ -4,6 +4,8 @@ hero:
   name: LQ-DataPrase
   text: ATE 数据分析平台 · 产品介绍书
   tagline: 把半导体测试机产出的 CSV datalog，变成良率、CPK、晶圆图与批次结论——一台 Windows 桌面应用，离线完成从上传到报告的全流程。
+  image: /assets/02-dashboard.png
+  alt: LQ-DataPrase 仪表板
   actions:
     - theme: brand
       text: 快速上手
@@ -45,6 +47,19 @@ features:
     details: v0.4 → v0.8 的演进记录
     link: /guide/11-versions
 ---
+
+<div class="home-metrics">
+  <div class="home-metric"><b>7</b><span>主功能页</span><small>仪表板到系统管理</small></div>
+  <div class="home-metric"><b>514</b><span>已发布功能</span><small>逐页逐 tab 可检索</small></div>
+  <div class="home-metric"><b>0</b><span>外部依赖服务</span><small>内置后端与本地数据库</small></div>
+</div>
+
+<div class="home-path">
+  <a href="/guide/02-quickstart"><span>01</span><b>快速上手</b><small>安装、连接、登录与第一次分析</small></a>
+  <a href="/guide/04-data"><span>02</span><b>管理数据</b><small>上传、批次、查看与文件对比</small></a>
+  <a href="/guide/05-analysis"><span>03</span><b>深入分析</b><small>分布、晶圆、3D、多文件与相关性</small></a>
+  <a href="/guide/04-data#导出工具"><span>04</span><b>导出报告</b><small>Excel、PPT、HTML 与签核表</small></a>
+</div>
 
 <div class="intro-note">
 本书两种载体：<b>真实截图</b>（图表类页面，保留应用原貌，编号圆点可点击看标注、点击图片放大）与<b>复刻界面</b>（表格 / 表单类页面，按真实列名与口径重建，<b>可以直接操作</b>，徽标为「复刻 · 可操作」）。所有数据为合成演示数据，不含任何真实量产信息。右上角可切换本书浅色 / 夜间主题，顶栏搜索可全文检索。

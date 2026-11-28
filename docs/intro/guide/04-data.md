@@ -1,4 +1,21 @@
-# 04 数据管理 · 七页签
+<DocHeader
+  kicker="功能巡礼 / 04"
+  title="数据管理 · 七页签"
+  summary="文件列表、组合管理、查看数据、导出工具、文件对比、Gage Summary 与 Buyoff Form，覆盖数据进入平台后的管理、浏览与导出。"
+  :meta="['已发布版本', '7 个页签', '可操作复刻']"
+  accent="#0d9488"
+/>
+
+<ChapterNav :items="[
+  { label: '文件列表', id: '文件列表' },
+  { label: '组合管理', id: '组合管理' },
+  { label: '查看数据', id: '查看数据' },
+  { label: '导出工具', id: '导出工具' },
+  { label: '文件对比', id: '文件对比' },
+  { label: 'Gage Summary', id: 'gage-summary' },
+  { label: 'Buyoff Form', id: 'buyoff-form' },
+]" />
+
 
 文件列表 / 组合管理 / 查看数据 / 导出工具 / 文件对比 / Gage Summary / Buyoff Form——数据进入平台后的全部操作。七个页签全部做成可操作复刻。
 
