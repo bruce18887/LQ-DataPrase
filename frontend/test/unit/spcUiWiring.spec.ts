@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { ModuleKind, ScriptTarget, transpileModule } from 'typescript'
 import type { SpcCapabilityResponse, SpcImrResponse } from '../../src/types'
+import { formatImrTooltip } from '../../src/pages/analysis/components/spc/spcPresentation'
 
 const ANALYSIS = new URL('../../src/pages/analysis/', import.meta.url)
 let moduleSeq = 0
@@ -133,6 +134,39 @@ function stableImrFixture(): SpcImrResponse {
     10, 10.2, 9.8, 10.1, 9.9, 10.05, 9.95, 10.15, 9.85, 10,
     10.2, 9.8, 10.1, 9.9, 10.05, 9.95, 10.15, 9.85, 10, 10,
   ])
+}
+
+function fakeImrTheme() {
+  return {
+    colors: { errorColor: '#d00', brandColor: '#00d', seriesColors: ['#111', '#222'] },
+    base: {
+      legend: { textStyle: { color: '#aaa' } },
+      tooltip: { textStyle: { color: '#bbb' } },
+      grid: { borderColor: '#ccc' },
+      xAxis: { axisLabel: { color: '#ddd' }, nameTextStyle: { color: '#eee' } },
+      yAxis: { axisLabel: { color: '#ddd' }, nameTextStyle: { color: '#eee' } },
+    },
+    fontFamily: 'fake-font',
+    micro: 8,
+    dense: 10,
+    toolbox: ({ name, right, top }: { name: string; right: number; top: number }) => ({
+      feature: { saveAsImage: { name } }, right, top,
+    }),
+    formatAxisValue: (value: number) => `axis(${value})`,
+    formatImrTooltip,
+  }
+}
+
+function downsampledImrFixture(): SpcImrResponse {
+  const fixture = imrFixture()
+  const mrViolation = fixture.violations.find((violation) => violation.kind === 'MR')!
+  const legacyViolation = fixture.violations.find((violation) => violation.kind === 'I' && violation.row_index === 17)!
+  return {
+    ...fixture,
+    points: fixture.points.filter((point) => point.row_index !== mrViolation.row_index),
+    violations: [{ ...mrViolation, serial: 'MR-SERIAL-002' }, legacyViolation],
+    sampling: { ...fixture.sampling, returned_points: fixture.points.length - 1, downsampled: true },
+  }
 }
 
 describe('SPC 页签与文件选择器接线', () => {
@@ -311,26 +345,66 @@ describe('SPC 中性空态与纯投影行为', () => {
     expect(projection.mrViolationData).toEqual([[2, 10], [3, 10], [16, 8], [17, 8]])
   })
 
-  it('无异常时两个轴域仍覆盖对应 UCL/LCL', async () => {
-    const { buildImrChartProjection, calculateImrAxisBounds } = await scriptExports('components/spc/ImrChart.vue')
+  it('I-MR option 的稳定夹具轴域覆盖数据与控制限，控制线 silent 且名称完整', async () => {
+    const { buildImrChartOption } = await scriptExports('components/spc/ImrChart.vue')
     const fixture = stableImrFixture()
-    expect(fixture.violations).toEqual([])
     const limits = fixture.limits!
-    const projection = buildImrChartProjection(fixture)
-    const iBounds = calculateImrAxisBounds(
-      projection.iData.map((point: number[]) => point[1]),
-      [limits.i_lcl, limits.i_cl, limits.i_ucl],
-    )
-    const mrBounds = calculateImrAxisBounds(
-      projection.mrData.map((point: number[]) => point[1]),
-      [limits.mr_lcl, limits.mr_cl, limits.mr_ucl],
-    )
-    expect(iBounds).not.toBeNull()
-    expect(mrBounds).not.toBeNull()
-    expect(iBounds!.min).toBeLessThan(limits.i_lcl)
-    expect(iBounds!.max).toBeGreaterThan(limits.i_ucl)
-    expect(mrBounds!.min).toBeLessThan(limits.mr_lcl)
-    expect(mrBounds!.max).toBeGreaterThan(limits.mr_ucl)
+    const option = buildImrChartOption(fixture, fakeImrTheme())
+    const categories = Array.from({ length: 20 }, (_, index) => index + 1)
+    const iValues = fixture.points.map((point) => point.value)
+    const mrValues = fixture.moving_ranges.map((point) => point.value)
+
+    expect(fixture.violations).toEqual([])
+    expect(option.yAxis[0].min).toBeLessThan(Math.min(...iValues, limits.i_lcl))
+    expect(option.yAxis[0].max).toBeGreaterThan(Math.max(...iValues, limits.i_ucl))
+    expect(option.yAxis[1].min).toBeLessThan(Math.min(...mrValues, limits.mr_lcl))
+    expect(option.yAxis[1].max).toBeGreaterThan(Math.max(...mrValues, limits.mr_ucl))
+    expect(option.series[0].markLine.data.map((line: any) => line.name)).toEqual(['I UCL', 'I CL', 'I LCL'])
+    expect(option.series[1].markLine.data.map((line: any) => line.name)).toEqual(['MR UCL', 'MR CL', 'MR LCL'])
+    expect(option.series[0].markLine.silent).toBe(true)
+    expect(option.series[1].markLine.silent).toBe(true)
+    expect(option.xAxis.map((axis: any) => axis.data)).toEqual([categories, categories])
+    expect(option.yAxis.map((axis: any) => axis.name)).toEqual(['单值', '移动极差'])
+    expect(option.grid).toEqual([
+      { borderColor: '#ccc', top: 48, height: '38%', left: 64, right: 28 },
+      { borderColor: '#ccc', top: '58%', height: '30%', left: 64, right: 28 },
+    ])
+    expect(option.legend).toMatchObject({
+      data: ['I', 'MR', 'I 超限', 'MR 超限'], top: 4, left: 'center',
+      textStyle: { color: '#aaa', fontFamily: 'fake-font', fontSize: 10 },
+    })
+    expect(option.toolbox).toEqual({
+      feature: { saveAsImage: { name: 'P_SPC_IMR' } }, right: 8, top: 4,
+    })
+  })
+
+  it('I-MR option 的 series 轴索引与异常散点坐标正确，轴域也包含异常数据', async () => {
+    const { buildImrChartOption } = await scriptExports('components/spc/ImrChart.vue')
+    const fixture = imrFixture()
+    const limits = fixture.limits!
+    const option = buildImrChartOption(fixture, fakeImrTheme())
+    expect(option.series.map((series: any) => ({
+      name: series.name, type: series.type, xAxisIndex: series.xAxisIndex, yAxisIndex: series.yAxisIndex,
+    }))).toEqual([
+      { name: 'I', type: 'line', xAxisIndex: 0, yAxisIndex: 0 },
+      { name: 'MR', type: 'line', xAxisIndex: 1, yAxisIndex: 1 },
+      { name: 'I 超限', type: 'scatter', xAxisIndex: 0, yAxisIndex: 0 },
+      { name: 'MR 超限', type: 'scatter', xAxisIndex: 1, yAxisIndex: 1 },
+    ])
+    expect(option.series[2].data).toEqual([[2, 10], [16, -8]])
+    expect(option.series[3].data).toEqual([[2, 10], [3, 10], [16, 8], [17, 8]])
+    const iValues = [
+      ...fixture.points.map((point) => point.value),
+      ...fixture.violations.filter((violation) => violation.kind === 'I').map((violation) => violation.value),
+    ]
+    const mrValues = [
+      ...fixture.moving_ranges.map((point) => point.value),
+      ...fixture.violations.filter((violation) => violation.kind === 'MR').map((violation) => violation.value),
+    ]
+    expect(option.yAxis[0].min).toBeLessThan(Math.min(...iValues, limits.i_lcl))
+    expect(option.yAxis[0].max).toBeGreaterThan(Math.max(...iValues, limits.i_ucl))
+    expect(option.yAxis[1].min).toBeLessThan(Math.min(...mrValues, limits.mr_lcl))
+    expect(option.yAxis[1].max).toBeGreaterThan(Math.max(...mrValues, limits.mr_ucl))
   })
 
   it('轴域无有限值时返回 null', async () => {
@@ -356,28 +430,30 @@ describe('SPC 中性空态与纯投影行为', () => {
     expect(formatViolationReason('低于 LCL')).toBe('低于 LCL')
   })
 
-  it('I-MR tooltip 兼容坐标数组与标量控制限，并显示中文越限方向', async () => {
-    const { formatImrTooltip } = await import('../../src/pages/analysis/components/spc/spcPresentation')
+  it('I-MR option tooltip 委托 formatter，坐标数组显示中文方向且标量控制限不是 N/A', async () => {
+    const { buildImrChartOption } = await scriptExports('components/spc/ImrChart.vue')
     const fixture = imrFixture()
-    const { buildImrChartProjection } = await scriptExports('components/spc/ImrChart.vue')
-    const { categories } = buildImrChartProjection(fixture)
-    const reasons = new Map(fixture.violations.map((violation) => [`${violation.kind}:${violation.row_index}`, violation.reason]))
-    const above = formatImrTooltip({ seriesName: 'I 超限', value: [2, 10] }, categories, reasons, String)
+    const formatter = buildImrChartOption(fixture, fakeImrTheme()).tooltip.formatter
+    const above = formatter({ seriesName: 'I 超限', value: [2, 10] })
     expect(above).toContain('行号: 3')
-    expect(above).toContain('数值: 10')
+    expect(above).toContain('数值: axis(10)')
     expect(above).toContain('越限方向: 高于 UCL')
-    const below = formatImrTooltip({ seriesName: 'I 超限', value: [16, -8] }, categories, reasons, String)
+    const below = formatter({ seriesName: 'I 超限', value: [16, -8] })
     expect(below).toContain('行号: 18')
     expect(below).toContain('越限方向: 低于 LCL')
-    const mr = formatImrTooltip({ seriesName: 'MR 超限', value: [2, 10] }, categories, reasons, String)
+    const mr = formatter({ seriesName: 'MR 超限', value: [2, 10] })
     expect(mr).toContain('<strong>MR</strong>')
     expect(mr).toContain('越限方向: 高于 UCL')
-    const scalar = formatImrTooltip(
-      { seriesName: 'I UCL', value: fixture.limits!.i_ucl }, categories, reasons, (value) => value.toFixed(2),
-    )
+
+    const stable = stableImrFixture()
+    const stableOption = buildImrChartOption(stable, fakeImrTheme())
+    const scalar = stableOption.tooltip.formatter({ seriesName: 'I UCL', value: stable.limits!.i_ucl })
     expect(scalar).toContain('行号: —')
-    expect(scalar).toContain(`数值: ${fixture.limits!.i_ucl.toFixed(2)}`)
+    expect(scalar).toContain(`数值: axis(${stable.limits!.i_ucl})`)
     expect(scalar).not.toContain('N/A')
+    expect(stableOption.series[0].markLine.label.formatter({
+      name: 'I UCL', value: stable.limits!.i_ucl,
+    })).toBe(`I UCL axis(${stable.limits!.i_ucl})`)
   })
 
   it('共享明细投影完整 violations，并按 row_index 回查 I point Serial', async () => {
@@ -403,6 +479,16 @@ describe('SPC 中性空态与纯投影行为', () => {
     expect(formatDetailValue(Number.NaN)).toBe('—')
     expect(formatDetailValue(0)).toBe('0')
   })
+
+  it('降采样 MR 明细优先 violation.serial，旧响应无 serial 时仍回退 points', async () => {
+    const { imrDetailRows } = await import('../../src/pages/analysis/components/spc/spcPresentation')
+    const fixture = downsampledImrFixture()
+    expect(fixture.points.map((point) => point.row_index)).not.toContain(fixture.violations[0].row_index)
+    expect(imrDetailRows(fixture)).toEqual([
+      { kind: 'MR', row_number: 3, serial: 'MR-SERIAL-002', value: '10', reason: '高于 UCL' },
+      { kind: 'I', row_number: 18, serial: 'S018', value: '-8', reason: '低于 LCL' },
+    ])
+  })
 })
 
 describe('SPC 图表与明细静态契约', () => {
@@ -422,41 +508,6 @@ describe('SPC 图表与明细静态契约', () => {
     expect(chart).toContain('warnColor')
     expect(chart).toContain('errorColor')
     expect(chart).toContain('...base.legend')
-    expect(chart).toContain('...base.tooltip')
-    expect(chart).toContain('...base.xAxis')
-    expect(chart).toContain('...base.yAxis')
-    expect(chart).toContain('buildChartToolbox(')
-    expect(chart).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
-  })
-
-  it('I-MR 消费 imrChartModel，两个 xAxis 同源，limits=null 不画控制限且异常散点保留', () => {
-    const chart = source('components/spc/ImrChart.vue')
-    expect(chart).toContain("from '../../spc/spcModel'")
-    expect(chart).toContain('imrChartModel(response)')
-    expect(chart).toContain('buildImrChartProjection(response)')
-    expect(chart).toContain('const rowCategories = projection.categories')
-    expect(chart.match(/data: rowCategories/g)).toHaveLength(2)
-    expect(chart).toContain('xAxisIndex: 0')
-    expect(chart).toContain('xAxisIndex: 1')
-    expect(chart).toContain('yAxisIndex: 0')
-    expect(chart).toContain('yAxisIndex: 1')
-    expect(chart).toContain('model.limits')
-    expect(chart).toContain('model.violations')
-    expect(chart).toContain('projection.iViolationData')
-    expect(chart).toContain('projection.mrViolationData')
-    expect(chart).toContain('const iBounds = calculateImrAxisBounds(')
-    expect(chart).toContain('const mrBounds = calculateImrAxisBounds(')
-    expect(chart).toContain('min: iBounds.min')
-    expect(chart).toContain('max: iBounds.max')
-    expect(chart).toContain('min: mrBounds.min')
-    expect(chart).toContain('max: mrBounds.max')
-    expect(chart.match(/silent: true/g)).toHaveLength(2)
-    expect(chart).toContain("from './spcPresentation'")
-    expect(chart).toContain('formatImrTooltip(')
-    expect(chart).toContain('reason')
-    for (const token of ['useChart', 'useEChartsTheme', 'getBaseOption', 'buildChartToolbox', 'formatAxisValue', 'chartFontSize', 'fontFamily']) {
-      expect(chart).toContain(token)
-    }
     expect(chart).toContain('...base.tooltip')
     expect(chart).toContain('...base.xAxis')
     expect(chart).toContain('...base.yAxis')

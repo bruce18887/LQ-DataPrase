@@ -373,7 +373,7 @@ export interface SpcImrResponse {
   points: SpcImrPoint[]
   moving_ranges: SpcImrMovingRange[]
   limits: SpcImrLimits | null
-  violations: Array<{ kind: 'I' | 'MR'; row_index: number; reason: string; value: number }>
+  violations: Array<{ kind: 'I' | 'MR'; row_index: number; serial?: number | string | null; reason: string; value: number }>
   insufficient_data: boolean
   sampling: { total_points: number; returned_points: number; downsampled: boolean }
 }

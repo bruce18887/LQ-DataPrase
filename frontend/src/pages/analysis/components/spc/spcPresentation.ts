@@ -68,7 +68,7 @@ export function imrDetailRows(response: SpcImrResponse | null) {
   return response.violations.map((violation) => ({
     kind: violation.kind,
     row_number: violation.row_index + 1,
-    serial: formatDetailValue(serialByRow.get(violation.row_index)),
+    serial: formatDetailValue(violation.serial ?? serialByRow.get(violation.row_index)),
     value: formatDetailValue(violation.value),
     reason: formatViolationReason(violation.reason),
   }))
