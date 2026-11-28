@@ -380,6 +380,34 @@ describe('useSpc 请求失效', () => {
   })
 })
 
+describe('useSpc 文件切换与筛选防抖', () => {
+  it('筛选防抖到期前换文件只派发新文件的立即请求', async () => {
+    const { store, spc } = await setup()
+
+    store.bin1Only = true
+    await nextTick()
+    expect(histogramCalls, '筛选变化应先挂起 250ms 防抖请求').toHaveLength(1)
+
+    store.fileId = 2
+    await nextTick()
+    await settleMicrotasks()
+    expect(histogramCalls, '换文件应立即携带最新筛选快照重取参数').toHaveLength(2)
+    histogramCalls[1].pending.resolve({ data: { file_id: 2, results: { P: {}, Q: {} } } })
+    await settleMicrotasks()
+    await nextTick()
+    await settleMicrotasks()
+    expect(spc.selectedParam.value).toBe('P')
+
+    await vi.advanceTimersByTimeAsync(250)
+
+    expect(histogramCalls, '旧筛选 timer 不应再派发第三次参数列表请求').toHaveLength(2)
+    expect(histogramCalls[1].payload).toMatchObject({
+      file_id: 2,
+      data_only_bin1: true,
+    })
+  })
+})
+
 describe('useSpc 文件级排除规则', () => {
   it('非空 serial 排除在换文件时先清空，histogram 与后续 SPC 都发送 exclusions: []', async () => {
     const rule: ExclusionRule = { kind: 'serials', serials: ['S1'], serial_col: 'Serial_No' }

@@ -142,6 +142,11 @@ export function useTabFileParams(opts: {
   )
 
   watch(() => ctx.fileId.value, () => {
+    // 立即请求已携带最新筛选快照，取代尚未执行的防抖请求。
+    if (refreshTimer !== null) {
+      clearTimeout(refreshTimer)
+      refreshTimer = null
+    }
     loadParams()
   }, { immediate: true })
 
