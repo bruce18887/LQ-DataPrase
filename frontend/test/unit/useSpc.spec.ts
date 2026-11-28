@@ -243,6 +243,34 @@ describe('useSpc 请求失效', () => {
     expect(spc.imr.error.value).toBeNull()
   })
 
+  it('已有成功结果时，leading reload 立即清空两条 lane 并 abort 旧请求', async () => {
+    const { spc } = await setup()
+    capabilityCalls[0].pending.resolve({ data: capabilityData })
+    imrCalls[0].pending.resolve({ data: imrData })
+    await settleMicrotasks()
+    expect(spc.capability.data.value).toEqual(capabilityData)
+    expect(spc.imr.data.value).toEqual(imrData)
+
+    // 关掉首轮合并窗口，让接下来的普通 reload 立即发出 leading 请求。
+    await vi.advanceTimersByTimeAsync(150)
+    spc.reload()
+    expect(capabilityCalls).toHaveLength(2)
+    expect(imrCalls).toHaveLength(2)
+    expect(capabilityCalls[0].signal?.aborted).toBe(true)
+    expect(imrCalls[0].signal?.aborted).toBe(true)
+
+    // 新响应仍在 deferred 中；失效 run 的异步 data=null 不能依赖它落地。
+    await settleMicrotasks()
+    expect(spc.capability.loading.value).toBe(true)
+    expect(spc.imr.loading.value).toBe(true)
+    expect(spc.capability.data.value).toBeNull()
+    expect(spc.imr.data.value).toBeNull()
+    expect(spc.capability.error.value).toBeNull()
+    expect(spc.capability.errorCode.value).toBeNull()
+    expect(spc.imr.error.value).toBeNull()
+    expect(spc.imr.errorCode.value).toBeNull()
+  })
+
   it('bucket/file/param/filter 连改时，每次 watched change 都立即 abort 两条 lane', async () => {
     const { store } = await setup()
 

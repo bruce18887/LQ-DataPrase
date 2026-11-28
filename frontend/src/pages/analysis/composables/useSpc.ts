@@ -78,6 +78,10 @@ export function useSpc(files: Ref<DataFile[]>) {
   // 失效必须发生在合并器外：窗口内的每次 watched change / 手动 reload 都立即
   // abort 并推进序号，只有真正的网络派发才做首尾合并。
   function reload() {
+    // run 的结果写入在 await 后；leading 请求会推进序号，让失效结果无法落地。
+    // 因此先同步清空旧结果，再让 run(null) 负责 abort、清错误与使旧响应过期。
+    capability.data.value = null
+    imr.data.value = null
     void capability.run(() => Promise.resolve(null))
     void imr.run(() => Promise.resolve(null))
     dispatchReload()
