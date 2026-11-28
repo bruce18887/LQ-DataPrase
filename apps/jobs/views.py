@@ -51,6 +51,9 @@ def _active_job_limit_error(user):
     """提交前的队列准入：单用户上限 → 429，全局上限 → 503。
 
     在**建 Job 行之前**判定：超限请求不该留下没人会领取的 pending 行。
+    这是**软上限**：count 与 create 之间没有事务锁，并发提交的窗口内可能短暂
+    超出上限，下一次提交即收敛；要做硬上限需事务级计数（`select_for_update`
+    或单独计数表），代价与收益不成比例（桌面形态单进程单用户）。
     """
     per_user = settings.JOBS_MAX_ACTIVE_PER_USER
     mine = Job.objects.filter(
@@ -91,7 +94,7 @@ def _queue_position(job: Job) -> int:
         Q(created_at=job.created_at) & Q(pk__lt=job.pk))
     return Job.objects.filter(
         ahead, owner_id=job.owner_id,
-        status__in=('pending', 'running')).count()
+        status__in=ACTIVE_JOB_STATUSES).count()
 
 
 def _job_payload(job: Job, *, with_queue: bool = False) -> dict:

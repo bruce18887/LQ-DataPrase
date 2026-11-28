@@ -3,7 +3,6 @@
 runner: ``manage.py test apps.jobs.tests_queue_limits``
 """
 
-import io
 import os
 import shutil
 import tempfile
@@ -15,7 +14,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APITestCase
 
 from apps.datafiles.models import DataFile
-from apps.jobs import executor, monitor
+from apps.jobs import executor, monitor, sftp_job
 from apps.jobs.models import Job
 
 User = get_user_model()
@@ -70,10 +69,24 @@ class QueueLimitApiTests(APITestCase):
 
     def test_global_limit_returns_503(self):
         self._active(self.other, 2)
+        before = Job.objects.count()
         with override_settings(JOBS_MAX_ACTIVE_TOTAL=2):
             resp = self._post()
         self.assertEqual(resp.status_code, 503, getattr(resp, 'data', resp))
         self.assertEqual(resp.data['code'], 'server_busy')
+        self.assertEqual(Job.objects.count(), before)
+
+    def test_sftp_limit_returns_429_without_touching_the_connection(self):
+        self._active(self.user, settings.JOBS_MAX_ACTIVE_PER_USER)
+        before = Job.objects.count()
+        with mock.patch.object(sftp_job, '_open_temp_sftp') as open_sftp:
+            resp = self.client.post(
+                '/api/v1/jobs/sftp_download/', {'path': '/remote/dir'},
+                format='json')
+        self.assertEqual(resp.status_code, 429, getattr(resp, 'data', resp))
+        self.assertEqual(resp.data['code'], 'job_quota_exceeded')
+        open_sftp.assert_not_called()
+        self.assertEqual(Job.objects.count(), before)
 
     def test_recovery_after_a_job_finishes(self):
         jobs = self._active(self.user, settings.JOBS_MAX_ACTIVE_PER_USER)
