@@ -3,6 +3,7 @@ Description=LQ-DataPrase media 每日备份
 
 [Timer]
 OnCalendar=*-*-* 03:50:00
+RandomizedDelaySec=600
 Persistent=true
 
 [Install]
