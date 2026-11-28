@@ -27,15 +27,32 @@ import sys
 from pathlib import Path
 
 # Loopback bind targets. Anything else means the API is reachable from the
-# network, which the built-in default credential cannot survive (see
-# ``_bootstrap``).
+# network, which the built-in default credential cannot survive. The server
+# profile adds REQUIRE_BOOTSTRAP_ADMIN_PASSWORD on top, so the check is
+# profile-based as well (see ``_requires_explicit_password``).
 _LOOPBACK_HOSTS = ('127.0.0.1', 'localhost', '::1')
 
 # Built-in first-run credential. Kept because the desktop UX assumes a
-# one-click first login; the server binds loopback by default so it is not
-# reachable from the network, and ``_bootstrap`` refuses to start when the two
-# are combined the wrong way round.
+# one-click first login; ``_bootstrap`` refuses to use it whenever the process
+# is network-visible or the settings profile forbids it.
 _DEFAULT_BOOTSTRAP_PASSWORD = 'admin123'
+
+
+def _requires_explicit_password(bind_host):
+    """True when the built-in first-run credential must not be used.
+
+    Two independent reasons: the process is reachable from the network
+    (non-loopback ``--host``), or the settings profile says so. The server
+    profile (``config.settings.server``) sets
+    ``REQUIRE_BOOTSTRAP_ADMIN_PASSWORD`` because the 1.0 topology binds only to
+    loopback behind nginx — a host check alone would never fire there.
+    """
+    from django.conf import settings
+
+    return (
+        getattr(settings, 'REQUIRE_BOOTSTRAP_ADMIN_PASSWORD', False)
+        or bind_host not in _LOOPBACK_HOSTS
+    )
 
 
 def _setup_path():
@@ -102,13 +119,19 @@ def _bootstrap(bind_host='127.0.0.1'):
     if not User.objects.filter(is_superuser=True).exists():
         password = os.environ.get('LQDP_BOOTSTRAP_ADMIN_PASSWORD') or _DEFAULT_BOOTSTRAP_PASSWORD
         username = os.environ.get('LQDP_BOOTSTRAP_ADMIN_USER') or 'admin'
-        if password == _DEFAULT_BOOTSTRAP_PASSWORD and bind_host not in _LOOPBACK_HOSTS:
-            # Hard interlock: a network-visible service must not ship with the
-            # publicly known first-run credential.
+        if password == _DEFAULT_BOOTSTRAP_PASSWORD and _requires_explicit_password(bind_host):
+            # Hard interlock: the publicly known first-run credential must never
+            # reach a network-visible service. ``config.settings.server`` sets
+            # REQUIRE_BOOTSTRAP_ADMIN_PASSWORD because the 1.0 topology binds only
+            # to loopback behind nginx — a host check alone would never fire there.
+            hint = (
+                '' if getattr(settings, 'REQUIRE_BOOTSTRAP_ADMIN_PASSWORD', False)
+                else f', or bind one of {", ".join(_LOOPBACK_HOSTS)}'
+            )
             raise SystemExit(
-                f'[bootstrap] Refusing to bind {bind_host} with the built-in default '
-                'admin credential. Set LQDP_BOOTSTRAP_ADMIN_PASSWORD to a real '
-                f'password, or bind one of {", ".join(_LOOPBACK_HOSTS)}.'
+                f'[bootstrap] Refusing to start with the built-in default admin '
+                f'credential (host {bind_host}). Set LQDP_BOOTSTRAP_ADMIN_PASSWORD '
+                f'to a real password for this install{hint}.'
             )
         print(f'[bootstrap] Creating default admin user ({username})...', flush=True)
         User.objects.create_superuser(

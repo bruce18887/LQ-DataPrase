@@ -1,4 +1,4 @@
-"""服务器形态档（局域网内约 20 人共用，无 nginx / 无反向代理）。
+"""服务器形态档（局域网内约 20 人共用；对外由 nginx TLS 反代，后端只绑回环）。
 
 与桌面档 ``standalone.py`` 的区别就是本档存在的理由 —— 那几条桌面语义一条都不能给服务器用：
 
@@ -18,17 +18,20 @@ KDF 是 ``salt=b'dataphrase.sftp.config', iterations=390000``，而 ``standalone
 换个档就解不开既有 token。本档不给任何回落，就是为了不让「换档即丢凭据」再发生一次。
 
 同源服务 SPA（``config/urls.py`` 的 catch-all + ``assets/`` 挂载）与桌面档共用同一套实现：
-没有 nginx，Django 自己就是对外进程，静态资源也必须由它发。
+nginx 只做 TLS 与反代，静态资源仍归 Django（WhiteNoise）发。
 
-启动（源码形态）::
+启动（源码形态；1.0 拓扑见 ``docs/reference/server-deployment.md`` §9）::
 
     DJANGO_SETTINGS_MODULE=config.settings.server \\
-    LQDP_SERVER_BASE_DIR=/srv/lqdp DJANGO_ALLOWED_HOSTS=10.0.0.9,server01 \\
+    LQDP_SERVER_BASE_DIR=/srv/lqdp DJANGO_ALLOWED_HOSTS=lqdp.example.internal,127.0.0.1 \\
     SECRET_KEY=… SFTP_CONFIG_KEY=… LQDP_BOOTSTRAP_ADMIN_PASSWORD=… \\
-    python manage.py runserver 0.0.0.0:8000 --noreload
+    python manage.py runserver 127.0.0.1:8000 --noreload
 
-首个管理员口令必须显式给：库是空的 → 首启现场建 superuser → 绑非回环又没设
-``LQDP_BOOTSTRAP_ADMIN_PASSWORD`` 时 ``standalone._bootstrap`` 会直接拒绝启动。
+首个管理员口令必须显式给：库是空的 → 首启现场建 superuser。本档设
+``REQUIRE_BOOTSTRAP_ADMIN_PASSWORD = True``，互锁按**档位**判而不是按 bind host ——
+1.0 拓扑把后端固定在回环（外面是 nginx），只按 host 判的话互锁就永远不会触发。
+因此没设 ``LQDP_BOOTSTRAP_ADMIN_PASSWORD`` 时 ``standalone._bootstrap`` 会在建号前
+直接拒绝启动。
 """
 
 import os
@@ -64,6 +67,9 @@ SYSTEM_CONFIG_ANCHOR_DIR = BASE_DIR
 SYSTEM_CONFIG_MIGRATION_ENABLED = False
 
 DEBUG = False
+# 互锁按**档位**判，不按 bind host：1.0 拓扑把后端固定在回环（外面是 nginx），
+# 「绑回环所以默认口令安全」的前提已不成立。桌面档不设此旗标，行为不变。
+REQUIRE_BOOTSTRAP_ADMIN_PASSWORD = True
 
 # ---------------------------------------------------------------------------
 # 对外暴露边界
@@ -120,7 +126,7 @@ MEDIA_ROOT = BASE_DIR / 'media'
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
-# SPA 与桌面档同源：Vite 产物目录注册成模板目录 + 静态源，由 Django 直接发（无 nginx）。
+# SPA 与桌面档同源：Vite 产物目录注册成模板目录 + 静态源，由 Django 直接发（nginx 只做 TLS 与反代）。
 _FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / 'frontend' / 'dist'
 if _FRONTEND_DIST.is_dir():
     STATICFILES_DIRS = [_FRONTEND_DIST]
