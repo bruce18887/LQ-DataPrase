@@ -16,6 +16,7 @@ from rest_framework.test import APITestCase
 from apps.datafiles.models import DataFile
 from apps.jobs import executor, monitor, sftp_job
 from apps.jobs.models import Job
+from apps.jobs.views import JobSubmitView
 
 User = get_user_model()
 DUMMY_CSV = 'Index_No,Dut_No,VOLT\n1,1,1.5\n'
@@ -111,3 +112,24 @@ class TimeoutSemanticsTests(TestCase):
         self.assertEqual(job.status, 'error')
         self.assertIn('停止等待', job.error)
         self.assertNotIn('已中止', job.error)
+
+
+class DispatchFailureSettlementTests(TestCase):
+    """异步派发抛出非 PoolBroken 异常时，已建好的 pending 行必须结算掉。
+
+    留着 pending 会永久占用用户的队列配额，而 `prune_jobs` 只收终态行。
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='dispatch_user', password='pw')
+
+    def test_pending_row_is_settled_when_submit_raises(self):
+        job = Job.objects.create(owner=self.user, kind='export_excel',
+                                 status='pending', params={})
+        with mock.patch.object(executor, 'executor_available', return_value=True), \
+                mock.patch.object(executor, 'submit', side_effect=RuntimeError('boom')):
+            with self.assertRaises(RuntimeError):
+                JobSubmitView()._dispatch(job, {})
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'error')
+        self.assertIn('派发失败', job.error)

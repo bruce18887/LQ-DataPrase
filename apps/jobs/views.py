@@ -340,6 +340,14 @@ class JobSubmitView(APIView):
             # 刚刚死掉」。少这一条，一次崩池会让此后每次提交都 500（2026-10-21 e2e
             # 现场实测），而进程活着 ⇒ systemd 的 Restart=always 也救不回来。
             return self._sync_fallback(job, task)
+        except Exception:
+            # 派发抛了非 PoolBroken 的异常：行已经建出来了（调用方先落 pending 再
+            # 派发），留一个永远没人领的 pending 会永久占用用户的队列配额，而
+            # `prune_jobs` 只收终态行 —— 先结算成 error 再上抛，交给统一 500 信封。
+            Job.objects.filter(pk=job.pk, status='pending').update(
+                status='error', error='作业派发失败，请重试',
+                finished_at=timezone.now())
+            raise
         job.refresh_from_db()
         # 202 就是**首份轮询 payload**：提交方拿号即能显示「前面还有几条」与「最多等多久」，
         # 不必等第一次轮询。`job_id` 额外保留一个 —— 前端 `classifySubmit` 只认这个键，
