@@ -28,8 +28,8 @@ class CorrelationScatterLowCpkDieFrameTests(SimpleTestCase):
 
     def setUp(self):
         # 低 CPK 集合按「内容坐标 + frame_key」缓存；测试替身没有 file_path，
-        # 键退化成 (datafile.id, 0, 0, ...) ⇒ 本类三个用例共用一条键，先跑的
-        # 那条会把集合留给后一条（实测：非坐标夹具的集合让去重夹具误 400）。
+        # 键退化成 (datafile.id, 0, 0, ...) ⇒ 本类用例共用一条键。泄漏会让
+        # 判据假绿（集合被前一条用例占用，die 帧判据根本没执行），清缓存仍承重。
         # 前后各清一次，每条判据都真算。
         from apps.analysis.views._helpers import _low_cpk_cache
 
@@ -52,11 +52,28 @@ class CorrelationScatterLowCpkDieFrameTests(SimpleTestCase):
         response.render()
         return response
 
+    def _post_matrix(self, df, payload):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from apps.analysis.test_support import fake_datafile, patch_df_loader
+        from apps.analysis.views import StatisticsViewSet
+
+        restore = patch_df_loader(df, fake_datafile(), self._META)
+        self.addCleanup(restore)
+        request = APIRequestFactory().post(
+            '/api/v1/statistics/correlation_matrix/', payload, format='json')
+        force_authenticate(request, user=types.SimpleNamespace(
+            pk=1, is_authenticated=True, is_active=True, is_anonymous=False,
+            is_staff=False, is_superuser=False))
+        response = StatisticsViewSet.as_view(
+            {'post': 'correlation_matrix'})(request)
+        response.render()
+        return response
+
     def _duplicate_frame(self):
         # 5 行 / 3 die：前两行是 (1,1)/(2,2) 的旧重测，去重保留行序最后一条。
-        # die 帧 P1=[8.0,8.5,9.0] → CPK=1.0、P2=[10.6,10.7,10.8] → CPK=1.0，
-        # 两者都低于默认 1.33 ⇒ 都在低 CPK 集合里；
-        # 原始行帧被两条 8.5/10.65 的重测拉成 CPK≈1.41 ⇒ 集合为空。
+        # die 帧 P1=[8.0,8.5,9.0]、P2=[10.6,10.7,10.8] → CPK≈1.22（ddof=0；
+        # 默认 1.33 下余量约 8%）⇒ 两者都在低 CPK 集合里；
+        # 原始行帧 CPK≈1.58 ⇒ 集合为空。
         # 若按原始行帧判（旧口径），两个参数都被筛掉 → 400。
         return pd.DataFrame({
             'X_COORD': [1, 2, 1, 2, 3],
@@ -94,6 +111,27 @@ class CorrelationScatterLowCpkDieFrameTests(SimpleTestCase):
         pos, kwargs = spy.call_args
         self.assertEqual(len(pos[1]), 3, '低 CPK 必须在去重帧上算')
         self.assertEqual(kwargs.get('frame_key'), 'coord-dedupe')
+
+    def test_matrix_selects_the_same_params_on_the_die_frame(self):
+        df = self._duplicate_frame()
+        scatter = self._post(df, {
+            'file_id': 1, 'param_x': 'P1', 'param_y': 'P2',
+            'only_low_cpk': True,
+        })
+        self.assertEqual(scatter.status_code, 200, scatter.content)
+
+        # 缓存键只认「文件 + frame_key」、不认帧内容：这里不清，先跑的散点会把
+        # 自己的集合喂给矩阵，矩阵退回原始帧也照样 200（假绿）。清掉才是两条
+        # 请求各自真算 —— 任一端按原始行帧判都拿不到两个参数。
+        from apps.analysis.views._helpers import _low_cpk_cache
+
+        _low_cpk_cache.clear()
+
+        matrix = self._post_matrix(df, {
+            'file_id': 1, 'params': ['P1', 'P2'], 'only_low_cpk': True,
+        })
+        self.assertEqual(matrix.status_code, 200, matrix.content)
+        self.assertEqual(set(matrix.data['params']), {'P1', 'P2'})
 
     def test_non_coordinate_file_is_unchanged(self):
         # 无坐标列 ⇒ 去重 no-op；两个参数本来就低 CPK，勾选后仍应双双留下。

@@ -125,7 +125,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
             if only_low_cpk:
                 # df 是排除后的帧 ⇒ 排除规则必须进缓存键，否则与未排除/
                 # 另一组排除的请求互相串味（Task 1 的规范化键）。无规则时必须
-                # 折成空串：multi_lot/correlation 的默认键也是 ''，同一只未排除
+                # 折成空串：multi_lot 等原始帧端点的默认键也是 ''，同一只未排除
                 # 的文件共用一条缓存（'[]' 会把它拆成两条各算一遍）。
                 exclusions_key = (
                     exclusions_cache_key(exclusion_rules)
