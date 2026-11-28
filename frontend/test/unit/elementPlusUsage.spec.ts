@@ -144,7 +144,7 @@ describe('element-plus 用量绊线', () => {
     expect(new Set(list).size).toBe(list.length)
     const s = collect(realFiles())
     // 空扫描 / 目录拼错时这条先红，而不是让上面那条比一个空集合 == 空清单
-    expect(list.length).toBe(49)
+    expect(list.length).toBe(48)
     expect(s.occurrences).toBeGreaterThan(300)
     for (const must of ['button', 'select', 'form-item', 'table-column']) {
       expect(s.names.has(must), `缺少必然存在的 ${must}`).toBe(true)
@@ -168,7 +168,7 @@ describe('element-plus 用量绊线', () => {
     expect(collect(realFiles()).dynamicIs).toEqual([])
   })
 
-  it('注册名单逐字等于清单：installables = 模板 49 件 + 提供 v-loading 的 ElLoading', () => {
+  it('注册名单逐字等于清单：installables = 模板 48 件 + 提供 v-loading 的 ElLoading', () => {
     const p = pluginLists()
     expect(p.installed.length).toBe(new Set(p.installed).size)
     expect(p.installed.sort()).toEqual(

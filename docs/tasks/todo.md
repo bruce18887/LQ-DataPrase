@@ -2382,6 +2382,37 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
 - **拆 FileCorrelationActions**：`analysis_views.py` 已到 600/600（`wc -l` 实测），排一条
   「拆 FileCorrelationActions」待办。
 
+# 任务：产品介绍书补全、人员介绍与顶栏版本更新（2026-11-27）
+
+用户批准：补全已发布 v0.9.0 的介绍书缺口；关于弹窗与介绍书增加开发者/捐赠者；
+顶部铃铛展示 v0.9.0 更新内容。介绍书已有开发中功能保留并统一标注“开发中 / 下一版”。
+
+## 范围与顺序
+
+1. P1：测试项归类批量导出、作业排队/超时/过载、管理员跨用户只读文件页。
+2. P2：KDE 内存降级、3D 完整交互与设置、SFTP 预设与高级搜索。
+3. P3：审计统计与取证、个人资料/自助改密/首次连接。
+4. 版本与标识：v0.9.0 更新详解、封面版本范围、管理子页计数、编制日期、开发中徽标。
+5. 应用关于弹窗：开发者 zhuliqun；捐赠者 hezhoujie、duanzhiwei。
+6. 顶部铃铛：新增版本更新 popover，只展示 v0.9.0，详情跳介绍书版本章。
+
+## 验收
+
+- 关于弹窗显示三类人员信息；铃铛可打开 v0.9.0 更新卡片并跳转版本历程。
+- 介绍书 8 组缺口均有功能卡/用法/复刻或 FAQ，且不重复已有内容。
+- 开发中功能有统一标识，不被误认为 v0.9.0 已发布能力。
+- `npm run intro:build`、`node scripts/intro/check.mjs`、`npm run build`、affected 门禁通过。
+- 浏览器走读桌面 + 420px、light/night，控制台零报错。
+
+## Review
+
+- 应用：关于弹窗新增开发者/捐赠者；顶栏铃铛改为 v0.9.0 更新 popover，详情跳版本历程；移除未使用的 `el-badge` 并同步 Element Plus 用量清单。
+- 介绍书：补齐导出归类、作业队列、管理员跨用户只读、KDE、3D、SFTP 高级搜索、审计统计、账号自助与首次连接；新增 3 个复刻组件。
+- 版本边界：新增内容只写已发布 v0.9.0；记住我、软隐藏、组合重构、排除规则、Only Fail、晶圆图新能力、CP 去重统一标注“开发中”。
+- 验证：`npm run intro:build`、`node scripts/intro/check.mjs`、`npm run build`、`npm run lint:e2e`、全量 vitest（91 文件 / 1158 例）通过；新增关于/铃铛/主题/420px 响应式 T3 定向通过。
+- 最终 affected 门禁：`npm run test:e2e:affected -- --no-backend` → `RESULT: PASS · 计划 3 档全部执行`；全量池 569 例 / 9.0min / 真红 0 / 负载抖动 3 / 悬而未决 0。后端 2462 例已通过且本批未改后端。
+- 门禁过程：首轮 Badge 指纹数旧断言已同步；次轮 `combine.spec.ts` 池内红但独占 5/5 通过，第三轮全量池真红 0。
+
 # 任务：晶圆图导出比例、小样本性能与文件信息条（2026-11-27）
 
 用户批准 4 项：xlsx 晶圆比例对齐样例；部分坐标文件拖动/缩放卡顿与闪烁；
@@ -2419,6 +2450,158 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
   官方 affected 全量池**未跑**：另一会话的 e2e 池正占用 21004，且工作树含其未提交改动；
   以分析模块定向 e2e（49 例）+ 新 T3 代替，合并前需在干净工作树上补跑全量池。
 
+# 任务：功能增强批九项（2026-11-28，已实施）
+
+用户提出 9 项增强。口径已于 2026-11-28 拍板：
+
+- wafer 悬停：测试项按**文件列顺序**，值 `<Min` 或 `>Max` 记为 fail；Pass die 显示「无 fail 项」，
+  仅 Bin 失败显示单独文案。
+- 查看数据表头 Fail 数：用 `total_fail_count`（含多项同时失败），不是 `only_item_fail_count`。
+- 登录欢迎：登录成功后右上角 `ElNotification`，5 时段 + 按日期轮换，约 5s 自动消失。
+- 登录时间：有操作才刷新，`/auth/refresh/` 上按 24h 节流更新 `last_login`。
+- 其余默认：Excel 统计行做分级显示组合且默认折叠；右键复制覆盖文件/参数族下拉；
+  管理员占用表复用现有 `/admin/files/users/`（只含启用账号）；「导出标红Excel」只改查看数据页。
+
+## 批 1：认证与欢迎（#2 #3）
+
+- [x] 1.1 后端新增 `touch_last_login_if_stale(user_id, now, interval=24h)`：`last_login` 为 null 或
+  距上次 ≥24h 才 `save(update_fields=['last_login'])`；在 `/auth/refresh/` 成功后 best-effort 调用，
+  写失败只记日志、不让刷新失败。T1：<24h 不写 / ≥24h 写 / null 写 / 刷新失败不影响响应。
+- [x] 1.2 前端新增 `frontend/src/utils/greeting.ts`：时段 5–11 / 11–13 / 13–18 / 18–23 / 23–5，
+  每段多句，按「日期 + 时段」稳定选择（同日不变、次日变化）。T2 覆盖边界与轮换。
+- [x] 1.3 `LoginPage.vue` 登录成功后弹通知：标题「早上好，xxx」等，正文温馨句；
+  `display_name || username`；只在手动登录触发（刷新/token 恢复不弹）；双主题样式走语义 token；
+  T3 auth 断言通知出现。
+- 验收：用户管理「最后登录」在有操作时最多 24h 刷新一次；欢迎通知随时段变化且深浅主题正常。
+
+## 批 2：查看数据表头与导出（#8 #9）
+
+- [x] 2.1 后端 `/browse/` 新增 `include_counts`（默认 0）：仅 `page==1 && include_counts` 才取普查；
+  `col_meta` 额外下发 `total_fail_count`（缓存已含该值）。T1：默认无计数键 / 开启有
+  `valid_count + total_fail_count` / page>1 无 / 缓存复用。
+- [x] 2.2 `DataBrowserToolbar` 增「表头统计」开关，默认关；tooltip「开启会扫描全表，影响加载性能」；
+  `DataBrowserAgGrid` 请求带 `include_counts`，切换时重载首包并保留文件/测试列；关闭时后端零普查。
+- [x] 2.3 `browserColumns.ts` 第三行改为 `Valid N · Fail M`（`total_fail_count`），tooltip 同步；
+  默认不渲染第三行。T2 文案 + T3 开关前后表头差异。
+- [x] 2.4 Excel：`run_export_excel` 传 `collapse_stats=True`；`export_to_xlsx_optimized` 对第 5–10 行
+  `set_row_outline_level(...,1)` + `set_row_visible(...,False)`；其他导出默认不折叠。
+  T1 用 openpyxl 断言 outlineLevel/hidden，且统计值仍可读。
+- [x] 2.5 仅查看数据页按钮文案改为「导出标红Excel」，e2e 选择器同步。
+- 验收：默认表头不显示计数；开启后才显示 Valid/Fail；Excel 打开时 Min/Avg/Max/Range/STD/CPK 组默认折叠。
+
+## 批 3：剪贴板与图表复制（#5 #6）
+
+- [x] 3.1 统一 `frontend/src/utils/clipboard.ts`：`copyText` / `copyImageDataUrl`；
+  Electron 走 preload + IPC（`copy-text`、`copy-image` → `nativeImage` + `clipboard.writeImage`），
+  浏览器走 `navigator.clipboard` + 现有 textarea 兜底；补 `electron.d.ts`；T2 mock 两条通路。
+- [x] 3.2 下拉选项右键复制：`FileSelect`、`ParamSelector`、`MatrixParamPicker`、`ExportParamSelector`、
+  `TestColumnSelector`、`SerialSelector` 的自定义 option 根节点挂 `contextmenu.prevent`，
+  复制 label + toast；不得选中选项或关闭下拉。T3 至少覆盖文件/参数两处。
+- [x] 3.3 `buildChartToolbox` 增 `copyImage` feature，`onclick(ecModel, api)` 调用
+  `api.getDataURL({pixelRatio:2})` 后写剪贴板；成功/失败 toast。T2 钉 feature 构造与回调，
+  T3 点击后出现反馈（系统剪贴板内容跨平台不稳时标注人工验收）。
+- 验收：浏览器与 Electron 两种形态下，右键复制名称、图表复制 PNG 均可用。
+
+## 批 4：管理员全部用户占用（#7）
+
+- [x] 4.1 `/admin/files` 页新增「全部用户存储占用」表：复用 `adminFilesApi.listUsers()` 的 `usage`，
+  列 = 用户 / 角色 / 数据体积 / 作业产物体积 / 总占用；按总占用降序、null 显示 `--`；
+  点击行联动下方文件清单 ownerId；失败与空态分开；双主题。T3 admin files。
+- 边界：接口只列启用账号；若要含停用账号需另扩后端，不在本批默认范围。
+- 验收：管理员进入页面即可看到所有启用用户各自占用的空间，无需逐个选择。
+
+## 批 5：排除数据快速选择 fail 芯片（#4）
+
+- [x] 5.1 规则模型新增 `{kind:'limit_fail', param, side:'below'|'above'|'any'}`；
+  T2 覆盖 label、去重、序列化。
+- [x] 5.2 后端 `exclusions.py` 解析/掩码/缓存键：严格 `<Min`、`>Max`、两者并集；
+  param 必须在列且有有效限值，否则 400；等于 Min/Max 的 Pass die 不得被排除。
+  T1 覆盖三侧、边界值、无 limit、坏 param、cache key。
+- [x] 5.3 `ExclusionRulesPanel` 加「< Min」「> Max」「全部 Fail」三按钮；无当前参数或无有效限值时
+  禁用并提示；chip 文案与单删/全清沿用现状。T3 data-exclusions。
+- 验收：三个按钮分别只排除当前测试项低于下限 / 高于上限 / 两者并集的芯片，排除行数可见。
+
+## 批 6：wafermap 悬停首末 fail 测试项（#1）
+
+- [x] 6.1 后端 `wafer_map` 视图接 `get_cached_fail_data`；`compute_wafer_map_data` 增加可选
+  `fail_cells`，去重后按 `get_columns_with_limits` 顺序为 fail die 附
+  `fail_first` / `fail_last` = `{param, value, min, max}`，无测试项失败但状态 Fail 时附
+  `only_bin_fail=true`；缓存未命中时省略字段而非报错。T1 覆盖顺序、首末、pass、bin-only、坐标去重。
+- [x] 6.2 `wafer-option.ts` tooltip 渲染首/末 fail 项、实测值与 Min/Max（6 位有效数字），
+  HTML 转义动态列名；无 fail 项显示「无 fail 测试项」。T2 格式纯函数；T3 有稳定悬停点时加接线证明，
+  否则记录人工验证。
+- [x] 6.3 性能：用宽表样例实测 wafer 请求增量；只遍历 `fail_cells` 中的 die，不建全量布尔矩阵。
+- 验收：悬停 fail die 能看到首个/最后一个 fail 测试项及其限值与测试值；Pass 与仅 Bin 失败文案正确。
+
+## 门禁与收口
+
+- 每批提交前：`npm run test:e2e:affected`（本批命中 analysis/data/admin/auth/electron 多模块与全局清单，
+  预计升全量）；按改动跑 `npx vitest run`、`npm run lint:e2e`、`npm run build`。
+- 收口：`node scripts/e2e_pool.mjs --slots=4` + 后端全套；`RESULT:` 行判绿，不取 `$?`。
+- 介绍书 `docs/intro/`：按钮文案、表头列名、新开关/新表/欢迎提示属触发项，收口时同步并跑
+  `node scripts/intro/check.mjs`。
+- `docs/tasks/lessons.md` 追加本批教训；本文件末尾补 Review。
+- 600 行：`DataBrowserAgGrid.vue` / `WaferMapPanel.vue` 已接近上限，新逻辑外移到
+  composable / option builder；所有新 UI 双主题验收。
+
+## Review（2026-11-28）
+
+- 提交：`e96895d` 认证与欢迎；`e6b8061` 查看数据表头/Excel；`4a02dd3` 剪贴板与图表复制；
+  `014aee2` 管理员占用；`06acbfb` 排除快速选择；`66cd3b0` wafer 悬停首/末 fail 项。
+- 后端：`apps.accounts` 75 例、`apps.datafiles/export/jobs + browse 契约` 366 例、
+  `apps.analysis + 排除规则` 270 例全绿；新增 browse 计数开关、limit_fail 严格越限、
+  wafer 首末 fail 字段与 df.index 对齐全有 T1。
+- 前端：全量 vitest 96 文件 / 1189 例绿；`npm run build`（含 intro）PASS；`lint:e2e` PASS。
+- T3：auth 欢迎提示、表头计数开关 `include_counts`、右键复制（文件与下拉选项）、
+  管理员占用表点行选人、排除三按钮 `<Min/>Max/全部 Fail`、wafer 悬停首/末行均通过。
+  实测：CP 种子 14174 行 / 45 限值，detect 8ms、wafer 计算 44ms，fail 明细增量为 0。
+- 600 行：`DataBrowserAgGrid.vue` 与 `analysis_views.py` 触线后分别抽出
+  `buildBrowserGridModels` / `load_wafer_fail_cells`；`SingleParamTab.vue` 把限值派生
+  下沉到 `useHistogram`，三者均回到 600 以内。
+- 全量门禁（第三轮）：`npm run test:e2e:affected` → **RESULT: PASS**，591 例 / 12.1min /
+  真红 0 / 负载抖动 4（serial-subset-panel、exports、grouped-export、settings）。
+  首轮曾抓出 3 条真红（表头计数默认关闭/文案、管理员首表换成占用表），已按新契约修 e2e 并复跑。
+- 后端全套：3083 例，唯一红为新增 `_helpers.py` 未登记进共享 fail 单元格 CARRIERS；
+  登记后 `apps.datafiles` 全套 184 例 OK（其余 app 未变）。
+- 未完成（外部阻塞）：介绍书同步需改 `docs/intro/`，另一会话仍在同一工作树改该目录
+  （`05-analysis.md`、`coverage.ts` 等 08:31–09:00 连续写入），本批不抢写；待其收口后按
+  触发项补登录欢迎、表头统计开关、导出标红、管理员占用、排除快捷按钮、晶圆悬停、右键复制。
+- 合并（2026-11-28）：旧历史含 2 条 Qoder 共同署名（f834bfbd / e6ec793c），故把本地
+  129 提交折叠为 `d0d99b94`（树精确等于 14ae436），再重放本批 9 个提交 ⇒ master 与
+  feat 均为 `92a7ed14`（origin/master 6432962a 之上 10 个提交）。最终树与旧 feat
+  `d3dddcd5` 逐字一致，`git log master` 共同署名 0；旧历史保留在
+  `backup/pre-contributor-cleanup-local-2026-11-28`（14ae436）与
+  `backup/feat-enhance-9-oldbase-2026-11-28`（d3dddcd5）。未 push；主工作树 66 项
+  在途改动状态逐字未变。todo 文件仍含他人在途条目，本批 hunk 尚未单独入库。
+
+# 任务：产品介绍书逐页逐 tab 逐功能全量补全（2026-11-28）
+
+用户批准：对产品介绍书所有页面、子 tab、功能做完整介绍；只写已发布 v0.9.0，开发中功能不纳入本轮覆盖承诺。
+
+## 实施顺序
+
+1. P0：以 `c602573` 为发布基线，拆分功能卡数据，建立 feature id、覆盖清单与浏览器覆盖测试。
+2. P1：仪表板 2 tab + 数据管理 7 tab。
+3. P2：数据分析 4 tab / 5 视角。
+4. P3：SFTP 浏览器、搜索、权重画图。
+5. P4：系统设置 7 组、用户管理、审计、跨用户文件、登录、首次连接、账号自助、顶栏与关于。
+6. P5：新增功能覆盖矩阵附录，跑介绍书构建、覆盖测试、响应式与 affected 门禁。
+
+## 验收
+
+- 每个 tab 有职责、功能卡、怎么用、复刻/截图、状态与边界。
+- 所有已发布功能有稳定 feature id，覆盖测试逐页断言不遗漏、不重复。
+- 修正审计发现的文档/复刻事实错误。
+- `npm run intro:build`、`node scripts/intro/check.mjs`、覆盖 e2e、三档响应式与 affected 门禁通过。
+
+## Review
+
+- 功能卡从 120 张扩到 **532 张**：已发布 **514 张**、开发中 **18 张**；发布功能全部进入矩阵与逐页覆盖测试。
+- 新增 `features/*.ts` 分域管理、`coverage.ts` 覆盖清单、`13-feature-matrix.md` 自动矩阵、`intro-coverage.spec.ts` 与 `intro-feature-matrix.spec.ts`。
+- 修正仪表板/数据/分析/SFTP/权重/设置/管理/认证的复刻漂移；新增 Topbar、Connect、About、SFTP 搜索条件/进度/结果、权重图表等复刻组件。
+- 验证：`npm run build`、`INTRO-CHECK PASS`、全量 vitest **96 文件 / 1189 例**、`lint:e2e`、覆盖 e2e **12 passed**、矩阵 e2e **3 passed**、420px 响应式 **13 passed**；桌面/420px、浅色/夜间浏览器走读零溢出、零控制台错误。
+- 最终 affected：`npm run test:e2e:affected -- --no-backend` → `RESULT: PASS · 计划 3 档全部执行`；全量池 591 例 / 11.6min / 真红 0 / 负载抖动 4 / 悬而未决 0。后端未改，沿用此前已通过的后端全套。
+
 # 任务：产品介绍书宽屏重排版与视觉层级优化（2026-11-28）
 
 用户批准：参考 VitePress、Element Plus、Naive UI 文档站，解决宽屏左右空旷、中区过窄、页面单调的问题；本批只做介绍书版式与导航，不改产品功能口径。
@@ -2443,8 +2626,8 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
 
 - 三栏栅格改为整体最大 1680px、左栏 232px、右栏约 208px、主内容最大 1120px；1440px 实测主区约 1015px，1920px 保持宽舞台且右侧留白收敛。
 - 正文阅读宽度限制为 760px，复刻、截图、功能卡与矩阵使用完整主区；功能卡宽屏三列、中屏两列、420px 单列。
-- 新增 `DocHeader.vue` 与 `ChapterNav.vue`，12 个已有指南页接入统一页头，8 个多章节页面接入吸顶子导航；导航锚点脚本核验 8 页零缺失。
+- 新增 `DocHeader.vue` 与 `ChapterNav.vue`，13 个指南页全部接入统一页头，10 个多章节页面接入吸顶子导航；导航锚点脚本核验 10 页零缺失。
 - 首页增加仪表板主视觉、3 项产品指标与 4 步学习路径；章节标题、提示框、功能卡与导航选中态补足视觉层级。
 - 验证：`npm run intro:build`、`INTRO-CHECK PASS`（截图 8 / 导航 18 / 组件 35 / 源文件 64）、`npm run build`、全量 vitest **96 文件 / 1189 例**、`npm run lint:e2e` 均通过。
 - 介绍书定向 E2E：`intro-responsive + intro-coverage + intro-feature-matrix` **38 passed**；`intro-icon-contrast` 面向应用顶栏，在静态介绍书服务下因 `.main-layout` 不存在而失败，属测试服务形态不匹配，不计入本批介绍书结论。
-- 浏览器走读：1440px、1920px、420px 与 light/night 组合均无横向溢出、无控制台错误；新增组件行数分别为 91 / 47，测试文件 91 行。
+- 浏览器走读：1440px、1920px、420px 与 light/night 组合均无横向溢出、无控制台错误；新增组件行数分别为 91 / 47，测试文件 118 行。

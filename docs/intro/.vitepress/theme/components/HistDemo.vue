@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, reactive, watch, onMounted, computed } from 'vue'
-import { toast, dialog, openCtx, download, mulberry32, normalGen, mean, sd, quantile, gradeOf, useThemeRedraw } from '../useUi'
+import { toast, dialog, openCtx, mulberry32, normalGen, mean, sd, quantile, gradeOf, useThemeRedraw } from '../useUi'
 import { svgEl, cssVar, miniHist } from '../charts'
 const c = reactive({ bins: 24, n: 560, out: 10, shift: 0, mult: 1.5, clip: false, limits: true, kde: true, normal: false })
 const seed = ref(20261112)
@@ -166,16 +166,43 @@ function reset() {
   seed.value = 20261112; brush.value = null; excluded.value = []
   Object.assign(c, { bins: 24, n: 560, out: 10, shift: 0, mult: 1.5, clip: false, limits: true, kde: true, normal: false })
 }
-function exportSvg() {
+async function exportPng() {
   const clone = svg.value!.cloneNode(true) as SVGSVGElement
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
-  download('hist-demo.svg', clone.outerHTML, 'image/svg+xml')
-  toast('当前直方图已导出 SVG（含框选、排除与叠层状态）')
+  clone.setAttribute('width', '1520')
+  clone.setAttribute('height', '640')
+  const source = new XMLSerializer().serializeToString(clone)
+  const image = new Image()
+  image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source)
+  await new Promise<void>((resolve, reject) => {
+    image.onload = () => resolve()
+    image.onerror = () => reject(new Error('SVG rasterization failed'))
+  })
+  const canvas = document.createElement('canvas')
+  canvas.width = 1520
+  canvas.height = 640
+  const ctx = canvas.getContext('2d')
+  if (!ctx) { toast('当前浏览器无法创建图片画布', 'warn'); return }
+  ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--vp-c-bg').trim() || '#ffffff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
+  if (!blob) { toast('PNG 生成失败，请重试', 'warn'); return }
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = 'hist-demo.png'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 400)
+  toast('当前直方图已导出 PNG（含框选、排除与叠层状态）')
 }
 </script>
 
 <template>
   <div class="intro-note" style="border-left-color:var(--vp-c-border);background:var(--vp-c-bg);padding:16px">
+    <div style="margin-bottom:10px"><b>演示专属控制</b> · 以下控件用于讲解机制，不与平台控件一一对应；排除规则为开发中预览，平台图表导出 PNG。</div>
     <div class="demo-controls">
       <label>分箱数 <input type="range" min="8" max="60" v-model.number="c.bins"><span>{{ c.bins }}</span></label>
       <label>样本量 <input type="range" min="200" max="1200" step="40" v-model.number="c.n"><span>{{ c.n }}</span></label>
@@ -188,7 +215,7 @@ function exportSvg() {
       <label><input type="checkbox" v-model="c.normal"> 正态曲线</label>
       <button class="m-btn" @click="rand">随机种子</button>
       <button class="m-btn" @click="reset">重置</button>
-      <button class="m-btn" @click="exportSvg">导出 SVG</button>
+      <button class="m-btn" @click="exportPng">导出 PNG</button>
     </div>
     <svg id="hist-svg" ref="svg" viewBox="0 0 760 320" class="demo-svg" role="img" aria-label="交互演示直方图：可拖框选子集或右键排除选中数据"
       @pointerdown="down" @pointermove="move" @pointerup="up" @contextmenu="ctx"></svg>
@@ -216,7 +243,7 @@ function exportSvg() {
       <button class="m-btn" style="margin-left:10px;padding:2px 10px" @click="brush = null">清除选择</button>
     </div>
     <div v-if="!exhausted" class="intro-note" style="margin-bottom:0">
-      {{ c.clip ? `已按 ${c.mult}×IQR 裁剪：围栏 [${stats.loF.toFixed(2)}, ${stats.hiF.toFixed(2)}]，剔除 ${stats.removed} 个离群点。对比开关前后的 CPK——这就是平台「异常值处理」的口径。` : '未裁剪：离群点把 STD 拉大、CPK 压低。勾选「IQR 裁剪」看剔除后的变化；在图上拖框可框选子集（默认阈值 A≥1.67 / B≥1.33 / C≥1.0），框选后右键「排除选中数据」可按选区剔除样本（演示）。' }}
+      {{ c.clip ? `已按 ${c.mult}×IQR 裁剪：围栏 [${stats.loF.toFixed(2)}, ${stats.hiF.toFixed(2)}]，剔除 ${stats.removed} 个离群点。对比开关前后的 CPK——这用于讲解平台「异常值处理」口径。` : '未裁剪：离群点把 STD 拉大、CPK 压低。勾选「IQR 裁剪」看剔除后的变化；在图上拖框可框选子集（默认阈值 A≥1.67 / B≥1.33 / C≥1.0），框选后右键「排除选中数据」可按选区剔除样本（开发中演示）。' }}
     </div>
   </div>
 </template>

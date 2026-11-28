@@ -18,7 +18,6 @@
 /** 模板标签（kebab，去掉 `el-` 前缀）。由绊线与 src 逐字比对。 */
 export const EP_TEMPLATE_COMPONENTS = [
   'alert',
-  'badge',
   'breadcrumb',
   'breadcrumb-item',
   'button',

@@ -137,6 +137,12 @@ test.describe('@p2 版本显示', { tag: ['@p2', '@global'] }, () => {
     await expect(dialog.getByText(`v${version}`)).toBeVisible()
     await expect(dialog.getByText(/构建/)).toBeVisible()
     await expect(dialog.getByText(/运行环境/)).toBeVisible()
+    await expect(dialog.getByText('项目人员')).toBeVisible()
+    await expect(dialog.getByText('开发者')).toBeVisible()
+    await expect(dialog.getByText('zhuliqun', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('捐赠者')).toBeVisible()
+    await expect(dialog.getByText('hezhoujie', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('duanzhiwei', { exact: true })).toBeVisible()
 
     // 可关闭
     await dialog.getByRole('button', { name: '关闭' }).click()

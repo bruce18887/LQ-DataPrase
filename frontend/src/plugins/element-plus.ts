@@ -21,7 +21,6 @@
 import type { App } from 'vue'
 import {
   ElAlert,
-  ElBadge,
   ElBreadcrumb,
   ElBreadcrumbItem,
   ElButton,
@@ -74,7 +73,6 @@ import {
 
 /** 样式逐件引入（EP 的 style/css 会连带把 base/popper/scrollbar 等依赖的 CSS 一起带进来）。 */
 import 'element-plus/es/components/alert/style/css'
-import 'element-plus/es/components/badge/style/css'
 import 'element-plus/es/components/breadcrumb/style/css'
 import 'element-plus/es/components/breadcrumb-item/style/css'
 import 'element-plus/es/components/button/style/css'
@@ -128,10 +126,9 @@ import 'element-plus/es/components/tag/style/css'
 import 'element-plus/es/components/tooltip/style/css'
 import 'element-plus/es/components/upload/style/css'
 
-/** 带 install 的件：模板里的 49 个标签 + 提供 v-loading 指令的 ElLoading。 */
+/** 带 install 的件：模板里的 48 个标签 + 提供 v-loading 指令的 ElLoading。 */
 const installables = [
   ElAlert,
-  ElBadge,
   ElBreadcrumb,
   ElBreadcrumbItem,
   ElButton,

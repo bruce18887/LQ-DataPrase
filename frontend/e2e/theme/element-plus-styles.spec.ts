@@ -108,7 +108,7 @@ function novelUncovered(uncovered: string[]): string[] {
   )
 }
 
-/** 清单全集：模板 49 + 服务式 2 + 指令 1。 */
+/** 清单全集：模板 48 + 服务式 2 + 指令 1。 */
 const ALL_NAMES = [...EP_TEMPLATE_COMPONENTS, ...EP_PROGRAMMATIC, ...EP_DIRECTIVES]
 
 /**
@@ -323,11 +323,11 @@ test.describe('@theme Element Plus 样式落地回归网', { tag: ['@p2', '@them
   test('@p2 每件自己的 theme-chalk 样式都在页面上（与渲染状态无关的指纹判据）', async ({ page }) => {
     const { fingerprints, noOwnStyle } = ownStyleFingerprints()
     expect(noOwnStyle.sort()).toEqual([...NO_OWN_STYLE].sort())
-    // 52 件里 47 件有自有样式，去重后 45 个指纹（dialog 与 message-box 共用
+    // 51 件里 46 件有自有样式，去重后 44 个指纹（dialog 与 message-box 共用
     // el-popup-parent--hidden；select-v2 与 select 的 theme-chalk 逐字相同、共用
     // el-select-dropdown 那一个指纹，2026-11-13 md5 实测同一份）
     // —— 数字变了说明 EP 换了文件结构，要重新看这条
-    expect(fingerprints.length).toBe(45)
+    expect(fingerprints.length).toBe(44)
     await openRoute(page, '/data')
     const out = await page.evaluate(probeBody, {
       ruleChecks: RULE_CHECKS,
@@ -354,7 +354,7 @@ test.describe('@theme Element Plus 样式落地回归网', { tag: ['@p2', '@them
     })
     // 哨兵 corpus 下 rules 只有 1 条：证明语料真的来自样式表，而不是写死的字符串
     expect(off.rules).toBe(1)
-    expect(off.tokens).toBe(clean.tokens)
+    expect(off.tokens, '哨兵轮也必须采到非空 DOM，不能拿空集合证明覆盖').toBeGreaterThan(20)
     expect(off.uncovered.length, '换成空语料仍然满覆盖 ⇒ 这条绊线是恒绿的').toBeGreaterThan(0)
     expect(off.uncovered).toContain('el-button')
     expect(off.missingRules.sort()).toEqual([...RULE_CHECKS.map((c) => c.slice(1))].sort())

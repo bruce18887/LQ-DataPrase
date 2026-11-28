@@ -32,7 +32,7 @@ const TOKEN = {
 } as const
 
 const introBtn = (page: Page) => page.locator('[data-testid=open-intro]')
-const bellBtn = (page: Page) => page.locator('.notification-badge .el-button')
+const bellBtn = (page: Page) => page.getByTestId('release-notes-trigger')
 const introIcon = (page: Page) => introBtn(page).locator('.el-icon')
 const bellIcon = (page: Page) => bellBtn(page).locator('.el-icon')
 

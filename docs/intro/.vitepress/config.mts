@@ -49,7 +49,7 @@ export default defineConfig({
           { text: '06 SFTP 浏览器与搜索', link: '/guide/06-sftp' },
           { text: '07 权重画图', link: '/guide/07-weight' },
           { text: '08 系统设置与双主题', link: '/guide/08-settings' },
-          { text: '09 用户与操作审计', link: '/guide/09-admin' },
+          { text: '09 用户、文件与操作审计', link: '/guide/09-admin' },
         ],
       },
       {
@@ -58,6 +58,7 @@ export default defineConfig({
           { text: '10 常见问题', link: '/guide/10-faq' },
           { text: '11 版本历程', link: '/guide/11-versions' },
           { text: '12 术语表', link: '/guide/12-glossary' },
+          { text: '13 功能覆盖矩阵', link: '/guide/13-feature-matrix' },
         ],
       },
     ],
@@ -83,7 +84,7 @@ export default defineConfig({
     lightModeSwitchTitle: '切换到浅色模式',
     darkModeSwitchTitle: '切换到夜间模式',
     footer: {
-      message: `基于 v${pkg.version} 演示环境 · 截图均为合成数据 · 编制 2026-11-12`,
+      message: `基于 v${pkg.version} 演示环境 · 截图均为合成数据 · 编制 2026-11-27`,
       copyright: 'LQ-DataPrase 产品介绍书 · 离线 serving 三形态分发',
     },
   },

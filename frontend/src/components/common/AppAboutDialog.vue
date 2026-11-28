@@ -28,6 +28,20 @@
           <dd>{{ isElectronEnv() ? 'Electron' : '浏览器' }} · {{ getPlatformLabel() }}</dd>
         </div>
       </dl>
+
+      <section class="about-people" aria-labelledby="about-people-title">
+        <h3 id="about-people-title" class="about-section-title">项目人员</h3>
+        <dl class="about-meta">
+          <div class="about-row">
+            <dt>开发者</dt>
+            <dd>zhuliqun</dd>
+          </div>
+          <div class="about-row">
+            <dt>捐赠者</dt>
+            <dd><span>hezhoujie</span><span class="about-name-sep">、</span><span>duanzhiwei</span></dd>
+          </div>
+        </dl>
+      </section>
     </div>
     <template #footer>
       <el-button size="small" @click="close">关闭</el-button>
@@ -106,5 +120,22 @@ onUnmounted(() => {
   margin: 0;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.about-people {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-2);
+}
+
+.about-section-title {
+  margin: 0;
+  font-size: var(--p-fs-small);
+  font-weight: 600;
+  color: var(--text);
 }
 </style>

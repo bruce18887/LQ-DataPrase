@@ -40,11 +40,11 @@ features:
     link: /guide/08-settings
   - icon: 🛡️
     title: 用户与审计
-    details: 角色权限、登录限流、十类事件留痕
+    details: 角色权限、登录限流、跨用户只读文件、十类事件留痕
     link: /guide/09-admin
   - icon: 🕘
     title: 版本历程
-    details: v0.4 → v0.8 的演进记录
+    details: v0.4 → v0.9 的演进记录
     link: /guide/11-versions
 ---
 

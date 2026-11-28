@@ -65,12 +65,8 @@
         v{{ APP_VERSION }}
       </button>
 
-      <!-- 通知图标 -->
-      <el-badge :value="notificationCount" :hidden="notificationCount === 0" class="notification-badge">
-        <el-button text circle class="icon-btn" aria-label="通知">
-          <el-icon :size="18" aria-hidden="true"><Bell /></el-icon>
-        </el-button>
-      </el-badge>
+      <!-- 版本更新：点击铃铛查看当前版本更新速览 -->
+      <ReleaseNotesPopover :details-url="introVersionUrl" />
 
       <!-- 用户菜单 -->
       <el-dropdown trigger="click" @command="handleCommand" @visible-change="onDropdownVisibleChange">
@@ -114,9 +110,10 @@
 import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
-import { Search, Bell, User, ArrowDown, Setting, SwitchButton, Reading } from '@element-plus/icons-vue'
+import { Search, User, ArrowDown, Setting, SwitchButton, Reading } from '@element-plus/icons-vue'
 import ThemeToggle from '../common/ThemeToggle.vue'
 import AccountDialog from './AccountDialog.vue'
+import ReleaseNotesPopover from './ReleaseNotesPopover.vue'
 import { useAboutDialog } from '../../composables/useAboutDialog'
 import { APP_VERSION } from '../../utils/version'
 // 角色标签的唯一语义来源是 utils/roleLabel（§7.3 兜底理由写在那份文件的注释里）；
@@ -129,7 +126,6 @@ const authStore = useAuthStore()
 const { open: openAbout } = useAboutDialog()
 
 const searchQuery = ref('')
-const notificationCount = ref(0)
 const dropdownVisible = ref(false)
 const accountDialogVisible = ref(false)
 
@@ -137,9 +133,15 @@ const onDropdownVisibleChange = (visible: boolean) => {
   dropdownVisible.value = visible
 }
 
-const openIntro = () => {
+const introUrl = (path = '') => {
   const base = window.__backendUrl__ || location.origin
-  window.open(new URL('intro/', base.endsWith('/') ? base : base + '/').href, '_blank', 'noopener')
+  return new URL(path ? `intro/${path}` : 'intro/', base.endsWith('/') ? base : base + '/').href
+}
+
+const introVersionUrl = introUrl('guide/11-versions')
+
+const openIntro = () => {
+  window.open(introUrl(), '_blank', 'noopener')
 }
 
 const displayName = computed(() => {
@@ -315,16 +317,6 @@ const handleCommand = (command: string) => {
 .version-badge:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
-}
-
-/* 通知图标 */
-.notification-badge {
-  line-height: 1;
-}
-
-:deep(.el-badge__content) {
-  background-color: var(--error);
-  border: none;
 }
 
 .icon-btn {
