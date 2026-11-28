@@ -8,6 +8,12 @@ def coerce_finite_series(df: pd.DataFrame, param: str) -> pd.Series:
     return filter_finite(df[param])
 
 
+def _row_number(label, fallback: int) -> int:
+    if isinstance(label, (int, np.integer)) and not isinstance(label, (bool, np.bool_)):
+        return int(label)
+    return fallback
+
+
 def build_fixed_subgroups(
     df: pd.DataFrame,
     param: str,
@@ -29,12 +35,13 @@ def build_fixed_subgroups(
             serial_end = None if pd.isna(serial_end) else serial_end.item() if hasattr(serial_end, 'item') else serial_end
         groups.append({
             'bucket_index': start // bucket_size,
-            'row_start': int(chunk.index[0]),
-            'row_end': int(chunk.index[-1]),
+            'row_start': _row_number(chunk.index[0], start),
+            'row_end': _row_number(chunk.index[-1], start + len(chunk) - 1),
             'serial_start': serial_start,
             'serial_end': serial_end,
             'total_n': int(len(chunk)),
             'valid_n': int(len(values)),
+            'is_tail': start + bucket_size >= len(df) and len(df) % bucket_size != 0,
             'values': values.to_numpy(dtype=float),
         })
     return groups
