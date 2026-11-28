@@ -434,8 +434,9 @@ describe('SPC 中性空态与纯投影行为', () => {
     expect(option.yAxis[1].max).toBeGreaterThan(Math.max(...mrValues, limits.mr_ucl))
   })
 
-  it('limits=null 时不画控制线，异常散点坐标仍完整保留', async () => {
+  it('防御性畸形响应 limits=null 时不画控制线，异常散点坐标仍完整保留', async () => {
     const { buildImrChartOption } = await scriptExports('components/spc/ImrChart.vue')
+    // 此组合真实 API 不可达：不足 20 点时后端提前返回 422，这里仅验证前端 option 对 limits=null 的防御性容错。
     const fixture = { ...imrFixture(), limits: null, insufficient_data: true }
     const option = buildImrChartOption(fixture, fakeImrTheme())
     expect(option.series[0]).not.toHaveProperty('markLine')
