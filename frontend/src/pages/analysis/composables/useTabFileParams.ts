@@ -1,4 +1,4 @@
-import { onScopeDispose, watch, type Ref } from 'vue'
+import { onScopeDispose, ref, watch, type Ref } from 'vue'
 import api from '../../../api'
 import type { DataFile } from '../../../types'
 import type { ExclusionRule } from '../exclusionRules'
@@ -53,6 +53,8 @@ export function useTabFileParams(opts: {
   const { ctx, files, filters, memoryKey } = opts
   let refreshTimer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
+  // 同 tick 的 1→null→1 会被 pre watcher 合并；保留同步 null 边界，供加载 watcher 识别。
+  const fileGeneration = ref(0)
 
   // 序号隔离同一实例内的旧请求；disposed 再隔离共享 ctx 跨 scope 的旧实例。
   // loading 只跟随最新请求或尚未到期的 refresh，不再被历史在途请求拖住。
@@ -180,9 +182,11 @@ export function useTabFileParams(opts: {
   }
 
   // reset 会先把 fileId 置 null；必须在 null 的同步边界先失效旧请求，且不能为了
-  // abort 额外补发一次旧文件请求。是否回退由下方 pre watcher 依据 oldId/oldList 判断。
+  // abort 额外补发一次旧文件请求。推进代际让同 tick 回到原 id 的加载 watcher 仍能触发；
+  // 是否回退由下方 pre watcher 依据 oldId/oldList 判断。
   watch(() => ctx.fileId.value, (id) => {
     if (id !== null) return
+    fileGeneration.value++
     invalidatePendingRequest()
     ctx.params.value = []
     if (ctx.selectedParam) ctx.selectedParam.value = ''
@@ -208,7 +212,7 @@ export function useTabFileParams(opts: {
     { immediate: true },
   )
 
-  watch(() => ctx.fileId.value, () => {
+  watch([() => ctx.fileId.value, fileGeneration], () => {
     // 立即请求已携带最新筛选快照，取代尚未执行的防抖请求。
     clearRefreshTimer()
     loadParams('file')

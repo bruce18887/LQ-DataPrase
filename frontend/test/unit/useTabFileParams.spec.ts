@@ -181,6 +181,65 @@ describe('useTabFileParams 请求生命周期', () => {
     expect(ctx.loading.value).toBe(false)
   })
 
+  it('首请求完成后同 tick null→原 id 只补发一次，迟到响应不覆盖新请求', async () => {
+    const ctx = createCtx()
+    const filters = ref<TabFilterPayload>(FILTER_A)
+    mount(ctx, filters)
+    await respond(histogramCalls[0], 1, ['P'])
+
+    filters.value = FILTER_B
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    const stale = histogramCalls[1]
+    expect(histogramCalls).toHaveLength(2)
+
+    ctx.fileId.value = null
+    ctx.fileId.value = 1
+    await nextTick()
+    expect(histogramCalls).toHaveLength(3)
+    expect(histogramCalls[2].payload.file_id).toBe(1)
+    expect(stale.signal?.aborted).toBe(true)
+    expect(ctx.params.value).toEqual([])
+    expect(ctx.selectedParam.value).toBe('')
+    expect(ctx.loading.value).toBe(true)
+
+    await respond(stale, 1, ['STALE'])
+    expect(ctx.params.value).toEqual([])
+    expect(ctx.selectedParam.value).toBe('')
+    expect(ctx.loading.value).toBe(true)
+
+    await respond(histogramCalls[2], 1, ['P', 'Q'])
+    expect(ctx.params.value).toEqual(['P', 'Q'])
+    expect(ctx.selectedParam.value).toBe('P')
+    expect(ctx.loading.value).toBe(false)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(histogramCalls).toHaveLength(3)
+  })
+
+  it('同 tick null→原 id 且 files 换新引用时只补发一次', async () => {
+    const ctx = createCtx()
+    const filters = ref<TabFilterPayload>(FILTER_A)
+    const files = ref([dataFile(1), dataFile(2)])
+    mount(ctx, filters, files)
+    await respond(histogramCalls[0], 1, ['P'])
+
+    ctx.fileId.value = null
+    files.value = [dataFile(1), dataFile(3)]
+    ctx.fileId.value = 1
+    await nextTick()
+    expect(ctx.fileId.value).toBe(1)
+    expect(histogramCalls).toHaveLength(2)
+    expect(histogramCalls[1].payload.file_id).toBe(1)
+    expect(ctx.loading.value).toBe(true)
+
+    await respond(histogramCalls[1], 1, ['P', 'Q'])
+    expect(ctx.params.value).toEqual(['P', 'Q'])
+    expect(ctx.selectedParam.value).toBe('P')
+    expect(ctx.loading.value).toBe(false)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(histogramCalls).toHaveLength(2)
+  })
+
   it('F0 在途时挂 F1 防抖，F0 先返回不得写列表或提前结束 loading', async () => {
     const ctx = createCtx()
     const filters = ref<TabFilterPayload>(FILTER_A)
