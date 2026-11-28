@@ -133,3 +133,19 @@ class DispatchFailureSettlementTests(TestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, 'error')
         self.assertIn('派发失败', job.error)
+
+    def test_a_running_row_is_not_clobbered_by_the_dispatch_settlement(self):
+        """窗口守卫：行已被别的通路推进到 running 时，结算不许覆它。
+
+        钉的是 `views.py::_dispatch` 里 `status='pending'` 这道过滤本身 —— 摘掉它本用例
+        即红（行会被「作业派发失败」盖成 error），其余用例全绿。
+        """
+        row = Job.objects.create(owner=self.user, kind='export_excel',
+                                 status='running', params={})
+        with mock.patch.object(executor, 'executor_available', return_value=True), \
+                mock.patch.object(executor, 'submit', side_effect=RuntimeError('boom')):
+            with self.assertRaises(RuntimeError):
+                JobSubmitView()._dispatch(row, {})
+        row.refresh_from_db()
+        self.assertEqual(row.status, 'running')
+        self.assertEqual(row.error, '')

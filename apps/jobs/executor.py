@@ -376,7 +376,7 @@ def submit(job: Job, task: dict) -> None:
     # 复核必须在那句 running update **之后**：丢弃若落在「已登记、行还没写成 running」
     # 那一格，快照带上这条但守卫命中 0 行 —— 先写 running 再复核才两格都盖得住。
     # 抛出去时行是 running 而不是 pending：`_dispatch` 接 `PoolBroken` 必走同步回落
-    # （done/error 两分支都终态），而开机自愈 `mark_interrupted_jobs` 的名单里只有 running。
+    # （done/error 两分支都终态），而开机自愈 `mark_interrupted_jobs` 的名单里 running 与 pending 都在。
     # thread lane 不比：它没有丢弃通路（`_download_pool` 只被 `reset_for_tests()` 换过，
     # 没有任何 `_discard_*`），而对它 `_pool is not pool` 恒真 —— 不加 lane 条件
     # 就是把每条下载都判成池坏（本族第三条判据钉着，别给它补死分支）。

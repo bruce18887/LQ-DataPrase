@@ -30,7 +30,7 @@ OFFLINE_COMMANDS = frozenset({
 
 
 def mark_interrupted_jobs():
-    """把所有 `running` 作业标为 `error`，返回受影响行数。
+    """把所有 `running`/`pending` 作业标为 `error`，返回受影响行数之和。
 
     刻意做成模块级函数（不内联进 `ready()`）：测试直接调它，不需要重启进程。
     """
