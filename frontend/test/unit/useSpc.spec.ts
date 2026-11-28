@@ -111,9 +111,18 @@ function dataFile(id: number): DataFile {
   return { id, filename: `${id}.csv` } as DataFile
 }
 
+const serialRule = (): ExclusionRule => ({ kind: 'serials', serials: ['S1'], serial_col: 'Serial_No' })
+
 function apiError(message: string, code: string) {
-  return Object.assign(new Error(message), {
-    response: { status: 422, data: { code, message } },
+  return Object.assign(new Error(message), { response: { status: 422, data: { code, message } } })
+}
+
+function stubStorage(rememberedFileId?: number) {
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => key === 'analysis.lastFile.spc' && rememberedFileId
+      ? String(rememberedFileId) : null,
+    setItem: () => {},
+    removeItem: () => {},
   })
 }
 
@@ -126,11 +135,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.resetAllMocks()
   setActivePinia(createPinia())
-  vi.stubGlobal('localStorage', {
-    getItem: () => null,
-    setItem: () => {},
-    removeItem: () => {},
-  })
+  stubStorage()
   scope = effectScope()
   histogramCalls = []
   capabilityCalls = []
@@ -191,9 +196,7 @@ async function setup(opts: { param?: string; rules?: ExclusionRule[] } = {}) {
 }
 
 /** 只清微任务队列，不推进 150ms 合并窗口。 */
-async function settleMicrotasks() {
-  await vi.advanceTimersByTimeAsync(0)
-}
+const settleMicrotasks = () => vi.advanceTimersByTimeAsync(0)
 
 const flushSpc = () => nextTick().then(settleMicrotasks)
 
@@ -285,7 +288,6 @@ describe('useSpc 请求失效', () => {
 
   it('bucket/file/param/filter 连改时，每次 watched change 都立即 abort 两条 lane', async () => {
     const { store } = await setup()
-
     const changes: Array<[string, () => void]> = [
       ['bucket', () => { store.bucketSize = 200 }],
       ['file', () => { store.fileId = 2 }],
@@ -303,7 +305,6 @@ describe('useSpc 请求失效', () => {
 
   it('旧成功/旧失败不能回写，trailing 请求使用最新 bucket/file/param/filter', async () => {
     const { store, spc } = await setup()
-
     store.bucketSize = 200
     store.fileId = 2
     store.selectedParam = 'Q'
@@ -330,7 +331,6 @@ describe('useSpc 请求失效', () => {
 
   it.each(['file', 'param'] as const)('缺少 %s 时 watched change 立即失效且不补发请求', async (kind) => {
     const { store, files, spc } = await setup()
-
     if (kind === 'file') {
       files.value = []
       store.fileId = null
@@ -349,7 +349,6 @@ describe('useSpc 请求失效', () => {
 
   it('账号重置使两条 lane 立即失效，并阻止 trailing 请求', async () => {
     const { store, spc } = await setup()
-
     store.reset()
     await flushSpc()
 
@@ -391,11 +390,7 @@ describe('useSpc 请求失效', () => {
     await vi.advanceTimersByTimeAsync(250)
     expect(histogramCalls).toHaveLength(2)
     const stale = histogramCalls[1]
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => key === 'analysis.lastFile.spc' ? '2' : null,
-      setItem: () => {},
-      removeItem: () => {},
-    })
+    stubStorage(2)
 
     store.fileId = 2
     store.reset()
@@ -418,12 +413,7 @@ describe('useSpc 请求失效', () => {
 
   it('reset 后旧列表不补发，新列表按 memory fallback 并立即请求', async () => {
     const { store, files } = await setup()
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => key === 'analysis.lastFile.spc' ? '2' : null,
-      setItem: () => {},
-      removeItem: () => {},
-    })
-
+    stubStorage(2)
     store.reset()
     await nextTick()
     expect(store.fileId).toBeNull()
@@ -453,7 +443,7 @@ describe('useSpc 请求失效', () => {
     await nextTick()
     expect(spc.selectedParam.value).toBe('P')
 
-    const rule: ExclusionRule = { kind: 'serials', serials: ['S1'], serial_col: 'Serial_No' }
+    const rule = serialRule()
     store.bin1Only = true
     store.exclusionRules = [rule]
     await nextTick()
@@ -491,7 +481,6 @@ describe('useSpc 请求失效', () => {
 
   it('scope 销毁后不执行 trailing 窗口内的 reload', async () => {
     const { spc } = await setup()
-
     spc.reload()
     const capabilityCount = capabilityCalls.length
     const imrCount = imrCalls.length
@@ -538,7 +527,6 @@ describe('useSpc 文件切换与筛选防抖', () => {
 
   it('筛选防抖到期前换文件只派发新文件的立即请求', async () => {
     const { store, spc } = await setup()
-
     store.bin1Only = true
     await nextTick()
     expect(histogramCalls, '筛选变化应先挂起 250ms 防抖请求').toHaveLength(1)
@@ -561,8 +549,21 @@ describe('useSpc 文件切换与筛选防抖', () => {
 })
 
 describe('useSpc 文件级排除规则', () => {
+  it('同 store 重挂载 immediate 回退先清规则，首个 histogram 只请求 file2', async () => {
+    const { store, files } = await setup({ rules: [serialRule()] })
+    scope.stop()
+    histogramCalls = []
+    files.value = [dataFile(2)]
+    scope = effectScope()
+    scope.run(() => useSpc(files))
+    expect(store.fileId).toBe(2)
+    expect(histogramCalls.map((call) => call.payload.file_id)).toEqual([2])
+    expect(histogramCalls[0].payload).toMatchObject({ file_id: 2, exclusions: [] })
+    expect(store.exclusionRules).toEqual([])
+  })
+
   it('非空 serial 排除在换文件时先清空，histogram 与后续 SPC 都发送 exclusions: []', async () => {
-    const rule: ExclusionRule = { kind: 'serials', serials: ['S1'], serial_col: 'Serial_No' }
+    const rule = serialRule()
     const { store, spc } = await setup({ rules: [rule] })
     expect(histogramCalls[0].payload.exclusions).toEqual([rule])
 

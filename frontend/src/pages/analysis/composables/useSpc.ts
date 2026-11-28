@@ -19,7 +19,7 @@ export function useSpc(files: Ref<DataFile[]>) {
   // 排除规则绑定文件；换文件后的同步参数列表请求必须先看到空规则。
   watch(fileId, () => {
     if (exclusionRules.value.length > 0) exclusionRules.value = []
-  })
+  }, { flush: 'sync' })
 
   useTabFileParams({
     ctx: { fileId, params, loading, selectedParam },
