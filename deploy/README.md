@@ -10,6 +10,8 @@
 | `lqdp.service` | `/etc/systemd/system/lqdp.service` |
 | `lqdp-backup.service` | `/etc/systemd/system/lqdp-backup.service` |
 | `lqdp-backup.timer` | `/etc/systemd/system/lqdp-backup.timer` |
+| `lqdp-backup-media.service` | `/etc/systemd/system/lqdp-backup-media.service` |
+| `lqdp-backup-media.timer` | `/etc/systemd/system/lqdp-backup-media.timer` |
 | `lqdp-prune-jobs.service` | `/etc/systemd/system/lqdp-prune-jobs.service` |
 | `lqdp-prune-jobs.timer` | `/etc/systemd/system/lqdp-prune-jobs.timer` |
 
@@ -26,19 +28,25 @@ $EDITOR /etc/lqdp/server.env
 grep -n CHANGE_ME /etc/lqdp/server.env     # 必须无输出，否则说明还有占位值没填
 
 systemd-analyze verify deploy/lqdp.service deploy/lqdp-backup.service deploy/lqdp-backup.timer \
+  deploy/lqdp-backup-media.service deploy/lqdp-backup-media.timer \
   deploy/lqdp-prune-jobs.service deploy/lqdp-prune-jobs.timer
 install -m 644 deploy/lqdp.service /etc/systemd/system/lqdp.service
 install -m 644 deploy/lqdp-backup.service /etc/systemd/system/lqdp-backup.service
 install -m 644 deploy/lqdp-backup.timer /etc/systemd/system/lqdp-backup.timer
+install -m 644 deploy/lqdp-backup-media.service /etc/systemd/system/lqdp-backup-media.service
+install -m 644 deploy/lqdp-backup-media.timer /etc/systemd/system/lqdp-backup-media.timer
 install -m 644 deploy/lqdp-prune-jobs.service /etc/systemd/system/lqdp-prune-jobs.service
 install -m 644 deploy/lqdp-prune-jobs.timer /etc/systemd/system/lqdp-prune-jobs.timer
 systemctl daemon-reload
 systemctl enable --now lqdp
 systemctl enable --now lqdp-backup.timer
+systemctl enable --now lqdp-backup-media.timer
 systemctl enable --now lqdp-prune-jobs.timer
 systemctl start lqdp-backup.service        # 先手跑一次，别等第二天
+systemctl start lqdp-backup-media.service
 systemctl start lqdp-prune-jobs.service    # 首次手跑，确认 prune 的判据行
 journalctl -u lqdp-backup.service --no-pager   # 看到 [backup] ok 才算数
+journalctl -u lqdp-backup-media.service --no-pager
 journalctl -u lqdp-prune-jobs.service --no-pager
 systemctl list-timers lqdp-prune-jobs.timer
 ```
@@ -59,10 +67,12 @@ systemctl list-timers lqdp-prune-jobs.timer
 - **不要用 cron 跑 `prune_jobs`**。同样拿不到 `EnvironmentFile`，作业目录需要
   `LQDP_SERVER_BASE_DIR`；用 `lqdp-prune-jobs.timer`。`--days=7` 是命令默认值，
   保留期已定 7 天（2026-11-22 拍板）；改口径只改 `ExecStart` 的 `--days`，不要改命令本体。
+- **不要用 cron 跑 `backup_media`**。cron 拿不到 `EnvironmentFile`，`MEDIA_ROOT`/`BASE_DIR` 会错；
+  用 `lqdp-backup-media.timer`。
 - **不要在环境文件的值后面写 `#` 注释**。systemd 不剥行内注释，`#` 之后的内容会成为值的一部分。
 - **方案 B（gunicorn）的模板不在本目录**。启用前先完成指南 §6 的两件先决实验。
 
 ## 验收与恢复
 
 首启六条验收、字体自检、SIGTERM 路径与恢复演练见指南 §1.2、§4、§7。
-`media/` 不备份；作业产物由 `lqdp-prune-jobs.timer` 按 `--days` 回收，SFTP 取回的数据文件仍不自动回收，上线前按保留期把盘配够。
+`media/` 由 `backup_media` 每日 03:50 备份到 `/srv/lqdp-backup`（保留 7 份）；作业产物由 `lqdp-prune-jobs.timer` 按 `--days` 回收；SFTP 取回的数据文件仍不自动回收，上线前按保留期把盘配够。
