@@ -91,7 +91,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
         # 请求级排除（spec §5.4 第 2 步）：先于所有统计派生口径，全排除 →
         # 400 empty_exclusions；excluded_count 按「排除后、其它筛选前」计数。
         df, excluded_count, exclusion_rules, excl_err = \
-            parse_and_apply_exclusions(request, df)
+            parse_and_apply_exclusions(request, df, metadata)
         if excl_err is not None:
             return excl_err
 

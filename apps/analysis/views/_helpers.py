@@ -131,12 +131,12 @@ def parse_filter_flags(request):
     }
 
 
-def parse_and_apply_exclusions(request, df):
+def parse_and_apply_exclusions(request, df, metadata=None):
     """请求级排除：返回过滤后的新帧、命中行数、规范化规则和结构化错误。"""
     from apps.analysis.services.data_services.exclusions import parse_exclusions
 
     raw = get_param(request, 'exclusions')
-    rules, mask, err = parse_exclusions(raw, df)
+    rules, mask, err = parse_exclusions(raw, df, metadata)
     if err is not None:
         return None, 0, [], err
     if mask is None or not bool(mask.any()):

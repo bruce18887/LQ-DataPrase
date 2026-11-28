@@ -195,8 +195,15 @@ export function useHistogram(
   watch(exclusions, () => loadHistogram(), { deep: true })
   watch(siteOnlyItemFail, () => loadHistogram())
 
+  /** 当前测试项的 RDL 规格限（排除面板快速选择 fail 用）；未加载 = null。 */
+  const paramLimits = computed(() => {
+    const r = histResult.value
+    if (!r) return null
+    return { min: r.lower_limit ?? null, max: r.upper_limit ?? null }
+  })
+
   return {
     histResult, statCards, rangeTableData, loadHistogram,
-    histLoading, histError, histErrorCode, excludedRowCount,
+    histLoading, histError, histErrorCode, excludedRowCount, paramLimits,
   }
 }

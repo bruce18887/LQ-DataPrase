@@ -96,6 +96,59 @@ test.describe('分析数据排除', { tag: ['@p1', '@analysis'] }, () => {
     await expect(page.locator('[data-exclusion-rule]')).toHaveCount(0)
   })
 
+  test('快速选择 fail 芯片：< Min / > Max / 全部 Fail', async ({ page }) => {
+    await openAnalysis(page)
+    await page.getByTestId('exclusion-rules-trigger').click()
+    const panel = page.locator('[data-exclusion-panel]')
+    const n = nValue(page)
+
+    // KELVIN_VIN 限值 [0,2]，夹具没有低于 0 的值：规则仍应被接受并出 chip，
+    // 但 N 不变 —— 同时证明「< Min」不是复用闭区间策略。
+    const belowResp = page.waitForResponse((r) =>
+      r.url().includes('/analysis/histogram/')
+      && r.request().postData()?.includes('"kind":"limit_fail"') === true
+      && r.request().postData()?.includes('"side":"below"') === true,
+    { timeout: 20_000 })
+    await page.getByTestId('exclusion-fail-below').click()
+    await belowResp
+    await expect(panel).toContainText('KELVIN_VIN < Min')
+    await expect(n).toHaveText('7')
+
+    const clearBelow = page.waitForResponse((r) =>
+      r.url().includes('/analysis/histogram/')
+      && r.request().postData()?.includes('"exclusions":[]') === true,
+    { timeout: 20_000 })
+    await page.getByTestId('exclusion-clear').click()
+    await clearBelow
+
+    // > Max：3.0 / 5000 / 2.5 三颗；等于 2.0 的不算 fail。
+    const aboveResp = page.waitForResponse((r) =>
+      r.url().includes('/analysis/histogram/')
+      && r.request().postData()?.includes('"side":"above"') === true,
+    { timeout: 20_000 })
+    await page.getByTestId('exclusion-fail-above').click()
+    await aboveResp
+    await expect(panel).toContainText('KELVIN_VIN > Max')
+    await expect(n).toHaveText('4')
+    await expect(panel).toContainText('已排除 3 行')
+
+    const clearAbove = page.waitForResponse((r) =>
+      r.url().includes('/analysis/histogram/')
+      && r.request().postData()?.includes('"exclusions":[]') === true,
+    { timeout: 20_000 })
+    await page.getByTestId('exclusion-clear').click()
+    await clearAbove
+
+    const anyResp = page.waitForResponse((r) =>
+      r.url().includes('/analysis/histogram/')
+      && r.request().postData()?.includes('"side":"any"') === true,
+    { timeout: 20_000 })
+    await page.getByTestId('exclusion-fail-any').click()
+    await anyResp
+    await expect(panel).toContainText('KELVIN_VIN 全部 Fail')
+    await expect(n).toHaveText('4')
+  })
+
   test('直方图右键排除选中数据', async ({ page }) => {
     await openAnalysis(page)
     const host = `${SINGLE} [data-chart-key="hist"] .chart-b`

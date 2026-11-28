@@ -46,6 +46,40 @@
           排除范围
         </button>
       </div>
+      <div class="exclusion-quick">
+        <span class="exclusion-quick__label">快速选择 Fail</span>
+        <button
+          type="button"
+          class="exclusion-btn"
+          data-testid="exclusion-fail-below"
+          :disabled="!canBelow"
+          :title="canBelow ? `排除 ${currentParam} < Min 的芯片` : limitHint"
+          @click="addLimitFail('below')"
+        >
+          排除 &lt; Min
+        </button>
+        <button
+          type="button"
+          class="exclusion-btn"
+          data-testid="exclusion-fail-above"
+          :disabled="!canAbove"
+          :title="canAbove ? `排除 ${currentParam} > Max 的芯片` : limitHint"
+          @click="addLimitFail('above')"
+        >
+          排除 &gt; Max
+        </button>
+        <button
+          type="button"
+          class="exclusion-btn"
+          data-testid="exclusion-fail-any"
+          :disabled="!canAny"
+          :title="canAny ? `排除 ${currentParam} 全部 Fail 的芯片` : limitHint"
+          @click="addLimitFail('any')"
+        >
+          排除全部 Fail
+        </button>
+      </div>
+      <div v-if="limitHint" class="exclusion-hint">{{ limitHint }}</div>
       <div v-if="validationError" class="exclusion-error">{{ validationError }}</div>
       <div v-if="rules.length" class="exclusion-rules">
         <span
@@ -92,23 +126,40 @@
  * 底部「已排除 N 行」来自后端 `excluded_row_count`（排除后、其它筛选前的行数差），
  * 前端不自己数——规则对行的映射只有后端（含序列列 dtype 归一）知道。
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import {
-  appendExclusionRule, createRangeRule, exclusionLabel, parseSerialInput,
-  removeExclusionAt, type ExclusionRule,
+  appendExclusionRule, createLimitFailRule, createRangeRule, exclusionLabel,
+  parseSerialInput, removeExclusionAt,
+  type ExclusionRule, type LimitFailSide, type ParamLimits,
 } from '../exclusionRules'
 
 const props = withDefaults(defineProps<{
   rules: ExclusionRule[]
   currentParam?: string
   excludedCount?: number
-}>(), { currentParam: '', excludedCount: 0 })
+  /** 当前测试项的规格限（来自直方图响应）；null = 尚未加载 */
+  paramLimits?: ParamLimits | null
+}>(), { currentParam: '', excludedCount: 0, paramLimits: null })
 
 const emit = defineEmits<{ 'update:rules': [rules: ExclusionRule[]] }>()
 const serialText = ref('')
 const loText = ref('')
 const hiText = ref('')
 const validationError = ref('')
+
+const canBelow = computed(
+  () => !!props.currentParam && props.paramLimits?.min != null,
+)
+const canAbove = computed(
+  () => !!props.currentParam && props.paramLimits?.max != null,
+)
+const canAny = computed(() => canBelow.value || canAbove.value)
+const limitHint = computed(() => {
+  if (!props.currentParam) return '请先选择测试项'
+  if (!props.paramLimits) return '限值加载中…'
+  if (!canAny.value) return '该测试项没有有效 Min/Max'
+  return ''
+})
 
 function addSerials() {
   const serials = parseSerialInput(serialText.value)
@@ -125,6 +176,13 @@ function addRange() {
   emit('update:rules', appendExclusionRule(props.rules, result.rule))
   loText.value = ''
   hiText.value = ''
+}
+
+function addLimitFail(side: LimitFailSide) {
+  const result = createLimitFailRule(props.currentParam, side)
+  if ('error' in result) { validationError.value = result.error; return }
+  validationError.value = ''
+  emit('update:rules', appendExclusionRule(props.rules, result.rule))
 }
 
 function remove(index: number) {
@@ -150,6 +208,9 @@ function remove(index: number) {
   border-radius: 4px; padding: 4px 8px; font-size: var(--p-fs-dense); cursor: pointer;
 }
 .exclusion-btn:disabled { opacity: .5; cursor: default; }
+.exclusion-quick { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.exclusion-quick__label { font-size: var(--p-fs-micro); color: var(--text-2); }
+.exclusion-hint { font-size: var(--p-fs-micro); color: var(--text-3); }
 .exclusion-error { color: var(--error-2); font-size: var(--p-fs-micro); }
 .exclusion-rules { display: flex; flex-wrap: wrap; gap: 6px; }
 .exclusion-chip {

@@ -39,6 +39,7 @@
           v-model:iqr-multiplier="iqrMultiplier"
           show-exclusions
           :current-param="localSelectedParam"
+          :current-param-limits="paramLimits"
           :excluded-row-count="excludedRowCount"
           v-model:exclusion-rules="exclusionRules"
         />
@@ -387,6 +388,7 @@ const {
   histError,
   histErrorCode,
   excludedRowCount,
+  paramLimits,
   loadHistogram,
 } = useHistogram(
   () => fileId.value,

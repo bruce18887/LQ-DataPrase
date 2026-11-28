@@ -1,10 +1,15 @@
-"""统一 exclusions 规则：校验、行级并集掩码与缓存键规范化。"""
+"""统一 exclusions 规则：校验、行级并集掩码与缓存键规范化。
+
+三种 kind：``serials``（序列号）、``value_range``（闭区间值域）、
+``limit_fail``（按文件 Min/Max 严格越限，side=below/above/any）。
+"""
 import json
 import math
 
 import pandas as pd
 
-from apps.analysis.services.statistics import get_1d_from, get_serial_column
+from apps.analysis.services.statistics import (
+    get_1d_from, get_serial_column, resolve_spec_limits)
 from apps.analysis.services.statistics.helpers import false_mask
 from apps.common.errors import error_response
 
@@ -94,7 +99,40 @@ def _range_mask(df, rule):
     return values.between(lo, hi)
 
 
-def parse_exclusions(raw, df):
+def _parse_limit_fail_rule(item, df, metadata):
+    param = item.get('param')
+    if not isinstance(param, str) or not param or param not in df.columns:
+        return None, error_response('invalid_exclusions', 'limit_fail.param 必须是文件中的列')
+    side = item.get('side')
+    if side not in ('below', 'above', 'any'):
+        return None, error_response(
+            'invalid_exclusions', 'limit_fail.side 只能是 below/above/any')
+    lower, upper = resolve_spec_limits(metadata or {}, param)
+    if side == 'below' and lower is None:
+        return None, error_response('invalid_exclusions', '该测试项没有有效下限')
+    if side == 'above' and upper is None:
+        return None, error_response('invalid_exclusions', '该测试项没有有效上限')
+    if side == 'any' and lower is None and upper is None:
+        return None, error_response('invalid_exclusions', '该测试项没有有效上下限')
+    return {'kind': 'limit_fail', 'param': param, 'side': side}, None
+
+
+def _limit_fail_mask(df, rule, metadata):
+    values = pd.to_numeric(get_1d_from(df, rule['param']), errors='coerce')
+    lower, upper = resolve_spec_limits(metadata or {}, rule['param'])
+    if rule['side'] == 'below':
+        return values < lower
+    if rule['side'] == 'above':
+        return values > upper
+    mask = false_mask(df.index)
+    if lower is not None:
+        mask = mask | (values < lower)
+    if upper is not None:
+        mask = mask | (values > upper)
+    return mask
+
+
+def parse_exclusions(raw, df, metadata=None):
     parsed = _as_rule_list(raw)
     if parsed is None:
         return [], None, error_response(
@@ -112,9 +150,12 @@ def parse_exclusions(raw, df):
             rule, serial_count, err = _parse_serials_rule(item, serial_count, df)
         elif kind == 'value_range':
             rule, err = _parse_range_rule(item, df)
+        elif kind == 'limit_fail':
+            rule, err = _parse_limit_fail_rule(item, df, metadata)
         else:
             rule, err = None, error_response(
-                'invalid_exclusions', 'exclusion.kind 只能是 serials 或 value_range')
+                'invalid_exclusions',
+                'exclusion.kind 只能是 serials / value_range / limit_fail')
         if err is not None:
             return [], None, err
         rules.append(rule)
@@ -126,6 +167,8 @@ def parse_exclusions(raw, df):
             rule_mask, err = _serials_mask(df, rule)
             if err is not None:
                 return [], None, err
+        elif rule['kind'] == 'limit_fail':
+            rule_mask = _limit_fail_mask(df, rule, metadata)
         else:
             rule_mask = _range_mask(df, rule)
         mask = mask | rule_mask
@@ -140,6 +183,12 @@ def exclusions_cache_key(rules):
                 'kind': 'serials',
                 'serials': sorted({repr(s) for s in rule['serials']}),
                 'serial_col': rule.get('serial_col') or '',
+            })
+        elif rule['kind'] == 'limit_fail':
+            canonical.append({
+                'kind': 'limit_fail',
+                'param': rule['param'],
+                'side': rule['side'],
             })
         else:
             canonical.append({

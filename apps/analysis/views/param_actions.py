@@ -58,7 +58,7 @@ class ParamStatActions:
             return error_response(err)
         # 请求级排除先于一切统计派生（与 histogram 同一步骤次序）
         df, _excluded_count, _exclusion_rules, excl_err = \
-            parse_and_apply_exclusions(request, df)
+            parse_and_apply_exclusions(request, df, metadata)
         if excl_err is not None:
             return excl_err
 
@@ -128,7 +128,7 @@ class ParamStatActions:
             return error_response(err)
         # 请求级排除先于一切统计派生（与 histogram 同一步骤次序）
         df, _excluded_count, _exclusion_rules, excl_err = \
-            parse_and_apply_exclusions(request, df)
+            parse_and_apply_exclusions(request, df, metadata)
         if excl_err is not None:
             return excl_err
 
@@ -166,7 +166,7 @@ class ParamStatActions:
             return error_response(err)
         # 请求级排除先于一切统计派生（与 histogram 同一步骤次序）
         df, _excluded_count, _exclusion_rules, excl_err = \
-            parse_and_apply_exclusions(request, df)
+            parse_and_apply_exclusions(request, df, metadata)
         if excl_err is not None:
             return excl_err
 

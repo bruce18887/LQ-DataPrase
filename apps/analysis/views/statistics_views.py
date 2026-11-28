@@ -114,7 +114,7 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
             return error_response(err)
         # 请求级排除先于一切统计派生（与 histogram 同一步骤次序）
         df, _excluded_count, _exclusion_rules, excl_err = \
-            parse_and_apply_exclusions(request, df)
+            parse_and_apply_exclusions(request, df, metadata)
         if excl_err is not None:
             return excl_err
         # 「仅此项 Fail」资格按排除后的完整帧判定：df_fail_base 必须在 bin1
@@ -362,7 +362,7 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
             return error_response(err)
         # 请求级排除先于一切统计派生（与 histogram 同一步骤次序）
         df, _excluded_count, _exclusion_rules, excl_err = \
-            parse_and_apply_exclusions(request, df)
+            parse_and_apply_exclusions(request, df, metadata)
         if excl_err is not None:
             return excl_err
 

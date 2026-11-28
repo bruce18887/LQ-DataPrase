@@ -54,6 +54,7 @@
         <ExclusionRulesPanel
           :rules="exclusionRules"
           :current-param="currentParam"
+          :param-limits="currentParamLimits"
           :excluded-count="excludedRowCount"
           @update:rules="emit('update:exclusionRules', $event)"
         />
@@ -117,7 +118,7 @@
 import { computed } from 'vue'
 import type { OutlierMode } from '../../../stores/analysisTabs'
 import ExclusionRulesPanel from './ExclusionRulesPanel.vue'
-import type { ExclusionRule } from '../exclusionRules'
+import type { ExclusionRule, ParamLimits } from '../exclusionRules'
 
 const props = withDefaults(defineProps<{
   ignoreNoLimit: boolean
@@ -142,6 +143,8 @@ const props = withDefaults(defineProps<{
   showExclusions?: boolean
   /** 排除面板里的「当前参数」（值域规则的作用对象） */
   currentParam?: string
+  /** 当前测试项规格限；null = 尚未加载，快速选择按钮禁用 */
+  currentParamLimits?: ParamLimits | null
   /** 后端回的行数差（`excluded_row_count`），面板底部「已排除 N 行」 */
   excludedRowCount?: number
   /** 排除规则（v-model:exclusion-rules；状态归属调用方的 store） */
@@ -155,6 +158,7 @@ const props = withDefaults(defineProps<{
   variant: 'card',
   showExclusions: false,
   currentParam: '',
+  currentParamLimits: null,
   excludedRowCount: 0,
   exclusionRules: () => [],
 })

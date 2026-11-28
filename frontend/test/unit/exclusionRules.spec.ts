@@ -11,6 +11,7 @@ vi.mock('../../src/stores/theme', () => ({ useThemeStore: () => ({ currentTheme:
 
 import {
   appendExclusionRule,
+  createLimitFailRule,
   createRangeRule,
   exclusionLabel,
   parseSerialInput,
@@ -105,6 +106,33 @@ describe('exclusionRules', () => {
     expect(exclusionLabel({ kind: 'serials', serials: [1, 2] })).toBe('序列号 2 条')
     expect(exclusionLabel({ kind: 'value_range', param: 'VCC', lo: 1.2, hi: null }))
       .toBe('VCC ∈ [1.2, +∞]')
+  })
+
+  it('createLimitFailRule 校验当前参数，三种 side 文案固定', () => {
+    expect(createLimitFailRule('', 'below')).toEqual({ error: '请先选择测试项' })
+    expect(createLimitFailRule('VCC', 'below')).toEqual({
+      rule: { kind: 'limit_fail', param: 'VCC', side: 'below' },
+    })
+    expect(exclusionLabel({ kind: 'limit_fail', param: 'VCC', side: 'below' }))
+      .toBe('VCC < Min')
+    expect(exclusionLabel({ kind: 'limit_fail', param: 'VCC', side: 'above' }))
+      .toBe('VCC > Max')
+    expect(exclusionLabel({ kind: 'limit_fail', param: 'VCC', side: 'any' }))
+      .toBe('VCC 全部 Fail')
+  })
+
+  it('limit_fail 按参数+方向判重，方向不同不合并', () => {
+    const base = [{ kind: 'limit_fail' as const, param: 'VCC', side: 'below' as const }]
+    expect(appendExclusionRule(base, { kind: 'limit_fail', param: 'VCC', side: 'below' })).toBe(base)
+    expect(appendExclusionRule(base, { kind: 'limit_fail', param: 'VCC', side: 'above' }))
+      .toHaveLength(2)
+  })
+
+  it('limit_fail 请求体只保留 kind/param/side', () => {
+    const rule: any = { kind: 'limit_fail', param: 'VCC', side: 'any', uiOnly: 'x' }
+    expect(toRequestExclusions([rule])).toEqual([
+      { kind: 'limit_fail', param: 'VCC', side: 'any' },
+    ])
   })
 })
 

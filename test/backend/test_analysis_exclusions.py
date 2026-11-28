@@ -38,6 +38,10 @@ def _frame():
     })
 
 
+def _limit_meta():
+    return {'format': 'CTA8290D', 'mins': {'A': '2'}, 'maxs': {'A': '10'}}
+
+
 def _request(payload):
     # 直接调 helper 而非走视图时，工厂返回的是裸 WSGIRequest（没有 .data），
     # 裸 Request 又没有配置 parsers；get_param 读 request.data，故两者都要补。
@@ -129,6 +133,43 @@ class ParseExclusionsTests(SimpleTestCase):
         _, _, err = parse_exclusions(huge, _frame())
         self.assertEqual(err.data['code'], 'invalid_exclusions')
 
+    def test_limit_fail_is_strict_and_never_excludes_equal_limits(self):
+        # A = [1, 10, 2, 11]，Min=2、Max=10：等于限值的 10 / 2 都不是 fail。
+        expected = {
+            'below': [True, False, False, False],
+            'above': [False, False, False, True],
+            'any': [True, False, False, True],
+        }
+        for side, want in expected.items():
+            rules, mask, err = parse_exclusions(
+                [{'kind': 'limit_fail', 'param': 'A', 'side': side}],
+                _frame(), _limit_meta())
+            self.assertIsNone(err, side)
+            self.assertEqual(mask.tolist(), want, side)
+            self.assertEqual(rules[0], {'kind': 'limit_fail', 'param': 'A', 'side': side})
+
+    def test_limit_fail_rejects_missing_limits_side_and_bad_param(self):
+        bad = [
+            [{'kind': 'limit_fail', 'param': 'A', 'side': 'both'}],
+            [{'kind': 'limit_fail', 'param': 'NOPE', 'side': 'any'}],
+            [{'kind': 'limit_fail', 'param': 'A', 'side': 'below'}],
+        ]
+        metas = [_limit_meta(), _limit_meta(),
+                 {'format': 'CTA8290D', 'mins': {'A': ''}, 'maxs': {'A': '10'}}]
+        for raw, meta in zip(bad, metas):
+            _, _, err = parse_exclusions(raw, _frame(), meta)
+            self.assertIsNotNone(err, raw)
+            self.assertEqual(err.status_code, 400)
+            self.assertEqual(err.data['code'], 'invalid_exclusions')
+
+    def test_limit_fail_cache_key_includes_side(self):
+        below = [{'kind': 'limit_fail', 'param': 'A', 'side': 'below'}]
+        above = [{'kind': 'limit_fail', 'param': 'A', 'side': 'above'}]
+        self.assertNotEqual(exclusions_cache_key(below), exclusions_cache_key(above))
+        self.assertEqual(
+            exclusions_cache_key(below),
+            exclusions_cache_key([dict(below[0])]))
+
     def test_cache_key_is_order_insensitive_but_type_sensitive(self):
         a = [{'kind': 'serials', 'serials': [2, 1]}]
         b = [{'kind': 'serials', 'serials': [1, 2]}]
@@ -162,6 +203,16 @@ class ApplyExclusionsHelperTests(SimpleTestCase):
         self.assertEqual(count, 2)
         self.assertEqual(out['Serial_No'].tolist(), [1, 3])
         self.assertEqual(len(rules), 1)
+
+    def test_limit_fail_helper_receives_metadata(self):
+        out, count, rules, err = parse_and_apply_exclusions(
+            _request({'exclusions': [
+                {'kind': 'limit_fail', 'param': 'A', 'side': 'any'}
+            ]}), _frame(), _limit_meta())
+        self.assertIsNone(err)
+        self.assertEqual(count, 2)
+        self.assertEqual(out['Serial_No'].tolist(), [2, 3])
+        self.assertEqual(rules[0]['side'], 'any')
 
     def test_all_rows_excluded_is_structured_400(self):
         out, count, rules, err = parse_and_apply_exclusions(
