@@ -255,7 +255,7 @@
 
 **证据**
 
-- 备份命令明确排除 media：`apps/common/management/commands/backup_db.py:8-11,82-86`。
+- `backup_db` 只备库与两伴生文件；`media/` 由 `backup_media` 单独打包（OPS-02 已落地，排除 `temp/`），见 `apps/common/management/commands/backup_media.py`。
 - 浏览器直接上传也受支持：`apps/datafiles/views/file_views.py:367-451`。
 - SFTP 取回文件无自动回收：`docs/reference/server-deployment.md:250-256`。
 - 组合迁移 `0009` 不可逆改写历史归属：`apps/datafiles/migrations/0009_combination_kind_batch_name.py:1-7,55-84`。

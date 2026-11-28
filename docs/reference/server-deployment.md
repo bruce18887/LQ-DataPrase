@@ -199,7 +199,8 @@ LQDP_BACKUP_KEEP=30 .venv/bin/python manage.py backup_db     # 保留份数也�
   缺任何一个都恢复不出可用实例。
 - 备份目录同样必须是本地盘。
 - 定时调度用 systemd timer（OS 已拍板 Linux，2026-10-23）。**不要**直接写 cron ——
-  cron 拿不到 §3.1 那个环境文件，`backup_db` 会因为缺 `LQDP_SERVER_BASE_DIR` 直接拒跑。
+  cron 拿不到 §3.1 那个环境文件，命令会落到开发档默认目录（甚至可能在 `--dest` 留下空快照）；
+  用 systemd timer 或在手工命令前 sourcing 环境文件。
   模板是 `deploy/lqdp-backup.service` 与 `deploy/lqdp-backup.timer`：
 
 ```
@@ -525,6 +526,7 @@ systemctl enable --now lqdp
 # 3) nginx 与证书：模板默认读 /etc/nginx/ssl，现场没有正式证书就先生成自签
 apt install nginx                     # 或发行版等价命令；全新机器不装，下面的 nginx -t 会 command not found
 nginx -v                              # 确认已装及其版本
+systemctl enable --now nginx          # RHEL 系全新机不 enable，下面 systemctl reload 处会失败
 install -d -m 750 /etc/nginx/ssl
 openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=LQ-DataPrase" \
   -addext "subjectAltName=DNS:lqdp.example.internal,IP:<LAN_IP>,IP:127.0.0.1" \
