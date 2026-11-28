@@ -1229,3 +1229,11 @@
 - **现象**：本批只加晶圆图信息条，全量 `npm run test:unit` 却红在 `elementPlusUsage.spec.ts`（清单有 `badge`、src 扫不到）。
 - **根因**：另一会话在同一工作树里把 Topbar 的 `<el-badge>` 换成了 `ReleaseNotesPopover.vue`（未提交），清单未同步；`git show HEAD:src/components/layout/Topbar.vue` 有 `el-badge`、工作树没有 ⇒ 红属在途改动，与本批无关。
 - **规则**：共享工作树跑全量/affected 前先 `git status --short` 分清 ` M` 与 `??` 的归属；红在非本批文件时用 `git show HEAD:<file>` 对照工作树定性，跑「排除该文件」的剩余全量（`npx vitest run --exclude ...`）+ 本模块定向 e2e，别改别人的清单、也别把它当自己的回归。mixed 文档（todo/intro）只暂存本批 hunk：`git reset HEAD -- <file>` 后按 HEAD→本批内容生成补丁再 `git apply --cached`，别把他人条目带进提交。
+
+## 2026-11-28 晶圆悬停「数据在、界面没有」的两层断点：点位映射白名单 + 去重后的位置≠索引
+
+- **现象**：T1 断言 points 带 `fail_first`、T2 断言 formatter 文案，e2e 悬停仍只有 Serial/Bin；两层各自绿，链路中间断两次。
+- **根因①**：`toPt()` 是白名单映射（value/serial/bin/site/status），新加的 `fail_first/fail_last/only_bin_fail` 被静默丢弃；T2 只测 formatter 输入，没测 option 的 series data。**规则**：任何新增点位字段都必须同时在 option 层断言（series.data 有该键），不能只测消费端。
+- **根因②**：`valid_idx` 是 numpy 位置，`fail_cells` 的键是 df.index；`dedupe_by_coordinate` 后索引变成 1,2，按位置更新会把 fail 明细挂到邻居 die 上（points 的 serial 因走 iloc 仍是对的，掩盖了问题）。**规则**：位置切片与行键映射分两套变量，跨去重/过滤时用 `df.index[i]` 对齐，并配「重复坐标保留最新」用例。
+- **e2e 取数**：ECharts `getOption()` 不保留 data item 的自定义字段；本仓 wafer 图暴露了 `__echartsInstance__`，用捕获的 API 响应选目标点 + `convertToPixel` + `mouse.move` 断真实 tooltip，比读 option 更承重。
+- **600 行**：本批三处触线均以真实拆分收口（browser grid models、view helper、useHistogram 派生），不要加豁免。
