@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { COVERAGE } from '../coverage'
-import { FEATURES } from '../features'
+import { FEATURES, FEATURE_GROUP_LABELS } from '../features'
 
 const chapterTitles: Record<string, string> = {
   'guide/01-overview': '01 产品概览与全局入口',
@@ -14,40 +14,12 @@ const chapterTitles: Record<string, string> = {
   'guide/09-admin': '09 用户、文件与操作审计',
 }
 
-const keyLabels: Record<string, string> = {
-  topbar: '顶栏全局入口',
-  about: '关于对话框',
-  login: '登录',
-  connect: '首次连接',
-  settings: '系统设置',
-  dashSingle: '单文件分析',
-  dashBatch: '批次良率',
-  fileList: '文件列表',
-  batchData: '组合管理',
-  viewData: '查看数据',
-  exportTool: '导出工具',
-  compare: '文件对比',
-  gage: 'Gage Summary',
-  buyoff: 'Buyoff Form',
-  analysisSingle: '单文件分析',
-  wafer: '晶圆图',
-  site3d: '3D Site 对比',
-  multifile: '多文件分析',
-  corr: '相关性对比',
-  sftpBrowse: '浏览与下载',
-  sftpSearch: '搜索',
-  weight: '权重画图',
-  account: '个人资料与自助改密',
-  admin: '用户管理与操作审计',
-  adminFiles: '跨用户文件',
-}
-
 const sections = Object.entries(COVERAGE).map(([path, keys]) => ({
   path,
   title: chapterTitles[path] || path,
   groups: keys.map((key) => ({
     key,
-    label: keyLabels[key] || key,
+    label: FEATURE_GROUP_LABELS[key] || key,
     features: (FEATURES[key] || []).filter((feature) => feature.dev !== true),
   })),
 }))
@@ -55,7 +27,7 @@ const sections = Object.entries(COVERAGE).map(([path, keys]) => ({
 
 <template>
   <div class="feature-matrix">
-    <div class="intro-note">本表由介绍书功能清单自动生成，只列已发布版本功能；点击功能名可跳到对应章节的功能卡。</div>
+    <div class="intro-note">本表由介绍书功能清单自动生成，只列当前网页端能力；点击功能名会跳到对应功能组并展开完整能力清单。</div>
     <section v-for="section in sections" :key="section.path" class="matrix-section">
       <h2>{{ section.title }}</h2>
       <div v-for="group in section.groups" :key="group.key" class="matrix-group">
@@ -72,6 +44,7 @@ const sections = Object.entries(COVERAGE).map(([path, keys]) => ({
                     :data-matrix-feature-id="feature.id"
                     :href="`/intro/${section.path}#feature-${feature.id}`"
                   >{{ feature.t }}</a>
+                  <span v-if="feature.since" class="tag ok matrix-new">NEW</span>
                 </td>
                 <td>{{ feature.d }}</td>
                 <td>{{ feature.how }}</td>
@@ -106,6 +79,11 @@ const sections = Object.entries(COVERAGE).map(([path, keys]) => ({
 .matrix-table td:first-child {
   min-width: 190px;
   font-weight: 600;
+}
+
+.matrix-new {
+  margin-left: 6px;
+  font-size: 9px;
 }
 
 .matrix-table a {

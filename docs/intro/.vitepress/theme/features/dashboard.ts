@@ -1,6 +1,6 @@
 import type { Feat } from './types'
 
-/** 已发布版本口径；每张卡对应一个可观察功能、控件、列或状态。 */
+/** 当前网页端口径；每张卡对应一个可观察功能、控件、列或状态。 */
 export const dashSingle: Feat[] = [
   { id: 'dashboard.single.tab', t: '单文件分析页签', d: '仪表板默认进入「单文件分析」，围绕一个已上传文件展示 KPI、告警、Bin、Site、测试项、UPH 与 HTML 报表。', how: '在仪表板顶部点「单文件分析」；切换页签不会把批次选择混入本页。' },
   { id: 'dashboard.single.file-select.control', t: '文件下拉控件', d: '单选已上传文件，选中的文件决定整页数据；加载文件列表时下拉显示加载状态。', how: '点开下拉，确认目标文件后选择；不要用批次页的批次选择器代替它。' },
@@ -21,7 +21,7 @@ export const dashSingle: Feat[] = [
   { id: 'dashboard.single.state.stale-data-mask', t: '切文件时旧数据遮罩', d: '新汇总请求期间旧数据仍保留在数据区，但由「正在加载所选文件的数据...」遮罩覆盖并阻断点击。', how: '等遮罩消失后再读新文件结果，避免把旧参数行与新文件 ID 混用。' },
   { id: 'dashboard.single.overview-strip', t: 'Overview 总览带', d: '一行展示程序、总记录、Pass、Fail、Yield、UPH、测试时长、测试开始，并在右侧显示数据格式 chip。', how: '选文件后先核对程序与格式，再检查总量、良率和吞吐是否属于同一批数据。' },
   { id: 'dashboard.single.overview.format', t: '数据格式标识', d: '格式来自解析结果 metrics.format；非 N/A 时在总览带右侧显示中性 chip。', how: '用格式确认 Bin 列、Site 列与测试时间列的解析口径是否适用。' },
-  { id: 'dashboard.single.overview.record-count', t: '总记录与去重边界', d: '发布版总记录等于解析 DataFrame 行数；CP 同坐标重测记录不按坐标去重，不能把后续版本的 die 去重口径套到本页。', how: '核对原始记录数；若需比较重测前后差异，应另外检查坐标重复情况。' },
+  { id: 'dashboard.single.overview.record-count', t: '总记录与去重边界', d: '总记录、Bin、Site 与良率按去重后的 die 统计；CP 同坐标重测取最后一次并注记条数，测试项普查仍按原始记录。', how: '读总记录时同时核对坐标去重注记；需要逐次重测明细时去查看数据。', since: '0.9.0' },
   { id: 'dashboard.single.overview.pass-fail', t: 'Pass 与 Fail 计数', d: 'Pass 统计 Bin 1（兼容 1.0、Bin1、Bin 1 等写法），Fail 等于总记录减 Pass；不是测试项失败次数之和。', how: '先确认 Pass + Fail = 总记录，再进入测试项总览分析具体失效项。' },
   { id: 'dashboard.single.overview.yield', t: 'Yield 良率公式', d: 'Yield = Pass ÷ 总记录 × 100，显示两位小数；总记录为零时显示 0。', how: '用总览的 Pass 与总记录复算良率，不要把 Top 10 Fail 占比相加。' },
   { id: 'dashboard.single.overview.yield-color', t: '良率三档色阶', d: '总览与 Site 良率使用同一视觉分档：≥95% 绿色，90%–<95% 琥珀色，<90% 红色；颜色是显示辅助，不改变计算。', how: '先读百分比再看颜色；跨主题比较时以数值为准。' },
@@ -56,7 +56,7 @@ export const dashSingle: Feat[] = [
   { id: 'dashboard.single.test.filter-no-value', t: '忽略无测试值筛选', d: '默认勾选；剔除 mean 为 null 的行，与「忽略无 Limit」取交集。', how: '排查数据缺失时取消勾选；两项都勾选时结果最少。' },
   { id: 'dashboard.single.test.cpk-distribution', t: 'CPK 四色分布条', d: '按后端返回项的 A/B/C/D 等级计数堆叠，段宽按项数；小于 10% 的段不在条内显示文字，分布不随卡头筛选、排序或分页变化。', how: '先看哪一级占比高，再用下方图例读项数；阈值跟随当前账号。' },
   { id: 'dashboard.single.test.cpk-legend', t: 'CPK 分布图例', d: '图例列出每级符号、项数与占比；分布只统计有 A–D 等级的行，不把 N/A 算入分母。', how: '悬停短段或读图例取得完整计数，不把缺失等级当作零能力。' },
-  { id: 'dashboard.single.test.columns', t: '11 列总览结构', d: '发布版固定为参数名称、数据点数、Mean、STD、Min、Max、LSL、USL、CPK、CPK Level、Fail 共 11 列。', how: '横向滚动查看全部列；不要把下一版的 12 列双 Fail 口径当作当前界面。' },
+  { id: 'dashboard.single.test.columns', t: '12 列总览结构', d: '固定为参数名称、数据点数、Mean、STD、Min、Max、LSL、USL、CPK、CPK Level、Total Fail、Only Fail 共 12 列。', how: '横向滚动查看全部列；Only Fail 回答“只有该项失败”的芯片数。', since: '0.9.0' },
   { id: 'dashboard.single.test.col-name', t: '参数名称列', d: '显示测试项原名，固定在左侧；可排序，长名称以 tooltip 显示。', how: '点列头按名称排序，点击参数行进入单文件分析。' },
   { id: 'dashboard.single.test.col-data-count', t: '数据点数列', d: '显示该参数过滤 NaN 与正负无穷后的有限读数数量；无有效数据时为 0。', how: '用数据点数判断统计是否有足够样本。' },
   { id: 'dashboard.single.test.col-mean', t: 'Mean 列', d: '有限读数均值，保留四位小数，并在同一格显示单位；无值时显示 N/A。', how: '结合 LSL/USL 判断均值是否偏近规格边界。' },
@@ -67,16 +67,16 @@ export const dashSingle: Feat[] = [
   { id: 'dashboard.single.test.col-usl', t: 'USL 列', d: '显示解析出的上规格限，保留四位小数；单边限或无效限的另一侧显示 N/A。', how: '用 USL 与 Max 的差距判断上侧越限风险。' },
   { id: 'dashboard.single.test.col-cpk', t: 'CPK 列', d: '按账号 CPK 阈值计算并显示过程能力标签，数值保留三位小数；无法计算时显示 N/A。', how: '点列头优先排低 CPK，再进入分析页看分布。' },
   { id: 'dashboard.single.test.col-cpk-level', t: 'CPK Level 列', d: '显示 A/B/C/D 等级徽标，与 CPK 数值共用账号阈值和语义色。', how: '用等级快速分层；阈值变化时应同时观察数值列。' },
-  { id: 'dashboard.single.test.col-fail', t: 'Fail 数量与占比列', d: '发布版 Fail 是该测试项失败芯片数，可含同时在其它项失败的芯片；占比 = 该项失败数 ÷ 全部测试项失败单元格总数。', how: '数量看失效规模，占比看失败构成；各参数占比之和可超过 100%。' },
+  { id: 'dashboard.single.test.col-fail', t: 'Total Fail 数量与占比列', d: 'Total Fail 是该测试项失败芯片数，可含同时在其它项失败的芯片；Only Fail 只统计到达该测试项且仅该项失败的芯片。', how: '数量看失效规模，Only Fail 看独立失效；两列都按当前文件口径计算。', since: '0.9.0' },
   { id: 'dashboard.single.test.na', t: 'N/A 与零值显示', d: '无法计算的统计值与限值显示 N/A；确实没有 Fail 时 Fail 显示 0，不把缺失误写成零。', how: '排查时先区分 N/A 与 0，再决定是否补数据或忽略该行。' },
-  { id: 'dashboard.single.test.sort', t: '全列排序', d: '11 列表头均支持升降序；空值恒排末尾，切换排序会回到第一页，再次点击可取消排序恢复文件列顺序。', how: '点目标表头排序；需要回到原始顺序时循环点击至无排序状态。' },
+  { id: 'dashboard.single.test.sort', t: '全列排序', d: '12 列表头均支持升降序；空值恒排末尾，切换排序会回到第一页，再次点击可取消排序恢复文件列顺序。', how: '点目标表头排序；需要回到原始顺序时循环点击至无排序状态。' },
   { id: 'dashboard.single.test.pagination', t: '固定分页', d: '本地每页固定 100 条，页脚显示过滤后总项数，并提供上一页、页码与下一页；不提供每页条数切换。', how: '超过 100 项时用页码巡检全部参数，筛选或排序后从第 1 页开始。' },
   { id: 'dashboard.single.test.row-drill', t: '参数行下钻', d: '点击参数行把当前 fileId 与参数名写入单文件分析上下文，并跳转到 /analysis。', how: '点目标行直接查看该参数；不要点表格文本选择区以外的空白等待跳转。' },
   { id: 'dashboard.single.test.top10', t: 'Top 10 Fail 榜单', d: '从后端返回项取 fail_count 最大的 10 个参数，chip 显示名称、数量与占比；不随卡头筛选、排序或分页变化，没有 Fail 项时零占位。', how: '先看榜单找高失败项，再点 chip 或表格行复核。' },
   { id: 'dashboard.single.test.top10-drill', t: 'Top 10 chip 下钻', d: '点击榜单 chip 与点击参数行使用同一跳转逻辑，并选中对应参数。', how: '直接点 chip 进入分析页，无需先在总表中寻找该行。' },
-  { id: 'dashboard.single.test.cap-hint', t: '后端封顶提示', d: '发布版默认最多返回 200 个参数；当 param_total 大于实际行数时，页脚显示「参数共 N 项，总览最多显示 M 项」。', how: '看到封顶提示时先记录参数总量；未出现的参数需换用数据分析或其它普查入口。' },
+  { id: 'dashboard.single.test.cap-hint', t: '全量参数与本地分页', d: '总览请求不设参数封顶，param_total 与返回行数一致；浏览器仍按每页 100 条本地分页。', how: '参数超过 100 项时用页码巡检，不需要切换其它页面补查。', since: '0.9.0' },
   { id: 'dashboard.single.test.empty', t: '总览筛选后空表', d: '两个复选框及其它条件过滤后没有行时，总数与分页归零，表格不显示伪造示例行。', how: '逐步取消筛选，确认是数据缺失还是条件过严。' },
-  { id: 'dashboard.single.only-fail-top10', t: 'Only Fail 对照与 Top 10', d: '测试项总览扩展为 12 列，Total Fail 与 Only Fail 并排；榜单与 HTML 报表标题同步为「Top 10 Only Fail 测试项」。', how: '需要区分「该测试项失败总数」与「只有该项失败」时读双口径（开发中）。', dev: true },
+  { id: 'dashboard.single.only-fail-top10', t: 'Total / Only Fail 双口径与 Top 10', d: '测试项总览固定为 12 列，Total Fail 与 Only Fail 并排；榜单与 HTML 报表标题同步为「Top 10 Only Fail 测试项」。', how: '需要区分「该测试项失败总数」与「只有该项失败」时读双口径。', since: '0.9.0' },
   { id: 'dashboard.single.uph-card', t: 'UPH 效率明细卡', d: '以紧凑信息带展示平均测试时间、总耗时、测试量、并行站点数、来源、警告、各站点 UPH 与公式。', how: '从总览进入卡底，核对 UPH 是否来自可信的测试时间列。' },
   { id: 'dashboard.single.uph.formula', t: 'UPH 并行站点公式', d: 'UPH = 测试总数量 ÷ 总耗时 × 3600；总耗时 = 各单元测试时间之和 ÷ 并行站点数，等价于 3600 × 站点数 ÷ 平均单元测试时间。', how: '用公式旁的「?」查看说明，并按站点模型复算。' },
   { id: 'dashboard.single.uph.metrics', t: 'UPH 核心指标', d: '平均测试时间显示四位小数秒，总耗时格式化并附有效测试 units，只有正且有限的测试时间参与计算。', how: '先看总测试量是否小于总记录，再判断忽略了多少行。' },
@@ -91,7 +91,7 @@ export const dashSingle: Feat[] = [
   { id: 'dashboard.single.html.queue', t: 'HTML 排队位置', d: '作业尚未运行且进度为 0 时显示「排队中 · 前面 N 个」；开始产出后改为百分比。', how: '排队时稍等，不要把 0% 理解为没有提交。' },
   { id: 'dashboard.single.html.failure', t: 'HTML 提交或作业失败', d: '提交被拒、作业 error/cancelled、取不到状态或下载失败会显示错误提示并恢复按钮；优先展示后端错误原因。', how: '按提示修正参数或稍后重试，不要反复点击制造重复作业。' },
   { id: 'dashboard.single.html.gaveup', t: '停止等待不等于取消', d: '前端达到后端作业超时上限加收尾余量后停止轮询并提示「作业没有被取消」；后端仍可能继续执行。', how: '稍后重新导出前先考虑已有作业，避免重复计算。' },
-  { id: 'dashboard.single.html.content', t: 'HTML 报表内容', d: '报告包含文件元数据、总览、告警、Bin、Site、Bin×Site、11 列测试项总览、CPK 分布、Top 10 Fail 与 UPH；图表内联为 base64。', how: '离线打开后按相同顺序阅读；单张图表渲染失败会降级为无图，不中断整份报告。' },
+  { id: 'dashboard.single.html.content', t: 'HTML 报表内容', d: '报告包含文件元数据、总览、告警、Bin、Site、Bin×Site、12 列测试项总览、CPK 分布、Top 10 Only Fail 与 UPH；图表内联为 base64。', how: '离线打开后按相同顺序阅读；单张图表渲染失败会降级为无图，不中断整份报告。' },
   { id: 'dashboard.single.html.download', t: 'HTML 命名与下载', d: '优先使用后端 Content-Disposition 文件名，作业结果名兜底；进程池不可用时可由响应直接下载同步降级文件。', how: '从浏览器下载记录打开文件；文件名异常时检查后端命名配置。' },
   { id: 'dashboard.single.footer.update', t: '页脚最后更新时间', d: '页脚重复显示本页更新时间与产品名称，和页头文件列表复核时间同源。', how: '分享报表前核对页脚时间，避免把旧页面当作最新数据。' },
 ]

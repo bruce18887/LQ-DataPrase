@@ -4,4 +4,5 @@ export interface Feat {
   d: string
   how: string
   dev?: boolean
+  since?: string
 }

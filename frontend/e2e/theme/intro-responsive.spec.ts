@@ -28,4 +28,17 @@ test.describe('@theme 介绍书响应式', { tag: ['@p2', '@theme'] }, () => {
         .toEqual({ client: 420, scroll: 420 })
     })
   }
+
+  test('@p2 420px 展开完整能力清单后仍无横向溢出', async ({ page }) => {
+    await page.setViewportSize({ width: 420, height: 900 })
+    await page.goto('/intro/guide/04-data', { waitUntil: 'load' })
+    const details = page.locator('.fc-details')
+    for (let index = 0; index < await details.count(); index += 1) {
+      await details.nth(index).locator('summary').click()
+    }
+    await expect.poll(() => page.evaluate(() => ({
+      client: document.documentElement.clientWidth,
+      scroll: document.documentElement.scrollWidth,
+    }))).toEqual({ client: 420, scroll: 420 })
+  })
 })

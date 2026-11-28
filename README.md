@@ -2,36 +2,41 @@
 
 LQ-DataPrase 是一款面向半导体 ATE（自动测试设备）量产数据的桌面端分析平台，支持 CP/FT 测试数据的上传、解析、可视化与报表导出。项目采用 **Vue 3 + Django** 前后端分离架构，并提供 **Electron** 桌面安装包，可在 Windows 环境下一键部署使用。
 
+应用内置可离线阅读的[产品介绍书](docs/intro/index.md)，覆盖仪表板、数据、分析、SFTP、权重、设置与管理等页面；顶栏的版本铃铛可查看当前版本更新速览。
+
 ---
 
 ## 技术栈
 
 | 层级 | 技术 |
 |------|------|
-| 前端 | Vue 3.5 + TypeScript + Vite 8 + Element Plus 2 + ECharts 6 + ag-Grid + Pinia |
+| 前端 | Vue 3.5 + TypeScript + Vite 8 + Element Plus 2 + ECharts 6 / echarts-gl + ag-Grid + Pinia |
 | 后端 | Django 6.0 + Django REST Framework + SimpleJWT |
 | 数据库 | SQLite（桌面版与服务器版均为 SQLite，无外部数据库依赖） |
 | 缓存 | Redis（**可选**，仅 SFTP 会话缓存使用；不可用时自动回落进程内 LocMemCache） |
 | 桌面打包 | Electron 33 + electron-builder + PyInstaller |
-| E2E 测试 | Playwright |
+| 文档 | VitePress（产品介绍书） |
+| 测试 | Vitest（前端单元测试）+ Playwright（E2E 测试） |
 
-> 后端**不使用任务队列**。批量的图表渲染与 SFTP 搜索走 Web 进程内的
-> `ProcessPoolExecutor` / `ThreadPoolExecutor`，因此既不需要 Redis 也不需要 broker。
-> 详见 [后端架构文档](apps/CLAUDE.md)。
+> 后端**不依赖 Celery、RabbitMQ 等外部任务队列或 broker**。Excel / PPT 等导出作业由
+> `apps/jobs` 的持久化作业队列管理，批量的图表渲染与 SFTP 搜索走
+> `ProcessPoolExecutor` / `ThreadPoolExecutor`，因此无需额外服务也能运行。
+> Redis 仅作为可选的 SFTP 会话缓存。详见 [后端架构文档](apps/CLAUDE.md)。
 
 ---
 
 ## 主要功能
 
-- **数据文件管理**：上传 `.csv` / `.std` 等 ATE 原始数据文件，支持 CTA8290D、CTA8280F、ETS88、STS8200 等格式自动识别与解析。
-- **Dashboard 仪表板**：展示良率（Yield）、分 Bin 分布、Site 良率、Cpk 概览、失效项排行等关键指标。
-- **数据分析**：直方图、箱线图、QQ 图、晶圆图（Wafer Map）、参数趋势、相关性分析、Pareto 分析、多 Lot 对比等。
+- **数据文件管理**：上传 `.csv` / `.std` 等 ATE 原始数据文件，支持 CTA8290D、CTA8280F、ETS88、STS8200 等格式自动识别与解析；提供标签、导入选项、组合数据与批量文件管理。
+- **Dashboard 仪表板**：展示良率（Yield）、分 Bin 分布、Site 良率、Cpk 概览、失效项排行与批次阶段汇总等关键指标。
+- **数据分析**：直方图、箱线图、QQ 图、晶圆图（Wafer Map）、参数趋势、相关性分析、Pareto 分析、多 Lot / 多文件对比、3D Site 对比柱阵等；支持框选子集、按规格限快速筛选 Fail 项、晶圆悬停查看首末 Fail 测试项。
 - **批次报表**：按 Lot/Wafer/Batch 聚合生成统计报表。
 - **Buyoff / Gage R&R**：支持 Buyoff 表单与量具重复性&再现性分析。
-- **SFTP 浏览器**：连接远程 SFTP 服务器浏览并下载测试数据。
-- **数据导出**：一键导出 Excel、PPT、CSV 等格式分析报表。
-- **双主题**：支持浅色 / 深色两套主题。
-- **权限管理**：基于角色的访问控制（管理员 / 普通用户）。
+- **SFTP 浏览器**：连接远程 SFTP 服务器浏览、搜索并下载测试数据。
+- **权重分析**：提供权重图与权重参数分析。
+- **数据导出**：一键导出 Excel、PPT、CSV 等格式分析报表，支持测试项归类批量导出、PPT 进度展示和作业排队 / 超时管理。
+- **系统管理**：用户与角色管理、操作审计、管理员跨用户只读文件清单与存储用量统计。
+- **交互与主题**：支持浅色 / 深色两套主题、图表复制为 PNG、右键复制名称，以及顶栏版本更新速览。
 
 ---
 
@@ -48,7 +53,9 @@ LQ-DataPrase/
 │   ├── buyoff/              # Buyoff 管理
 │   ├── gage/                # Gage R&R 分析
 │   ├── export/              # Excel/PPT/CSV 导出
+│   ├── jobs/                # 持久化导出作业、排队与超时管理
 │   ├── sftp/                # SFTP 配置与浏览
+│   ├── weight/              # 权重分析
 │   └── common/              # 跨领域工具（统一异常、存储路径、备份、健康检查、优雅关闭）
 ├── config/                  # Django 配置（settings/urls/wsgi/asgi）
 ├── frontend/                # Vue 3 前端工程
@@ -61,11 +68,16 @@ LQ-DataPrase/
 │   │   └── styles/          # 主题与全局样式
 │   └── e2e/                 # Playwright E2E 测试
 ├── electron/                # Electron 主进程/预加载脚本
+├── docs/
+│   ├── intro/               # VitePress 产品介绍书（应用内可打开）
+│   ├── reference/           # 测试门禁、版本管理、部署等参考文档
+│   └── tasks/               # 计划、任务记录与教训台账
+├── scripts/                 # 构建、测试池、数据清理与维护脚本
 ├── requirements/            # Python 依赖
 ├── test/                    # 后端测试与调试脚本
-├── docs/                    # 设计文档与规格说明
 ├── manage.py                # Django 管理入口
 ├── standalone.py            # PyInstaller 独立启动入口
+├── package.json             # 根构建脚本（dist:win / pyinstaller / clean）
 ├── electron-builder.yml     # Electron 打包配置
 └── build.bat                # Windows 一键打包脚本
 ```
@@ -122,10 +134,12 @@ python manage.py runserver
 
 ### 3. 前端启动
 
+在项目根目录安装根构建依赖，再启动前端：
+
 ```bash
-cd frontend
-npm install
-npm run dev
+npm ci
+npm ci --prefix frontend
+npm run dev --prefix frontend
 ```
 
 默认前端地址：`http://localhost:3000`
@@ -180,14 +194,29 @@ E2E_PORT=8124 npm run electron:dev --prefix frontend   # Electron 连 8124 的�
 
 ---
 
+## 版本与产品文档
+
+应用版本号的单一事实源是 `frontend/package.json` 的 `version` 字段，UI 徽标、版本更新弹窗和安装包命名均从它读取。发版时同步更新 `frontend/package-lock.json`，完整规范见[版本管理](docs/reference/version-management.md)。
+
+- [产品介绍书](docs/intro/index.md)：应用顶栏书本按钮可打开；本地预览运行 `npm run intro:dev --prefix frontend`，构建运行 `npm run intro:build --prefix frontend`。
+- [版本历程](docs/intro/guide/11-versions.md)：已发布版本里程碑、当前版本更新详解与下一版开发中能力。
+- [功能覆盖矩阵](docs/intro/guide/13-feature-matrix.md)：按页面、子页签与功能卡汇总已发布功能。
+
+> README 描述当前代码分支的能力；某项能力是否已进入发布版本，以[版本历程](docs/intro/guide/11-versions.md)和介绍书中的发布状态为准。
+
+---
+
 ## 打包与发布
 
 ### Windows 桌面安装包
 
-在项目根目录执行：
+先安装 Python 依赖与 Node.js 依赖，然后在项目根目录执行推荐入口：
 
 ```bash
-build.bat
+pip install -r requirements/base.txt -r requirements/build.txt
+npm ci
+npm ci --prefix frontend
+npm run dist:win
 ```
 
 输出产物位于 `out/` 目录：
@@ -195,22 +224,27 @@ build.bat
 - `LQ-DataPrase-<version>-Setup.exe`：安装程序
 - `LQ-DataPrase-<version>-win.zip`：便携版压缩包
 
+也可以运行 `build.bat`。它会先停止正在运行的 LQ-DataPrase / Electron / Python 进程并清理旧构建目录，再调用同一条 `npm run dist:win` 流水线；构建前请保存并关闭正在使用的应用实例。
+
 ### 手动构建流程
 
-```bash
-# 1. 构建前端
-npm run build --prefix frontend
+`npm run dist:win` 等价于下面这条完整流水线，已包含 NSIS 模板修补、图标生成与 Electron 构建标记：
 
-# 2. 编译 Electron TypeScript
+```bash
+# 1. 修补 NSIS 模板并生成图标
+node scripts/patch-nsis-template.js
+node scripts/gen-icon.ico.js
+
+# 2. 构建前端（VITE_ELECTRON=true 供 Electron 产物使用）
+npx cross-env VITE_ELECTRON=true npm run build --prefix frontend
+
+# 3. 编译 Electron TypeScript
 npm run electron:build:ts --prefix frontend
 
-# 3. PyInstaller 打包后端
+# 4. PyInstaller 打包后端
 npm run pyinstaller
 
-# 4. Electron Builder 打包桌面应用（electron/electron-builder 依赖在
-#    frontend/node_modules 中，由 scripts\electron-builder.cmd 统一解析；
-#    打包资源 build/icon.ico 由 scripts/gen-icon.ico.js 自动生成，
-#    卸载询问脚本为 scripts/installer.nsh）
+# 5. Electron Builder 打包桌面应用
 scripts\electron-builder.cmd --win
 ```
 
@@ -291,6 +325,15 @@ python manage.py test
 python manage.py test apps.analysis
 ```
 
+### 前端静态检查与单元测试
+
+```bash
+cd frontend
+npm run test:unit         # Vitest 纯函数 / 仓库约束测试
+npm run lint:e2e          # Playwright 测试代码类型检查
+npm run build             # vue-tsc 类型检查 + Vite 生产构建
+```
+
 ### 前端 E2E 测试
 
 ```bash
@@ -300,8 +343,14 @@ npm run test:e2e:p0        # 冒烟测试
 npm run test:e2e:ui        # UI 调试模式
 ```
 
+全量或并行测试统一从项目根目录走池入口：
+
+```bash
+node scripts/e2e_pool.mjs --slots=4
+```
+
 `frontend/package.json` 里其余 e2e 脚本不要按名字猜档位：`npm run test:e2e`（裸 `playwright test`）
-已被那份文档 §5 明令**不要用**，全量与并行一律走 §5 认定的池入口。
+已被那份文档 §5 明令**不要用**，全量与并行一律走池入口。
 
 ---
 
@@ -316,8 +365,13 @@ npm run test:e2e:ui        # UI 调试模式
 | `DJANGO_ALLOWED_HOSTS` | 允许访问的域名 | 开发档 `*`；桌面档 `localhost,127.0.0.1,[::1]`；服务器档**必填**且拒绝 `*` |
 | `REDIS_URL` | Redis 连接地址（可选，仅 SFTP 会话缓存） | `redis://localhost:6379/0`；桌面/服务器档置空以强制回落进程内缓存 |
 | `SFTP_CONFIG_KEY` | SFTP 密码加密密钥 | 开发留空 |
+| `SFTP_SESSION_REDIS_URL` | SFTP 会话缓存专用 Redis 地址 | 未设置时使用 `REDIS_URL` |
+| `SFTP_SESSION_TTL` | SFTP 会话缓存有效期（秒） | `3600` |
 | `LQDP_LOGIN_THROTTLE_RATE` | 登录端点 IP 级限流速率 | `20/min`（开发与 e2e 档放宽为 `200/min`） |
 | `LQDP_SHUTDOWN_TOKEN` | 优雅关闭一次性令牌 | 未设置时关闭端点不挂载 |
+| `LQDP_BASE_DIR` | 密钥与系统配置锚点目录 | 开发版为项目根；打包版由 Electron 注入 |
+| `E2E_PORT` | 本地开发 / 测试后端端口 | `8000` |
+| `E2E_FRONTEND_PORT` | 本地开发 / 测试前端端口 | `3000` |
 
 生产环境务必将 `DJANGO_DEBUG=False` 并设置真实的 `SECRET_KEY` 与 `SFTP_CONFIG_KEY`。
 数据库固定为 SQLite，**没有** `DATABASE_URL` 这类外部数据库配置。
@@ -353,8 +407,12 @@ http://localhost:8000/api/schema/swagger/
 
 - [前端架构文档](frontend/CLAUDE.md)
 - [后端架构文档](apps/CLAUDE.md)
+- [产品介绍书](docs/intro/index.md)
+- [版本历程](docs/intro/guide/11-versions.md)
+- [功能覆盖矩阵](docs/intro/guide/13-feature-matrix.md)
+- [版本管理规范](docs/reference/version-management.md)
 - [测试分层与门禁节奏](docs/reference/testing-gates.md)
-- [用户操作指南](docs/user-guide/README.md)
+- [服务器部署说明](docs/reference/server-deployment.md)
 - [ATE 量产测试关键指标](docs/reference/ATE_量产测试关键指标.md)
 - [ATE 指标实现指南](docs/reference/ATE_指标实现指南.md)
 
@@ -362,4 +420,4 @@ http://localhost:8000/api/schema/swagger/
 
 ## License
 
-[MIT](LICENSE)
+MIT，详见 [pyproject.toml](pyproject.toml)。

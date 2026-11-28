@@ -4,19 +4,23 @@
  *
  * 用法：node scripts/intro/check.mjs
  * 判据（任一失败 exit 1）：
- *   1. public/assets 与 data.ts 的 SHOTS 引用闭环（无缺失、无孤儿）；
- *   2. 版本同源：config.mts 从 frontend/package.json 读版本；除版本历程章外不得硬编码当前版本号；
- *   3. config.mts sidebar/nav 的每个 link 都有对应 md 文件；
- *   4. theme/components 目录与 theme/index.ts 注册闭环；
- *   5. 红线扫描：真实料号 / 外迁兄弟工程名 / 演示凭据字面量 / 私有样例名不得出现；
- *   6. 快速上手保留服务器形态访问网址。
+ *   1. public/assets 与 data.ts 的 SHOTS 引用闭环（无缺失、无孤儿、无未使用截图）；
+ *   2. 每张截图有编号标注、坐标合法、PNG 实际尺寸与声明一致；
+ *   3. 新功能 ID 与截图标注 featureIds 双向闭环；
+ *   4. 版本同源：config.mts 从 frontend/package.json 读版本；除版本历程章外不得硬编码当前版本号；
+ *   5. config.mts sidebar/nav 的每个 link 都有对应 md 文件；
+ *   6. theme/components 目录与 theme/index.ts 注册闭环；
+ *   7. 红线扫描：真实料号 / 外迁兄弟工程名 / 演示凭据字面量 / 私有样例名不得出现；
+ *   8. 快速上手保留服务器形态访问网址。
  * 维护流程与触发时机见 docs/superpowers/specs/2026-11-12-intro-booklet-design.md 与 CLAUDE.md。
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const ROOT = process.env.INTRO_CHECK_ROOT
+  ? path.resolve(process.env.INTRO_CHECK_ROOT)
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const INTRO = path.join(ROOT, 'docs', 'intro')
 const fails = []
 const ok = (cond, msg) => { if (!cond) fails.push(msg) }
@@ -33,6 +37,44 @@ const refs = [...data.matchAll(/src: '\/assets\/([^']+)'/g)].map((m) => m[1])
 const onDisk = fs.readdirSync(path.join(INTRO, 'public', 'assets'))
 refs.forEach((r) => ok(onDisk.includes(r), `引用了不存在的截图 public/assets/${r}`))
 onDisk.forEach((f) => ok(refs.includes(f), `孤儿截图未被引用 public/assets/${f}`))
+
+const shotSource = data.slice(data.indexOf('export const SHOTS')).split('/* ----------')[0]
+const shotBlock = shotSource.slice(shotSource.indexOf('{'))
+const shotStarts = [...shotBlock.matchAll(/(?:^|[\n{])\s*([A-Za-z_]\w*):\s*\{/g)]
+const shots = shotStarts.map((match, index) => {
+  const body = shotBlock.slice(match.index, shotStarts[index + 1]?.index ?? shotBlock.length)
+  const src = body.match(/src:\s*'\/assets\/([^']+)'/)?.[1]
+  const w = Number(body.match(/\bw:\s*(\d+)/)?.[1])
+  const h = Number(body.match(/\bh:\s*(\d+)/)?.[1])
+  return { key: match[1], body, src, w, h }
+})
+const markdown = walk(INTRO, ['.md']).map(read)
+const usedShots = new Set(markdown.flatMap((text) => [...text.matchAll(/<ShotFigure\s+k="([^"]+)"/g)].map((match) => match[1])))
+for (const shot of shots) {
+  ok(usedShots.has(shot.key), `截图 ${shot.key} 未被任何章节使用`)
+  const hotspots = [...shot.body.matchAll(/\{\s*x:\s*([\d.]+),\s*y:\s*([\d.]+)/g)]
+  ok(hotspots.length > 0, `截图 ${shot.key} 缺少编号圆点标注`)
+  for (const [, x, y] of hotspots) {
+    ok(Number(x) >= 0 && Number(x) <= 100 && Number(y) >= 0 && Number(y) <= 100, `截图 ${shot.key} 的标注坐标越界`)
+  }
+  if (!shot.src || !onDisk.includes(shot.src)) continue
+  const png = fs.readFileSync(path.join(INTRO, 'public', 'assets', shot.src))
+  if (png.length < 24 || png.toString('hex', 0, 8) !== '89504e470d0a1a0a' || png.toString('ascii', 12, 16) !== 'IHDR') {
+    fails.push(`截图 public/assets/${shot.src} 不是有效 PNG`)
+    continue
+  }
+  const actualW = png.readUInt32BE(16)
+  const actualH = png.readUInt32BE(20)
+  ok(actualW === shot.w && actualH === shot.h, `截图 ${shot.key} 尺寸不符：声明 ${shot.w}×${shot.h}，实际 ${actualW}×${actualH}`)
+}
+
+const featureSources = walk(path.join(INTRO, '.vitepress', 'theme', 'features'), ['.ts']).map(read)
+const allFeatureIds = new Set(featureSources.flatMap((text) => [...text.matchAll(/\bid:\s*'([^']+)'/g)].map((match) => match[1])))
+const newFeatureIds = featureSources.flatMap((text) => [...text.matchAll(/\{[^{}]*\bid:\s*'([^']+)'[^{}]*\bsince:\s*'[^']+'[^{}]*\}/g)].map((match) => match[1]))
+const linkedFeatureIds = new Set([...shotBlock.matchAll(/featureIds:\s*\[([^\]]*)\]/g)]
+  .flatMap((match) => [...match[1].matchAll(/'([^']+)'/g)].map((id) => id[1])))
+for (const id of linkedFeatureIds) ok(allFeatureIds.has(id), `截图标注引用了不存在的功能 ID ${id}`)
+for (const id of newFeatureIds) ok(linkedFeatureIds.has(id), `新功能 ${id} 没有截图标注`)
 
 // 2. 版本同源
 const cfg = read(path.join(INTRO, '.vitepress', 'config.mts'))
@@ -77,4 +119,5 @@ if (fails.length) {
   fails.forEach((f) => console.error(' - ' + f))
   process.exit(1)
 }
-console.log(`INTRO-CHECK PASS · 截图 ${refs.length} · 导航 ${links.length} · 组件 ${comps.length} · 源文件 ${sources.length} · 版本 v${pkg.version} 同源`)
+const hotspotCount = shots.reduce((total, shot) => total + [...shot.body.matchAll(/\{\s*x:\s*([\d.]+),\s*y:\s*([\d.]+)/g)].length, 0)
+console.log(`INTRO-CHECK PASS · 截图 ${refs.length} · 热点 ${hotspotCount} · 导航 ${links.length} · 组件 ${comps.length} · 源文件 ${sources.length} · 版本 v${pkg.version} 同源`)
