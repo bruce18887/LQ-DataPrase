@@ -164,7 +164,7 @@ export declare function slotEnv(
 
 export declare function mergeRunStats(reports: SlotReport[]): MergedStats
 
-/** 池的退化闸口结果：affected 子集与崩池轮一律 `gated=false`/`exitCode=0` */
+/** 池的退化闸口结果：affected 子集 gated=false；崩池轮 gated=true 但 hard/advisory 为空 */
 export interface PoolGateOutcome {
   gated: boolean
   hard: GateBreach[]
@@ -178,3 +178,19 @@ export declare function poolGateOutcome(
   slots: number,
   opts: { fullRun: boolean },
 ): PoolGateOutcome
+
+export interface PoolExitInput {
+  /** 'MEASURED' 之外一律视为崩池（重跑才是结论） */
+  verdict: string
+  /** 复跑判级；无红文件时为 null */
+  recheck?: RedClassification | null
+  /** `poolGateOutcome` 的结果；affected 档/崩池轮 exitCode=0 */
+  gate?: Pick<PoolGateOutcome, 'exitCode'> | null
+  /** 各 slot 子进程退出码 */
+  codes?: number[]
+  /** `merged.stats.unexpected`（无复跑判级时的原始红数） */
+  unexpected?: number
+}
+
+/** 池的退出码：崩池 3 / 真红或硬门槛 1 / 复跑只判出抖动 0 / 其余按原始信号判 */
+export declare function poolExitCode(input: PoolExitInput): 0 | 1 | 3

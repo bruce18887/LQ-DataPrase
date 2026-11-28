@@ -13,7 +13,7 @@
 |---|---|---|
 | 每批 commit 前 | `cd frontend && npm run test:e2e:affected` | 模块档 = 该模块的 spec 数（2026-10-21 实测 analysis 档 36 文件 / 加权 588s / 计划 3 slot）；无门禁 ~3s |
 | 改门禁判据 / 阈值 / 图标判据 | `npx vitest run` | 0.6s |
-| 功能收口、FF 并入本地 master 前 | `node scripts/e2e_pool.mjs --slots=4` + 后端全套 | 6–8min + 后端 |
+| 功能收口、FF 并入本地 master 前 | `node scripts/e2e_pool.mjs --slots=4` + 后端全套 | 约 10–13min（612 例、无权重分桶）+ 后端 |
 | 全量兜底轮（**手动，未注册 automation**） | `node scripts/e2e_nightly.mjs` | 同上（前置不过则 SKIPPED；触发者与产物落点见 §8） |
 | GitHub CI | 自动 | 后端全套 + build + vitest + lint:e2e，**刻意不跑 Playwright** |
 
@@ -150,7 +150,7 @@ e2e 只断页面渲染出 CPK 且非空）。**不要在浏览器里逐组合点
 - 打包期图标工具：`scripts/icon-lib.cjs`（判据已由 `iconLib.spec.ts` / `appIcon.spec.ts` 钉住）、
   `icon-audit.cjs`、`icon-metrics.cjs`、`gen-icon.ico.js`、`generate_icon.py`；
 - 门禁自己的判据与编排器：`nightly-gates.mjs`（`e2eNightlyGates.spec.ts`）、`pool-core.mjs`
-  （`e2ePoolCore.spec.ts` 50 例）、`scripts/e2e_*`。
+  （`e2ePoolCore.spec.ts` 59 例）、`scripts/e2e_*`。
   2026-10-20 起编排**判据**（`planStages` / `executePlan` / `gateVerdict`）已从 `e2e_affected.mjs`
   搬进 `affected-rules.mjs`、由 `e2eAffectedDecide.spec.ts` 钉住；脚本里只剩 IO 壳
   （取改动集、探测解释器、spawn）。⚠ **IO 壳仍没有单测**，改完必须自证 `--dry-run` 并核对打印的
@@ -175,9 +175,13 @@ e2e 只断页面渲染出 CPK 且非空）。**不要在浏览器里逐组合点
 ## 4. 退化阈值
 
 单源在 `frontend/e2e/helpers/nightly-gates.mjs`，改阈值只改那里（`e2e_nightly.mjs` 与池都引它）：
-墙钟 >12min、单价 >4.5s/例（告警）、效率 <0.7×N（告警）、用例 >660、flake >5。
-硬门槛 = 墙钟 / 用例数 / flake / 真红，参与池与夜跑退出码；单价与效率只进趋势账本。
+墙钟 15min（仅 ≥4 slot 硬判）· 单价 4.5s/例（告警）· 效率 <0.7×N（告警）· 用例 660 · flake 5。
+硬门槛 = 墙钟（≥4 slot）/ 用例数 / flake / 真红，参与池与夜跑退出码；单价与效率只进趋势账本。
+有复跑判级时以判级为准，但硬门槛仍生效：红文件复跑转绿只解释 unexpected 那部分，
+解释不了墙钟 / 用例数超标与含 `loadFlakes` 的 flake 累计。
 用例阈值 660 的依据：2026-11-28 `npx playwright test --list` 实测 614 例（其中 2 条 setup，业务 612），留 ~8% 余量。
+墙钟 15min 的依据：同一天四槽实测 12.3min（612 例、无权重按文件数均分，最重桶 199 例），留 22% 余量；
+1/2 slot 的全量轮（`--slots=1` 复现污染、`--slots=2` 自证、无权重时 `autoSlots` 退回 1）墙钟只告警。
 
 - **崩池轮什么都不判**：池自判 `verdict=VOID (infra)`（退出码 3、现场不清），那种轮的单价/红数不可信，
   **重跑才是结论**，别当退化读、更别去改用例。判据三条任一：拒连 ≥5、红占比 ≥50% 且绝对数 ≥20、

@@ -9,8 +9,8 @@ const clean = {
 }
 
 describe('阈值就是实测标定', () => {
-  it('墙钟 12min，单价 4.5s，用例 660，flake 5，效率下限 0.7N', () => {
-    expect(THRESHOLDS.wallMs).toBe(12 * 60_000)
+  it('墙钟 15min，单价 4.5s，用例 660，flake 5，效率下限 0.7N', () => {
+    expect(THRESHOLDS.wallMs).toBe(15 * 60_000)
     expect(THRESHOLDS.perSpecMs).toBe(4_500)
     expect(THRESHOLDS.specs).toBe(660)
     expect(THRESHOLDS.flakes).toBe(5)
@@ -21,8 +21,8 @@ describe('阈值就是实测标定', () => {
 describe('evaluateGates', () => {
   it('干净轮不拦', () => { expect(evaluateGates(clean, 4)).toEqual([]) })
 
-  it('墙钟超 12min 拦（挂死与目标同一条）', () => {
-    expect(evaluateGates({ ...clean, wallMs: 13 * 60_000 }, 4).join()).toMatch(/墙钟/)
+  it('墙钟超 15min 拦（挂死与目标同一条）', () => {
+    expect(evaluateGates({ ...clean, wallMs: 16 * 60_000 }, 4).join()).toMatch(/墙钟/)
   })
 
   it('效率低于 0.7N 拦：这是「并行在空转」的唯一硬信号', () => {
@@ -104,7 +104,7 @@ describe('evaluateGates', () => {
 
 describe('硬门槛与趋势告警', () => {
   it('墙钟 / 用例数 / flake / 真红是硬门槛', () => {
-    expect(gateBreaches({ ...clean, wallMs: 13 * 60_000 }, 4)
+    expect(gateBreaches({ ...clean, wallMs: 16 * 60_000 }, 4)
       .find((b) => b.key === 'wall')?.hard).toBe(true)
     expect(gateBreaches({ ...clean, specs: 661 }, 4)
       .find((b) => b.key === 'specs')?.hard).toBe(true)
@@ -115,9 +115,24 @@ describe('硬门槛与趋势告警', () => {
   })
 
   it('单价与效率只是趋势告警，不拦退出码', () => {
-    expect(gateBreaches({ ...clean, perSpecMs: 4_600 }, 4)
-      .every((b) => b.hard === false)).toBe(true)
-    expect(gateBreaches({ ...clean, efficiency: 2.0 }, 4)
-      .every((b) => b.hard === false)).toBe(true)
+    const price = gateBreaches({ ...clean, perSpecMs: 4_600 }, 4)
+    expect(price.length).toBeGreaterThan(0)          // 先断存在性，否则删掉分支后 every 也会空过
+    expect(price.every((b) => b.hard === false)).toBe(true)
+    const eff = gateBreaches({ ...clean, efficiency: 2.0 }, 4)
+    expect(eff.length).toBeGreaterThan(0)
+    expect(eff.every((b) => b.hard === false)).toBe(true)
+  })
+
+  it('1/2 slot 的合法全量：墙钟超阈只告警，硬判要求 ≥4 slot', () => {
+    // 612 例单槽串行 ≈35min、两槽 ≈18min，都是合法跑法；旧口径会把并行度判成产品退化。
+    for (const slots of [1, 2]) {
+      const wall = gateBreaches({ ...clean, wallMs: 40 * 60_000 }, slots)
+        .find((b) => b.key === 'wall')
+      expect(wall?.hard, `${slots} slot`).toBe(false)
+      expect(wall?.message).toMatch(/≥4 slot 硬判/)
+    }
+    // 4 slot 全量才是硬判档
+    expect(gateBreaches({ ...clean, wallMs: 16 * 60_000 }, 4)
+      .find((b) => b.key === 'wall')?.hard).toBe(true)
   })
 })

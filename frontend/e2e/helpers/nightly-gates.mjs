@@ -5,8 +5,9 @@
 // 阈值改这里，不留口头约定。
 
 export const THRESHOLDS = {
-  // 目标 10min 级 + 2min 余量；同时充当挂死探测（单 slot 有 --timeout-min 兜底）。
-  wallMs: 12 * 60_000,
+  // 2026-11-28 四槽实测 12.3min（612 例、无权重按文件数均分，最重桶 199 例），留 22% 余量。
+  // 挂死探测另有一道：单 slot `--timeout-min` 默认 25min 树杀，这里只做目标闸门。
+  wallMs: 15 * 60_000,
   // 实测 N=4 干净轮 3.01~3.10s/例，留 ~45% 余量给争用波动；几轮夜间数据出来后再收紧。
   perSpecMs: 4_500,
   // 2026-11-28 `npx playwright test --list` 实测 614 例（其中 2 条 setup，业务 612）。
@@ -58,16 +59,26 @@ export function hasRetries(rep) {
 }
 
 /**
- * 退化判据的完整形状。`hard=true` 参与退出码；`hard=false` 只进结论账本
- * （趋势告警：单价与并行效率受争用/负载影响，单轮不足以判产品退化）。
- * @param {number} slots 本轮实际并行度（N），效率下限按它算
+ * 墙钟硬判的最低并行度。全量单槽 ≈35min、两槽 ≈18min 都是**合法**跑法
+ * （`--slots=1` 用于同桶顺序污染复现，`--slots=2` 是自证命令，无权重时 `autoSlots` 也退回 1），
+ * 拿 4 slot 预算去硬判它们就是把并行度误读成产品退化。
  */
-export function gateBreaches(rep, slots) {
+export const WALL_HARD_MIN_SLOTS = 4
+
+/**
+ * 退化判据的完整形状。`hard=true` 参与退出码；`hard=false` 只进结论账本
+ * （趋势告警：单价与并行效率受争用/负载影响，单轮不足以判产品退化；
+ * 墙钟在 slot 数不足时同样只是目标提示，见 `WALL_HARD_MIN_SLOTS`）。
+ * @param {number} [slots=1] 本轮实际并行度（N），效率下限与墙钟硬判门槛都按它算
+ */
+export function gateBreaches(rep, slots = 1) {
   if (isVoided(rep)) return []
   const out = []
   if (rep.wallMs > THRESHOLDS.wallMs) {
-    out.push({ key: 'wall', hard: true,
-      message: `墙钟 ${(rep.wallMs / 60000).toFixed(1)}min > ${THRESHOLDS.wallMs / 60000}min（目标闸门兼挂死探测）` })
+    const wallHard = slots >= WALL_HARD_MIN_SLOTS
+    out.push({ key: 'wall', hard: wallHard,
+      message: `墙钟 ${(rep.wallMs / 60000).toFixed(1)}min > ${THRESHOLDS.wallMs / 60000}min`
+        + `（目标闸门兼挂死探测；≥4 slot 硬判${wallHard ? '' : `，本轮 ${slots} slot 只告警`}）` })
   }
   if (rep.perSpecMs > THRESHOLDS.perSpecMs) {
     out.push({ key: 'perSpec', hard: false,

@@ -286,3 +286,19 @@ export function poolGateOutcome(rep, slots, { fullRun }) {
   const advisory = breaches.filter((b) => !b.hard)
   return { gated: true, hard, advisory, exitCode: hard.length ? 1 : 0 }
 }
+
+/**
+ * 池的退出码决策。抽成纯函数是为了能被 T2 钉住 —— 决策链原来只活在
+ * `scripts/e2e_pool.mjs` 的 IO 壳里，顺序把判据关掉（复跑绿遮蔽硬门槛）没人发现。
+ *
+ * 优先级：崩池(3) > 复跑判出真红(1) > 硬门槛(1) > 复跑只判出抖动(0) > 原始信号。
+ * 硬门槛排在「抖动放行」**之前**：红文件复跑转绿只能解释 unexpected 那部分，
+ * 解释不了墙钟 / 用例数 / flake 累计超标（`flakeTotal` 本来就含 `loadFlakes`）。
+ */
+export function poolExitCode({ verdict, recheck, gate, codes = [], unexpected = 0 }) {
+  if (verdict !== 'MEASURED') return 3
+  if (recheck?.countsBlock) return 1
+  if (gate?.exitCode) return 1
+  if (recheck) return 0
+  return codes.some((c) => c !== 0) ? 1 : (unexpected > 0 ? 1 : 0)
+}

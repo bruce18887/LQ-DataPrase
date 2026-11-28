@@ -37,6 +37,8 @@ export interface Thresholds {
 }
 
 export declare const THRESHOLDS: Thresholds
+/** 墙钟硬判的最低并行度：低于它墙钟只告警（1/2 slot 的全量是合法跑法） */
+export declare const WALL_HARD_MIN_SLOTS: number
 export declare function isVoided(rep?: GateReport): boolean
 export declare function blockingReds(rep?: GateReport): {
   count: number | null
@@ -54,5 +56,6 @@ export interface GateBreach {
   message: string
 }
 
+/** `wall` 只有 `slots >= WALL_HARD_MIN_SLOTS` 才是 hard；`slots` 缺省为 1（缺省即只告警） */
 export declare function gateBreaches(rep: GateReport, slots?: number): GateBreach[]
 export declare function evaluateGates(rep: GateReport, slots?: number): string[]

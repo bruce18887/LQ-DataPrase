@@ -20,7 +20,7 @@ import {
   MAX_SLOTS, SERIAL_REF_PER_SPEC_MS, SLOT_BACKEND_BASE, SLOT_FRONTEND_BASE,
   allocatePortBlock, assertSafeRelPath, autoSlots, buildSlotManifest, classifyReds, classifySlotHealth, mergeRunStats,
   LIVENESS_MISSES, LIVENESS_TIMEOUT_MS, nextLivenessState,
-  normalizeTotalMs, parseArgs, parsePassthrough, partitionFiles, poolGateOutcome, roundVerdict, slotEnv,
+  normalizeTotalMs, parseArgs, parsePassthrough, partitionFiles, poolExitCode, poolGateOutcome, roundVerdict, slotEnv,
 } from '../frontend/e2e/helpers/pool-core.mjs'
 
 // Windows 上 npx/npm 是 .cmd，必须经 cmd.exe 起；一律用 argv 数组而不是拼 shell 字符串 ——
@@ -454,7 +454,8 @@ async function main() {
   merged.health = health
   merged.recheck = recheck
   if (only !== null) merged.partial = true
-  const gate = poolGateOutcome(merged, buckets.length, { fullRun: FILES.length === 0 })
+  // `--only-slot` 只是分桶的 1/N 子集：所有 slot 的 spec 没都跑，阈值不适用
+  const gate = poolGateOutcome(merged, buckets.length, { fullRun: FILES.length === 0 && only === null })
   merged.gate = { gated: gate.gated, hard: gate.hard, advisory: gate.advisory }
   const outDir = process.env.LQDP_E2E_OUTDIR || path.join(ROOT, 'tasks', 'e2e-pool', 'latest')
   fs.mkdirSync(outDir, { recursive: true })
@@ -488,11 +489,8 @@ async function main() {
   // INFRA 轮不清现场：崩过一次就知道清掉日志有多误事（证据本身已在 slot 目录之外）
   if (ARGS.keepSlots || verdict !== 'MEASURED') log(`slot 镜像保留在 ${path.join(SLOTS_ROOT, RUN_ID)}`)
   else manifests.forEach((m) => fs.rmSync(m.dataDir, { recursive: true, force: true }))
-  if (verdict !== 'MEASURED') return 3
-  // 有复跑判级时以它为准：子进程 exit 1 可能只是那些「一隔离就绿」的抖动
-  if (recheck) return recheck.countsBlock ? 1 : 0
-  if (gate.exitCode) return 1
-  return codes.some((c) => c !== 0) ? 1 : (merged.stats.unexpected > 0 ? 1 : 0)
+  // 决策链住在 pool-core.mjs（纯函数，T2 钉住）：崩池 > 真红 > 硬门槛 > 只剩抖动
+  return poolExitCode({ verdict, recheck, gate, codes, unexpected: merged.stats.unexpected })
 }
 
 main().then((code) => process.exit(code)).catch((e) => { console.error('[pool] 失败:', e.message); process.exit(1) })

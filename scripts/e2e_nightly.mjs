@@ -18,7 +18,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  THRESHOLDS, blockingReds, flakeTotal, gateBreaches, isVoided,
+  THRESHOLDS, blockingReds, flakeTotal, gateBreaches, isVoided, WALL_HARD_MIN_SLOTS,
 } from '../frontend/e2e/helpers/nightly-gates.mjs'
 // 端口基址只有一份来源：池用它分配，夜间轮用它探测占用（两处各写一遍必然漂，
 // 而漂了的后果是「探测永远说端口空闲」—— 见 portsBusy 的注释）。
@@ -335,7 +335,8 @@ const rows = history
     if (h.result === 'SKIPPED') return `| ${when} | SKIPPED | ${h.reason} | — |`
     if (h.result === 'VOID-INFRA')
       return `| ${when} | ❌ VOID (infra) | ${h.infraCount}/${h.attempts} 次 attempt 连接级失败，指标不可信 | 请重跑 |`
-    const warn = h.breaches?.length ? '⚠ DEGRADED ' : ''
+    // 硬门槛红优先于趋势告警：`breaches` 里含 soft 条目，单看它分不清「拦了」还是「只是记账」
+    const warn = h.hardBreaches?.length ? '⛔ HARD ' : h.breaches?.length ? '⚠ DEGRADED ' : ''
     if (h.wallMs == null) return `| ${when} | ${warn}${h.result} | ${h.reason ?? '—'} | — |`
     const price = h.perSpecMs == null ? '—' : ` · ${(h.perSpecMs / 1000).toFixed(2)}s/例`
     const par = h.slots ? ` · ${h.slots}slot 效率${(h.efficiency ?? 0).toFixed(2)}` : ''
@@ -350,8 +351,8 @@ fs.writeFileSync(
   path.join(OUT_ROOT, 'LATEST.md'),
   `# 夜间全量兜底轮（最近 ${history.length} 轮）
 
-阈值：墙钟 ${THRESHOLDS.wallMs / 60000}min（目标兼挂死）· 单价 ${THRESHOLDS.perSpecMs / 1000}s/例（告警）· 用例 ${THRESHOLDS.specs} · flaky ${THRESHOLDS.flakes} · 效率 ≥${THRESHOLDS.efficiencyFloorFactor}×slot（告警）
-判级：硬门槛 = 墙钟 / 用例数 / flaky / 真红；单价与效率只记趋势。真红与"复跑没验成"拦。崩池轮 verdict=VOID 不计退化。
+阈值：墙钟 ${THRESHOLDS.wallMs / 60000}min（目标兼挂死；仅 ≥${WALL_HARD_MIN_SLOTS} slot 硬判）· 单价 ${THRESHOLDS.perSpecMs / 1000}s/例（告警）· 用例 ${THRESHOLDS.specs} · flaky ${THRESHOLDS.flakes} · 效率 ≥${THRESHOLDS.efficiencyFloorFactor}×slot（告警）
+判级：硬门槛 = 墙钟（≥4 slot）/ 用例数 / flaky / 真红；单价与效率只记趋势。真红与"复跑没验成"拦，硬门槛不受复跑放行影响。崩池轮 verdict=VOID 不计退化。
 最近一轮明细：\`tasks/e2e-nightly/${stamp}/\`（merged.json + slot<i>.run.log + slot<i>.results.json + 合并 HTML）
 
 | 日期 | 结果 | 墙钟 | 规模 |
