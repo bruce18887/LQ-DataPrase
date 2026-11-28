@@ -1,5 +1,6 @@
 import os
 import sys
+import warnings
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings.unit')
@@ -38,6 +39,7 @@ class ImrTests(SimpleTestCase):
     def test_filtered_index_gap_does_not_break_moving_range(self):
         df = pd.DataFrame({'P': [1.0, 2.0, 3.0]}, index=[0, 2, 3])
         result = compute_imr(df, 'P', min_points=2)
+        self.assertEqual([p['row_index'] for p in result['points']], [0, 2, 3])
         self.assertEqual([p['row_index'] for p in result['moving_ranges']], [2, 3])
 
     def test_insufficient_data_has_no_limits(self):
@@ -93,10 +95,14 @@ class ImrTests(SimpleTestCase):
             'P': values,
         }, index=[7] * 21)
         result = compute_imr(df, 'P')
-        expected_serials = [f'S{i}' for i in range(21) if i != 5]
+        expected_positions = [i for i in range(21) if i != 5]
+        expected_serials = [f'S{i}' for i in expected_positions]
         self.assertEqual([p['serial'] for p in result['points']], expected_serials)
-        self.assertEqual([p['row_index'] for p in result['points']], [7] * 20)
-        self.assertEqual([p['row_index'] for p in result['moving_ranges']], [7] * 18)
+        self.assertEqual([p['row_index'] for p in result['points']], expected_positions)
+        self.assertEqual(
+            [p['row_index'] for p in result['moving_ranges']],
+            [i for i in range(1, 21) if i not in (5, 6)],
+        )
 
     def test_duplicate_index_preserves_internal_i_and_mr_outliers(self):
         values = np.ones(100, dtype=float)
@@ -115,14 +121,30 @@ class ImrTests(SimpleTestCase):
             ('string', ['row-0', 'row-1', 'row-2', 'row-3']),
             ('float', [10.5, 20.5, 30.5, 40.5]),
             ('numeric-string', ['10', '20', '30', '40']),
+            ('negative', [-4, -3, -2, -1]),
+            ('mixed', [10, 'x', 1, 20]),
             ('bool', [False, True, False, True]),
         )
         for name, index in cases:
             with self.subTest(index=name):
-                df = pd.DataFrame({'P': [1.0, np.nan, 3.0, 4.0]}, index=index)
+                df = pd.DataFrame({
+                    'Serial_No': ['S0', 'S1', 'S2', 'S3'],
+                    'P': [1.0, np.nan, 3.0, 4.0],
+                }, index=index)
                 result = compute_imr(df, 'P', min_points=2)
                 self.assertEqual([p['row_index'] for p in result['points']], [0, 2, 3])
+                self.assertEqual([p['serial'] for p in result['points']], ['S0', 'S2', 'S3'])
                 self.assertEqual([p['row_index'] for p in result['moving_ranges']], [3])
+
+    def test_unique_bool_index_falls_back_to_zero_based_positions(self):
+        df = pd.DataFrame({
+            'Serial_No': ['S0', 'S1'],
+            'P': [1.0, 2.0],
+        }, index=[False, True])
+        result = compute_imr(df, 'P', min_points=2)
+        self.assertEqual([p['row_index'] for p in result['points']], [0, 1])
+        self.assertEqual([p['serial'] for p in result['points']], ['S0', 'S1'])
+        self.assertEqual([p['row_index'] for p in result['moving_ranges']], [1])
 
     def test_outlier_is_preserved_when_downsampled(self):
         values = np.ones(100, dtype=float)
@@ -132,10 +154,66 @@ class ImrTests(SimpleTestCase):
         self.assertTrue(any(p['value'] == 100.0 for p in result['points']))
         self.assertTrue(result['violations'])
 
+    def test_mr_violation_keeps_serial_when_current_i_point_is_downsampled(self):
+        values = np.tile([-1.0, 1.0], 50)
+        values[50] = 3.5
+        values[51] = -3.5
+        df = pd.DataFrame({
+            'Serial_No': [f'S{i + 1:03d}' for i in range(100)],
+            'P': values,
+        })
+        result = compute_imr(df, 'P', max_points=20)
+        self.assertEqual(result['violations'], [{
+            'kind': 'MR', 'row_index': 51, 'serial': 'S052',
+            'reason': 'above_ucl', 'value': 7.0,
+        }])
+        self.assertNotIn(51, [p['row_index'] for p in result['points']])
+
+    def test_i_and_mr_violations_include_current_row_serial(self):
+        values = np.ones(20, dtype=float)
+        values[10] = 100.0
+        df = pd.DataFrame({
+            'Serial_No': [f'S{i:03d}' for i in range(20)],
+            'P': values,
+        })
+        result = compute_imr(df, 'P', min_points=2)
+        self.assertEqual(
+            [(v['kind'], v['row_index'], v.get('serial')) for v in result['violations']],
+            [('I', 10, 'S010'), ('MR', 10, 'S010'), ('MR', 11, 'S011')],
+        )
+
+    def test_overflowing_finite_inputs_return_no_control_limits(self):
+        cases = (
+            ('alternating', np.tile([-1e308, 1e308], 10)),
+            ('constant', np.full(20, 1e308)),
+        )
+        for name, values in cases:
+            with self.subTest(values=name):
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter('always')
+                    result = compute_imr(pd.DataFrame({'P': values}), 'P')
+                self.assertTrue(result['insufficient_data'])
+                self.assertIsNone(result['limits'])
+                self.assertEqual(result['points'], [])
+                self.assertEqual(result['moving_ranges'], [])
+                self.assertEqual(result['violations'], [])
+                self.assertEqual(caught, [])
+
     def test_serial_nan_is_returned_as_null(self):
         df = pd.DataFrame({'Serial_No': [1, np.nan, 3], 'P': [1.0, 2.0, 3.0]})
         result = compute_imr(df, 'P', min_points=2)
         self.assertEqual([p['serial'] for p in result['points']], [1, None, 3])
+
+    def test_missing_violation_serial_is_returned_as_null(self):
+        values = np.ones(20, dtype=float)
+        values[10] = 100.0
+        serials = [f'S{i:03d}' for i in range(20)]
+        serials[10] = np.nan
+        result = compute_imr(pd.DataFrame({'Serial_No': serials, 'P': values}), 'P', min_points=2)
+        self.assertEqual(
+            [(v['kind'], v['row_index'], v['serial']) for v in result['violations']],
+            [('I', 10, None), ('MR', 10, None), ('MR', 11, 'S011')],
+        )
 
     def test_three_sigma_direction(self):
         self.assertEqual(three_sigma_violation(11, 0, 10), 'above_ucl')
