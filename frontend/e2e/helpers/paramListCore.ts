@@ -22,9 +22,17 @@
  * **没有 'multi'**：多文件 tab 不接 `useTabFileParams`（它自己拼合并请求），
  * 所以那边没有可捕获的全集响应，`listParams` 也就无处声明 scope。
  */
-export type ParamListScope = 'single' | 'wafer' | 'correlation'
+export type ParamListScope = 'single' | 'wafer' | 'correlation' | 'spc'
 
-export const PARAM_LIST_SCOPES: ParamListScope[] = ['single', 'wafer', 'correlation']
+export const PARAM_LIST_SCOPES: ParamListScope[] = ['single', 'wafer', 'correlation', 'spc']
+
+/** ParamSelector 单文件与 SPC 实例的 popper 作用域。 */
+export type ParamSelectScope = 'single' | 'spc'
+
+/** 按 ParamSelector 实例作用域返回彼此隔离的 popper 类名。 */
+export function paramPopperClass(scope: ParamSelectScope): string {
+  return `dp-param-popper-${scope}`
+}
 
 /** 参数全集端点（不带 params 的那一发走它） */
 export const FAST_PATH_URL = '/analysis/histogram/'
@@ -80,10 +88,11 @@ export function parseFastRequest(
 /**
  * 这一发属于哪个 tab？
  * 快路径是 **tab 级**的（`SingleParamTab.vue:321`、`WaferMapPanel.vue:106`、
- * `CorrelationToolsTab.vue:210` 各发一份，file_id 还各不相同），所以捕获必须分桶。
+ * `CorrelationToolsTab.vue:210`、`SpcTab.vue` → `useSpc.ts` 各发一份，file_id 还各不相同），
+ * 所以捕获必须分桶。
  * 只有晶圆图能靠请求体自动归属：它拉列表**不传 filters**（`WaferMapPanel.vue:105-109`），
- * 而单文件与相关性两个 tab 的 filters() 键集逐字相同（各 6 个键），产品没在请求里
- * 留 tab 身份 ⇒ 那两者只能由用例显式声明（`setActiveAnalysisTab`）。
+ * 而单文件、相关性与 SPC 的 filters() 都带筛选字段，产品没在请求里
+ * 留 tab 身份 ⇒ 那三者只能由用例显式声明（`setActiveAnalysisTab`）。
  * ⚠ 若哪天晶圆图也开始传筛选字段，这条推断必须删掉，别让它悄悄变成假判据。
  */
 export function resolveScope(probe: { hasFilters: boolean }, declared: ParamListScope): ParamListScope {

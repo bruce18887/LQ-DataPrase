@@ -63,6 +63,32 @@ export async function expectChartRendered(
   expect(box!.height, 'canvas 高度应 > 0').toBeGreaterThan(0)
 }
 
+/** 隔离当前 page 的图表设置：真实 GET 只读，所有写请求在本地合并，绝不改账号。 */
+export async function isolateChartSettings(page: Page, renderer: 'svg' | 'canvas'): Promise<void> {
+  let cached: Record<string, unknown> | null = null
+  await page.route('**/api/v1/auth/settings/', async (route) => {
+    const request = route.request()
+    if (request.method() === 'GET') {
+      const response = await route.fetch()
+      expect(response.status(), '设置 GET 应返回 200').toBe(200)
+      const headers = { ...response.headers() }
+      delete headers['content-length']
+      cached = {
+        ...await response.json() as Record<string, unknown>,
+        chart_renderer: renderer,
+        analysis_chart_memory: false,
+      }
+      await route.fulfill({ response, headers, json: cached })
+      return
+    }
+
+    expect(cached, '设置 GET 必须先于任何写请求；拒绝无基底静默写后端').not.toBeNull()
+    const patch = (request.postDataJSON() ?? {}) as Record<string, unknown>
+    cached = { ...cached, ...patch, chart_renderer: renderer, analysis_chart_memory: false }
+    await route.fulfill({ status: 200, contentType: 'application/json', json: cached })
+  })
+}
+
 /** 等待页面上至少 n 个图表元素（svg 或 canvas）出现 */
 export async function waitForCharts(page: Page, n = 1, timeout = 15_000) {
   await expect

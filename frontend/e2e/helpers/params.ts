@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, type Response } from '@playwright/test'
 import { capturedParamList, explainParamListCapture, type ParamListScope } from './paramList'
+import { paramPopperClass } from './paramListCore'
 import { popperOf } from './elplus'
 
 // 跨 tab 用例声明当前 scope 用（判据与分桶都在 paramList.ts，这里只把入口摆在用例常引的文件上）
@@ -13,10 +14,10 @@ export type { ParamListScope } from './paramList'
  * 占位符是 <span class="el-select__placeholder">，故不能用 getByPlaceholder 定位 select。
  * 定位一律走组件上显式挂的稳定契约属性（不依赖顺序与文案，见
  * docs/specs/2026-09-02 §7.1 选择器契约）：
- *  - 文件选择器：`[data-file-picker="single|wafer|correlation|multi"]`
+ *  - 文件选择器：`[data-file-picker="single|wafer|correlation|multi|spc"]`
  *  - 数据控件：`[data-filter="outlier-handling|iqr-multiplier|ignore-no-limit|…"]`
- *  - 参数选择器：ParamSelector 根 div.param-selector 内的 .el-select（filterable，
- *    popper-class 按实例隔离：单文件 dp-param-popper-single / 多文件 dp-param-popper-multi）
+ *  - 参数选择器：可见 tab pane 内 ParamSelector 根 div.param-selector 的 .el-select（filterable，
+ *    popper-class 按实例隔离：单文件 dp-param-popper-single / SPC dp-param-popper-spc）
  *  - 选项：.el-select-dropdown__item
  */
 
@@ -56,17 +57,17 @@ function visibleOptions(page: Page, popperClass: string) {
 }
 
 /**
- * ParamSelector 单文件实例的 popper 身份串 —— e2e 侧只有这一份。
+ * ParamSelector 单文件实例的 popper 身份串 —— SPC 实例由 `selectParam(..., 'spc')`
+ * 选择 `dp-param-popper-spc`，多文件实例仍为 `dp-param-popper-multi`。
  *
  * 它是 `ParamSelector.vue` 里 `popperClass` 的默认值（产品侧的事实）。以前 helper 的
  * `selectParam` 与直接查虚拟窗口的用例各内联一份，产品改默认值时两处静默失配 ——
- * 红法会从「定位不到」变成「匹配到隐藏面板」那种看不出根因的。多文件 tab 是另一个
- * 实例（`dp-param-popper-multi`），不归本常量管。
+ * 红法会从「定位不到」变成「匹配到隐藏面板」那种看不出根因的。
  */
-export const PARAM_POPPER_SINGLE = 'dp-param-popper-single'
+export const PARAM_POPPER_SINGLE = paramPopperClass('single')
 
 /** 分析页某 tab 的数据文件选择器（scope = 契约属性值，页内唯一） */
-export function filePicker(page: Page, scope: 'single' | 'wafer' | 'correlation' | 'multi' = 'single') {
+export function filePicker(page: Page, scope: 'single' | 'wafer' | 'correlation' | 'multi' | 'spc' = 'single') {
   return page.locator(`[data-file-picker="${scope}"]`)
 }
 
@@ -84,9 +85,9 @@ export function filterControl(
   return page.locator(`.el-tab-pane:visible [data-filter="${name}"]`)
 }
 
-/** ParamSelector 的参数选择器（单文件 tab 实例；多文件 tab 用 dp-param-popper-multi） */
+/** ParamSelector 的参数选择器；常驻 DOM 的多个 tab 实例只允许操作当前可见 pane。 */
 function paramSelect(page: Page) {
-  return page.locator('.param-selector .el-select')
+  return page.locator('.el-tab-pane:visible .param-selector .el-select')
 }
 
 /**
@@ -108,7 +109,7 @@ export async function selectAnalysisFile(page: Page, labelSubstring?: string) {
  */
 export async function pickTabFile(
   page: Page,
-  scope: 'single' | 'wafer' | 'correlation',
+  scope: 'single' | 'wafer' | 'correlation' | 'spc',
   labelSubstring?: string,
 ) {
   const sel = filePicker(page, scope)
@@ -119,7 +120,7 @@ export async function pickTabFile(
   if (labelSubstring) {
     await sel.locator('input').first().fill(labelSubstring)
   }
-  // 选项必须限定在**本 picker 自己的 popper** 里：四个 tab 的下拉面板都被
+  // 选项必须限定在**本 picker 自己的 popper** 里：五个 tab 的下拉面板都被
   // teleport 到 body，隐藏 pane 的那一份仍会被全局 `:visible` 命中（它的
   // reference 尺寸为零 → popper 逐帧重定位→“element is not stable”，
   // 而且 `.first()` 会点到另一个 tab 的文件上）
@@ -171,8 +172,8 @@ export async function pickSensitivity(page: Page, label: string, scope = 'single
  * waitForResponse（该文件 :88-103 的形状），然后才 listParams。
  *
  * scope 缺省 'single'（首屏唯一非 lazy 的 pane）。跨 tab 用例必须**在点 tab 之前**调
- * `setActiveAnalysisTab` —— 单文件与相关性两个 tab 的快路径请求体键集逐字相同、产品没在
- * 请求里留 tab 身份，helper 无法自己分辨那两者（见 paramList.ts 顶部）。
+ * `setActiveAnalysisTab` —— 单文件、相关性与 SPC 的快路径都带筛选字段、产品没在请求里
+ * 留 tab 身份，helper 无法自己分辨它们（见 paramList.ts 顶部）。
  *
  * **导出工具 tab 不走这里**，那页的取法见 `paramKeysFromHistogram`：它发的是 `{file_id, params: []}`，
  * 被 `paramListCore.ts:67` 判成「算某个参数」而不是「拉全集」，原理上就进不了这台捕获器（别硬套）。
@@ -204,7 +205,7 @@ export async function listParams(page: Page, scope: ParamListScope = 'single'): 
  * `e2e/exports/exports.spec.ts` 的 Export Tools 两条用例）：捕获器把**带 `params` 的请求**判成
  * 「算某个参数」而不是「拉全集」（`paramListCore.ts:67`），而导出页发的正是
  * `{file_id, params: []}`（`ExportToolsTab.vue:77`）⇒ 永远进不了那个桶，且它的 scope
- * 只覆盖分析页的三个 tab。
+ * 只覆盖分析页的四个参数全集 tab。
  *
  * 口径与产品逐字一致：`ExportToolsTab.vue:78` 就是 `Object.keys(data.results || {})`，
  * **不做 trim 过滤** —— 导出页页头那句 `共 M 个` 数的正是这个长度，加过滤就对不上；
@@ -244,13 +245,13 @@ export { pickBoundedKeyword } from './boundedKeywordCore'
 /**
  * 选中指定参数（利用 filterable 输入过滤后点击）
  */
-export async function selectParam(page: Page, name: string) {
+export async function selectParam(page: Page, name: string, scope: 'single' | 'spc' = 'single') {
   const sel = paramSelect(page)
   await openElSelect(sel)
   // filterable：向内部 input 输入以过滤
   const input = sel.locator('input').first()
   await input.fill(name)
-  const options = visibleOptions(page, PARAM_POPPER_SINGLE)
+  const options = visibleOptions(page, paramPopperClass(scope))
   await options.filter({ hasText: name }).first().click()
 }
 
@@ -306,7 +307,7 @@ export async function pickTabFileAndWaitCompute(
  * 最终以 hidden 断言兜底。locator 必须限定外层 .el-popper：popper-class
  * 同时挂在外层 popper 与内层 .el-select-dropdown 上，裸类名会 strict violation。
  */
-export async function closeFilePopper(page: Page, scope: 'single' | 'wafer' | 'correlation' | 'multi') {
+export async function closeFilePopper(page: Page, scope: 'single' | 'wafer' | 'correlation' | 'multi' | 'spc') {
   const popper = page.locator(`.el-popper.dp-file-picker-${scope}`)
   for (let i = 0; (await popper.count()) > 0 && (await popper.isVisible()) && i < 3; i++) {
     await page.keyboard.press('Escape')

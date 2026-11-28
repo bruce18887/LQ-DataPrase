@@ -6,7 +6,6 @@ import { formatImrTooltip } from '../../src/pages/analysis/components/spc/spcPre
 
 const ANALYSIS = new URL('../../src/pages/analysis/', import.meta.url)
 let moduleSeq = 0
-
 function source(relative: string): string {
   const url = new URL(relative, ANALYSIS)
   expect(existsSync(url), `${relative} 尚未创建`).toBe(true)
@@ -156,7 +155,6 @@ function fakeImrTheme() {
     formatImrTooltip,
   }
 }
-
 /** test_spc_imr.py 的 MR-only 场景：compute_imr(df, 'P', max_points=20) 精确响应快照。 */
 function downsampledImrFixture(): SpcImrResponse {
   return {
@@ -195,7 +193,6 @@ function downsampledImrFixture(): SpcImrResponse {
     sampling: { total_points: 100, returned_points: 20, downsampled: true },
   }
 }
-
 describe('SPC 页签与文件选择器接线', () => {
   it('AnalysisPage 注册懒加载的第五个 SPC tab', () => {
     const page = source('AnalysisPage.vue')
@@ -277,7 +274,6 @@ describe('SPC 页签与文件选择器接线', () => {
     expect(frame).toContain(':aria-label="maximized ? \'还原图表\' : \'最大化图表\'"')
   })
 })
-
 describe('SPC 中性空态与纯投影行为', () => {
   it('中性错误码不升级为红色请求失败，response.insufficient_data 同样成立', async () => {
     const { capabilityNeutralMessage, imrNeutralMessage } = await scriptExports('components/spc/SpcTab.vue')
@@ -372,7 +368,7 @@ describe('SPC 中性空态与纯投影行为', () => {
     expect(projection.mrViolationData).toEqual([[2, 10], [3, 10], [16, 8], [17, 8]])
   })
 
-  it('I-MR option 的稳定夹具轴域覆盖数据与控制限，控制线 silent 且名称完整', async () => {
+  it('I-MR option 的稳定夹具保留三条控制线，恒定列按轴值合并并用品牌色', async () => {
     const { buildImrChartOption } = await scriptExports('components/spc/ImrChart.vue')
     const fixture = stableImrFixture()
     const limits = fixture.limits!
@@ -390,6 +386,8 @@ describe('SPC 中性空态与纯投影行为', () => {
     expect(option.series[1].markLine.data.map((line: any) => line.name)).toEqual(['MR UCL', 'MR CL', 'MR LCL'])
     expect(option.series[0].markLine.silent).toBe(true)
     expect(option.series[1].markLine.silent).toBe(true)
+    expect(option.series[0].markLine.label.position).toBe('insideEndTop')
+    expect(option.series[1].markLine.label.position).toBe('insideEndTop')
     expect(option.xAxis.map((axis: any) => axis.data)).toEqual([categories, categories])
     expect(option.yAxis.map((axis: any) => axis.name)).toEqual(['单值', '移动极差'])
     expect(option.grid).toEqual([
@@ -402,6 +400,17 @@ describe('SPC 中性空态与纯投影行为', () => {
     })
     expect(option.toolbox).toEqual({
       feature: { saveAsImage: { name: 'P_SPC_IMR' } }, right: 8, top: 4,
+    })
+    const constant = buildImrChartOption(imrFixture(Array(20).fill(10)), fakeImrTheme())
+    expect(constant.series[0].markLine.data).toHaveLength(1)
+    expect(constant.series[0].markLine.data[0]).toMatchObject({
+      name: 'I UCL / CL / LCL', yAxis: 10,
+      lineStyle: { color: '#00d' }, label: { color: '#00d' },
+    })
+    expect(constant.series[1].markLine.data).toHaveLength(1)
+    expect(constant.series[1].markLine.data[0]).toMatchObject({
+      name: 'MR UCL / CL / LCL', yAxis: 0,
+      lineStyle: { color: '#00d' }, label: { color: '#00d' },
     })
   })
 
@@ -537,7 +546,6 @@ describe('SPC 中性空态与纯投影行为', () => {
     })
   })
 })
-
 describe('SPC 图表与明细静态契约', () => {
   it('能力图消费正确 spcModel 路径，保留 base 嵌套样式、阈值/尾组/低 Cpk 与 toolbox', () => {
     const chart = source('components/spc/CapabilityTrendChart.vue')
@@ -579,7 +587,6 @@ describe('SPC 图表与明细静态契约', () => {
     expect(detail).toContain('capabilityDetailRows(props.capability)')
     expect(detail).toContain('imrDetailRows(props.imr)')
   })
-
   it('最大化与页面样式只使用语义 token，light/night 对称', () => {
     const css = source('components/spc/spc.css')
     expect(css).toContain('position: fixed')

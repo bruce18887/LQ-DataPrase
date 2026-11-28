@@ -10,7 +10,9 @@ import {
   decideCaptured,
   entryFromFastResponse,
   explainCapture,
+  PARAM_LIST_SCOPES,
   paramKeysFromResults,
+  paramPopperClass,
   parseFastRequest,
   resolveScope,
   shouldAcceptCapture,
@@ -37,7 +39,7 @@ const cap = (seq: number, fileId: unknown, keys: string[], status = 200): Captur
   status,
   keys,
 })
-const noSent: Record<ParamListScope, number> = { single: 0, wafer: 0, correlation: 0 }
+const noSent: Record<ParamListScope, number> = { single: 0, wafer: 0, correlation: 0, spc: 0 }
 
 describe('decideCaptured —— 「这一发结算了吗」，不是「文件变了吗」', () => {
   // 复审 C-1 的确定性复现：口径变了（seq 3→4）但 file_id 一直是 1。
@@ -172,13 +174,17 @@ describe('parseFastRequest —— 快路径 = 不带 params 的那一发', () =>
 })
 
 describe('resolveScope —— tab 归属（复审 I-4）', () => {
+  it('scope 闭合集合包含 SPC，诊断与分桶不能漏掉第五个 tab', () => {
+    expect(PARAM_LIST_SCOPES).toEqual(['single', 'wafer', 'correlation', 'spc'])
+  })
   it('不带筛选字段的快路径只可能是晶圆图 tab（WaferMapPanel 拉列表不传 filters）', () => {
     expect(resolveScope({ hasFilters: false }, 'single')).toBe('wafer')
     expect(resolveScope({ hasFilters: false }, 'correlation')).toBe('wafer')
   })
-  it('带筛选字段的归给用例显式声明的 scope（单文件与相关性请求体形状相同，无从自动区分）', () => {
+  it('带筛选字段的归给用例显式声明的 scope（单文件、相关性与 SPC 无从自动区分）', () => {
     expect(resolveScope({ hasFilters: true }, 'single')).toBe('single')
     expect(resolveScope({ hasFilters: true }, 'correlation')).toBe('correlation')
+    expect(resolveScope({ hasFilters: true }, 'spc')).toBe('spc')
   })
 })
 
@@ -192,22 +198,27 @@ describe('explainCapture —— 超时消息必须分得清四种成因', () => 
     const msg = explainCapture('single', null, null, noSent)
     expect(msg).toMatch(/未发出/)
     expect(msg).toMatch(/监听装晚了/)
-    expect(msg).toMatch(/single=0 wafer=0 correlation=0/)
+    expect(msg).toMatch(/single=0 wafer=0 correlation=0 spc=0/)
+  })
+  it('SPC 已发出的请求数进入诊断，未声明时不会与 single 桶混淆', () => {
+    const msg = explainCapture('spc', null, null, { single: 3, wafer: 0, correlation: 0, spc: 2 })
+    expect(msg).toMatch(/single=3 wafer=0 correlation=0 spc=2/)
+    expect(msg).toMatch(/setActiveAnalysisTab\(page, 'spc'\)/)
   })
   it('本 scope 没发过请求，但别的 scope 发过 ⇒ 监听在装，只是该 tab 还没选文件', () => {
-    const msg = explainCapture('correlation', null, null, { single: 3, wafer: 0, correlation: 0 })
+    const msg = explainCapture('correlation', null, null, { single: 3, wafer: 0, correlation: 0, spc: 0 })
     expect(msg).toMatch(/single=3/)
     expect(msg).not.toMatch(/监听装晚了/)
   })
   // 漏声明 scope 是 I-4 之后最常见的自伤，消息必须点名（否则下个人只看到「没选文件」）。
   it('同上 ⇒ 消息点名 setActiveAnalysisTab 这条出路', () => {
-    expect(explainCapture('correlation', null, null, { single: 3, wafer: 0, correlation: 0 }))
+    expect(explainCapture('correlation', null, null, { single: 3, wafer: 0, correlation: 0, spc: 0 }))
       .toMatch(/setActiveAnalysisTab\(page, 'correlation'\)/)
   })
 
   // 成因③：同文件换口径未落地（就是 C-1 那条复现）
   it('同 file_id、新 seq 未结算 ⇒ 消息带 seq / fileId / keys.length', () => {
-    const msg = explainCapture('single', cap(3, 1, ['A', 'B', 'C']), sent(4, 1), { single: 4, wafer: 0, correlation: 0 })
+    const msg = explainCapture('single', cap(3, 1, ['A', 'B', 'C']), sent(4, 1), { single: 4, wafer: 0, correlation: 0, spc: 0 })
     expect(msg).toMatch(/未结算/)
     expect(msg).toMatch(/captured\.seq=3/)
     expect(msg).toMatch(/lastFast\.seq=4/)
@@ -284,8 +295,8 @@ async function attached() {
 /**
  * **带筛选字段**的快路径负载形状：`useTabFileParams.ts:79-82` 的 `{file_id, ...filters()}`。
  * 单文件（`SingleParamTab.vue:321-333`）与相关性（`CorrelationToolsTab.vue:200-216`）
- * 两个 tab 的 filters() 键集**逐字相同** —— 这正是 I-4 里「产品没在请求里留 tab 身份、
- * 那两者无从自动区分」的形状证据，所以这个 helper 不叫 singleBody。
+ * 两个 tab 的 filters() 键集**逐字相同**；SPC 也带 filters，但键集与它们不同。
+ * 三者都没在请求里留 tab 身份，不能只凭 filters 键集自动区分，必须由用例声明 scope。
  * ⚠ 不带筛选字段的体会被归属到**晶圆图**桶（WaferMapPanel.vue:105-109 拉列表不传 filters），
  * 测带 filters 的桶时必须用这个形状，别手写 `{"file_id":1}`。
  */
@@ -379,7 +390,7 @@ describe('接线层：同 file_id 换口径（复审 C-1 的确定性复现）',
     const page = await attached()
     await send(page, '{"file_id":1,"params":["A"]}')
     expect(capturedParamList(page as never)).toBeNull()
-    expect(explainParamListCapture(page as never)).toMatch(/single=0 wafer=0 correlation=0/)
+    expect(explainParamListCapture(page as never)).toMatch(/single=0 wafer=0 correlation=0 spc=0/)
   })
 })
 
@@ -409,5 +420,32 @@ describe('接线层：tab 归属分桶（复审 I-4）', () => {
     const fresh = await attached()
     expect(capturedParamList(fresh as never, 'correlation' as ParamListScope)).toBeNull()
     expect(explainParamListCapture(fresh as never, 'correlation' as ParamListScope)).toMatch(/未发出/)
+  })
+
+  it('SPC 先声明 scope 再发带 filters 的快路径，键表独立且不顶掉已结算的 single 桶', async () => {
+    const page = await attached()
+    const single = await send(page, withFiltersBody(1))
+    await page.emit('response', fakeResponse(single, 200, { results: { SINGLE_ONLY: {} } }))
+
+    setActiveAnalysisTab(page as never, 'spc' as ParamListScope)
+    const spc = await send(page, withFiltersBody(7, { ignore_no_limit: true }))
+    await page.emit('response', fakeResponse(spc, 200, { results: { SPC_ONLY: {}, SPC_LIMIT: {} } }))
+
+    expect(capturedParamList(page as never, 'spc' as ParamListScope)).toEqual(['SPC_ONLY', 'SPC_LIMIT'])
+    expect(capturedParamList(page as never), 'SPC 请求不能覆盖 single 已结算的键表').toEqual(['SINGLE_ONLY'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// ParamSelector 实例 popper 的纯映射（T2）；DOM/类型接线由现有 E2E + lint:e2e 承担。
+// ---------------------------------------------------------------------------
+
+describe('paramPopperClass —— ParamSelector 实例 popper 纯映射', () => {
+  it('single scope 映射到单文件实例 popper', () => {
+    expect(paramPopperClass('single')).toBe('dp-param-popper-single')
+  })
+
+  it('spc scope 映射到 SPC 实例 popper', () => {
+    expect(paramPopperClass('spc')).toBe('dp-param-popper-spc')
   })
 })

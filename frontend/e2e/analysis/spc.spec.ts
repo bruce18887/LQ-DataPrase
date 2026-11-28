@@ -1,0 +1,426 @@
+import { test, expect, type Download, type Page, type Response } from '@playwright/test'
+import { readFile, stat } from 'node:fs/promises'
+import { gotoApp } from '../helpers/nav'
+import { expectChartRendered, isolateChartSettings, waitLoadingGone } from '../helpers/charts'
+import {
+  filePicker,
+  listParams,
+  pickTabFile,
+  selectAnalysisFile,
+  selectParam,
+  setActiveAnalysisTab,
+} from '../helpers/params'
+import { RECOMMENDED, SEEDED_FILES } from '../fixtures/test-data'
+import type { SpcCapabilityResponse, SpcImrResponse } from '../../src/types'
+
+const SPC_TAB = pageSelector('spc-tab')
+const CAPABILITY_CHART = pageSelector('spc-capability-chart')
+const IMR_CHART = pageSelector('spc-imr-chart')
+const SINGLE_PANE = '.single-param-tab'
+
+function pageSelector(testId: string): string {
+  return `[data-testid="${testId}"]`
+}
+
+function spcResponse(page: Page, endpoint: 'capability' | 'imr', fileId: number): Promise<Response> {
+  return page.waitForResponse(
+    (response) => response.url().includes(`/analysis/spc/${endpoint}/`) &&
+      response.request().method() === 'POST' &&
+      response.request().postDataJSON()?.file_id === fileId,
+    { timeout: 30_000 },
+  )
+}
+
+async function readSpcPair(page: Page, fileId: number) {
+  const [capabilityResponse, imrResponse] = await Promise.all([
+    spcResponse(page, 'capability', fileId),
+    spcResponse(page, 'imr', fileId),
+  ])
+  expect(capabilityResponse.status(), '能力趋势端点应返回 200').toBe(200)
+  expect(imrResponse.status(), 'I-MR 端点应返回 200').toBe(200)
+  return {
+    capabilityResponse,
+    imrResponse,
+    capability: await capabilityResponse.json() as SpcCapabilityResponse,
+    imr: await imrResponse.json() as SpcImrResponse,
+  }
+}
+
+async function enterSpcTab(page: Page): Promise<void> {
+  // SPC 是 lazy pane：必须先声明 scope，再点击，首个 histogram 快路径才进 SPC 桶。
+  setActiveAnalysisTab(page, 'spc')
+  await page.getByRole('tab', { name: 'SPC', exact: true }).click()
+  await expect(page.locator(SPC_TAB)).toBeVisible({ timeout: 20_000 })
+}
+
+async function findFileId(page: Page, filename: string): Promise<number> {
+  const token = await page.evaluate(() => localStorage.getItem('access_token'))
+  expect(token, '已登录页面应持有 access_token').not.toBeNull()
+  const response = await page.request.get('/api/v1/files/options/?include_error=1', {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  expect(response.status(), '文件选项端点应返回 200').toBe(200)
+  const payload = await response.json() as unknown
+  const files = (Array.isArray(payload) ? payload : (payload as { results?: unknown[] }).results ?? []) as Array<{
+    id: number
+    filename: string
+  }>
+  const file = files.find((candidate) => candidate.filename === filename)
+  expect(file, `文件选项应包含 ${filename}`).toBeTruthy()
+  return file!.id
+}
+
+async function loadSpcFile(page: Page, filename = RECOMMENDED.analysis) {
+  const fileId = await findFileId(page, filename)
+  // 两个等待都在点击 lazy tab / pickTabFile 之前注册，并按目标 file_id 过滤，
+  // 避免把 SPC 挂载时 fallback 文件的首次响应当成目标文件响应。
+  const pending = readSpcPair(page, fileId)
+  await enterSpcTab(page)
+  await pickTabFile(page, 'spc', filename)
+  await expect(filePicker(page, 'spc')).toContainText(filename.slice(0, 12), { timeout: 20_000 })
+  const params = await listParams(page, 'spc')
+  expect(params.length, 'SPC 参数全集应非空').toBeGreaterThan(0)
+  return { fileId, params, ...await pending }
+}
+
+async function currentParam(page: Page): Promise<string> {
+  return (await page.locator('.el-tab-pane:visible .param-selector .el-select').innerText()).trim()
+}
+
+async function expectFileAndParam(
+  page: Page,
+  scope: 'single' | 'spc',
+  filename: string,
+  param: string,
+): Promise<void> {
+  await expect(filePicker(page, scope)).toContainText(filename.slice(0, 12))
+  await expect(page.locator('.el-tab-pane:visible .param-selector .el-select')).toContainText(param)
+}
+
+async function expectCurrentSpcCharts(page: Page): Promise<void> {
+  for (const selector of [CAPABILITY_CHART, IMR_CHART]) {
+    const chart = page.locator(selector)
+    await expectChartRendered(chart)
+    const hasData = await chart.evaluate((element: any) => {
+      const series = element.__echartsInstance__?.getOption?.().series
+      return Array.isArray(series) && series.some((item: any) => Array.isArray(item.data) && item.data.length > 0)
+    })
+    expect(hasData, `${selector} 当前实例应至少有一条非空 series`).toBe(true)
+  }
+}
+
+async function expectLimitLabelsInsideChart(
+  chart: ReturnType<Page['locator']>,
+  labels: readonly string[],
+): Promise<void> {
+  const chartBox = await chart.boundingBox()
+  expect(chartBox, 'I-MR 图表容器应有布局尺寸').not.toBeNull()
+  for (const name of labels) {
+    const matches = chart.locator('svg text').filter({ hasText: name })
+    await expect(matches, `SVG 中 ${name} 应恰好渲染一个标签`).toHaveCount(1)
+    const label = matches.first()
+    await expect(label, `SVG 应实际渲染 ${name}`).toBeVisible()
+    const box = await label.boundingBox()
+    expect(box, `${name} label 应有布局尺寸`).not.toBeNull()
+    expect(box!.x, `${name} label 左边界应在图表容器内`).toBeGreaterThanOrEqual(chartBox!.x)
+    expect(box!.y, `${name} label 上边界应在图表容器内`).toBeGreaterThanOrEqual(chartBox!.y)
+    expect(box!.x + box!.width, `${name} label 右边界应在图表容器内`).toBeLessThanOrEqual(chartBox!.x + chartBox!.width)
+    expect(box!.y + box!.height, `${name} label 下边界应在图表容器内`).toBeLessThanOrEqual(chartBox!.y + chartBox!.height)
+  }
+}
+
+async function expectAxisPixelsInsideGrid(
+  chart: ReturnType<Page['locator']>,
+  probes: ReadonlyArray<{ yAxisIndex: number; value: number }>,
+): Promise<void> {
+  const pixels = await chart.evaluate((element: any, axisProbes: ReadonlyArray<{ yAxisIndex: number; value: number }>) => {
+    const instance = element.__echartsInstance__
+    return axisProbes.map(({ yAxisIndex, value }) => {
+      const grid = instance.getModel().getComponent('grid', yAxisIndex).coordinateSystem.getRect()
+      const pixel = instance.convertToPixel({ yAxisIndex }, value)
+      const [x, y] = Array.isArray(pixel) ? pixel : [grid.x, pixel]
+      return { x, y, grid }
+    })
+  }, probes)
+  for (const pixel of pixels) {
+    expect(pixel.grid.width, 'grid 应有正宽度').toBeGreaterThan(0)
+    expect(pixel.grid.height, 'grid 应有正高度').toBeGreaterThan(0)
+    expect(pixel.x, '控制限像素 x 应落在对应 grid 内').toBeGreaterThanOrEqual(pixel.grid.x)
+    expect(pixel.x, '控制限像素 x 应落在对应 grid 内').toBeLessThanOrEqual(pixel.grid.x + pixel.grid.width)
+    expect(pixel.y, '控制限像素 y 应落在对应 grid 内').toBeGreaterThanOrEqual(pixel.grid.y)
+    expect(pixel.y, '控制限像素 y 应落在对应 grid 内').toBeLessThanOrEqual(pixel.grid.y + pixel.grid.height)
+  }
+}
+
+function syntheticImr(
+  values: readonly number[],
+  identity: { file_id: number; param: string },
+): SpcImrResponse {
+  const points = values.map((value, row_index) => ({
+    row_index,
+    serial: `S${String(row_index + 1).padStart(3, '0')}`,
+    value,
+    beyond_i_limit: false,
+  }))
+  const movingRanges = values.slice(1).map((value, offset) => ({
+    row_index: offset + 1,
+    value: Math.abs(value - values[offset]),
+    beyond_mr_limit: false,
+  }))
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length
+  const mrBar = movingRanges.reduce((sum, range) => sum + range.value, 0) / movingRanges.length
+  const sigmaHat = mrBar / 1.128
+  return {
+    ...identity,
+    filename: RECOMMENDED.analysis,
+    excluded_row_count: 0,
+    bin1_only: false,
+    points,
+    moving_ranges: movingRanges,
+    limits: {
+      i_cl: mean,
+      i_ucl: mean + 3 * sigmaHat,
+      i_lcl: mean - 3 * sigmaHat,
+      mr_bar: mrBar,
+      mr_cl: mrBar,
+      mr_ucl: 3.267 * mrBar,
+      mr_lcl: 0,
+      sigma_hat: sigmaHat,
+    },
+    violations: [],
+    insufficient_data: false,
+    sampling: {
+      total_points: values.length,
+      returned_points: values.length,
+      downsampled: false,
+    },
+  }
+}
+
+async function expectPngDownload(download: Download): Promise<void> {
+  expect(await download.failure(), 'PNG 下载不得失败').toBeNull()
+  const path = await download.path()
+  expect(path, 'PNG 下载路径不得为空').toBeTruthy()
+  const info = await stat(path!)
+  expect(info.isFile(), 'PNG 下载应指向真实文件').toBe(true)
+  expect(info.size, 'PNG 文件应大于 8 字节').toBeGreaterThan(8)
+  const bytes = await readFile(path!)
+  expect(bytes.subarray(0, 8).toString('hex'), 'PNG 头 8 字节魔数应完整').toBe('89504e470d0a1a0a')
+  expect(download.suggestedFilename()).toMatch(/\.png$/i)
+}
+
+async function exportCapabilityPng(page: Page): Promise<void> {
+  // Canvas toolbox 没有 DOM 图标；从 ECharts view 按真实 title 找保存图片图标中心。
+  const chart = page.locator(CAPABILITY_CHART)
+  const saveIcon = await chart.evaluate((element: any) => {
+    const instance = element.__echartsInstance__
+    const toolbox = Array.isArray(instance?.getOption?.().toolbox)
+      ? instance.getOption().toolbox[0]
+      : instance?.getOption?.().toolbox
+    if (!toolbox?.feature?.saveAsImage) return null
+    const toolboxModel = instance.getModel().getComponent('toolbox')
+    const view = instance.getViewOfComponentModel(toolboxModel)
+    const children = view?.group?.children?.() ?? []
+    const icon = children.find((child: any) => child.__title === '保存图片')
+    if (!icon) return null
+    const rect = icon.getBoundingRect()
+    icon.getComputedTransform()
+    const [x, y] = icon.transformCoordToGlobal(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    return { x, y }
+  })
+  expect(saveIcon, '能力图实例应配置并可定位真实保存图片图标').not.toBeNull()
+  const chartBox = await chart.boundingBox()
+  expect(chartBox).not.toBeNull()
+  const downloadPromise = page.waitForEvent('download')
+  await page.mouse.click(chartBox!.x + saveIcon!.x, chartBox!.y + saveIcon!.y)
+  const download = await downloadPromise
+  await expectPngDownload(download)
+}
+
+test.describe('@p1 SPC 页签', { tag: ['@p1', '@analysis'] }, () => {
+  test('真实后端主流程：能力趋势、I-MR、分桶重算与 PNG 导出', async ({ page }) => {
+    test.slow()
+    // ECharts 6 的 SaveAsImage 在 SVG painter 下强制导出 .svg；PNG 走 Canvas 通路。
+    await isolateChartSettings(page, 'canvas')
+    await gotoApp(page, '/analysis')
+    await expect(page.getByRole('tab', { name: 'SPC', exact: true })).toBeVisible()
+    const { capability, imr } = await loadSpcFile(page)
+
+    expect(capability.points.length, '能力趋势应有多个分桶').toBeGreaterThan(1)
+    expect(capability.meta.bucket_size).toBe(100)
+    expect(capability.points.at(-1)?.is_tail, '整桶时不是尾组，不完整桶才是尾组')
+      .toBe(capability.summary.total_rows % capability.meta.bucket_size !== 0)
+    expect(imr.limits, 'I-MR 应计算出控制限').not.toBeNull()
+    expect(imr.sampling).toEqual(expect.objectContaining({
+      total_points: expect.any(Number),
+      returned_points: expect.any(Number),
+      downsampled: expect.any(Boolean),
+    }))
+
+    await expectChartRendered(page.locator(CAPABILITY_CHART))
+    await expectChartRendered(page.locator(IMR_CHART))
+    await expect(page.locator(CAPABILITY_CHART).locator('..'))
+      .toContainText('现行总体 σ 口径（ddof=0）')
+
+    const capabilityNext = page.waitForResponse((response) => {
+      if (!response.url().includes('/analysis/spc/capability/') || response.request().method() !== 'POST') return false
+      return response.request().postDataJSON()?.bucket_size === 300
+    }, { timeout: 30_000 })
+    const bucketInput = page.getByTestId('spc-bucket-size').locator('input')
+    await bucketInput.fill('300')
+    await bucketInput.blur()
+    const capabilityResponse = await capabilityNext
+    expect(capabilityResponse.request().postDataJSON()?.bucket_size).toBe(300)
+    const recalculated = await capabilityResponse.json() as SpcCapabilityResponse
+    expect(recalculated.meta.bucket_size).toBe(300)
+    expect(recalculated.points.at(-1)?.is_tail, '分桶后尾组仍按总行数取余判断')
+      .toBe(recalculated.summary.total_rows % recalculated.meta.bucket_size !== 0)
+    await expectChartRendered(page.locator(CAPABILITY_CHART))
+
+    await exportCapabilityPng(page)
+  })
+
+  test('跨 tab 文件与参数双向隔离，SPC 图表请求使用自己的 file_id/param', async ({ page }) => {
+    test.slow()
+    await isolateChartSettings(page, 'svg')
+    await gotoApp(page, '/analysis')
+    await selectAnalysisFile(page, SEEDED_FILES.ETS88_FT)
+    await waitLoadingGone(page.locator(SINGLE_PANE))
+    const singleParams = await listParams(page, 'single')
+    expect(singleParams.length).toBeGreaterThan(0)
+    const beforeSingleParam = await currentParam(page)
+    const singleParam = singleParams.find((name) => name !== beforeSingleParam) ?? beforeSingleParam
+    if (singleParam !== beforeSingleParam) {
+      const compute = page.waitForResponse((response) =>
+        response.url().includes('/analysis/histogram/') &&
+        response.request().method() === 'POST' &&
+        (response.request().postDataJSON()?.params ?? []).includes(singleParam),
+      )
+      await selectParam(page, singleParam)
+      await compute
+    }
+    await waitLoadingGone(page.locator(SINGLE_PANE))
+    await expectFileAndParam(page, 'single', SEEDED_FILES.ETS88_FT, singleParam)
+
+    const {
+      fileId,
+      params: spcParams,
+      capabilityResponse: initialCapabilityResponse,
+      imrResponse: initialImrResponse,
+    } = await loadSpcFile(page)
+    const initialCapabilityBody = initialCapabilityResponse.request().postDataJSON() as { file_id: number; param: string }
+    const beforeSpcParam = initialCapabilityBody.param
+    expect(initialCapabilityBody.file_id).toBe(fileId)
+    await expectFileAndParam(page, 'spc', RECOMMENDED.analysis, beforeSpcParam)
+    const spcParam = spcParams.length === 1
+      ? spcParams[0]
+      : spcParams.find((name) => name !== beforeSpcParam) ?? beforeSpcParam
+    let capabilityResponse = initialCapabilityResponse
+    let imrResponse = initialImrResponse
+    // 选当前参数不会发请求；只有列表有备选且确需换参数时才注册等待。
+    // 单参数文件直接复用首加载响应，验证其真实 file_id/param，不空等 30s。
+    if (spcParams.length > 1 && spcParam !== beforeSpcParam) {
+      const capabilityWithParam = spcResponse(page, 'capability', fileId)
+      const imrWithParam = spcResponse(page, 'imr', fileId)
+      await selectParam(page, spcParam, 'spc')
+      const [nextCapabilityResponse, nextImrResponse] = await Promise.all([capabilityWithParam, imrWithParam])
+      capabilityResponse = nextCapabilityResponse
+      imrResponse = nextImrResponse
+    }
+    expect(capabilityResponse.status()).toBe(200)
+    expect(imrResponse.status()).toBe(200)
+    expect(capabilityResponse.request().postDataJSON())
+      .toEqual(expect.objectContaining({ file_id: fileId, param: spcParam }))
+    expect(imrResponse.request().postDataJSON())
+      .toEqual(expect.objectContaining({ file_id: fileId, param: spcParam }))
+    await expectChartRendered(page.locator(CAPABILITY_CHART))
+    await expectChartRendered(page.locator(IMR_CHART))
+    await expectFileAndParam(page, 'spc', RECOMMENDED.analysis, spcParam)
+
+    setActiveAnalysisTab(page, 'single')
+    await page.getByRole('tab', { name: /单文件分析/ }).click()
+    await expectFileAndParam(page, 'single', SEEDED_FILES.ETS88_FT, singleParam)
+
+    await enterSpcTab(page)
+    await expectFileAndParam(page, 'spc', RECOMMENDED.analysis, spcParam)
+    await expectCurrentSpcCharts(page)
+  })
+
+  test('稳定过程：合成 I-MR 响应的控制线标签与轴像素真实落在 chart/grid 内', async ({ page }) => {
+    test.slow()
+    const values = [
+      10, 10.2, 9.8, 10.1, 9.9, 10.05, 9.95, 10.15, 9.85, 10,
+      10.2, 9.8, 10.1, 9.9, 10.05, 9.95, 10.15, 9.85, 10, 10,
+    ]
+    await page.route('**/analysis/spc/imr/', async (route) => {
+      const body = route.request().postDataJSON() as { file_id: number; param: string }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(syntheticImr(values, body)),
+      })
+    })
+    await isolateChartSettings(page, 'svg')
+    await gotoApp(page, '/analysis')
+    const { imr } = await loadSpcFile(page)
+    expect(imr.points).toHaveLength(20)
+    expect(imr.violations).toEqual([])
+    expect(imr.limits).not.toBeNull()
+    const limits = imr.limits!
+    expect(limits.i_ucl, 'I UCL 应超出数据最大值').toBeGreaterThan(Math.max(...values))
+    expect(limits.i_lcl, 'I LCL 应超出数据最小值').toBeLessThan(Math.min(...values))
+
+    const chart = page.locator(IMR_CHART)
+    await expectChartRendered(chart)
+    await expect(chart.locator('svg')).toBeVisible()
+    await expectLimitLabelsInsideChart(chart, ['I UCL', 'I LCL', 'MR UCL', 'MR LCL'])
+    await expectAxisPixelsInsideGrid(chart, [
+      { yAxisIndex: 0, value: limits.i_ucl },
+      { yAxisIndex: 0, value: limits.i_lcl },
+      { yAxisIndex: 1, value: limits.mr_ucl },
+      { yAxisIndex: 1, value: limits.mr_lcl },
+    ])
+  })
+
+  test('恒定列：真实渲染 I/MR 控制线、无超限点且两轴保持非零轴域', async ({ page }) => {
+    test.slow()
+    await page.route('**/analysis/spc/imr/', async (route) => {
+      const body = route.request().postDataJSON() as { file_id: number; param: string }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(syntheticImr(Array.from({ length: 20 }, () => 7), body)),
+      })
+    })
+    await isolateChartSettings(page, 'svg')
+    await gotoApp(page, '/analysis')
+    const { imr } = await loadSpcFile(page)
+    expect(imr.points).toHaveLength(20)
+    expect(imr.moving_ranges.every((range) => range.value === 0)).toBe(true)
+    expect(imr.limits).toEqual(expect.objectContaining({
+      i_cl: 7, i_ucl: 7, i_lcl: 7, mr_cl: 0, mr_ucl: 0, mr_lcl: 0,
+    }))
+    expect(imr.violations).toEqual([])
+
+    const chart = page.locator(IMR_CHART)
+    await expectChartRendered(chart)
+    await expect(chart.locator('svg')).toBeVisible()
+    await expectLimitLabelsInsideChart(chart, ['I UCL / CL / LCL', 'MR UCL / CL / LCL'])
+    const rendered = await chart.evaluate((element: any) => {
+      const instance = element.__echartsInstance__
+      const model = instance.getModel()
+      return {
+        iViolations: model.getSeriesByIndex(2).getData().count(),
+        mrViolations: model.getSeriesByIndex(3).getData().count(),
+        extents: [0, 1].map((index) =>
+          model.getComponent('yAxis', index).axis.scale.getExtent(),
+        ),
+      }
+    })
+    expect(rendered.iViolations, 'I 超限散点不得有真实数据点').toBe(0)
+    expect(rendered.mrViolations, 'MR 超限散点不得有真实数据点').toBe(0)
+    for (const [min, max] of rendered.extents) {
+      expect(min, '恒定列轴域不能坍成单值').toBeLessThan(max)
+    }
+  })
+})

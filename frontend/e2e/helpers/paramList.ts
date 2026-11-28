@@ -54,9 +54,9 @@ import {
  *    锁死 15s；当前口径真返回 `results:{}` 时也不该回吐上一份列表（那与
  *    chart-filter-switches:114 注释的「允许为空」直接契约冲突）。
  *
- * tab 归属（复审 I-4）：快路径是 **tab 级**的（三个 tab 各自发、file_id 还各不相同），
- * 所以捕获按 `(page, scope)` 分桶。单文件与相关性两个 tab 的请求体键集逐字相同、
- * 产品没在请求里留 tab 身份 ⇒ 那两者**无从自动区分**，改由用例经
+ * tab 归属（复审 I-4）：快路径是 **tab 级**的（single / wafer / correlation / spc
+ * 各自发、file_id 还各不相同），所以捕获按 `(page, scope)` 分桶。单文件、相关性与
+ * SPC 的请求都带筛选字段、产品没在请求里留 tab 身份 ⇒ 三者**无从自动区分**，改由用例经
  * `setActiveAnalysisTab` 显式声明（切 tab **之前**声明）；晶圆图不传 filters，
  * 可由请求体自动归属（前提见 paramListCore.resolveScope 的注释）。
  * 注：Node API 没有 Request.timestamp()（Python 才有），所以序号自己按事件计数。
@@ -139,8 +139,8 @@ export function attachParamListCapture(page: Page): void {
 
 /**
  * 声明「用例现在操作的是哪个 tab」；此后**带筛选字段的**快路径请求都归给它。
- * **必须在点 tab 之前调用**：wafer/correlation/multi 三个 pane 是 `lazy`
- * （AnalysisPage.vue:13-23），一挂载就发自己的列表请求，声明晚了那一发会记错桶。
+ * **必须在点 tab 之前调用**：wafer/correlation/spc/multi 四个 pane 是 `lazy`
+ * （AnalysisPage.vue:13-29），一挂载就发自己的列表请求，声明晚了那一发会记错桶。
  */
 export function setActiveAnalysisTab(page: Page, scope: ParamListScope): void {
   declaredScope.set(page, scope)

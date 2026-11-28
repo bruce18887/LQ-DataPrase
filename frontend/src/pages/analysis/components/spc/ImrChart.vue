@@ -68,6 +68,27 @@ interface ImrChartTheme {
   ) => string
 }
 
+function buildImrControlLines(
+  prefix: 'I' | 'MR',
+  values: readonly [number, number, number],
+  colors: ImrChartTheme['colors'],
+  limitLabel: Record<string, unknown>,
+) {
+  const groups: { value: number; suffixes: string[] }[] = []
+  for (const [suffix, value] of [['UCL', values[0]], ['CL', values[1]], ['LCL', values[2]]] as const) {
+    const group = groups.find((candidate) => candidate.value === value)
+    if (group) group.suffixes.push(suffix)
+    else groups.push({ value, suffixes: [suffix] })
+  }
+  return groups.map((group) => {
+    const color = group.suffixes.includes('CL') ? colors.brandColor : colors.errorColor
+    return {
+      name: `${prefix} ${group.suffixes.join(' / ')}`, yAxis: group.value,
+      lineStyle: { color, type: 'dashed' }, label: { ...limitLabel, color },
+    }
+  })
+}
+
 export function buildImrChartOption(response: SpcImrResponse, theme: ImrChartTheme) {
   const { colors, base, fontFamily, micro, dense, toolbox, formatAxisValue, formatImrTooltip } = theme
   const projection = buildImrChartProjection(response)
@@ -86,20 +107,17 @@ export function buildImrChartOption(response: SpcImrResponse, theme: ImrChartThe
   )
   const limitLabel = {
     show: true,
+    position: 'insideEndTop',
     fontFamily,
     fontSize: micro,
     formatter: (params: any) => `${params.name} ${formatAxisValue(Number(params.value))}`,
   }
-  const iLines = limits ? [
-    { name: 'I UCL', yAxis: limits.i_ucl, lineStyle: { color: colors.errorColor, type: 'dashed' }, label: { ...limitLabel, color: colors.errorColor } },
-    { name: 'I CL', yAxis: limits.i_cl, lineStyle: { color: colors.brandColor, type: 'dashed' }, label: { ...limitLabel, color: colors.brandColor } },
-    { name: 'I LCL', yAxis: limits.i_lcl, lineStyle: { color: colors.errorColor, type: 'dashed' }, label: { ...limitLabel, color: colors.errorColor } },
-  ] : []
-  const mrLines = limits ? [
-    { name: 'MR UCL', yAxis: limits.mr_ucl, lineStyle: { color: colors.errorColor, type: 'dashed' }, label: { ...limitLabel, color: colors.errorColor } },
-    { name: 'MR CL', yAxis: limits.mr_cl, lineStyle: { color: colors.brandColor, type: 'dashed' }, label: { ...limitLabel, color: colors.brandColor } },
-    { name: 'MR LCL', yAxis: limits.mr_lcl, lineStyle: { color: colors.errorColor, type: 'dashed' }, label: { ...limitLabel, color: colors.errorColor } },
-  ] : []
+  const iLines = limits ? buildImrControlLines(
+    'I', [limits.i_ucl, limits.i_cl, limits.i_lcl], colors, limitLabel,
+  ) : []
+  const mrLines = limits ? buildImrControlLines(
+    'MR', [limits.mr_ucl, limits.mr_cl, limits.mr_lcl], colors, limitLabel,
+  ) : []
 
   return {
     ...base,

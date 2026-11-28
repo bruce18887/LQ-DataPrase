@@ -1,8 +1,8 @@
 import { test, expect, type Page } from '@playwright/test'
 import { gotoApp } from '../helpers/nav'
-import { selectAnalysisFile, selectParam, listParams, filePicker, pickOutlierMode, filterControl } from '../helpers/params'
+import { selectAnalysisFile, selectParam, listParams, filePicker, pickOutlierMode, filterControl, pickTabFile, setActiveAnalysisTab } from '../helpers/params'
 import { popperOf } from '../helpers/elplus'
-import { waitLoadingGone } from '../helpers/charts'
+import { waitLoadingGone, expectChartRendered, isolateChartSettings } from '../helpers/charts'
 import { tintContrastProbe, tokenTintProbe } from '../helpers/colors'
 import { RECOMMENDED } from '../fixtures/test-data'
 
@@ -18,7 +18,18 @@ import { RECOMMENDED } from '../fixtures/test-data'
  */
 
 // ---- 对比度扫描（与 tasks/audit-night.mjs 同一实现） ----
-function contrastScan() {
+function contrastScan(): any[]
+function contrastScan(rootSelector: string, svgFill?: boolean): any[]
+function contrastScan(options: { rootSelector: string; svgFill?: boolean }): any[]
+function contrastScan(
+  rootSelectorOrOptions: string | { rootSelector: string; svgFill?: boolean } = 'body',
+  svgFill = false,
+) {
+  const options = typeof rootSelectorOrOptions === 'string'
+    ? { rootSelector: rootSelectorOrOptions, svgFill }
+    : rootSelectorOrOptions
+  const root = document.querySelector(options.rootSelector)
+  if (!root) return []
   const parse = (s) => {
     s = (s || '').trim()
     let m = s.match(/^rgba?\(([^)]+)\)$/)
@@ -60,7 +71,7 @@ function contrastScan() {
   }
   const issues = []
   const seen = new Set()
-  const els = document.querySelectorAll('body *')
+  const els = root.querySelectorAll('*')
   for (const el of els) {
     if (el.children.length) continue
     const text = (el.textContent || '').trim()
@@ -69,7 +80,8 @@ function contrastScan() {
     if (style.visibility === 'hidden' || style.display === 'none') continue
     const rect = el.getBoundingClientRect()
     if (rect.width < 2 || rect.height < 2 || rect.top > innerHeight || rect.bottom < 0) continue
-    const fg = parse(style.color)
+    const foreground = options.svgFill && el instanceof SVGElement ? style.fill : style.color
+    const fg = parse(foreground)
     const bg = effBg(el)
     if (!fg || !bg) continue
     const c = contrast(fg, bg)
@@ -80,7 +92,7 @@ function contrastScan() {
       let sel = el.tagName.toLowerCase()
       if (el.id) sel = '#' + el.id
       else if (el.className && typeof el.className === 'string') sel += '.' + el.className.split(' ').slice(0, 2).join('.')
-      issues.push({ c: +c.toFixed(2), sel, text: text.slice(0, 30), fg: style.color, bg: bg.map(Math.round).join(',') })
+      issues.push({ c: +c.toFixed(2), sel, text: text.slice(0, 30), fg: foreground, bg: bg.map(Math.round).join(',') })
     }
   }
   issues.sort((a, b) => a.c - b.c)
@@ -319,6 +331,75 @@ test.describe('@theme 主题视觉回归', { tag: ['@p2', '@theme'] }, () => {
       const borderRgb = byName['--border'].fg.replace(/\s+/g, '')
       expect(borderRgb, `${theme}: 边框不得与卡片底色同值（轮廓消失）`)
         .not.toContain(`rgb(${probe.baseBgCss})`)
+    }
+  })
+
+  test('@p2 夜+昼模式：SPC 控件与两张图可见文本对比度无 <3.0', async ({ page }) => {
+    test.setTimeout(180_000)
+    await page.addInitScript(() => localStorage.setItem('theme', 'night'))
+    await isolateChartSettings(page, 'svg')
+    await gotoApp(page, '/analysis')
+
+    // SPC 是 lazy pane：先声明 scope，再点 tab；两个响应等待先于选文件注册。
+    // 先取目标 file_id，避免把挂载时 fallback 文件的首次响应当成目标文件响应。
+    const token = await page.evaluate(() => localStorage.getItem('access_token'))
+    expect(token, '已登录页面应持有 access_token').not.toBeNull()
+    const optionsResponse = await page.request.get('/api/v1/files/options/?include_error=1', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    expect(optionsResponse.status()).toBe(200)
+    const optionsPayload = await optionsResponse.json() as unknown
+    const options = (Array.isArray(optionsPayload)
+      ? optionsPayload
+      : (optionsPayload as { results?: unknown[] }).results ?? []) as Array<{ id: number; filename: string }>
+    const targetFile = options.find((file) => file.filename === RECOMMENDED.analysis)
+    expect(targetFile, '文件选项应包含 SPC 目标文件').toBeTruthy()
+    const targetFileId = targetFile!.id
+
+    setActiveAnalysisTab(page, 'spc')
+    const capabilityResponse = page.waitForResponse((response) =>
+      response.url().includes('/analysis/spc/capability/') &&
+      response.request().method() === 'POST' &&
+      response.request().postDataJSON()?.file_id === targetFileId,
+    )
+    const imrResponse = page.waitForResponse((response) =>
+      response.url().includes('/analysis/spc/imr/') &&
+      response.request().method() === 'POST' &&
+      response.request().postDataJSON()?.file_id === targetFileId,
+    )
+    await page.getByRole('tab', { name: 'SPC', exact: true }).click()
+    await pickTabFile(page, 'spc', RECOMMENDED.analysis)
+    const params = await listParams(page, 'spc')
+    expect(params.length, 'SPC 参数全集应非空').toBeGreaterThan(0)
+    expect((await capabilityResponse).status()).toBe(200)
+    expect((await imrResponse).status()).toBe(200)
+
+    for (const theme of ['night', 'light'] as const) {
+      if (theme === 'light') {
+        await page.getByRole('button', { name: '切换到浅色模式' }).click()
+      }
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+
+      // 先证明控件与图表都在屏上，避免 contrastScan 空扫假绿。
+      await expect(filePicker(page, 'spc')).toBeVisible()
+      await expect(page.getByTestId('spc-bucket-size')).toBeVisible()
+      for (const chart of [
+        page.getByTestId('spc-capability-chart'),
+        page.getByTestId('spc-imr-chart'),
+      ]) {
+        await expectChartRendered(chart)
+        await expect(chart.locator('svg')).toBeVisible()
+        await expect.poll(() => chart.locator('svg text').count()).toBeGreaterThan(0)
+      }
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
+
+      const issues = await page.evaluate(contrastScan, { rootSelector: '[data-testid="spc-tab"]', svgFill: true })
+      const severe = issues.filter((issue) => issue.c < 3.0)
+      expect(severe, `${theme}: SPC 发现 ${severe.length} 个低对比度文本\n` +
+        severe.map((issue) => `   ${issue.c} ${issue.sel} "${issue.text}" fg=${issue.fg} bg=rgb(${issue.bg})`).join('\n'))
+        .toHaveLength(0)
     }
   })
 })
