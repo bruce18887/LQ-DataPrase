@@ -74,6 +74,10 @@ export function useSpc(files: Ref<DataFile[]>) {
   let disposed = false
   onScopeDispose(() => {
     disposed = true
+    // 与 reload 的失效手段一致：abort 当前请求并推进 useAsyncData 序号，
+    // 已派发的 capability/I-MR 不能只靠 trailing 守卫留在后端继续计算。
+    void capability.run(() => Promise.resolve(null))
+    void imr.run(() => Promise.resolve(null))
   })
 
   const dispatchReload = useCoalescedCall(async () => {

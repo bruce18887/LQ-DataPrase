@@ -52,14 +52,14 @@ export function useTabFileParams(opts: {
 }) {
   const { ctx, files, filters, memoryKey } = opts
   let refreshTimer: ReturnType<typeof setTimeout> | null = null
+  let disposed = false
 
-  // 请求序号：过期守卫不能只比 file_id——同一文件、不同筛选口径的并发响应
-  // （250ms 防抖到期发 #1 后用户又改开关发 #2）逆序到达时旧口径列表会覆盖
-  // 新口径（2026-09-05 审查 M1）。loading 用在途引用计数：先返回的一方
-  // （含过期分支）不得熄灭仍在途方的加载态。
+  // 序号隔离同一实例内的旧请求；disposed 再隔离共享 ctx 跨 scope 的旧实例。
+  // loading 只跟随最新请求或尚未到期的 refresh，不再被历史在途请求拖住。
   let loadSeq = 0
-  let inflight = 0
   let lastLoadKey: string | null = null
+  let controller: AbortController | null = null
+  let currentRequest: { key: string; pending: boolean } | null = null
 
   /** 一次读取当前文件与筛选口径；同一个快照同时用于派发和去重。 */
   function requestSnapshot() {
@@ -68,60 +68,93 @@ export function useTabFileParams(opts: {
     return { fileId, filterPayload, key: `${fileId}:${JSON.stringify(filterPayload)}` }
   }
 
-  async function loadParams() {
+  function clearRefreshTimer() {
+    if (refreshTimer !== null) clearTimeout(refreshTimer)
+    refreshTimer = null
+  }
+
+  async function loadParams(mode: 'file' | 'filter' = 'file') {
+    if (disposed) return
     const mySeq = ++loadSeq
     const { fileId, filterPayload, key } = requestSnapshot()
-    // 预设参数必须在清空前捕获：仪表板跳转会先把目标参数写进 store
+    controller?.abort()
+    controller = null
+    currentRequest = null
+
+    // 文件切换的清空会触发 selectedParam watcher，必须先捕获仪表板写入的预设值。
     const preset = ctx.selectedParam?.value || ''
     if (!fileId) {
+      lastLoadKey = key
       ctx.params.value = []
       if (ctx.selectedParam) ctx.selectedParam.value = ''
+      ctx.loading.value = false
       return
     }
-    ctx.loading.value = true
-    // 换文件后旧参数可能不存在于新文件，留着它发请求会 400/500；参数列表也
-    // 必须同时清空，否则下拉会短暂提供旧文件的参数
-    ctx.params.value = []
-    // 先清预设再拉列表：不清的话，`useHistogram`/`useQQPlot` 等会拿着**上一个
-    // 文件**的参数先打一次请求（实测 400 no_valid_params + 一个错误 toast），
-    // 预设值已在上方记下，响应回来后按新列表重新选中
-    if (ctx.selectedParam) ctx.selectedParam.value = ''
-    inflight++
+
+    const myController = new AbortController()
+    controller = myController
+    currentRequest = { key, pending: true }
     lastLoadKey = key
+    ctx.loading.value = true
+    if (mode === 'file') {
+      // 换文件后旧参数可能不存在于新文件，留着它发请求会 400/500；参数列表也
+      // 必须同时清空，否则下拉会短暂提供旧文件的参数。筛选刷新则保留原选择，
+      // 响应后只在新列表确实不含原参数时回退首项。
+      ctx.params.value = []
+      if (ctx.selectedParam) ctx.selectedParam.value = ''
+    }
+
     try {
       const { data } = await api.post('/analysis/histogram/', {
         file_id: fileId,
         ...filterPayload,
-      })
-      // 过期响应守卫：换文件（file_id 变了）或同文件换了筛选口径（序号变了）
-      // 的慢响应都不能用自己的列表覆盖当前选择
-      if (mySeq !== loadSeq || data.file_id !== ctx.fileId.value) return
+      }, { signal: myController.signal })
+      // 同文件也可能已换成另一筛选口径；防抖期间先返回的旧请求必须连列表一起
+      // 拒绝。B→A 回退不推进序号，因此原 A 请求仍能在当前 key 恢复后落地。
+      if (disposed || mySeq !== loadSeq) return
+      const current = requestSnapshot()
+      if (data.file_id !== current.fileId || key !== current.key) return
+
       const results = data.results as Record<string, unknown>
       ctx.params.value = Object.keys(results || {}).filter((p) => p && p.trim() !== '')
       if (ctx.selectedParam) {
-        ctx.selectedParam.value = preset && ctx.params.value.includes(preset)
-          ? preset
+        const selected = mode === 'file' ? preset : ctx.selectedParam.value
+        ctx.selectedParam.value = selected && ctx.params.value.includes(selected)
+          ? selected
           : (ctx.params.value[0] ?? '')
       }
     } catch {
-      // 错误 toast 由 axios 拦截器统一弹出
+      // 错误 toast 由 axios 拦截器统一弹出；取消同样由拦截器静音。
     } finally {
-      inflight--
-      ctx.loading.value = inflight > 0
+      if (!disposed && mySeq === loadSeq) {
+        currentRequest = null
+        controller = null
+        // F0 在 F1 debounce 到期前返回时，列表仍有一段 pending refresh。
+        ctx.loading.value = refreshTimer !== null
+      }
     }
   }
 
   /** 开关变化 → 防抖重取列表（列表本身按开关收缩） */
   function scheduleRefresh() {
-    if (refreshTimer) clearTimeout(refreshTimer)
-    refreshTimer = null
+    if (disposed) return
+    clearRefreshTimer()
+    const snapshot = requestSnapshot()
+    if (!snapshot.fileId) {
+      ctx.loading.value = false
+      return
+    }
     // 文件 watcher 可能刚派发了当前口径；随后程序化清规则触发的 deep watch
-    // 不能再排一次相同请求。用户真正改变筛选时 key 不同，仍按 250ms 防抖重取。
-    if (requestSnapshot().key === lastLoadKey) return
+    // 不能再排一次相同请求。B→A 回退也走这里，不 abort/不推进原 A 的序号。
+    if (snapshot.key === lastLoadKey) {
+      ctx.loading.value = currentRequest?.key === snapshot.key && currentRequest.pending
+      return
+    }
     refreshTimer = setTimeout(() => {
       refreshTimer = null
-      loadParams()
+      if (!disposed) void loadParams('filter')
     }, DEBOUNCE_MS)
+    ctx.loading.value = true
   }
 
   // 文件：优先跟随用户已选；失效或为空时先试本 tab 记忆的上次选择，记忆也失效才回退最新。
@@ -143,11 +176,8 @@ export function useTabFileParams(opts: {
 
   watch(() => ctx.fileId.value, () => {
     // 立即请求已携带最新筛选快照，取代尚未执行的防抖请求。
-    if (refreshTimer !== null) {
-      clearTimeout(refreshTimer)
-      refreshTimer = null
-    }
-    loadParams()
+    clearRefreshTimer()
+    loadParams('file')
   }, { immediate: true })
 
   if (filters) {
@@ -155,8 +185,12 @@ export function useTabFileParams(opts: {
   }
 
   onScopeDispose(() => {
-    if (refreshTimer) clearTimeout(refreshTimer)
-    refreshTimer = null
+    disposed = true
+    loadSeq++
+    clearRefreshTimer()
+    controller?.abort()
+    controller = null
+    currentRequest = null
   })
 
   return { loadParams, scheduleRefresh }

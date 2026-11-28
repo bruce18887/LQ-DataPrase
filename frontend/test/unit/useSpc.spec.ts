@@ -161,9 +161,11 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
+afterEach(async () => {
   scope.stop()
-  vi.clearAllTimers()
+  // useCoalescedCall 的 timer 不由 scope 持有；推进窗口让 disposed 守卫消费它，
+  // 不用 clearAllTimers 掩盖未清理的 trailing 任务。
+  await vi.advanceTimersByTimeAsync(150)
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -363,6 +365,20 @@ describe('useSpc 请求失效', () => {
     expect(imrCalls).toHaveLength(1)
   })
 
+  it('scope 销毁立即 abort 初始在途 capability/I-MR', async () => {
+    await setup()
+    expect(capabilityCalls[0].signal?.aborted).toBe(false)
+    expect(imrCalls[0].signal?.aborted).toBe(false)
+
+    scope.stop()
+
+    expect(capabilityCalls[0].signal?.aborted).toBe(true)
+    expect(imrCalls[0].signal?.aborted).toBe(true)
+    await vi.advanceTimersByTimeAsync(150)
+    expect(capabilityCalls).toHaveLength(1)
+    expect(imrCalls).toHaveLength(1)
+  })
+
   it('scope 销毁后不执行 trailing 窗口内的 reload', async () => {
     const { spc } = await setup()
 
@@ -381,6 +397,46 @@ describe('useSpc 请求失效', () => {
 })
 
 describe('useSpc 文件切换与筛选防抖', () => {
+  it('纯筛选变化只发一轮 SPC，参数列表刷新保留原选择', async () => {
+    const { store, spc } = await setup()
+    // 关掉初始参数恢复开启的 150ms 合并窗口，后续 leading 必须各自只发一发。
+    await vi.advanceTimersByTimeAsync(150)
+
+    store.bin1Only = true
+    await nextTick()
+    await settleMicrotasks()
+
+    expect(capabilityCalls, '筛选变化应立即派发一轮能力趋势').toHaveLength(2)
+    expect(imrCalls, '筛选变化应立即派发一轮 I-MR').toHaveLength(2)
+    expect(capabilityCalls[1].payload).toEqual({
+      file_id: 1, param: 'P', bucket_size: 100, bin1_only: true, exclusions: [],
+    })
+    expect(imrCalls[1].payload).toEqual({
+      file_id: 1, param: 'P', bin1_only: true, exclusions: [],
+    })
+    expect(spc.selectedParam.value).toBe('P')
+    expect(histogramCalls).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(250)
+    expect(histogramCalls).toHaveLength(2)
+    expect(histogramCalls[1].payload).toMatchObject({
+      file_id: 1,
+      data_only_bin1: true,
+    })
+    histogramCalls[1].pending.resolve({
+      data: { file_id: 1, results: { P: {}, Q: {} } },
+    })
+    await settleMicrotasks()
+    await nextTick()
+    await settleMicrotasks()
+
+    expect(spc.params.value).toEqual(['P', 'Q'])
+    expect(spc.selectedParam.value).toBe('P')
+    await vi.advanceTimersByTimeAsync(150)
+    expect(capabilityCalls, '参数列表刷新不得再触发 trailing SPC').toHaveLength(2)
+    expect(imrCalls, '参数列表刷新不得再触发 trailing SPC').toHaveLength(2)
+  })
+
   it('筛选防抖到期前换文件只派发新文件的立即请求', async () => {
     const { store, spc } = await setup()
 
