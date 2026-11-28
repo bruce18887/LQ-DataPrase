@@ -118,7 +118,9 @@ DATABASES = {
         'NAME': BASE_DIR / 'db.sqlite3',
         # busy_timeout=30000 由 apps/common/db_pragmas.py 在每个新连接上通过
         # connection_created 设置；这里不再写 OPTIONS，免得同一件事出现两处来源。
-        'OPTIONS': {},
+        # transaction_mode 走同一 OPTIONS：BEGIN IMMEDIATE 先拿写锁，避开
+        # 「读事务升级写事务」这条 busy_timeout 管不到的路径（见 base.py）。
+        'OPTIONS': dict(SQLITE_OPTIONS),  # noqa: F405  (base 已导入)
     }
 }
 

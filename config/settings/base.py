@@ -175,11 +175,18 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # ``busy_timeout`` is applied per-connection by ``apps/common/db_pragmas.py``
 # via the ``connection_created`` signal, so it is deliberately not duplicated
 # in OPTIONS here.
+
+# SQLite 的默认 BEGIN 是 deferred：同一事务先 SELECT、再 INSERT 时，
+# 其他写者已持锁会让这次「读事务升级写事务」直接 SQLITE_BUSY，
+# busy_timeout 不会覆盖这条升级路径。BEGIN IMMEDIATE 在事务开始先拿写锁，
+# 让并发写者按 busy_timeout 排队。所有 SQLite 档必须共用这一份值。
+SQLITE_OPTIONS = {'transaction_mode': 'IMMEDIATE'}
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME': BASE_DIR / 'db.sqlite3',
-        'OPTIONS': {},
+        'OPTIONS': dict(SQLITE_OPTIONS),
     }
 }
 
