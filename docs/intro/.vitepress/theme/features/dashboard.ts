@@ -174,5 +174,5 @@ export const dashBatch: Feat[] = [
   { id: 'dashboard.batch.html.scope', t: 'HTML 不受阶段筛选影响', d: '请求只传 batch_name，后端重新按整批计算报告；页面当前 Stage 筛选与 Bin 单阶段选择不会缩小导出范围。', how: '想留档整批时直接导出；想只看单阶段请在页内筛选，不要把 HTML 当阶段报表。' },
   { id: 'dashboard.batch.html.content', t: '整批 HTML 内容', d: '报告含整批 KPI、QA、阶段汇总、趋势、阶段明细、Site 矩阵、整批 Bin 分布、Bin×Site 与批次汇总 UPH。', how: '离线阅读时注意报告是整批口径，与页内单阶段 Bin 卡不同。' },
   { id: 'dashboard.batch.html.error', t: '批次 HTML 导出失败', d: '批次不可用或生成失败时按钮恢复 loading 前状态并抛出错误，由全局提示反馈；已有页面数据不会被导出错误清空。', how: '检查批次文件与错误提示后重试。' },
-  { id: 'dashboard.batch.excel.dev', t: '导出 Excel（开发中）', d: '发布版按钮存在，但前端丢弃 generate_report 响应并只提示「导出功能开发中」，不会交付可用 Excel 文件。', how: '需要已发布留档时使用 HTML；不要等待 Excel 下载。', dev: true },
+  { id: 'dashboard.batch.excel', t: '导出 Excel', d: '按批次内真实文件逐个生成阶段良率 xlsx；请求体使用文件 ID，下载文件名与批次范围由后端模板渲染，失败时显示后端原因。', how: '加载批次报表后点「导出 Excel」，等待浏览器下载；大批次受系统设置里的「导出超时」约束。', since: '1.0.0-rc.1' },
 ]
