@@ -28,7 +28,7 @@
 
 ## 4. 数据与备份
 
-- 数据库、`secret.key`、`system_config.json` 由 `backup_db` 备份；`MEDIA_ROOT` 计划由 `backup_media`（运维加固 OPS-02）备份并排除 `temp/`。**截至本文提交时 `backup_media` 尚未落地**：当前 `manage.py` 只有 `backup_db`，其 docstring 明确 `media/` 不备；发布前必须验到 `manage.py backup_media --dry-run` 可执行，否则本节按未满足处理。
+- 数据库、`secret.key`、`system_config.json` 由 `backup_db` 备份；`MEDIA_ROOT` 由 `backup_media`（运维加固 OPS-02）单独打包。`backup_media` 已落地（`apps/common/management/commands/backup_media.py`，调度 `deploy/lqdp-backup-media.timer`，排除 `temp/`）；发布前验收 `manage.py backup_media --dry-run` 与一次真跑。
 - 浏览器上传与作业产物不可从源服务器重取，必须纳入备份；SFTP 取回文件理论上可重取，但 1.0 不做来源区分，统一备份。
 - 备份目录必须是本地盘，不指网络盘（SQLite WAL 依赖共享内存映射）。
 

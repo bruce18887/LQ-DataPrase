@@ -32,6 +32,7 @@ python -c "from django.core.management.utils import get_random_secret_key;print(
 |---|---|---|
 | Python | 3.13.x，与开发机同一大版本 | `requirements/base.txt` 的钉版（Django 6.0.5 / pandas 3.0.3 / numpy 2.4.6 / matplotlib 3.10.9）是按 3.13 的二进制兼容窗口选的 |
 | systemd | 发行版自带即可 | §3 的 unit 负责守护与自愈（`runserver` 自己没有） |
+| nginx | 例：`apt install nginx` | §9 的 TLS 反代——后端只绑 `127.0.0.1:8000`，对外的 443 入口是它 |
 | fontconfig + 中文字体 | 例：`apt install fontconfig fonts-noto-cjk` | 导出图形的中文渲染，见 §1.2。**这条不做，导出的图是静默坏的** |
 | 数据目录 | 本地 ext4/xfs 可写目录，例 `/srv/lqdp` | 承上表 `LQDP_SERVER_BASE_DIR` |
 | Node | 只有构建前端时需要 | 在服务器上 `npm ci && npm run build`，或从 Windows 开发机把 `frontend/dist` 同步过来（§3） |
@@ -169,9 +170,14 @@ journalctl -u lqdp -f          # 看 bootstrap 与访问日志，见 §7 验收
 
 备份三样再**加一份 media**：浏览器上传与作业产物不能从源服务器重取；SFTP 取回文件理论上
 可重取，但 1.0 不区分来源，统一由 `backup_media` 打包（`media/temp/` 排除，`media/data`、
-`media/jobs` 全量入包）：
+`media/jobs` 全量入包）。
+
+手工在服务器上跑下面这些命令**必须先 sourcing** 环境文件（与 §8.1 第 0 步同形）。不 sourcing 的话
+`LQDP_SERVER_BASE_DIR`/`MEDIA_ROOT` 落到开发默认，`backup_db` 还会在 `--dest` 留下空快照
+并被保留份数轮转计入。
 
 ```
+set -a; . /etc/lqdp/server.env; set +a
 cd /srv/lqdp-src
 .venv/bin/python manage.py backup_db                        # 备到 <BASE_DIR>/backups，默认保留 14 份
 .venv/bin/python manage.py backup_db --dest /srv/lqdp-backup --keep 30
@@ -517,6 +523,8 @@ systemctl daemon-reload
 systemctl enable --now lqdp
 
 # 3) nginx 与证书：模板默认读 /etc/nginx/ssl，现场没有正式证书就先生成自签
+apt install nginx                     # 或发行版等价命令；全新机器不装，下面的 nginx -t 会 command not found
+nginx -v                              # 确认已装及其版本
 install -d -m 750 /etc/nginx/ssl
 openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=LQ-DataPrase" \
   -addext "subjectAltName=DNS:lqdp.example.internal,IP:<LAN_IP>,IP:127.0.0.1" \
@@ -534,7 +542,8 @@ ufw deny 8000/tcp
 ```
 
 客户端必须能解析 `lqdp.example.internal`（hosts 或内网 DNS）；解析不到就把 `server_name` 与
-`DJANGO_ALLOWED_HOSTS` 一起改成实际使用的名字/IP。自签证书首次访问浏览器会拦一次，确认继续即可
+`DJANGO_ALLOWED_HOSTS` 一起改成实际使用的名字/IP。改 `server_name` 后必须重签证书（SAN 要含新名字）；
+§9.2 的 `--cacert` 校验会因主机名不匹配失败。自签证书首次访问浏览器会拦一次，确认继续即可
 （现场换正式证书时只改模板里 `ssl_certificate{,_key}` 两行）。
 
 ### 9.2 验收（全部在服务器本机执行）
