@@ -3,6 +3,7 @@
  *
  * 后端错误响应统一为 `{code, message, detail}`（apps/common/exceptions.py 与
  * apps/common/errors.py::error_response 两条产出路径同形），这里按优先级提取：
+ *   0. `response.data` 是 ArrayBuffer —— 先同步解包成 JSON（见 unwrapArrayBuffer）
  *   1. `data.message`    —— 后端给出的中文（异常处理器或 error_response 的 detail 回填）
  *   2. `data.detail`     —— DRF 默认格式（字符串时）
  *   3. `data.code`       —— 机器码查 ERROR_CODE_MAP；查不到就原样显示该码
@@ -54,6 +55,9 @@ export const ERROR_CODE_MAP: Record<string, string> = {
   invalid_groups: '测试项归类无效，请检查后重试',
   invalid_page_size: '每页测试项数不合法',
   groups_not_supported: 'PPT 格式不支持测试项归类',
+  // 作业队列准入（429）：文案与 apps/jobs/views.py::_active_job_limit_error 同义。
+  // 后端原文带具体上限数字（`…已达上限（{per_user}）…`），映射表拿不到那个数，故省略括号。
+  job_quota_exceeded: '当前账号排队/运行中的作业已达上限，请等待完成后再提交',
   // 组合类型（kind）与批次组合自动维护（apps/datafiles/views/combination_views.py 同源）
   combination_kind_mismatch: '组合类型与文件类型不匹配',
   batch_combination_automatic: '批次组合由批次自动维护，不能手动指定',
@@ -81,6 +85,28 @@ function pickMessage(d: Record<string, unknown>): string | null {
   return null
 }
 
+/**
+ * 把 `responseType: 'arraybuffer'` 留下的错误体解回 JSON 对象。
+ *
+ * 作业提交（`api/jobs.ts` 的 `submitJob`）刻意用 arraybuffer 接同步降级的文件流，
+ * 代价是失败响应也被读成字节：429 / 503 时后端那份 `{code, message, detail}` 原样躺在
+ * `error.response.data`（ArrayBuffer），不解包就只能回退到英文
+ * `Request failed with status code 429`。同步解码（TextDecoder）是刻意的——
+ * formatError 是同步函数，拦截器与调用方都不 await。
+ * 非 ArrayBuffer、非 UTF-8 JSON、或解出来不是对象时**保持原值**，
+ * 让下面的回退链继续走 `err.message` / fallback。
+ */
+function unwrapArrayBuffer(data: unknown): unknown {
+  if (!(data instanceof ArrayBuffer)) return data
+  try {
+    const text = new TextDecoder('utf-8').decode(new Uint8Array(data))
+    const parsed: unknown = JSON.parse(text)
+    return parsed && typeof parsed === 'object' ? parsed : data
+  } catch {
+    return data
+  }
+}
+
 export function formatError(err: unknown, fallback = '请求失败'): string {
   if (!err || typeof err !== 'object') return fallback
 
@@ -88,7 +114,7 @@ export function formatError(err: unknown, fallback = '请求失败'): string {
   // 网络层错误：无响应（后端未启动、超时、连接被拒）。
   if (!e.response) return '无法连接服务器，请检查网络'
 
-  const data = e.response.data
+  const data = unwrapArrayBuffer(e.response.data)
   if (data && typeof data === 'object') {
     const d = data as Record<string, unknown>
     const readable = pickMessage(d)
