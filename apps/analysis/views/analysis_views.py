@@ -74,7 +74,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
     heavy_actions = frozenset({
         'histogram', 'wafer_map', 'multi_lot', 'correlation',
         'file_correlation_serials', 'file_correlation', 'file_correlation_export',
-        'serial_distribution', 'cpk', 'qqplot', 'uph',
+        'serial_distribution', 'cpk', 'qqplot', 'uph', 'spc_capability', 'spc_imr',
     })
 
     def heavy_slot_required(self, action):

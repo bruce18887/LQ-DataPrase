@@ -52,7 +52,7 @@ EXPECTED_HEAVY_ACTIONS = {
     AnalysisViewSet: frozenset({
         'histogram', 'wafer_map', 'multi_lot', 'correlation',
         'file_correlation_serials', 'file_correlation', 'file_correlation_export',
-        'serial_distribution', 'cpk', 'qqplot', 'uph',
+        'serial_distribution', 'cpk', 'qqplot', 'uph', 'spc_capability', 'spc_imr',
     }),
     StatisticsViewSet: frozenset({
         'detect_fail', 'bin_stats', 'zonal_yield', 'correlation_matrix',

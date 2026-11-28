@@ -38,6 +38,7 @@ from apps.common.params import get_param, get_param_float, get_param_list
 from apps.common.user_settings import get_cpk_thresholds
 from apps.common.errors import error_response
 
+from .spc_actions import SpcActions
 from ._guards import guard_all_missing
 from ._helpers import (
     clean_data,
@@ -48,7 +49,7 @@ from ._helpers import (
 )
 
 
-class ParamStatActions:
+class ParamStatActions(SpcActions):
     """``AnalysisViewSet`` 的四个单文件参数统计动作（无 self 状态依赖）。"""
 
     @action(detail=False, methods=['get', 'post'])
