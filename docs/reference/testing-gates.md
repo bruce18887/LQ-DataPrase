@@ -52,7 +52,10 @@
   展开后为空（目录改名/读不到）判 `POOL ABORTED` 退 1，绝不留空文件表去静默跑全量。
 - **并行度只有 `--slots` / `E2E_SLOTS` 一个旋钮**，不要手改 playwright 的 `workers`。
   判据是**打印出来的实际 slot 数与加权总量**，不是命令行写了什么：缺 `tasks/e2e-nightly` 产物时
-  分区未加权，`--slots=4` 会静默折成 1 个 slot（墙钟退回 20min 级）。
+  按文件数均分到各 slot（日志标注「无夜跑 JSON ⇒ 按文件数均分」）；权重表不完整时，
+  有实测的文件走 LPT，无权重文件按桶内文件数轮转（日志标注「N/M 文件无权重」）。
+  两种情况都不会退回串行，但分桶不如完整 LPT 均衡；想拿回时长权重，
+  跑前把父检出的 `tasks/e2e-nightly` 拷进当前树。
 - **e2e 与后端套件的落盘面已分开（2026-10-16）**：e2e 的库 / `MEDIA_ROOT` / 临时区由
   `config.settings.e2e_slot` 指认（串行 = `test/e2e-data`，池 = 各 slot 自己的目录），后端套件由
   `config.settings.unit` 指认（`test/unit-data`，`manage.py test` 默认走这档）。旧那条「绝不可并跑：

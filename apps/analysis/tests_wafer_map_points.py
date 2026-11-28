@@ -198,9 +198,11 @@ class WaferMapBuildSpeedGuardTests(SimpleTestCase):
     def test_50k_rows_build_under_two_seconds(self):
         n = 50_000
         rng = np.random.default_rng(7)
+        # 坐标刻意全覆盖且唯一：随机整数会撞出重复坐标，被入口去重掉之后
+        # 点数恒小于 n，这条守卫就不再是「50k 行建 50k 点」的量级断言。
         df = pd.DataFrame({
-            'X_COORD': rng.integers(-300, 300, n).astype(float),
-            'Y_COORD': rng.integers(-300, 300, n).astype(float),
+            'X_COORD': (np.arange(n) % 300).astype(float),
+            'Y_COORD': (np.arange(n) // 300).astype(float),
             'Serial_No': [f'S{i}' for i in range(n)],
             'HardBin': rng.choice(['1', '2', '3'], n),
             'Site': rng.choice(['1', '2', '3', '4'], n),

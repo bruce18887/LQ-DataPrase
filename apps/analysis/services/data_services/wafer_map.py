@@ -12,6 +12,7 @@ from apps.analysis.services.statistics import (
     get_bin_column,
     get_1d_from,
 )
+from apps.analysis.services.statistics.helpers import dedupe_by_coordinate
 
 # 分区半径比例：必须与前端 WaferMapPanel.buildOption 画的圆环一致
 ZONE_DEFS = (('中心区', 1.0 / 3.0), ('中间区', 2.0 / 3.0), ('边缘区', 1.0))
@@ -111,7 +112,11 @@ def compute_wafer_map_data(df, metadata, param, color_by, x_col, y_col):
 
     坐标按**整列**取一次（历史上每行做 5–6 次 ``df.loc``，10 万行实测 4.7s）；
     标签列只对有效坐标行 str 化。非有限坐标用掩码剔除。
+
+    CP 重测会为同一坐标留下多条记录：入口先按坐标取最新一次，points / stats /
+    geometry 与标签取值全部基于去重后的 die，``dedupe`` 原样带回给调用方。
     """
+    df, dedupe = dedupe_by_coordinate(df, x_col, y_col)
     fail_mask, wafer_stats = compute_wafer_fail_data(df, metadata, param)
     site_col = get_site_column(df)
     # get_serial_column 已内置 PART_ID 回退（STS8200 无 Serial 列）
@@ -159,4 +164,5 @@ def compute_wafer_map_data(df, metadata, param, color_by, x_col, y_col):
         'points': points,
         'stats': wafer_stats,
         'wafer': compute_wafer_geometry(x_vals, y_vals),
+        'dedupe': dedupe,
     }

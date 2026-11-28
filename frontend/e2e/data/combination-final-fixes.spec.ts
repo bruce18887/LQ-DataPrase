@@ -49,32 +49,13 @@ function seedBatchDir(batchName: string, filenames: string[]) {
   for (const filename of filenames) fs.writeFileSync(path.join(batchDir, filename), CSV)
 }
 
-/** 调真实目录导入端点注册批次行，返回该批次的 DataFile 行 */
-async function importBatchDir(page: Page, batchName: string): Promise<Array<{ id: number; filename: string }>> {
-  const imported = await page.evaluate(async (dirName) => {
-    const token = localStorage.getItem('access_token')
-    const response = await fetch('/api/v1/batch-dirs/import/', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({ dir_name: dirName }),
-    })
-    return { status: response.status, rows: await response.json() }
-  }, batchName)
-  expect(imported.status).toBe(201)
-  return imported.rows as Array<{ id: number; filename: string }>
-}
-
 async function openCombinationTab(page: Page) {
-  await page.locator('.tabs-nav .tab-btn').filter({ hasText: '组合数据' }).click()
+  await page.locator('.tabs-nav .tab-btn').filter({ hasText: '组合管理' }).click()
   await expect(page.getByTestId('combination-upload')).toBeVisible()
 }
 
 async function selectCombination(page: Page, name: string) {
-  await page.getByTestId('combination-select').click()
-  await page.locator('.dp-combination-select-popper .el-select-dropdown__item')
+  await page.getByTestId('combination-manage-table').locator('.el-table__row')
     .filter({ hasText: name }).click()
   await expect(page.getByTestId('combination-current-name')).toHaveText(name)
 }
@@ -88,7 +69,69 @@ async function chooseFile(select: Locator, filename: string) {
   await expect(wrapper).toContainText(filename)
 }
 
-test.describe('组合数据终审回归', { tag: ['@p2', '@data'] }, () => {
+test.describe('组合管理终审回归', { tag: ['@p2', '@data'] }, () => {
+  test('组合后的新结果不会被首次加载的旧响应覆盖', async ({ page }) => {
+    await gotoApp(page, '/data')
+    const prefix = `cf_stale_${Date.now()}`
+    const batchName = `${prefix}_batch`
+    const first = `${prefix}_a.csv`
+    const second = `${prefix}_b.csv`
+    let releaseHeld = () => {}
+    const heldResponse = new Promise<void>((resolve) => { releaseHeld = resolve })
+    const isCombinationFiles = (url: string) => {
+      const parsed = new URL(url)
+      return parsed.pathname === '/api/v1/files/' && parsed.searchParams.get('page_size') === '100'
+    }
+    let held = false
+    const routePattern = '**/api/v1/files/**'
+    try {
+      await uploadFile(page, first, null)
+      await uploadFile(page, second, null)
+
+      await page.route(routePattern, async (route) => {
+        if (!held && isCombinationFiles(route.request().url())) {
+          held = true
+          const response = await route.fetch()
+          await heldResponse
+          await route.fulfill({ response })
+          return
+        }
+        await route.continue()
+      })
+      const heldRequest = page.waitForRequest((request) => isCombinationFiles(request.url()))
+      await gotoApp(page, '/data')
+      await heldRequest
+
+      for (const filename of [first, second]) {
+        await page.locator('.file-list-tab .el-table__row').filter({ hasText: filename })
+          .locator('.el-checkbox').first().click()
+      }
+      await page.getByTestId('file-combine').click()
+      await page.getByTestId('combine-kind-batch').click()
+      await page.getByTestId('combine-new-name').fill(batchName)
+      await page.getByTestId('combine-submit').click()
+      // 批次组合由 combine 自动创建并自动打开（普通组合弹窗默认项已显式切到批次）
+      await expect(page.getByTestId('combination-current-name')).toHaveText(batchName)
+      await expect(page.getByTestId('combination-files')).toContainText(first)
+      await expect(page.getByTestId('combination-files')).toContainText(second)
+
+      const staleResponse = page.waitForResponse((response) => isCombinationFiles(response.url()))
+      releaseHeld()
+      await staleResponse
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
+      await expect(page.getByTestId('combination-current-name')).toHaveText(batchName)
+      await expect(page.getByTestId('combination-files')).toContainText(first)
+      await expect(page.getByTestId('combination-files')).toContainText(second)
+    } finally {
+      releaseHeld()
+      await page.unroute(routePattern)
+      await deleteBatchQuiet(page, batchName)
+      await deleteFilesByNameQuiet(page, prefix)
+    }
+  })
+
   test('同名手动/系统标签共存，关闭手动标签只改手动集合', async ({ page }) => {
     await gotoApp(page, '/data')
     const prefix = `e2e_final_tags_${Date.now()}`
@@ -174,103 +217,106 @@ test.describe('组合数据终审回归', { tag: ['@p2', '@data'] }, () => {
     })
   }
 
+  /**
+   * 存量归组的候选只剩「未分组单文件」：批次导入的成员现在由批次组合自动维护
+   * （`ensure_batch_combination`），不再出现在未分组集合里，也不能挂进普通组合
+   * （assign 的 kind 守卫只收 file_type='single'）。所以本用例用上传的单文件建候选。
+   */
   test('存量归组只提交本用例选中文件并预览系统标签', async ({ page }) => {
     await gotoApp(page, '/data')
     const prefix = `cf_existing_${Date.now().toString().slice(-10)}`
     const comboName = `${prefix}_combo`
-    const batch = `${prefix}_lot`
     const chosen = `${prefix}_chosen.csv`
     const control = `${prefix}_control.csv`
     let combinationId: number | null = null
     try {
       combinationId = await createCombination(page, comboName)
-      seedBatchDir(batch, [chosen, control])
-      const imported = await importBatchDir(page, batch)
-      const chosenId = imported.find(row => row.filename === chosen)!.id
+      const chosenId = await uploadFile(page, chosen, null)
+      await uploadFile(page, control, null)
       await gotoApp(page, '/data')
       await openCombinationTab(page)
       await page.getByTestId('combination-existing').click()
       const dialog = page.locator('.el-dialog')
       await expect(dialog.getByTestId('existing-search')).toBeVisible()
       await dialog.getByTestId('existing-search').fill(chosen)
-      await dialog.getByTestId('existing-source-batch').click()
-      await page.locator('.el-select-dropdown__item:visible').filter({ hasText: batch }).click()
       const row = dialog.locator('.el-table__row').filter({ hasText: chosen })
       await expect(row).toHaveCount(1)
       await expect(dialog.locator('.el-table__row').filter({ hasText: control })).toHaveCount(0)
       await row.locator('.el-checkbox').click()
       await dialog.getByTestId('import-combination').click()
-      await page.locator('.el-select-dropdown__item:visible').filter({ hasText: comboName }).click()
-      await dialog.getByTestId('import-batch-no').fill('BE01-PREVIEW')
-      await expect(dialog.getByTestId('existing-preview')).toContainText(`${comboName} / BE01-PREVIEW`)
+      await page.getByRole('option', { name: comboName, exact: true }).click()
+      await expect(dialog.getByTestId('import-combination')).toContainText(comboName)
+      // 普通组合不带批次：弹窗不再提供批次号输入，预览只有组合名一个系统标签。
+      await expect(dialog.getByTestId('import-batch-no')).toHaveCount(0)
+      await expect(dialog.getByTestId('existing-preview')).toHaveText([comboName])
       const request = page.waitForRequest((req) =>
         req.method() === 'POST' && req.url().endsWith('/files/assign_combination/'),
       )
       await dialog.getByTestId('import-submit').click()
       expect((await request).postDataJSON()).toEqual({
-        file_ids: [chosenId], combination_id: combinationId, batch_no: 'BE01-PREVIEW',
+        file_ids: [chosenId], combination_id: combinationId,
       })
       await expect(dialog).toBeHidden()
       await selectCombination(page, comboName)
       await expect(page.getByTestId('combination-files')).toContainText(chosen)
       await expect(page.getByTestId('combination-files')).not.toContainText(control)
     } finally {
-      await deleteBatchQuiet(page, batch)
+      await deleteFilesByNameQuiet(page, prefix)
       if (combinationId !== null) await deleteCombination(page, combinationId)
     }
   })
 
-  test('存量归组来源批次全选跨筛选保留，取消一行只提交剩余 ID', async ({ page }) => {
+  test('存量归组跨筛选保留勾选，取消一行只提交剩余 ID', async ({ page }) => {
     await gotoApp(page, '/data')
     const prefix = `cf_batch_all_${Date.now().toString().slice(-10)}`
     const comboName = `${prefix}_combo`
-    const batch = `${prefix}_lot`
     const chosen = `${prefix}_a.csv`
     const kept1 = `${prefix}_b.csv`
     const kept2 = `${prefix}_c.csv`
     let combinationId: number | null = null
     try {
       combinationId = await createCombination(page, comboName)
-      seedBatchDir(batch, [chosen, kept1, kept2])
-      const imported = await importBatchDir(page, batch)
-      const ids = Object.fromEntries(imported.map(row => [row.filename, row.id]))
+      const ids = {
+        chosen: await uploadFile(page, chosen, null),
+        kept1: await uploadFile(page, kept1, null),
+        kept2: await uploadFile(page, kept2, null),
+      }
       await gotoApp(page, '/data')
       await openCombinationTab(page)
       await page.getByTestId('combination-existing').click()
       const dialog = page.locator('.el-dialog')
-      await dialog.getByTestId('existing-source-batch').click()
-      await page.locator('.el-select-dropdown__item:visible').filter({ hasText: batch }).click()
-      await dialog.getByTestId('existing-select-batch').click()
+      const row = (name: string) => dialog.locator('.el-table__row').filter({ hasText: name })
+      for (const name of [chosen, kept1, kept2]) {
+        await row(name).locator('.el-checkbox').click()
+      }
       await expect(dialog.getByTestId('existing-selected-count')).toContainText('3')
+      // 搜索把选择集过滤到一行：reserve-selection 仍保留被筛掉的两行勾选
       await dialog.getByTestId('existing-search').fill(chosen)
-      const targetRow = dialog.locator('.el-table__row').filter({ hasText: chosen })
-      await expect(targetRow).toHaveCount(1)
-      await targetRow.locator('.el-checkbox').click()
+      await expect(row(chosen)).toHaveCount(1)
+      await expect(row(kept1)).toHaveCount(0)
+      await row(chosen).locator('.el-checkbox').click()
       await expect(dialog.getByTestId('existing-selected-count')).toContainText('2')
       await dialog.getByTestId('import-combination').click()
-      await page.locator('.el-select-dropdown__item:visible').filter({ hasText: comboName }).click()
+      await page.getByRole('option', { name: comboName, exact: true }).click()
       const request = page.waitForRequest((req) =>
         req.method() === 'POST' && req.url().endsWith('/files/assign_combination/'),
       )
       await dialog.getByTestId('import-submit').click()
       expect((await request).postDataJSON()).toEqual({
-        file_ids: [ids[kept1], ids[kept2]].sort((a, b) => a - b),
+        file_ids: [ids.kept1, ids.kept2].sort((a, b) => a - b),
         combination_id: combinationId,
       })
     } finally {
       if (combinationId !== null) await deleteCombination(page, combinationId)
-      await deleteBatchQuiet(page, batch)
+      await deleteFilesByNameQuiet(page, prefix)
     }
   })
 
-  test('SFTP 未导入目录导入提交组合与批次号并刷新组合页', async ({ page }) => {
+  test('SFTP 未导入目录导入自动创建批次组合并刷新组合页', async ({ page }) => {
     await gotoApp(page, '/data')
     const prefix = `cf_sftp_${Date.now().toString().slice(-10)}`
-    const comboName = `${prefix}_combo`
     const batch = `${prefix}_lot`
-    let combinationId: number | null = null
     try {
-      combinationId = await createCombination(page, comboName)
       seedBatchDir(batch, [`${prefix}.csv`])
       await gotoApp(page, '/data')
       await openCombinationTab(page)
@@ -281,24 +327,25 @@ test.describe('组合数据终审回归', { tag: ['@p2', '@data'] }, () => {
       await expect(card).toBeVisible()
       await card.getByRole('button', { name: '导入', exact: true }).click()
       const dialog = page.locator('.el-dialog')
+      // 批次导入弹窗已收敛为「批次号（可选）」+ 开始导入：组合由批次自动维护
+      await expect(dialog.getByTestId('import-combination')).toHaveCount(0)
       await expect(dialog.getByTestId('import-clear-batch-no')).toHaveCount(0)
-      await dialog.getByTestId('import-combination').click()
-      await page.locator('.el-select-dropdown__item:visible').filter({ hasText: comboName }).click()
-      await dialog.getByTestId('import-batch-no').fill('BE01-SFTP')
+      await dialog.getByTestId('batch-import-batch-no').fill('BE01-SFTP')
       const request = page.waitForRequest((req) =>
         req.method() === 'POST' && req.url().endsWith('/batch-dirs/import/'),
       )
-      await dialog.getByTestId('import-submit').click()
+      await dialog.getByTestId('batch-import-submit').click()
       expect((await request).postDataJSON()).toEqual({
-        dir_name: batch, combination_id: combinationId, batch_no: 'BE01-SFTP',
+        dir_name: batch, batch_no: 'BE01-SFTP',
       })
       await expect(dialog).toBeHidden()
-      await selectCombination(page, comboName)
+      // 批次组合自动创建 → 管理表出现，选中后能看到文件与系统标签
+      await expect(page.getByTestId('combination-manage-table')).toContainText(batch)
+      await selectCombination(page, batch)
       await expect(page.getByTestId('combination-files')).toContainText(`${prefix}.csv`)
-      await expect(page.getByTestId('combination-files')).toContainText(`${comboName} / BE01-SFTP`)
+      await expect(page.getByTestId('combination-files')).toContainText(`${batch} / BE01-SFTP`)
     } finally {
       await deleteBatchQuiet(page, batch)
-      if (combinationId !== null) await deleteCombination(page, combinationId)
     }
   })
 

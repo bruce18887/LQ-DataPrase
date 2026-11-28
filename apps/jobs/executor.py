@@ -34,7 +34,7 @@ from apps.jobs.models import TERMINAL_STATUSES, Job
 from apps.jobs.runner import (
     PROGRESS_FILENAME, progress_path_for,
     run_export_batch_charts, run_export_excel,
-    run_export_html_report, warmup_imports)
+    run_export_html_report, run_export_wafer_maps, warmup_imports)
 from apps.jobs.sftp_job import run_sftp_download
 # 别名导出给判据用：测试要证明 SFTP 作业**没有**走 per-user 常驻连接
 # （apps/jobs/tests_jobs_sftp.py 里 mock 的就是 executor.pool_module.get_connection）
@@ -68,6 +68,8 @@ KIND_RUNNERS = {
                             'timeout': CHARTS_TIMEOUT_SECONDS},
     'export_html_report': {'entry': run_export_html_report, 'lane': 'process',
                            'timeout': EXPORT_TIMEOUT_SECONDS},
+    'export_wafer_maps': {'entry': run_export_wafer_maps, 'lane': 'process',
+                          'timeout': EXPORT_TIMEOUT_SECONDS},
     'sftp_download': {'entry': run_sftp_download, 'lane': 'thread',
                       'timeout': SFTP_DOWNLOAD_TIMEOUT_SECONDS},
 }
@@ -298,6 +300,22 @@ def build_html_report_task(*, params, abs_path, fmt, job_id, owner_id,
                      'program_name': datafile.program_name},
         # 时间戳钉在提交那一刻：随队列长度漂移的「生成时间」是在骗用户
         'generated_at': generated_at,
+    }
+
+
+def build_wafer_maps_task(*, file_specs, result_name, job_id, owner_id) -> dict:
+    """多片晶圆图导出：`file_specs` 是纯数据快照（路径/格式/文件名）。
+
+    与单文件系列不同，这里没有 `_base_task` 的 `abs_path`/`fmt` —— 一个作业要读
+    多份文件，路径列表必须在提交那一刻定死（worker 读不到 DB）。
+    """
+    _rel, abs_dir = result_dirs(owner_id, job_id)
+    name = result_name or 'Wafer_Map.xlsx'
+    return {
+        'file_specs': list(file_specs),
+        'out_path': os.path.join(abs_dir, name),
+        'result_name': name,
+        'progress_path': os.path.join(abs_dir, PROGRESS_FILENAME),
     }
 
 

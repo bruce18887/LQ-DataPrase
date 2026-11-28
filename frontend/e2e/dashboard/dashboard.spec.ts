@@ -126,9 +126,7 @@ test.describe('仪表板', { tag: ['@dashboard'] }, () => {
     await waitLoadingGone(page)
 
     // 关键图表容器（aria-label 来自各组件模板；重设计后：饼图/仪表盘/柱状图 → 柱线组合 + 热力图页签）
-    const labels = [
-      'Site良率柱线组合图',
-    ]
+    const labels = ['Site良率柱线组合图']
     // 热力图需先切页签才挂载（v-if）
     const heatmapTab = page.getByText('热力图', { exact: true }).first()
     if (await heatmapTab.isVisible().catch(() => false)) {
@@ -368,8 +366,8 @@ test.describe('仪表板', { tag: ['@dashboard'] }, () => {
   })
 
   /**
-   * 测试项总览（TestItemOverviewSection.vue）：11 列全宽表格（排序/分页/点击行跳转分析页）
-   * + 卡头双复选框行级过滤 + CPK 四色堆叠比例条 + Top 10 Fail 信息 chip 行。
+   * 测试项总览（TestItemOverviewSection.vue）：12 列全宽表格（排序/分页/点击行跳转分析页）
+   * + 卡头双复选框行级过滤 + CPK 四色堆叠比例条 + Top 10 Only Fail 信息 chip 行。
    */
   test('@p1 测试项总览表格渲染（表头 + 比例条 + chip）', async ({ page }) => {
     const errors = collectConsoleErrors(page)
@@ -380,11 +378,16 @@ test.describe('仪表板', { tag: ['@dashboard'] }, () => {
     const table = page.locator('.overview-table')
     await expect(table).toBeVisible({ timeout: 20_000 })
 
-    // 表头列（11 列：Fail数量+Fail占比 已合并为单列 Fail）
-    const headers = ['参数名称', '数据点数', 'Mean', 'STD', 'Min', 'Max', 'LSL', 'USL', 'CPK', 'CPK Level', 'Fail']
+    // 表头列（12 列：Total Fail 与 Only Fail 并列）
+    const headers = ['参数名称', '数据点数', 'Mean', 'STD', 'Min', 'Max',
+      'LSL', 'USL', 'CPK', 'CPK Level', 'Total Fail', 'Only Fail']
     for (const h of headers) {
       await expect(table.locator('th', { hasText: h }).first(), `表头应含 ${h}`).toBeVisible()
     }
+    await expect(table.locator('th').filter({ hasText: /^Only Fail$/ })).toHaveCount(1)
+    await expect(table.locator('th').filter({ hasText: /^Total Fail$/ })).toHaveCount(1)
+    await expect(table.locator('th').filter({ hasText: '仅本项 Fail' })).toHaveCount(0)
+    await expect(table.locator('th').filter({ hasText: /^Fail$/ })).toHaveCount(0)
 
     // 卡头双复选框（默认勾选）
     await expect(page.getByText('忽略无 Limit')).toBeVisible()
@@ -402,7 +405,7 @@ test.describe('仪表板', { tag: ['@dashboard'] }, () => {
     }
     const failChips = page.locator('.fail-chip')
     if (await failChips.count()) {
-      await expect(page.getByText('Top 10 Fail 测试项')).toBeVisible()
+      await expect(page.getByText('Top 10 Only Fail 测试项')).toBeVisible()
     }
 
     // 控制台无 ECharts 0 尺寸警告

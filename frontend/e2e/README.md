@@ -30,7 +30,8 @@ npm run test:e2e:report
 ### 环境前置
 - 后端依赖：`.venv` 中安装 `requirements/base.txt`（需 matplotlib 等）。
 - 种子账号：`python manage.py seed_users`（admin/admin123、user/user123）。
-- 样例数据：`Data/SampleData/`（已随仓库提供）。
+- 样例数据：`Data/SampleData/`（**不入库**的本机私有种子；缺失时跑
+  `python scripts/restore_sample_data.py --all --apply` 从本机既有副本恢复）。
 - 浏览器：使用 Edge（`channel: 'msedge'`）。如未安装可改 `playwright.config.ts`。
 
 ### 环境变量
@@ -165,7 +166,10 @@ python manage.py seed_test_data --clear
   `.el-select-dropdown__item`。不得再用「页面上第几个 .el-select」这类位置定位。
 - 晶圆图（2026-09-08 起对齐保守重设计原型）：着色 radio 挂 `data-wafer-color`；
   左栏两表挂 `[data-wafer-zone-table]` / `[data-wafer-stat-table]`；
-  自动结论条挂 `[data-wafer-conclusion]`。旧「Total Dies/Pass Dies/Fail Dies」el-card
+  自动结论条挂 `[data-wafer-conclusion]`；图表卡顶部的文件信息条挂 `[data-wafer-file-meta]`
+  （文件名 + 测试日期/测试总时间/程序名/Lot/操作员）；多片导出对话框的文件多选框挂
+  `[data-wafer-export-files]`，工具条上的排队/进度文案挂 `[data-wafer-export-progress]`
+  （2026-11-27 新增，作业 kind = `export_wafer_maps`）。旧「Total Dies/Pass Dies/Fail Dies」el-card
   统计卡已删（数字并入左栏统计表），「按结果/按 Site/分区模式」radio 三档已改为
   着色 4 档 radio + 「分区模式」独立 checkbox，el-slider 高度已换原生
   `input.height-range`——存量定位器一律走上述契约属性，勿再按文案或控件类型猜。

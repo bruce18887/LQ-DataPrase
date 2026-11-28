@@ -25,6 +25,10 @@
       <span class="strip-label">Yield</span>
       <span class="strip-value" :class="yieldClass">{{ fmtYield(metrics.yield_pct) }}<span class="strip-unit">%</span></span>
     </div>
+    <!-- 良率口径注记：仅 payload.dedupe.applied 时渲染（非 CP 文件无此节点） -->
+    <div v-if="dedupeNote" class="strip-item" data-dashboard-dedupe-note>
+      <span class="strip-dedupe">{{ dedupeNote }}</span>
+    </div>
     <div class="strip-item">
       <span class="strip-label">UPH<el-tooltip placement="top" :width="340">
         <template #content>
@@ -51,7 +55,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { UphData } from '../../../types'
+import type { DedupeInfo, UphData } from '../../../types'
+import { formatDashboardDedupeNote } from '../../../utils/dedupe'
 
 const props = defineProps<{
   metrics: { total_rows: number; pass_count: number; fail_count: number; yield_pct: number; format: string }
@@ -61,7 +66,12 @@ const props = defineProps<{
   program: string
   /** 测试开始（文件元数据 metadata.start_time，显示已精简） */
   testStart: string
+  /** 坐标去重读数（/summary/ payload 顶层；缺省 = 非 CP 文件/旧后端） */
+  dedupe?: DedupeInfo | null
 }>()
+
+/** 良率按 die 口径的短提示：仅 applied 时非空 */
+const dedupeNote = computed(() => formatDashboardDedupeNote(props.dedupe))
 
 const yieldClass = computed(() => {
   const y = props.metrics.yield_pct
@@ -154,6 +164,13 @@ function formatTime(seconds: number): string {
   border-radius: 6px;
   background: color-mix(in srgb, var(--text-2) 12%, transparent);
   color: var(--text);
+}
+
+/* 良率去重注记（Yield 旁边）：小号弱化，只用 token 双主题生效 */
+.strip-dedupe {
+  font-size: var(--p-fs-micro);
+  color: var(--text-2);
+  white-space: nowrap;
 }
 
 .strip-help {

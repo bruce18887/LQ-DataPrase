@@ -133,9 +133,8 @@ export function buildCorrelationScatterOption(
     legend: { data: series.map((s: any) => s.name), bottom: 5, type: 'scroll', textStyle: { color: tc } },
     xAxis: { type: 'value', name: d.param_x, nameLocation: 'center', nameGap: 30, min: xR.min, max: xR.max, axisLine: { lineStyle: { color: theme.axisLineColor } }, axisLabel: { fontSize: chartFontSize.micro, formatter: formatAxisValue, color: tc }, nameTextStyle: { color: tc } },
     yAxis: { type: 'value', name: d.param_y, nameLocation: 'center', nameGap: 40, min: yR.min, max: yR.max, axisLine: { lineStyle: { color: theme.axisLineColor } }, axisLabel: { fontSize: chartFontSize.micro, formatter: formatAxisValue, color: tc }, nameTextStyle: { color: tc } },
+    // 纯 inside 缩放：slider 条会遮挡散点与图例（2026-11-27 用户点名，同 QQ 图先例）
     dataZoom: [
-      { type: 'slider', xAxisIndex: 0, start: 0, end: 100 },
-      { type: 'slider', yAxisIndex: 0, start: 0, end: 100 },
       { type: 'inside', xAxisIndex: 0 },
       { type: 'inside', yAxisIndex: 0 },
     ],

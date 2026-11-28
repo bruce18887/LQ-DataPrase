@@ -1,6 +1,23 @@
 <template>
-  <el-card shadow="hover" :body-style="{ padding: '8px' }">
-    <div class="table-header">📱 Site统计</div>
+  <el-card shadow="hover" :body-style="{ padding: '8px' }" data-site-stats>
+    <div class="table-header">
+      <span>📱 Site统计</span>
+      <ChartSettingsPopover
+        title="SITE 统计设置"
+        popper-class="dp-site-stats-popper"
+        testid="site-stats-settings"
+        :width="260"
+        :disabled="!!siteStatsError"
+      >
+        <el-checkbox
+          :model-value="siteOnlyItemFail"
+          :disabled="dataOnlyBin1"
+          @change="emit('update:siteOnlyItemFail', $event)"
+        >仅此项 Fail</el-checkbox>
+        <div class="site-settings-help">勾选后追加「仅此项 Fail」的 Site 统计；原表不变</div>
+        <div v-if="dataOnlyBin1" class="site-settings-hint">Bin1 已移除失败芯片</div>
+      </ChartSettingsPopover>
+    </div>
     <el-table
       v-if="siteStats.length"
       :data="siteStats"
@@ -19,14 +36,49 @@
       <el-table-column prop="ExceedMin" label="&lt;Min" align="center" min-width="60" />
       <el-table-column prop="ExceedMax" label="&gt;Max" align="center" min-width="60" />
     </el-table>
-    <el-empty v-else-if="!siteStatsError" description="暂无数据" :image-size="40" />
+    <el-empty
+      v-else-if="!siteStatsError"
+      description="暂无数据"
+      :image-size="40"
+    />
     <div v-else class="error-msg">
       {{ siteStatsError }}
     </div>
+
+    <!-- 2026-11-27：勾选「仅此项 Fail」时**追加**第二张表；原表口径与高度不变 -->
+    <template v-if="siteOnlyItemFail && !siteStatsError">
+      <div class="site-only-title" data-site-stats-only-title>Site统计（仅此项 Fail）</div>
+      <el-table
+        v-if="siteStatsOnlyItemFail?.length"
+        :data="siteStatsOnlyItemFail"
+        size="small"
+        :border="true"
+        class="dp-table-dense"
+        scrollbar-always-on
+        :row-class-name="siteRowClass"
+        :header-cell-style="{ background: 'var(--bg-3)', fontSize: 'var(--p-fs-micro)', padding: '3px 4px' }"
+        :cell-style="{ fontSize: 'var(--p-fs-micro)', padding: '3px 4px' }"
+        table-layout="auto"
+        data-site-stats-only
+      >
+        <el-table-column prop="Site" label="Site" align="center" min-width="65" />
+        <el-table-column prop="Yield" label="Yield" align="center" min-width="75" />
+        <el-table-column prop="FailCount" label="Fail" align="center" min-width="55" />
+        <el-table-column prop="ExceedMin" label="&lt;Min" align="center" min-width="60" />
+        <el-table-column prop="ExceedMax" label="&gt;Max" align="center" min-width="60" />
+      </el-table>
+      <el-empty
+        v-else
+        description="当前口径下无芯片"
+        :image-size="40"
+      />
+    </template>
   </el-card>
 </template>
 
 <script setup lang="ts">
+import ChartSettingsPopover from './ChartSettingsPopover.vue'
+
 interface SiteStatRow {
   Site: string | number
   Yield: string | number
@@ -40,9 +92,21 @@ interface SiteStatRow {
 interface Props {
   siteStats: SiteStatRow[]
   siteStatsError: string
+  /** 开关打开时后端追加的第二份数组；关闭/无 Site 列时为 null */
+  siteStatsOnlyItemFail?: SiteStatRow[] | null
+  /** 「仅此项 Fail」口径（store 字段，经 v-model 写回） */
+  siteOnlyItemFail?: boolean
+  /** Bin1 过滤与「仅此项 Fail」互斥：开关禁用并提示（后端按现有 Bin1 口径算） */
+  dataOnlyBin1?: boolean
 }
 
-defineProps<Props>()
+withDefaults(defineProps<Props>(), {
+  siteStatsOnlyItemFail: null,
+  siteOnlyItemFail: false,
+  dataOnlyBin1: false,
+})
+
+const emit = defineEmits<{ 'update:siteOnlyItemFail': [value: boolean] }>()
 
 function siteRowClass({ row }: { row: SiteStatRow }) {
   return (row.FailCountNum ?? 0) > 0 ? 'site-fail-row' : ''
@@ -51,10 +115,35 @@ function siteRowClass({ row }: { row: SiteStatRow }) {
 
 <style scoped>
 .table-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-weight: 600;
   font-size: var(--p-fs-dense);
   color: var(--text);
   margin-bottom: 6px;
+}
+
+/* 弹层内文案：teleport 不改 vnode 的 scoped 属性，类选择器仍能命中 */
+.site-settings-help,
+.site-settings-hint {
+  font-size: var(--p-fs-micro);
+  color: var(--text-2);
+  margin-top: 6px;
+}
+
+.site-settings-hint {
+  color: var(--warn);
+}
+
+/* 第二张表的标题：与卡头区分层级，两主题只走语义 token */
+.site-only-title {
+  margin-top: 10px;
+  margin-bottom: 4px;
+  font-size: var(--p-fs-micro);
+  font-weight: 700;
+  color: var(--text-2);
 }
 
 .error-msg {

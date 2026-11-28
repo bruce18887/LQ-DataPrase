@@ -74,7 +74,8 @@ class SftpJobKindTests(unittest.TestCase):
     def test_export_kinds_stay_on_the_process_lane(self):
         """对照组：三个导出仍然是进程 lane。只断 sftp 变线程，可能我把全池改成了线程。"""
         from apps.jobs import executor
-        for kind in ('export_excel', 'export_batch_charts', 'export_html_report'):
+        for kind in ('export_excel', 'export_batch_charts', 'export_html_report',
+                     'export_wafer_maps'):
             self.assertEqual(executor.KIND_RUNNERS[kind]['lane'], 'process', kind)
 
     def test_thread_pool_is_bounded_to_two(self):

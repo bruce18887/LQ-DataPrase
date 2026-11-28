@@ -5,8 +5,10 @@ import { svgEl, cssVar, miniHist } from '../charts'
 const c = reactive({ bins: 24, n: 560, out: 10, shift: 0, mult: 1.5, clip: false, limits: true, kde: true, normal: false })
 const seed = ref(20261112)
 const brush = ref<[number, number] | null>(null)
+/** 演示用排除规则：闭区间数组，任一命中即从演示样本中剔除（合成数据，不涉真实文件） */
+const excluded = ref<[number, number][]>([])
 const svg = ref<SVGSVGElement | null>(null)
-const data = computed(() => {
+const raw = computed(() => {
   const n = normalGen(mulberry32(seed.value))
   const arr: number[] = []
   for (let i = 0; i < c.n; i++) arr.push(2.2 + c.shift + 0.72 * n())
@@ -14,14 +16,22 @@ const data = computed(() => {
   for (let j = 0; j < c.out; j++) arr.push(5.6 + rng() * 3.4)
   return arr
 })
+const data = computed(() => excluded.value.length
+  ? raw.value.filter(v => !excluded.value.some(([a, b]) => v >= a && v <= b))
+  : raw.value)
 const stats = computed(() => {
   const sorted = [...data.value].sort((a, b) => a - b)
   const q1 = quantile(sorted, 0.25), q3 = quantile(sorted, 0.75), iqr = q3 - q1
   const loF = q1 - c.mult * iqr, hiF = q3 + c.mult * iqr
   const used = c.clip ? data.value.filter(v => v >= loF && v <= hiF) : [...data.value]
-  const m = mean(used), s = sd(used)
-  return { used, removed: data.value.length - used.length, m, s, cpk: Math.min(4 - m, m - 0) / (3 * s), loF, hiF }
+  if (!used.length) return { used, removed: 0, m: 0, s: 0, cpk: 0, loF, hiF }
+  // 单样本的 STD/CPK 无定义（sd 除零成 NaN）：统一给 NaN，模板侧折叠成「—」，别把 NaN 摆上屏
+  const m = mean(used), s = used.length > 1 ? sd(used) : NaN
+  const cpk = used.length > 1 ? Math.min(4 - m, m - 0) / (3 * s) : NaN
+  return { used, removed: data.value.length - used.length, m, s, cpk, loF, hiF }
 })
+/** 排除后无剩余样本：中性空态（平台同款「排除后没有剩余数据」），不是错误 */
+const exhausted = computed(() => stats.value.used.length === 0)
 const subset = computed(() => {
   if (!brush.value) return null
   const sub = stats.value.used.filter(v => v >= brush.value![0] && v <= brush.value![1])
@@ -34,6 +44,12 @@ function draw() {
   const el = svg.value
   if (!el) return
   while (el.firstChild) el.removeChild(el.firstChild)
+  if (!stats.value.used.length) {
+    const t = svgEl('text', { x: 380, y: 160, 'text-anchor': 'middle', 'font-size': 14, fill: cssVar('--vp-c-text-2') })
+    t.textContent = '排除后没有剩余数据（演示）'
+    el.appendChild(t)
+    return
+  }
   const { used, m, s } = stats.value
   const dmin = Math.min(...used), dmax = Math.max(...used)
   const pad = (dmax - dmin) * 0.04 || 1, x0 = dmin - pad, x1 = dmax + pad
@@ -76,7 +92,7 @@ function draw() {
     el.appendChild(svgEl('path', { d: pts.join(''), fill: 'none', stroke: kind === 'kde' ? cssVar('--intro-violet') : cssVar('--intro-ok'), 'stroke-width': 2.2, opacity: 0.9 }))
   }
   if (c.kde) curve('kde')
-  if (c.normal) curve('normal')
+  if (c.normal && s > 0) curve('normal')
   for (let tI = 0; tI <= 6; tI++) {
     const xv2 = x0 + ((x1 - x0) * tI) / 6
     const tx = svgEl('text', { x: X(xv2), y: H - 10, 'text-anchor': 'middle', 'font-size': 10, fill: text2 })
@@ -87,7 +103,7 @@ function draw() {
     el.appendChild(svgEl('rect', { x: Math.min(bx0, bx1), y: mT, width: Math.abs(bx1 - bx0), height: ih, fill: cssVar('--intro-violet'), opacity: 0.16, stroke: cssVar('--intro-violet'), 'stroke-width': 1.4, 'stroke-dasharray': '4 3' }))
   }
 }
-watch([c, seed, brush], () => draw(), { deep: true })
+watch([c, seed, brush, excluded], () => draw(), { deep: true })
 onMounted(draw)
 useThemeRedraw(draw)
 defineExpose({ redraw: draw })
@@ -118,6 +134,20 @@ function up(e: PointerEvent) {
   if (b - a < 6) { brush.value = null; return }
   brush.value = [geom.x0 + ((a - geom.mL) / geom.iw) * (geom.x1 - geom.x0), geom.x0 + ((b - geom.mL) / geom.iw) * (geom.x1 - geom.x0)]
 }
+/**
+ * 右键「排除选中数据」：把当前框选翻译成一条闭区间排除规则（演示）。
+ * 统计与重绘都走 data → stats，选区被排除后直方图立即按新样本重算；
+ * 排除计数取「当前未被排除且在选区内」的样本数，重复框选不会重复计数。
+ */
+function excludeSelection() {
+  if (!brush.value) { toast('先按住左键拖框选择区间', 'warn'); return }
+  const [a, b] = brush.value
+  const n = data.value.filter(v => v >= a && v <= b).length
+  if (n === 0) { toast('选区内没有可排除的样本', 'warn'); return }
+  excluded.value.push([a, b])
+  brush.value = null
+  toast(`已排除 ${n} 颗（演示）`)
+}
 function ctx(e: MouseEvent) {
   e.preventDefault()
   openCtx(e.clientX, e.clientY, [
@@ -127,19 +157,20 @@ function ctx(e: MouseEvent) {
       dialog('子集直方图', `<svg id="hd-subhist" viewBox="0 0 520 240" style="width:100%;height:auto"></svg><p>子集 N ${sub.length}（平台中子集面板独立于原图过滤口径）</p>`)
       requestAnimationFrame(() => { const el = document.getElementById('hd-subhist') as unknown as SVGSVGElement; if (el && sub.length > 2) miniHist(el, sub, { limits: true, lo: 0, hi: 4, kde: true, bins: 14 }) })
     } },
+    { label: '排除选中数据', fn: excludeSelection },
     { label: '清除选择', fn: () => { brush.value = null } },
   ])
 }
-function rand() { seed.value = (Math.random() * 1e9) | 0; brush.value = null; toast('已换随机种子（演示样本重生成）') }
+function rand() { seed.value = (Math.random() * 1e9) | 0; brush.value = null; excluded.value = []; toast('已换随机种子（演示样本重生成）') }
 function reset() {
-  seed.value = 20261112; brush.value = null
+  seed.value = 20261112; brush.value = null; excluded.value = []
   Object.assign(c, { bins: 24, n: 560, out: 10, shift: 0, mult: 1.5, clip: false, limits: true, kde: true, normal: false })
 }
 function exportSvg() {
   const clone = svg.value!.cloneNode(true) as SVGSVGElement
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
   download('hist-demo.svg', clone.outerHTML, 'image/svg+xml')
-  toast('当前直方图已导出 SVG（含框选与叠层状态）')
+  toast('当前直方图已导出 SVG（含框选、排除与叠层状态）')
 }
 </script>
 
@@ -159,15 +190,23 @@ function exportSvg() {
       <button class="m-btn" @click="reset">重置</button>
       <button class="m-btn" @click="exportSvg">导出 SVG</button>
     </div>
-    <svg id="hist-svg" ref="svg" viewBox="0 0 760 320" class="demo-svg" role="img" aria-label="交互演示直方图：可拖框选子集"
+    <svg id="hist-svg" ref="svg" viewBox="0 0 760 320" class="demo-svg" role="img" aria-label="交互演示直方图：可拖框选子集或右键排除选中数据"
       @pointerdown="down" @pointermove="move" @pointerup="up" @contextmenu="ctx"></svg>
-    <div class="demo-stats">
+    <div v-if="!exhausted" class="demo-stats">
       <div class="st"><div class="v">{{ stats.used.length }}</div><div class="l">N</div></div>
       <div class="st"><div class="v">{{ stats.m.toFixed(4) }}</div><div class="l">Mean</div></div>
-      <div class="st"><div class="v">{{ stats.s.toFixed(4) }}</div><div class="l">STD</div></div>
-      <div class="st"><div class="v">{{ stats.cpk.toFixed(4) }}</div><div class="l">CPK</div></div>
-      <div class="st"><div class="v">{{ gradeOf(stats.cpk) }} 级</div><div class="l">分级</div></div>
+      <div class="st"><div class="v">{{ Number.isFinite(stats.s) ? stats.s.toFixed(4) : '—' }}</div><div class="l">STD</div></div>
+      <div class="st"><div class="v">{{ Number.isFinite(stats.cpk) ? stats.cpk.toFixed(4) : '—' }}</div><div class="l">CPK</div></div>
+      <div class="st"><div class="v">{{ Number.isFinite(stats.cpk) ? `${gradeOf(stats.cpk)} 级` : '—' }}</div><div class="l">分级</div></div>
       <div class="st"><div class="v">{{ stats.removed }} 点</div><div class="l">裁剪剔除</div></div>
+    </div>
+    <div v-else class="subset-panel" style="border-color:var(--vp-c-border);background:var(--vp-c-bg-soft)">
+      <b>排除后没有剩余数据（演示）</b>
+      <button class="m-btn" style="margin-left:10px;padding:2px 10px" @click="excluded = []">清除排除规则</button>
+    </div>
+    <div v-if="excluded.length && !exhausted" class="subset-panel">
+      <b>排除规则（演示）</b> 已排除 {{ excluded.length }} 段：{{ excluded.map(([a, b]) => `[${a.toFixed(2)}, ${b.toFixed(2)}]`).join('、') }}
+      <button class="m-btn" style="margin-left:10px;padding:2px 10px" @click="excluded = []">清除全部排除</button>
     </div>
     <div v-if="brush" class="subset-panel">
       <template v-if="subset && !subset.tooFew">
@@ -176,8 +215,8 @@ function exportSvg() {
       <template v-else><b>框选子集</b>：区间内样本不足（需 &gt;2）。</template>
       <button class="m-btn" style="margin-left:10px;padding:2px 10px" @click="brush = null">清除选择</button>
     </div>
-    <div class="intro-note" style="margin-bottom:0">
-      {{ c.clip ? `已按 ${c.mult}×IQR 裁剪：围栏 [${stats.loF.toFixed(2)}, ${stats.hiF.toFixed(2)}]，剔除 ${stats.removed} 个离群点。对比开关前后的 CPK——这就是平台「异常值处理」的口径。` : '未裁剪：离群点把 STD 拉大、CPK 压低。勾选「IQR 裁剪」看剔除后的变化；在图上拖框可框选子集（默认阈值 A≥1.67 / B≥1.33 / C≥1.0）。' }}
+    <div v-if="!exhausted" class="intro-note" style="margin-bottom:0">
+      {{ c.clip ? `已按 ${c.mult}×IQR 裁剪：围栏 [${stats.loF.toFixed(2)}, ${stats.hiF.toFixed(2)}]，剔除 ${stats.removed} 个离群点。对比开关前后的 CPK——这就是平台「异常值处理」的口径。` : '未裁剪：离群点把 STD 拉大、CPK 压低。勾选「IQR 裁剪」看剔除后的变化；在图上拖框可框选子集（默认阈值 A≥1.67 / B≥1.33 / C≥1.0），框选后右键「排除选中数据」可按选区剔除样本（演示）。' }}
     </div>
   </div>
 </template>

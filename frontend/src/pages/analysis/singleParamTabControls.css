@@ -1,0 +1,58 @@
+/* SingleParamTab 的 scoped 样式分片（`<style scoped src>` 引入，模板不变）。
+   2026-11-26 从 SingleParamTab.vue 的 <style scoped> 搬出：那边加上排除面板的空态
+   后逼近 600 行约束，而「面板头控件 / 图表面板宿主 / 排除空态」这类 chrome 样式与
+   组件逻辑本就分属两块，整块外置后组件本体只留布局与编排。 */
+
+/* 面板头的序列列选择器：slot 内容带本组件 scope，样式留在本文件。
+   原在 SerialChart 图体内独占一行（24+8=32px），2026-10-17 上提到 .chart-h__controls。
+   宽度从 200 收到 150 让位给齿轮；面板头挤不下时先缩 .chart-h__title（它有
+   overflow:hidden + ellipsis，自动最小尺寸=0），控件与被裁的按钮顺序不受影响。 */
+.serial-col-selector {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.serial-col-selector__label {
+  font-size: var(--p-fs-dense);
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+}
+.serial-col-selector__select {
+  width: 150px;
+  max-width: 100%;
+}
+
+/* 面板头的「回到默认视角」：与 ChartPanel 自带 ⤢/× 同尺寸族（slot 内容带本组件
+   scope，样式写在这里而不是 Site3DChart 内） */
+.site3d-view-reset {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-3, #9ca3af);
+  font-size: var(--p-fs-base);
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+.site3d-view-reset:hover { color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, transparent); }
+
+/* 箱线图宿主：为加载骨架提供定位上下文，并铺满面板 */
+.box-chart-host {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+}
+
+/* 「排除后没有剩余数据」中性空态（位于右栏顶部 / ErrorBanner 的位置）。
+   只用语义 token：--border-2/--bg-2/--text-2/--brand 两套主题各有取值（lessons R7①）。 */
+.exclusion-empty-state {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px; border: 1px solid var(--border-2); border-radius: 6px;
+  color: var(--text-2); font-size: var(--p-fs-dense);
+}
+.exclusion-empty-state button {
+  border: 1px solid var(--border-2); background: var(--bg-2);
+  color: var(--brand); border-radius: 4px; padding: 4px 8px; cursor: pointer;
+}

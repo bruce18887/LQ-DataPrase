@@ -1856,3 +1856,565 @@ serial 模式 `reuseExistingServer: true` 复用到上一轮正在拆的服务�
 | T2 / e2e 类型 / 构建 | `npm run test:unit` / `npm run lint:e2e` / `npm run build` | `78 files / 1091 tests` · tsc 无输出 · `build complete in 2.16s` |
 | T3（修复后） | 同变异命令、不带 `-g`、light+night | `4 passed (19.6s)` |
 | affected 门禁 | `cd frontend && npm run test:e2e:affected` | `lint:e2e ok / vitest ok / e2e:data+exports ok / e2e:附带P0 ok` · `RESULT: PASS` |
+
+# 任务：组合类型重构（2026-11-25）
+
+- [x] 模型 kind/batch_name + 迁移 0009
+- [x] 组合服务与 T1
+- [x] 组合 CRUD / 归组不变量 / combine / uncombine
+- [x] 导入链路自动建批次组合
+- [x] 批次目录 DTO 与删除联动
+- [x] 前端类型/API/组合弹窗/管理列表
+- [x] 批次目录补挂与批次导入简化
+- [x] T2/T3、介绍书
+- [x] 全量门禁（后端全套 + e2e 池）——最终代码 `894b36e`
+  - 后端：`Ran 2945 tests in 697.029s`，唯一失败是既有 `test_job_cancel.RealPoolQueueWindowTests.test_cancellability_flips_at_workers_plus_extra_queued_calls`（隔离复跑 OK），17 skipped。
+  - e2e 池：523 例 / 28.3min / `MEASURED` / 真红 0 / 负载抖动 4（site3d、zip-upload、exports、settings，独占复跑全绿）/ 22 skipped。
+  - 终审修复 `894b36e` 经 scoped re-review：5 个 blocker 全部 ADDRESSED，无新增 Critical/Important。
+
+收口清理（Task 13）：删除 `useCombinationSelection` 中已死的导入弹窗残件
+（`importDialogVisible` / `openImportDialog` / `assignCombination`，及随之无用的
+`ElMessage` / `datafilesApi` 依赖与 `CombinationImportPayload` 类型，保留四个活成员）；
+存量归组文案「未分组文件」改「未分组单文件」（`CombinationDataTab.vue` +
+`docs/intro/guide/04-data.md` + `docs/intro/.vitepress/theme/data.ts`，页头范围计数不动）；
+e2e 注释「组合为批次」改「批次组合」；`e2e/data/combination-data.spec.ts` 涨到 607 行
+触发 600 行硬约束，把组合助手抽到 `e2e/helpers/combination.ts`（spec 436 行、助手 171 行）。
+
+## Review
+
+- T1：`test/backend/test_combination_kinds.py`、`test_combination_migration.py`、`test_combination_import.py`、`apps/datafiles/tests.py`。
+- T2：`frontend/test/unit/combinationKind.spec.ts`、`combinationTags.spec.ts`。
+- T3：`combine.spec.ts`、`combination-data.spec.ts`、`combination-management.spec.ts`。
+- 已知非目标：多组归属、批次目录改名、批次报表口径变更。
+
+## 门禁记录
+
+| 档 | 命令 | 实测判据行 |
+|---|---|---|
+| 构建 / T2 / e2e 类型 | `npm run build` / `npm run test:unit` / `npm run lint:e2e` | `build complete in 2.28s` · `81 files / 1105 tests` · tsc 无输出 |
+| 残留 grep | `grep -rnE "组合为批次\|组合数据" src/pages/data` / `grep -rn "ImportOptionsDialog" src` | 前者零命中；后者仅命中 `BatchImportOptionsDialog` |
+| 行数门禁 | `git ls-files '*.py' '*.ts' '*.vue' \| xargs wc -l \| sort -nr \| head -20` | 超 600 仍是既有 5 件豁免，本批无新增（spec 436 行、`FileListTab.vue` 569、`BatchDataTab.vue` 581） |
+| 全量门禁 | 后端全套 + `node scripts/e2e_pool.mjs --slots=4 --timeout-min=40` | 后端 `Ran 2945 tests in 697.029s` / 1 既有 `test_job_cancel` flake（隔离 OK）/ 17 skip；e2e 池 523 例 / 28.3min / MEASURED / 真红 0 / 负载抖动 4（独占复跑全绿）/ 22 skip |
+
+最终 review 收口（终审修复波，2026-11-25）：
+
+- 存量归组对话框的「按来源批次筛选 / 选择当前来源批次全部」两个死控件与「来源批次」列
+  已删除（候选集只剩 `file_type='single'`，`batch_name` 恒为空 ⇒ 下拉恒空、按钮恒禁用）；
+- `DataFileSerializer` 把 `file_type` / `batch_name` / `sub_batch` 设为只读：PATCH /files/<id>/
+  不再能写出「single 行挂批次」「批次行无组合」这类无 UI 可修的状态（`is_hidden` 仍可 PATCH）；
+- `ensure_batch_combination` 现在会收养本批次全部既有行：删组合（SET_NULL）后再追加/重导入，
+  老文件会一起挂回，不再出现「组合只显示半个成员」；
+- **发布注意（不可逆）**：迁移 `0009_combination_kind_batch_name` 回退只能删除 `kind='batch'`
+  的批次组合，无法还原批次文件迁移前手动挂的 lab 组合（回退后它们留在 `combination_id=NULL`）。
+  需要保留归属的，回退前自行备份 `DataFile(id, combination_id)`。
+
+# 任务：组合管理 UI 主从布局改版（2026-11-26）
+
+- [x] 删除内容区重复页头与重复组合下拉，改为左侧组合列表、右侧当前组合详情。
+- [x] 「未分组文件」固定为列表首行；列表行同时支持点击和键盘按钮选择。
+- [x] 新建/重命名/删除、存量归组、Gage/Buyoff、上传、解除组合与来源批次目录入口保持不变。
+- [x] 文件区去掉外层重复卡片 padding，组合模式文件名列 200→188px；1440px 实测文件表 body 不再超过容器。
+- [x] 卡片、表头、分组头与类型徽标统一到语义 token，并完成 light/night 双主题浏览器走查。
+- [x] 组合 e2e helper/spec 迁移到列表行选择，新增 1440px 并排/不裁切与 720px 堆叠/内部滚动断言。
+- [x] 介绍书交互文案与 `BatchDataMock.vue` 同步为主从布局。
+
+## Review
+
+- 独立只读审查：无 Critical；两条 Important（介绍书复刻旧界面、窄屏无自动化回归）与一条 Minor（几何断言未防零尺寸）均已处理。
+- 聚焦复审另发现介绍书删除语义 Minor：已补齐普通组合恢复未分组、批次组合进入未关联并可补挂，并在浏览器实际点通。
+- 已知非目标：后端/API/组合业务规则不变；未做全量 e2e 池（改动命中 e2e helpers，门禁会升级全量，预计超过 10 分钟，按项目规则待用户批准）。
+
+## 门禁记录
+
+| 档 | 命令 | 实测判据行 |
+|---|---|---|
+| T3 先红 | `PW_DEV_SERVER=1 npx playwright test e2e/data/combination-management.spec.ts --project=P2 -g "主从工作台"` | 旧实现 `combination-select` 期望 0、实际 1 |
+| T3 定向 | 组合相关 5 个 spec，production preview，`--project=P2 --workers=1` | 最终单轮 `36 passed (2.5m)`；中途一次 22 文件并发上传撞 SQLite 锁，隔离重跑通过后全量复跑全绿 |
+| 构建 / T2 / e2e 类型 | `npm run build` / `npm run test:unit` / `npm run lint:e2e` | `build complete in 3.04s` · `81 files / 1105 tests` · tsc 无输出 |
+| 介绍书 | `npm run intro:build` + `node scripts/intro/check.mjs` | `INTRO-CHECK PASS` |
+| 浏览器 | 1440px light/night、720px night；介绍书复刻删除/补挂 | 主从并排/堆叠正确；1440px body=1086、wrapper=1086.4；720px 表格内部滚动；控制台零 error/warn；批次删除→未关联→补挂、普通删除→未分组均通过 |
+
+# 任务：普通组合不带批次（2026-11-26）
+
+规格：`docs/superpowers/specs/2026-11-26-lab-combination-no-batch-design.md`（收窄
+2026-11-25 组合重构 §4.5：`batch_no` 只属于批次语境）。
+
+- [x] 后端：`managed_tags_for` kind 化；单文件导入/刷新不写 `batch_no`；
+      归组与单文件上传拒绝 `batch_no`；解除组合清空 `batch_no`；迁移 `0010` 清空单文件存量。
+- [x] 前端：普通组合文件区扁平展示（分组逻辑抽 `combinationGroups.ts`，新增 T2）；
+      存量归组去批次号列/输入；组合弹窗 lab 分支去批次号；上传区批次号仅 ZIP 生效；
+      选择器 meta 仅批次文件显示。
+- [x] 测试：后端 T1 断言重写；T2 `fileSelectModel`/`combinationGroups`；e2e 归一；
+      介绍书 02/04 章、`data.ts`、`BatchDataMock` 同步。
+- [x] 门禁（下表）；本机真实库已执行 `migrate`（datafiles.0010），4 条单文件 `batch_no` 实测清空。
+
+## 已知非目标
+
+- 未做全量 e2e 池：改动命中 e2e helpers / `fileSelectModel` / 迁移全局清单，`test:e2e:affected`
+  会升级全量（>10 分钟），按项目规则待用户批准；本批跑组合相关 5 spec 定向。
+- 「组合为批次」时不再从单文件回填 LotID（单文件本就不落批次号）；批次内 lot 分组仍来自
+  ZIP/目录/SFTP 批次导入自身的解析。
+
+## Review
+
+- 设计口径：`batch_no` 只属于批次语境；普通组合与单文件不带批次号。
+- 存量数据：迁移只清 `file_type='single'` 行（本机 4 条 gage 样件），批次行不动。
+
+## 门禁记录
+
+| 档 | 命令 | 实测判据行 |
+|---|---|---|
+| 后端 T1 定向 | `python manage.py test test.backend.test_combination_import test.backend.test_combination_file_queries test.backend.test_combination_integrity test.backend.test_combinations_api test.backend.test_combination_service test.backend.test_combination_kinds apps.datafiles.tests_import_tx` | `Ran 115 tests in 43.3s` · `OK` |
+| T2 单测 / e2e 类型 | `npm run test:unit` / `npm run lint:e2e` | `82 files / 1108 tests` · tsc 无输出 |
+| 构建 / 介绍书 | `npm run build` / `npm run intro:build` + `node scripts/intro/check.mjs` | `build complete in 2.19s` · `INTRO-CHECK PASS` |
+| T3 定向 | 组合相关 5 spec，production preview，`--project=P2 --workers=1`（端口 21021/22021） | `36 passed (2.5m)` |
+| 真实库迁移 | `LQDP_SKIP_STORAGE_MIGRATION=1 python manage.py migrate datafiles` | `Applying datafiles.0010_clear_single_file_batch_no... OK`；快照核对 `single with batch_no = 0`，gage 4 行 `batch_no=''`、组合归属不变 |
+
+# 任务：组合管理页去重复（2026-11-26）
+
+用户实测指出的两处重复：组合管理页内的上传区（加入组合/批次号/上传）与文件列表页重复；
+「未分组文件」伪范围与文件列表的组合筛选下拉重复。
+
+- [x] 删除组合管理页上传区：上传统一走文件列表（含「加入组合」下拉、ZIP 批次导入）。
+- [x] 删除「未分组文件」伪范围：左侧只列真实组合；未选中时右侧显示空状态（`combination-no-selection`）；存量归组/新建在未选中态可用。
+- [x] e2e（上传入口迁到文件列表、`clearCombination`/`getUngroupedCount` 助手下线、新增「无未分组行」负断言）与介绍书（04-data、data.ts、BatchDataMock）同步。
+- [x] 门禁：T2、build、组合 5 spec 定向、INTRO-CHECK。
+
+## 门禁记录
+
+| 档 | 命令 | 实测判据行 |
+|---|---|---|
+| T2 / e2e 类型 / 构建 | `npm run test:unit` / `npm run lint:e2e` / `npm run build` | `82 files / 1108 tests` · tsc 无输出 · `build complete in 2.19s` |
+| 介绍书 | `npm run intro:build` + `node scripts/intro/check.mjs` | `INTRO-CHECK PASS` |
+| T3 定向 | 组合相关 5 spec（端口 21021/22021，`--project=P2 --workers=1`） | 修复后 `36 passed (2.5m)`；中途红 3 例（上传区新增组合后选项未刷新、3s 瞬态提示晚于断言），修复为「新建后重进页面 + 提示先武装 waitFor」后全绿 |
+# 任务：分析排除规则与“仅本项 Fail”统一口径（2026-11-26）
+
+计划 `docs/superpowers/plans/2026-11-26-analysis-exclusions-only-item-fail.md`，设计
+`docs/superpowers/specs/2026-11-26-analysis-exclusions-only-item-fail-design.md`，分支
+`feat/analysis-exclusions-only-item-fail`（`master..HEAD` 共 26 笔：设计 `83f9b06`；实施
+`bd1b822..adc5bf3` 共 23 笔；终审修复 `4019d18`；台账 `9a78714`）。
+
+交付：排除规则（两种：序列号 / 参数范围；多条规则取并集，仅对当前文件生效、随请求下发
+不落库）贯通全部单文件分析端点，后端 parser 与前端模型同构、共用单一 canonical 缓存键；
+SITE 设置新增“仅本项 Fail”；查看数据表头按每项普查给出有效/Fail 计数（第三行）；
+仪表板 fail 计数改“仅本项 Fail”口径并同步文案。无 DB 迁移、无持久化。
+
+## 实施 commit
+
+- [x] T1 排除规则 parser / 缓存键 / `serial_col` 缺失即 400：`bd1b822`、`ee3a789`
+- [x] T2 失败普查与 only-item fail mask（±inf 不计）：`23ae875`
+- [x] T3 SITE 统计打 mask + low-CPK 缓存键并入排除维度：`f974816`、`316d43d`
+- [x] T4 全部分析端点接线（含 stat/site 的 fail 载体白名单）：`6768731`、`c268d0c`
+- [x] T5 browse `col_meta` 每项普查计数：`7d8204f`、`160aa7f`
+- [x] T6 仪表板后端口径 + HTML Top 标题：`a6b1308`、`e55544d`
+- [x] T7 前端规则模型 / 错误码 / 请求映射：`0a6c219`
+- [x] T8 排除面板 + 直方图右键操作 + 换账号复位：`75a9f25`、`a2dbd8a`
+- [x] T9 其余单文件图表接线 + boxplot 走 POST：`492597b`、`3c47f5c`
+- [x] T10 SITE“仅本项 Fail”设置项：`15f7680`
+- [x] T11 查看数据第三行表头计数：`1f45c58`
+- [x] T12 仪表板“仅本项 Fail”列文案：`3a37417`
+- [x] T13 介绍书与指南：`942245e`、`8f615ee`
+- [x] T14 收口：行数门禁修复 `cc625c1`（`dashboard.spec` 601→599）、空规则引用 `adc5bf3`、
+  终审修复 `4019d18`（flag-on 端点口径对照 + 单次 fail-context + 文档/类型/死条件）
+
+## Review
+
+- T1：`test/backend/test_analysis_exclusions.py`、`test_fail_census.py`、
+  `test_site_only_item_fail.py`、`test_dashboard_only_item_fail.py`；browse / dashboard 既有测试扩写；
+  终审在 `test_site_only_item_fail.py` 增 flag-on + 排除规则的内嵌/独立 SITE 口径对照。
+- T2：`frontend/test/unit/exclusionRules.spec.ts`、`analysisAuthReset.spec.ts`、
+  `browserColumns.spec.ts`、`subsetPanels.spec.ts`、`selectionGeometry.spec.ts`、
+  `error.spec.ts`、`asyncDataAbortCoalesce.spec.ts`。
+- T3：`frontend/e2e/analysis/data-exclusions.spec.ts`、`site-only-item-fail.spec.ts`、
+  `frontend/e2e/data/view-data-header.spec.ts`、`view-data-header-counts.spec.ts`、
+  `frontend/e2e/dashboard/dashboard.spec.ts`。
+
+## 门禁记录
+
+| 档 | 命令 | 实测判据行 |
+|---|---|---|
+| T2 | `cd frontend && npx vitest run` | `83 files / 1124 tests passed` |
+| e2e 类型 / 构建 | `npm run lint:e2e` / `npm run build` | tsc 无输出 · `build complete` |
+| 介绍书 | `npm run intro:build` / `node scripts/intro/check.mjs` | 构建 OK · `INTRO-CHECK PASS` |
+| 后端全套（T1 并集） | 枚举 `apps` 标签 + `manage.py test test.backend …` | `Ran 2658 tests in 923.037s` · `FAILED (failures=1, skipped=17)`；唯一失败 `test.backend.test_job_cancel.RealPoolQueueWindowTests.test_cancellability_flips_at_workers_plus_extra_queued_calls`，隔离复跑 `Ran 1 test … OK`（既有计时抖动） |
+| affected 首轮 | `cd frontend && node ../scripts/e2e_affected.mjs --base master` | `RESULT: FAIL · 计划 4 档全部执行 · 失败 [backend, e2e:全量]`（`lint:e2e ok / vitest ok`；backend=上表既有抖动；e2e 档 `--slots=auto` 无夜跑权重 ⇒ 计划 1 slot、25.0min 基础设施超时 `VOID (infra)`，`用例 0` 非产品） |
+| 全量 e2e 池（补权重重跑） | 先落 gitignored 权重源 `tasks/e2e-nightly/2026-10-17-0330/merged.json`，再 `node scripts/e2e_pool.mjs --slots=4 --timeout-min=40` | `文件 105 · 加权总量 1061s · 计划 slot 4` · `用例 532 · 墙钟 13.4min · 单价 3.18s/例 · 效率 2.00 · unexpected 3 · flaky 0 · skipped 22`；`结论 MEASURED`；`复跑判级：真红 0 · 负载抖动 3 · 悬而未决 0`（`analysis/histogram-degraded.spec.ts`、`data/combine.spec.ts`、`exports/exports.spec.ts` 独占复跑全绿） |
+
+口径说明：最终 affected 的 `RESULT: FAIL` 由两处**已知非产品**因素合成——① 上述后端
+`test_job_cancel` 既有计时抖动（隔离复跑 OK，上批同款）；② e2e 档因无夜跑权重坍缩到
+1 slot 的 25min 基础设施超时。两者分离取证后，e2e 全量重跑为 `MEASURED / 真红 0`，
+**不记作产品回归**。池效率 2.00 低于 nightly 目标 2.8，按 `docs/reference/testing-gates.md`
+「效率只在无重跑时判」不作退化（本轮到 3 个负载抖动文件独立复跑）。
+
+双主题目检：排除面板 / 规则 chip / 直方图右键 / SITE 弹层 / 三行表头 / 仪表板 11 列由
+Task 13 的 1440/420 介绍书走查与 Task 11、12 的 e2e 视觉断言覆盖；本批未另存 1536px 截图。
+
+## 已知非目标
+
+晶圆图、多文件、相关性、UPH、仪表板/查看数据/导出的排除继承均不在本批；排除规则不落库、
+不跨会话保存；无 DB 迁移（`col_meta` 计数按需现算，未加缓存）。
+
+## 遗留（评审台账 minor，均未阻塞）
+
+- 无 SITE 时禁用态齿轮缺组件级单测（node 侧 vitest 无 mount）。
+- 种子数据表头实测 4 个视觉行盒（受控夹具钉的是 3 行，属换行产物）。
+- 子集重载未合并（未 coalesce）。
+- `empty_exclusions` 走 toast 而非中性文案，与面板内置空态略重复。
+- 行数余量已耗尽：`SingleParamTab.vue` 599/600，后续任何编辑须先抽离。
+
+# 任务：100% / 125% 缩放布局修复（2026-11-26）
+
+## 提交清单
+
+| 任务 | 提交 SHA | 摘要 |
+|---|---|---|
+| Task 1 | `1a62ccb5c6500e80061405f699d6e943cf25c848` | 用户管理操作列固定右侧、横向滚动条常显、固定列不透底 |
+| Task 2 | `2a394b579a5d1b71ef1e35c240ac95b39e0180b0` | 操作审计与全部文件表格横向滚动条常显 |
+| Task 3 | `314750959e9dabc749b4a5a0887fb6985bf0c595` | 仪表板测试项总览横向滚动条常显且 Fail 列可达 |
+| Task 4 | `229f29add82209023ffbf3648b7ae3b9ccd83105` | 数据管理七页签窄屏保持单行横向滚动 |
+
+## 收口验证
+
+- 前端静态门禁（`frontend/`）：
+  - `npm run test:unit`：`Test Files 81 passed (81)`；`Tests 1105 passed (1105)`。
+  - `npm run lint:e2e`：`tsc -p tsconfig.e2e.json` 通过，无诊断。
+  - `npm run build`：`vue-tsc -b && vite build` 通过；`3231 modules transformed`；`built in 856ms`；SSR `build complete in 2.92s`。
+- 四项新增布局 spec 单独复跑（隔离端口 28100/28101，`--project=P2 --workers=1`）：
+
+| Spec | 业务用例 | auth.setup | 汇总 |
+|---|---:|---:|---:|
+| `e2e/admin/user-table-layout.spec.ts` | 2 passed | 2 passed | `4 passed (33.9s)` |
+| `e2e/admin/admin-table-scrollbars.spec.ts` | 4 passed | 2 passed | `6 passed (34.7s)` |
+| `e2e/dashboard/overview-table-layout.spec.ts` | 4 passed | 2 passed | `6 passed (36.0s)` |
+| `e2e/data/data-tabs-layout.spec.ts` | 2 passed | 2 passed | `4 passed (33.7s)` |
+
+  合计业务用例 `12 passed`；含 auth.setup 共 `20 passed`，light/night 双主题均实际执行。
+
+- affected 浏览器门禁（仓库根，覆盖 Tasks 1–4 全分支）：
+  - 链接 `Data/SampleData` 后重跑命令：`E2E_SLOTS=4 node scripts/e2e_affected.mjs --base a7ce838`。
+  - 判定：`changed: 11 个文件`；`decide: e2e 模块 [admin, dashboard, data, exports] + vitest`。
+  - 最终权威行：`RESULT:   FAIL · 计划 4 档全部执行 · 失败 [e2e:admin+dashboard+data+exports]`。
+  - 池结果：复制过来的 nightly weights 未被池识别，实际只运行 1 个 slot（命令虽设置 `E2E_SLOTS=4`）；214 cases，14.7min；真红 1（`data/combine.spec.ts`），负载抖动 2（`data/zip-upload.spec.ts`、`exports/exports.spec.ts`）；P0 ok，lint/vitest ok。
+  - 真红位于 `combine.spec.ts:167`：期望 `22 个文件`，实际收到 `19 个文件`；干净基线重试后先收到 21，随后稳定在 19。
+  - 基线归因：在 `a7ce838` 的 detached clean worktree 运行相同命令 `npx playwright test e2e/data/combine.spec.ts --project=P2 --workers=1`，得到 `1 failed / 4 passed`，同样失败于第 167 行，Expected 22 / Received 21（随后 19）。这是既有基线失败，不是 Tasks 1–4 的回归；affected 保持 `FAIL`，不改写为 `PASS`。
+
+- 最终截图核对：1920×1080 与 1366×768 两档物理屏各按 100% / 125% 截取，输出像素分别为 1920×1080 / 1366×768；覆盖用户管理、操作审计、全部文件、仪表板总览、数据管理页签。四档均无整页横向溢出，侧栏/顶栏未被挤压，用户操作列完整可见，数据页签保持单行，表格保留表内横向滚动。“全部文件”隔离库为空态，其有数据行溢出与滚动条由已通过的 DOM 几何 spec 承重。
+
+## 结论
+
+Tasks 1–4 的 12 条定向布局业务用例与静态门禁均通过；链接 `Data/SampleData` 后的 affected 门禁仍为 `FAIL`，唯一真红 `data/combine.spec.ts:167` 已在 `a7ce838` 干净基线复现（`1 failed / 4 passed`，Expected 22 / Received 21 后稳定为 19），归因为既有基线失败而非本批回归。affected 判定保持 `FAIL`；12 条定向布局业务用例与静态门禁为通过证据。
+
+# 任务：仅本项 Fail 增强的 5 项优化（2026-11-27）
+
+来源：用户对 2026-11-26「分析排除规则与仅本项 Fail」的优化清单。已定口径：英文简写
+**Valid / Only Fail** 全局统一（SITE 齿轮勾选项保留中文）；总览新增第 12 列 **Total Fail**
+（带百分比，分母 = 该参数读数有限的芯片数）；SITE 勾选后原表不变、同卡片堆叠第二张
+「仅此项 Fail」表；`/summary/` 默认返回全部参数行。无 DB 迁移、无持久化。
+
+性能实测（合成 5000×1700、8.5M 单元格）：旧失败统计 ≈220ms；新增普查热 ≈336ms、
+冷 ≈551ms；numpy 快路径 ≈118ms。修复 = 按内容坐标缓存普查（每文件一次，查看数据首包与
+仪表板共用）+ 快路径；合并 col_meta JSON 实测 ≈1ms，不缓存。
+
+## 实施清单
+
+- [x] 批次1 后端：`limits.py` 快路径 + `total_fail_count/total_fail_percentage`；新增
+      `apps/datafiles/census_cache.py`；browse 首包与 dashboard summary 接线；T1 更新。
+- [x] 批次2 后端：summary 默认不再封顶（`top_n` 缺省 = 全部，显式 1..10000）；
+      `test_dashboard_top_n` 等更新。
+- [x] 批次3 后端：histogram 始终返回原 `site_stats`，开关开启时额外
+      `site_stats_only_item_fail`；独立端点同步；T1 等价性更新。
+- [x] 批次4 前端：`browserColumns` Valid/Only Fail；总览 12 列；SITE 第二表；T2 更新。
+- [x] 批次5 收口：e2e、介绍书、`ui-design-guide`、门禁。
+
+## Review（2026-11-27）
+
+### 提交
+
+- `a991697` 后端：普查缓存 + numpy 快路径、`total_fail_count/percentage`、
+  `/summary/` 默认全量、SITE 双数组；T1 同步。
+- `1e6be1a` 回归修复：`census_cache` 改为 `get_dashboard_summary` 内延迟导入 ——
+  `apps/jobs/runner.py` 顶层导入 `dashboard.services`，而该缓存会拉
+  `datafiles.services → models`，曾把无 Django 的 worker 带崩、导出作业退回同步
+  200。修复后导出 e2e 恢复 202→下载全通。
+- 前端/文档：本条目所在提交（12 列 + Valid/Only Fail + SITE 第二表 + e2e + 介绍书）。
+
+### 门禁读数
+
+- 后端相关 387 例 OK（`apps.dashboard` + `apps.datafiles` + 4 个 analysis 契约 +
+  7 个 `test.backend` 文件）；`apps.jobs.tests_jobs` 39 例 OK（含 worker 隔离），
+  修复后再跑 77 例 OK。
+- 前端：`npx vitest run` **84 文件 / 1127 例 passed**（`lineLimit` 曾因
+  `dashboard.spec.ts` 601 行报红，压回 600 后绿）；`lint:e2e` 通过；`build` 通过；
+  `intro:build` + `check.mjs` → `INTRO-CHECK PASS`（截图 8 / 导航 17 / 组件 23）。
+- 定向 e2e（隔离端口 28100–28103，`PYTHON_BIN` = 系统 Python；本机 `.venv` 缺
+  `pyvenv.cfg`）：`overview-table-layout` 6 passed、`view-data-header-counts` 3、
+  `view-data-header` 4、`site-only-item-fail` 5、`dashboard.spec` 总览表格 3；
+  修复后 `view-data` 导出用例 3 passed、`grouped-export` 3 passed（均见 202）。
+- affected 门禁（`npm run test:e2e:affected`，因 `frontend/src/types/` 命中全局清单
+  升全量）：`lint:e2e` / `vitest` / `backend` 三档 ok；e2e 全量 546 例、18.4min、
+  4 slot，5 个真红文件。逐条读日志：`batch/batch-phase`、`data/data`、
+  `data/file-hidden`、`settings/chart-memory` 全是 `Data/SampleData` 缺失
+  （`ENOENT`）；`exports/exports.spec` 唯一失败也是 `PRIMARY_SAMPLE_FILE` 缺失；
+  `exports/grouped-export` 与 `view-data` 导出是上条 202→200 回归，修复后单跑复验
+  通过。**结论行保持 `RESULT: FAIL`（e2e:全量），不因环境红改写为 PASS**；
+  本机 `Data/SampleData` 为空，依赖真实样例的用例无法在本轮重跑。
+
+### 更正（对 2026-11-26 设计的可见变更）
+
+- 仪表板总览由 11 列变 12 列，第 11/12 列为 `Total Fail` / `Only Fail`；Top 10 与
+  HTML 报表标题改 `Only Fail`。
+- SITE 的「仅此项 Fail」由「替换原表」改为「原表不变 + 追加第二张表」。
+- `/summary/` 默认不再封顶（原 200 行），显式 `top_n` 仍可用（1..10000）。
+
+### 补充：设置页 ↔ 查看数据切换卡顿（第二轮，2026-11-27）
+
+**根因**：`DataBrowserAgGrid.onDeactivated` 在离开路由时立刻 `purgeInfiniteCache`；
+切回时所有已开标签（≤4）各重拉一块。真实环境 3 个宽文件复测（4575/1728/1700 列）：
+每轮重拉 **2.75 + 1.24 + 1.03 MB**，long task 144–261ms；另有 `FileListTab` 的
+分页/搜索列表（63KB + 50KB + 四个小请求）也随每次激活白跑。
+
+**修法**：新增 `frontend/src/pages/data/components/browser/useDeferredPurge.ts`——
+离开路由后延迟 **60s** 再清块缓存，激活即取消；页内切标签仍立刻清（保持原内存约束）。
+`FileListTab` 六类激活 loader 改为**仅当文件列表页签可见**时执行（`active` 门控 +
+页内切回 watch）；全量 `page_size=9999` 列表（113KB）仍按原样每次刷新 —— 那是
+`data.spec.ts:947` 的失败通路契约，而该文件是精确行数豁免件，暂不动。
+
+**复测（真实 3000/8000、3 标签）**：切回 123–187ms 可交互、块重拉 **0 次**、
+long task **77ms**（修前 144–261ms）；`nav-switch-cache` 同时断言
+`file_type=single` 分页列表 0 次。`file-list-activation`（首进/激活各一次）与
+`data.spec.ts:947`（全量列表失败出声）均复跑通过。
+
+**同类普查（其它页面）**：
+- DashboardPage / AnalysisPage：激活只拉 `/files/options/`（≈40KB），不重取图表数据。
+- BatchYieldTab：激活只刷批次列表（小响应）；SFTP：已连接时 0 请求，否则一条
+  `last_visit`（必要）。
+- `CombinationDataTab`：仍是 `onMounted` + 每次 `onActivated(loadAll)`（即使页签不可见），
+  属同类；因该文件与 spec 正被并发会话修改，本轮未动，登记待办。
+- 仪表板三个图表组件在激活时 dispose + 重建实例（渲染成本，非取数）；未改。
+
+仍未处理：宽文件**首次**打开时 `/summary/` 冷算（4575 列实测 5.2s，由 DataQualityBar
+触发；属首载成本，不是切换成本）。
+
+# 任务：批次组合「缺批次号」显示与存量补齐（2026-11-27）
+
+用户实测：选中批次组合 BP01-2607230003，文件区显示「无批次文件」。只读核查当前库
+（`C:\Users\Administrator\LQ-DataPrase\db.sqlite3`）：该组合 14 个批次行均为 2026-08-28
+导入，`batch_no=''`（字段 2026-11-25 才加入，按设计不回填存量）；文件内容里的 LotID
+实测为 `C01EN1#AAA1A1`。结论：组合归属正常，是「缺 LotID」被展示成「无批次」。
+
+- [x] 后端：`backfill_batch_no`（只处理 `file_type='batch'` 且 `batch_no=''`，重解析文件
+      取 LotID，条件更新只填空值，`--dry-run`）；T1 `test_backfill_batch_no.py` 4 例。
+- [x] 前端：批次组合缺号态改为「缺批次号的文件 / 批次号：缺失」+ 一行说明；
+      e2e `combination-data.spec.ts` 覆盖有号/缺号两态，并断言不再出现「无批次文件」。
+- [x] 文档：2026-11-24 §11 补记显式运维命令；2026-11-26 设计补记措辞口径。
+- [x] 存量补齐：`--dry-run` 14 行全可填 → 实跑 `filled=14`，当前库该组合
+      `batch_no=C01EN1#AAA1A1`（组合/标签/updated_at 未动）。
+
+## 门禁记录
+
+| 档 | 命令 | 实测判据行 |
+|---|---|---|
+| T1 定向 | `python manage.py test test.backend.test_backfill_batch_no` | `Ran 4 tests` · OK |
+| T2 / e2e 类型 / 构建 | `npm run test:unit` / `npm run lint:e2e` / `npm run build` | `84 files / 1129 tests` · tsc 无输出 · `build complete in 2.33s` |
+| T3 定向 | `PYTHON_BIN=<系统 python> npx playwright test e2e/data/combination-data.spec.ts --project=P2 --workers=1`（21031/22031） | `15 passed (57.8s)` |
+| affected | `npm run test:e2e:affected` | `RESULT: FAIL · lint:e2e ok / vitest ok / backend FAIL / e2e:data+exports FAIL / P0 ok` |
+| e2e 档复跑 | `node scripts/e2e_pool.mjs --slots=4 --`（25 个入库 data/exports spec，剔除两个未入库 `_probe_*`） | `用例 174 · MEASURED · 真红 3`；3 个红文件的失败逐条为 `ENOENT … Data\SampleData\…` |
+| 后端红分离 | `.venv` 缺 `pyvenv.cfg`；`test_job_cancel` 隔离复跑 | `test_server_settings_profile` 10F+1E 全为子进程 `failed to locate pyvenv.cfg`；隔离 `Ran 1 test … OK` |
+
+口径说明：affected 的 FAIL 全部来自环境——① `.venv` 被截断（无 `pyvenv.cfg`），
+`test_server_settings_profile` 的子进程起不来，与本批无关；② 池里 7 条红全部是复制
+`Data/SampleData/…` 失败（夹具树在本工作树缺失），另 1 条 `repair-center` 为首轮 flake
+（retry 通过），隔离轮 slot0 的 `auth.setup` 为 `Failed to fetch` 基础设施失败。另：
+affected 的模块展开把两个未入库的 `_probe_*` spec 带进池，缺 `PROBE_CONFIG` 时导入即崩
+（slot0 用例 0）；剔除后才有上表的 MEASURED 判级。本批改动面由 T3 定向 15 例与 T1 4 例承重。
+
+## Review
+
+- 补齐命令只解析 `file_type='batch'` 空值行；单文件、已有批次号、缺文件、无 LotID
+  四类保持不动（T1 钉住）；`update()` 不改 `updated_at`。
+- 未新增迁移；组合归属与系统标签由结构化字段动态计算，无需重写。
+- 遗留（本机环境，未处理）：`Data/SampleData` 夹具树缺失、`.venv` 损坏；两个未入库
+  `_probe_*` spec 会污染 affected 的模块展开。
+
+# 任务：晶圆图缩放/导出与 SampleData 种子恢复（2026-11-27）
+
+用户四项：① 隐掉晶圆图与相关性散点的缩放条；② 晶圆图放大后 die 同步放大并在中央显示 Bin 号；
+③ 晶圆图可导出类似 `Data/BN281R3CYCAA_..._Summary.xlsx` 的多片 Excel；④ SampleData 不再被清理且找回。
+
+## 已定口径（用户拍板）
+
+- 导出范围 = **多选文件批量出一本**（Summary 多行 + 每片一页），走作业队列。
+- 种子恢复 = **全部 87 份内容**：11 份回代码硬编码目录，C01Q 批次按 run 回 `Batch/FT/BP01-2605220057/<run>/`，
+  其余 `Batch/Restored/`（原 22 层目录结构已不可考，内容 100% 完整）。
+- 防护 = 回收器 `Data/` 禁区 + 可入库恢复脚本 `scripts/restore_sample_data.py` + `.claude/CLAUDE.md` 规则。
+
+## 实施与验收（按 testing-gates 选档）
+
+| 项 | 判据 | 位置 |
+|---|---|---|
+| 缩放条移除 | 两图均为 `inside`，无 `slider` | T2 `scatterZoom.spec.ts` + T3 `correlation-inline.spec.ts` / `wafermap-redesign.spec.ts` |
+| die 缩放 + Bin 号 | 纯函数（基准/倍数/阈值/补丁）+ 浏览器 dispatch dataZoom 后 symbolSize 变大、label.show=true | T2 `waferOption.spec.ts`（8 例）+ T3 同上 |
+| 多片导出 | builder 版式（X/Y 降序、BIN 号、绿/红/黄/粉、freeze C3、zoom 25）+ worker 跳过无坐标 + 提交降级通路 | T1 `test_wafer_map_export.py`（7 例） |
+| 作业化 | `export_wafer_maps` 注册表/进程 lane/1800s/DB 迁移 + 前端 `JobKind` | `apps/jobs` 定向 15 例 |
+| 种子恢复 | 87 份、711MB、11 份硬编码路径在位 | `scripts/restore_sample_data.py --all --apply` 实跑 |
+| 防清理 | `pytest` 守卫：`Data/` 为禁区；恢复脚本 dry-run/apply/冲突 | T1 `test_test_data_gc.py` + `test_restore_sample_data.py`（40 例 OK） |
+
+## Review
+
+- 本机无任何代码删除 `Data/SampleData`；它是被 `.gitignore` 整目录忽略的本机私有种子，
+  最像 agent 侧 `git clean -fdx` / worktree 清理误伤 ⇒ 规则与禁区已加，缺料时可一键恢复。
+- 导出文件名固定 `Wafer_Map_<时间戳>.xlsx`，**未**接入用户可配置模板（新增模板类型会牵动
+  设置页与前后端双表同步，本批刻意不扩）。
+- 前端 `WaferMapPanel` 从 565 行拆到 524 行（option 构建外移到 `wafer-option.ts`），
+  未触碰 600 行闸；`apps/jobs/executor.py` 546 行、`views.py` 420 行。
+
+# 任务：登录「记住我 30 天 + 记住用户名」（2026-11-27）
+
+用户拍板：做「记住我 30 天 + 记住用户名」，不存密码。
+计划：`docs/superpowers/plans/2026-11-27-login-remember-me.md`。
+
+## 已定口径
+
+- 勾选：登录签发 30 天 refresh（`remember` claim），轮换后仍保持 30 天；登录成功记住用户名。
+- 未勾选：维持现状 7 天，并在成功登录后清除已记用户名。
+- 首次进入默认不勾选；存在已记用户名时预填并勾选。登出不清用户名。密码不落盘。
+- `get_tokens_for_user` 迁到 `apps/accounts/tokens.py`（`views.py` 594→587 行）；登录与轮换都同步
+  `OutstandingToken.expires_at`。
+
+## 验收（testing-gates 选档）
+
+| 项 | 判据 | 位置 |
+|---|---|---|
+| 登录 7d/30d + claim + 落库 | T1 2 例 | `apps/accounts/tests_remember_me.py` |
+| 轮换保持/不保持 30 天 | T1 2 例 | 同上 |
+| 登录页勾选→预填、未勾选→清除 | T3 2 例（@p1） | `frontend/e2e/auth/auth.spec.ts` |
+| 介绍书同步 | `node scripts/intro/check.mjs` PASS | `docs/intro` |
+
+## 门禁记录
+
+| 档 | 命令 | 实测判据行 |
+|---|---|---|
+| T1 定向 | `manage.py test apps.accounts.tests_remember_me` | RED：`KeyError: 'remember'` / `604800 != 2592000`；GREEN：`Ran 4 tests … OK` |
+| T1 邻接 | `manage.py test apps.accounts` + `test.backend.test_login_path_statements` | `Ran 59 tests … OK`；`Ran 5 tests … OK` |
+| T2 / 行数闸 | `npx vitest run` | `86 files / 1136 tests passed`（2.12s，含 lineLimit） |
+| lint / build | `npm run lint:e2e` / `npm run build` | tsc 无输出；`built in 885ms` + intro `build complete in 2.41s` |
+| 介绍书 | `node scripts/intro/check.mjs` | `INTRO-CHECK PASS · 截图 8 · 导航 17 · 组件 23 · 源文件 41 · 版本 v0.9.0 同源` |
+| T3 定向 | `npx playwright test e2e/auth/auth.spec.ts --project=P1 --grep 记住我`（21041/22041） | RED `2 failed`（缺 `login-remember`）；GREEN `4 passed (17.4s)`（含 2 条 auth.setup） |
+| affected | `npm run test:e2e:affected` | 第 1 轮 `RESULT: FAIL · 失败 [e2e:全量]`，池 `VOID (infra)`：`--slots=auto` 无夜跑权重退 1 slot，110 spec 撞池默认 25min 上限；非产品红 |
+| e2e 全量 | `node scripts/e2e_pool.mjs --slots=4`（权重从主检出拷入） | `553 例 · 12.1min · 3.18s/例 · unexpected 4 · flaky 3 · skipped 21 · MEASURED`；复跑「真红 0 · 负载抖动 3 · 悬而未决 1」 |
+| 悬而未决隔离 | `node scripts/e2e_pool.mjs --slots=1 -- e2e/settings/settings.spec.ts` | `8 例 · MEASURED · unexpected 0 / flaky 0 / skipped 0` ⇒ 前一轮是复跑基建失败 |
+| 后端全套 | `manage.py test test.backend apps.<13 目录>` | `Ran 3021 tests in 687.193s` / `OK (skipped=17)` |
+
+## Review
+
+- 30 天只在勾选时生效；未勾选路径 SQL 形状不变（`test_login_path_statements` 5 例仍绿）。
+- 轮换由 `RememberAwareTokenRefreshSerializer` 续回 30 天；登录与轮换两处都同步
+  `OutstandingToken.expires_at`，改密吊销不会漏第 8–30 天。
+- 未存密码；localStorage 只新增 `remembered_username`。
+- 遗留（工具面，不属本批）：affected 的 `--slots=auto` 在缺夜跑权重时退 1 slot，全量档会撞 25min 上限；
+  主工作树已有未提交的分桶修复，本批未采纳、未修改门禁脚本。
+- 审查 deferred minor：e2e 未直接断言「勾选后请求带 `remember: true`」（后端 T1 已钉合同，前端靠代码审查）。
+
+# 任务：CP 重测坐标去重（2026-11-27）
+
+用户口径：CP 文件同一 (X_COORD, Y_COORD) 存在重测记录——样例 17159 行 / 15103 唯一坐标，
+2056 个坐标各测两次，重测全部追加在文件尾部；期望所有良率与相关性都按 die 口径出数，
+不与行口径混算。计划：`docs/superpowers/plans/2026-11-27-cp-coordinate-dedupe.md`。
+
+## 已定口径
+
+- **全部良率 + 相关性都去重**：晶圆图 / 分区良率 / 散点 / 相关矩阵 / 仪表板 Yield 共用同一份 die 口径。
+- **「最新」= 文件行序最后一条**（`keep='last'`）：测试机把重测追加在文件尾部，不依赖时间列。
+- **坐标多样性守卫**：唯一坐标数 < 2 或 `唯一/有效 < 0.2` 视为占位坐标，整表 no-op
+  （非 CP 文件实测形态：Gage 100 行/1 坐标、CTA8280F 10000 行/1 坐标、CTA8290D 2525 行/1 坐标；
+  CP 样例 15103/17159≈88% 远过线）。坐标缺失/非数值行不参与去重、原样保留。
+- 去重先于用户筛选（bin1 / only-fail / low-CPK），每个开关都按「每个 die 最新一条」判定；
+  low-CPK 缓存键带 `frame_key` 区分去重帧与原始行帧（`coord-dedupe`）。
+- UI 只在 `dedupe.applied`（removed > 0）时渲染注记，非 CP 文件 DOM 与旧版逐字一致。
+
+## 实测数字（CP 样例 BN281R4CYCAB…csv，STS8200）
+
+17159 行 → 15103 die，removed=2056；Pass=13159 / Fail=1944；Yield 76.69% → **87.13%**；
+三环分区 total 之和 = 15103。
+
+## 各棒提交与门禁（feature/cp-coordinate-dedupe）
+
+| 棒 | 提交 | 内容与档位结果（T1/T2/T3 行内数字取自各棒报告，本棒未复跑） |
+|---|---|---|
+| T1 | `0ebf4d8` | 去重助手 + 晶圆图/分区接线 + 真实样例用例；定向 `Ran 57` / `Ran 80` OK |
+| 记账 | `1464221` | 计划补多样性守卫与 Task 2 范围 |
+| T1 fix | `b40f469` | 守卫落地；定向 `Ran 27` OK（CP 数字不变、三类退化文件 no-op） |
+| T2 | `b532467` | 散点 + 相关矩阵 + 仪表板 Yield 去重；`Ran 55` + 周边 54/66/39/77 OK |
+| 记账 | `fa2890a` / `ed07599` | 计划：T1 裁决与 low-CPK 缓存判别 |
+| T2 fix | `56aa9f5` | low-CPK 缓存按帧区分；RED 2 errors → GREEN `Ran 51` OK |
+| T3 | `969d592` | 四类提示（晶圆图 / 散点 / 仪表板 / 矩阵后缀）+ 单测；vitest `87 files / 1146 tests`、build 绿 |
+| T4 | 本条目所在提交 | e2e `cp-duplicate-coords.spec.ts` + 介绍书两处说明 + 本记录 |
+
+## 门禁记录（T4 实跑）
+
+| 档 | 命令 | 实测判据行 |
+|---|---|---|
+| T2 / e2e 类型 | `npm run lint:e2e` | tsc 无诊断 |
+| 构建 | `cd frontend && npm run build` | `built in 882ms` + intro `build complete in 2.22s` |
+| 介绍书 | `node scripts/intro/check.mjs` | `INTRO-CHECK PASS · 截图 8 · 导航 17 · 组件 23 · 源文件 41 · 版本 v0.9.0 同源` |
+| T3 定向 | `E2E_PORT=21021 E2E_FRONTEND_PORT=22021 E2E_SKIP_BUILD=1 npx playwright test e2e/analysis/cp-duplicate-coords.spec.ts --project=P1 --workers=1` | `3 passed (18.3s)`（含 2 条 auth.setup；本用例 5.5s） |
+| 全量 e2e / affected | — | **待收口**（本轮按任务书只跑定向一档，未跑全量池） |
+
+e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 承重；e2e 只断
+「后端读数 → `data-wafer-dedupe-note` / `data-corr-dedupe-note` 文案 + title 子文本
+`Total: 15103` + 左栏统计表总 die」这条接线，散点 n 的精确值不断。播种没跑到
+（选择器里找不到样例）时用例**红**并带下拉诊断，只有盘上样例缺失才 skip。
+
+## Review
+
+- 去重是纯行选择（`keep='last'` + 原 index 排序），不改列、不重算限值，未新增迁移。
+- 守卫对非 CP 恒定占位坐标整表 no-op，三类实测形态都有 T1 用例钉住。
+- 晶圆图/散点/矩阵/仪表板共读后端同一份 `dedupe` info，前端只有 `utils/dedupe.ts` 一份文案。
+- 本棒未改后端与组件源码；未触碰另一会话 5 个未提交文件（testing-gates / 槽位池 spec /
+  pool-core / e2ePoolCore / e2e_pool）。
+
+## 最终评审遗留（2026-11-27）
+
+- **散点 low-CPK 口径对齐**：`correlation`（散点）的 `only_low_cpk` 仍按原始行帧，相关矩阵已按 die；
+  受 `apps/analysis/views/analysis_views.py` 600 行上限限制，先落一行注释，对齐前需先拆文件。
+- **`metrics.total_rows` 已改 die 口径**：CP 文件改为 die 数后，外部读者 `OverviewStrip.vue` 与
+  `export/html_report/sections.py:49` 的「总记录」标签随之显示 die 数（接受，属新口径）。
+- **拆 FileCorrelationActions**：`analysis_views.py` 已到 600/600（`wc -l` 实测），排一条
+  「拆 FileCorrelationActions」待办。
+
+# 任务：晶圆图导出比例、小样本性能与文件信息条（2026-11-27）
+
+用户批准 4 项：xlsx 晶圆比例对齐样例；部分坐标文件拖动/缩放卡顿与闪烁；
+图表上方显示文件名、测试日期、测试总时间、程序名等信息。
+
+## 计划
+
+- [x] 1. 导出列宽：`GRID_COL_WIDTH` 13→2.875（A..最后一列统一，行高 22.5 不变）；T1 宽度断言。
+- [x] 2. 性能：晶圆图固定 canvas + `animation:false`；缩放补丁仅 px/label 变化时发；T2 + 小样本 T3。
+- [x] 3. 信息条：`WaferFileMeta.vue` + `extractWaferFileMeta`，取新增的
+  `GET /files/{id}/header_meta/`（start_time/total_test_time/program_name/lot_id/operator），
+  DB 缺字段时走解析缓存，失败回退列表；双主题。
+- [x] 4. 文档与契约：intro 晶圆图章节、e2e README `[data-wafer-file-meta]`。
+
+## 验收
+
+- 导出网格 B 列宽 2.875；<5000 点晶圆也走 canvas、无动画；平移不发无谓补丁。
+- 信息条显示文件名/测试日期/测试总时间/程序名/Lot/操作员，缺失显示 —；深浅主题正常。
+- T1/T2/新 T3 绿，`npm run build` 通过；affected 以分析模块定向代替（见 Review）。
+
+## Review（2026-11-27）
+
+- 导出：网格页 `<col min=1 max=N width=2.875>`（CP 样例实测 N=144），行高 22.5 不变；
+  T1 新增 `test_grid_column_width_matches_sample_aspect`。
+- 性能：晶圆图恒 canvas + `animation:false`；`shouldPatchDieSeries` 丢弃平移/亚像素抖动。
+  新 T3 上传 4900 die 小样：canvas、无动画、平移 0 次补丁、缩放后 die≥12px 出 Bin 号；
+  另跑既有晶圆/分析 P1 定向 49 例全绿（11 + 38）。
+- 信息条：新增 `GET /files/{id}/header_meta/`（只回 7 键；DB metadata 缺时走解析缓存，
+  上传已写透，正常不二次解析；`SharedFrameSafetyTests` 的 CARRIERS 已补 `file_views.py`）。
+  `[data-wafer-file-meta]` 契约已入 e2e README，intro 晶圆图章节已补。
+- T1：`test_file_header_meta` 3 例 + 导出宽度例；`apps.datafiles + apps.export` → `Ran 249 OK`。
+- T2：`waferOption + waferMeta` 13 例；全量 vitest 90 文件 / 1147 例绿（**排除**
+  `elementPlusUsage.spec.ts`：另一会话在途的 Topbar 去 `<el-badge>` 与清单未同步，非本批）。
+- 门禁：`npm run build`、`npm run lint:e2e`、`node scripts/intro/check.mjs` 均 PASS。
+  官方 affected 全量池**未跑**：另一会话的 e2e 池正占用 21004，且工作树含其未提交改动；
+  以分析模块定向 e2e（49 例）+ 新 T3 代替，合并前需在干净工作树上补跑全量池。

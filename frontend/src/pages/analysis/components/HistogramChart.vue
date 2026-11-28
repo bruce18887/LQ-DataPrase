@@ -15,6 +15,7 @@
     <ChartContextMenu
       :menu="brush.menu"
       @create="brush.createAndClose"
+      @exclude="excludeAndClose"
       @clear="brush.clearSelection"
       @close="brush.closeMenu"
     />
@@ -59,7 +60,10 @@ const { colors, isDark } = useEChartsTheme()
 // 非空时曲线被省掉但其余统计量照旧 —— 文案与判据在 histogramDegraded.ts。
 const degradedText = computed(() => histogramDegradedHint(props.result?.degraded ?? []))
 
-const emit = defineEmits<{ 'create-subset': [sel: ChartSelection] }>()
+const emit = defineEmits<{
+  'create-subset': [sel: ChartSelection]
+  'exclude-selection': [sel: ChartSelection]
+}>()
 
 /**
  * 柱数据 [x, 渲染值, 真实值, 计数]：非零小百分比（如 0.002%）钳制到最小
@@ -337,6 +341,14 @@ const brush = reactive(useChartBrushSelect({
 }))
 // 切参数清选区（R5）：histResult 切参数时不清空，旧值域会套到新参数上
 watch(() => props.selectedParam, () => brush.clearSelection())
+
+/**
+ * 右键「排除选中数据」：把选区交给外层（useHistogram 的 exclusions）后即消费。
+ * 与「新建子集」同一条框选、不同去处——消费后浮层与菜单一起收掉（选区只展示一次）。
+ */
+function excludeAndClose() {
+  brush.consumeSelection((sel) => emit('exclude-selection', sel))
+}
 void chartRef // bound to <div ref="chartRef"> in template
 </script>
 

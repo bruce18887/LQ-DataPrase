@@ -156,10 +156,13 @@ class BrowseApiTests(TestCase):
         self.assertEqual(len(body['data']), 8)
         # headers 不含内部 fail 列
         self.assertNotIn('__fail_cells__', body['headers'])
-        # col_meta 契约
+        # col_meta 契约（page==1 追加普查计数，见 test_page1_col_meta_carries_census）
         self.assertEqual(
             body['col_meta']['KELVIN_VIN'],
-            {'unit': 'ohm', 'min': '0', 'max': '2'},
+            {
+                'unit': 'ohm', 'min': '0', 'max': '2',
+                'valid_count': 6, 'only_item_fail_count': 3,
+            },
         )
         # 死键 fail_mask 已移除
         self.assertNotIn('fail_mask', body)
@@ -402,6 +405,49 @@ class BrowseApiTests(TestCase):
         self.assertNotIn('system_columns', body)
         self.assertNotIn('serial_column', body)
         self.assertEqual([vals[0] for vals in body['data']], [4, 5, 6])
+
+    # ── 表头普查计数（2026-11-26，排除规则批次） ──
+    # 计数口径见 docs/superpowers/specs/2026-11-26-analysis-exclusions-only-item-fail-design.md §4.2：
+    # 「到达」要求该行不是「仅 Bin!=1」（fail_cells 去掉 Bin 列后为空），且更早的测试项没红；
+    # 「有效」在「到达」之上再要求当前值有限。
+    # 本 fixture（8 行）：测试项序 KELVIN_VIN → EDGE_HI → EDGE_LO → FIXED_EQ。
+    #   row2/5/6（KELVIN_VIN 越限）、row1/3/4（pass）、row7/8（仅 SW_Bin!=1）——
+    #   row7 的 KELVIN_VIN=1.0 虽在限内、row8 为空值，但两行都是 bin-only fail，
+    #   按 §4.2 一律不计入任何测试项的到达/有效，于是 KELVIN_VIN 有效 = 8-2 = 6（不是 7）。
+    #   仅本项 fail：row2/5/6 的测试项失败集合恰为 {KELVIN_VIN} → 3。
+    # EDGE_HI 在 KELVIN_VIN 之后：只有 row1/3/4 三行 pass 行到达它（row2/5/6 前面已红，
+    # row7/8 bin-only），无行仅 EDGE_HI 失败 → 3 / 0。
+
+    def test_page1_col_meta_carries_census(self):
+        body = self._browse(page_size=99999).json()
+        k = body['col_meta']['KELVIN_VIN']
+        self.assertEqual(k['valid_count'], 6)       # 8 行中 2 行仅 Bin fail（row7/row8）
+        self.assertEqual(k['only_item_fail_count'], 3)
+        self.assertEqual(body['col_meta']['EDGE_HI']['valid_count'], 3)
+        self.assertEqual(body['col_meta']['EDGE_HI']['only_item_fail_count'], 0)
+        # 非测试项（无 Min/Max 的列）不得挂计数键
+        self.assertNotIn('valid_count', body['col_meta']['SW_Bin'])
+        self.assertNotIn('valid_count', body['col_meta']['Serial_No'])
+
+    def test_page_gt1_omits_census_fields(self):
+        body = self._browse(page=2, page_size=3).json()
+        for meta in body['col_meta'].values():
+            self.assertNotIn('valid_count', meta)
+            self.assertNotIn('only_item_fail_count', meta)
+        # 同一请求链上先要一次首包：缓存条目里的 col_meta 不得被就地改写，
+        # 否则 page>1（以及后续所有文件）都会带出上一次的计数。
+        self._browse(page_size=10)
+        body = self._browse(page=2, page_size=3).json()
+        self.assertNotIn('valid_count', body['col_meta']['KELVIN_VIN'],
+                         '首包普查就地改了缓存的 col_meta')
+
+    def test_display_filters_do_not_change_census(self):
+        all_body = self._browse(page_size=99999).json()
+        fail_body = self._browse(page_size=99999, pass_filter='FAIL').json()
+        site_body = self._browse(page_size=99999, site_filter='1').json()
+        for body in (all_body, fail_body, site_body):
+            self.assertEqual(body['col_meta']['KELVIN_VIN']['valid_count'], 6)
+            self.assertEqual(body['col_meta']['KELVIN_VIN']['only_item_fail_count'], 3)
 
     # ── 序列列下发（2026-10-17 固定列支持 serial） ──
 

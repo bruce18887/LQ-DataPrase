@@ -1,16 +1,20 @@
+import os
+
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from apps.common.errors import error_response
-from apps.datafiles.combination_service import normalize_batch_no
+from apps.datafiles.combination_service import normalize_batch_name
 from apps.datafiles.models import DataCombination, DataFile
 from apps.datafiles.serializers import DataCombinationSerializer, DataFileSerializer
+from apps.datafiles.views._helpers import _safe_batch_dir, _user_upload_dir
 
 
 class DataCombinationViewSet(ModelViewSet):
@@ -25,31 +29,98 @@ class DataCombinationViewSet(ModelViewSet):
             unbatched_file_count=Count('files', filter=Q(files__batch_no='')),
         ).order_by('name')
 
-    def perform_create(self, serializer):
-        serializer.save(owner=self.request.user)
+    def _name_taken(self, name, exclude_pk=None):
+        queryset = DataCombination.objects.filter(
+            owner=self.request.user, name_key=name.strip().casefold(),
+        )
+        if exclude_pk is not None:
+            queryset = queryset.exclude(pk=exclude_pk)
+        return queryset.exists()
 
     def create(self, request, *args, **kwargs):
+        kind = request.data.get('kind', 'lab')
+        if kind not in ('batch', 'lab'):
+            return error_response('validation_error', 'kind 必须是 batch 或 lab')
+        if kind == 'lab':
+            return self._create_lab(request)
+        return self._create_batch(request)
+
+    def _create_lab(self, request):
+        if request.data.get('batch_name'):
+            return error_response('validation_error', '普通组合不能指定 batch_name')
         name = request.data.get('name', '')
         if not isinstance(name, str) or not name.strip():
             return error_response('combination_name_required', '组合名必填')
-        if isinstance(name, str) and DataCombination.objects.filter(
-            owner=request.user, name_key=name.strip().casefold(),
-        ).exists():
+        if self._name_taken(name):
             return error_response('duplicate_combination', '组合名已存在')
+        serializer = self.get_serializer(
+            data={**request.data, 'kind': 'lab', 'batch_name': ''})
+        serializer.is_valid(raise_exception=True)
         try:
             with transaction.atomic():
-                return super().create(request, *args, **kwargs)
+                combination = serializer.save(owner=request.user)
         except IntegrityError:
             return error_response('duplicate_combination', '组合名已存在')
+        return Response(
+            self.get_serializer(combination).data, status=status.HTTP_201_CREATED)
+
+    def _create_batch(self, request):
+        raw_batch_name = request.data.get('batch_name')
+        if not isinstance(raw_batch_name, str) or not raw_batch_name.strip():
+            return error_response('validation_error', 'batch_name 必填')
+        try:
+            batch_name = normalize_batch_name(raw_batch_name)
+        except ValueError as exc:
+            return error_response('validation_error', str(exc))
+        batch_dir = _safe_batch_dir(
+            _user_upload_dir(request.user, 'batch'), batch_name)
+        if batch_dir is None or not os.path.isdir(batch_dir):
+            return error_response('batch_not_found', '批次目录不存在', 404)
+        if DataCombination.objects.filter(
+            owner=request.user, kind='batch', batch_name=batch_name,
+        ).exists():
+            return error_response('duplicate_batch_combination', '该批次已有批次组合')
+
+        name = request.data.get('name') or batch_name
+        if not isinstance(name, str) or not name.strip():
+            return error_response('combination_name_required', '组合名必填')
+        if self._name_taken(name):
+            return error_response('duplicate_combination', '组合名已存在')
+        serializer = self.get_serializer(data={
+            'name': name,
+            'kind': 'batch',
+            'batch_name': batch_name,
+            'description': request.data.get('description', ''),
+        })
+        serializer.is_valid(raise_exception=True)
+        try:
+            with transaction.atomic():
+                combination = serializer.save(owner=request.user)
+                DataFile.objects.filter(
+                    owner=request.user, file_type='batch', batch_name=batch_name,
+                ).update(combination=combination)
+        except IntegrityError:
+            # 并发创建绕过上面的预检查后，两个唯一约束都可能命中：
+            # `(owner, batch_name)` 说明别的请求先为同一批次建了组合，必须先报
+            # `duplicate_batch_combination`；否则才是组合名 `name_key` 冲突。
+            if DataCombination.objects.filter(
+                owner=request.user, kind='batch', batch_name=batch_name,
+            ).exists():
+                return error_response(
+                    'duplicate_batch_combination', '该批次已有批次组合')
+            return error_response('duplicate_combination', '组合名已存在')
+        return Response(
+            self.get_serializer(combination).data, status=status.HTTP_201_CREATED)
 
     def update(self, request, *args, **kwargs):
         instance = self.get_object()
+        for field in ('kind', 'batch_name'):
+            if field in request.data and request.data.get(field) != getattr(instance, field):
+                return error_response('validation_error', f'{field} 只读')
         name = request.data.get('name', instance.name)
         if not isinstance(name, str) or not name.strip():
             return error_response('combination_name_required', '组合名必填')
-        if isinstance(name, str) and DataCombination.objects.filter(
-            owner=request.user, name_key=name.strip().casefold(),
-        ).exclude(pk=instance.pk).exists():
+        if self._name_taken(name, exclude_pk=instance.pk):
             return error_response('duplicate_combination', '组合名已存在')
         try:
             with transaction.atomic():
@@ -78,13 +149,12 @@ class AssignCombinationView(APIView):
                 return error_response('validation_error', 'combination_id 必须是正整数')
             combination = get_object_or_404(
                 DataCombination, pk=combination_id, owner=request.user)
-
-        update_values = {}
+        if combination is not None and combination.kind != 'lab':
+            return error_response(
+                'combination_kind_mismatch', '批次文件请使用批次组合', 400)
         if 'batch_no' in request.data:
-            try:
-                update_values['batch_no'] = normalize_batch_no(request.data.get('batch_no'))
-            except ValueError as exc:
-                return error_response('validation_error', str(exc))
+            return error_response(
+                'validation_error', '普通组合不支持批次号，批次号只在批次导入时生效')
 
         try:
             with transaction.atomic():
@@ -100,9 +170,11 @@ class AssignCombinationView(APIView):
                 if len(rows) != len(set(raw_ids)):
                     return error_response(
                         'file_not_found_or_not_owned', '部分文件不存在或不属于当前用户', 404)
+                if any(row.file_type != 'single' for row in rows):
+                    return error_response(
+                        'combination_kind_mismatch', '普通组合只能包含单文件', 400)
                 updates = {'combination_id': combination.pk if combination else None,
-                           'updated_at': timezone.now(),
-                           **update_values}
+                           'updated_at': timezone.now()}
                 changed = DataFile.objects.filter(
                     owner=request.user, id__in=raw_ids,
                 ).update(**updates)

@@ -36,6 +36,12 @@
       <input v-model.number="localHeight" type="range" class="height-range" min="400" max="900" step="50" />
       <span class="height-val">{{ localHeight }}</span>
       <el-button type="primary" @click="onLoad" :loading="waferLoading">加载晶圆图</el-button>
+      <el-button :disabled="!fileId || exportExporting" @click="openExportDialog">导出 Excel</el-button>
+      <span v-if="exportExporting" class="export-inline" data-wafer-export-progress>
+        {{ exportPhase === 'pending' && exportQueue > 0
+          ? `排队中 · 前面 ${exportQueue} 个`
+          : `导出中 ${exportProgress}%` }}
+      </span>
     </div>
 
     <!-- 缺坐标列等错误：展示提示而非静默空白 -->
@@ -71,31 +77,68 @@
       <!-- 右栏 75%：晶圆图卡 + 自动结论条 -->
       <div class="wafer-right">
         <el-card body-style="padding: 8px">
+          <WaferFileMeta v-if="fileMeta" :meta="fileMeta" />
           <div ref="chartRef" :style="{ height: localHeight + 'px' }" />
           <div v-if="paramFallbackNote" class="wafer-fallback-note">{{ paramFallbackNote }}</div>
         </el-card>
+        <!-- CP 重测去重提示：仅 dedupe.applied 时渲染，非 CP 文件/旧后端无此节点 -->
+        <div v-if="dedupeNote" class="wafer-dedupe-note" data-wafer-dedupe-note>{{ dedupeNote }}</div>
         <div v-if="conclusion" class="wafer-conclusion" data-wafer-conclusion>{{ conclusion }}</div>
       </div>
     </div>
+
+    <el-dialog v-model="exportDialog" title="导出晶圆图 Excel" width="520px" append-to-body>
+      <div class="export-dialog-hint">
+        可多选；只导出含 X/Y 坐标的文件，其余文件自动跳过。
+        产物为一本 Summary 汇总（每片一行）+ 每片一张网格页（格内写 BIN 号并着色）。
+      </div>
+      <el-select-v2
+        v-model="exportFileIds"
+        :options="exportFileOptions"
+        multiple
+        filterable
+        collapse-tags
+        collapse-tags-tooltip
+        placeholder="选择要导出的晶圆文件"
+        style="width: 100%"
+        data-wafer-export-files
+      />
+      <div class="export-dialog-count">已选 {{ exportFileIds.length }} 片</div>
+      <template #footer>
+        <el-button :disabled="exportExporting" @click="exportDialog = false">取消</el-button>
+        <el-button type="primary" :loading="exportExporting"
+          :disabled="!exportFileIds.length" @click="runExport">
+          开始导出
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { chartFontSize } from '../../../theme/typography'
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useWaferTabStore } from '../../../stores/analysisTabs'
 import type { DataFile } from '../../../types'
 import { useChart } from '../../../composables/useChart'
 import { useTabFileParams } from '../composables/useTabFileParams'
-import { useEChartsTheme, getChartRenderer } from '../../../utils/echarts-theme'
-import { getSiteColors8, buildChartToolbox } from '../../../utils/chart-bar'
+import { useEChartsTheme } from '../../../utils/echarts-theme'
 import { formatError } from '../../../utils/error'
+import { formatDedupeNote } from '../../../utils/dedupe'
+import { extractWaferFileMeta, type WaferFileMetaInfo } from '../../../utils/wafer-meta'
 import { analysisApi } from '../../../api/analysis'
+import { datafilesApi } from '../../../api/datafiles'
 import AnalysisFilePicker from './AnalysisFilePicker.vue'
 import ErrorBanner from '../../../components/common/ErrorBanner.vue'
+import WaferFileMeta from './WaferFileMeta.vue'
 import WaferStatTables from './WaferStatTables.vue'
 import { minMax } from '../../../utils/minmax'
+import { useJobExport } from '../../../composables/useJobExport'
+import {
+  buildWaferOption, computeDieBaseSize, diePixelSize, dieSeriesPatch,
+  shouldPatchDieSeries, shouldShowBinLabels, zoomScaleFromWindow,
+  type WaferZoomWindow,
+} from '../composables/wafer-option'
 
 const props = defineProps<{ files: DataFile[] }>()
 const { colors, isDark } = useEChartsTheme()
@@ -121,13 +164,68 @@ const localShowEdge = ref(true)
 const zonalData = ref<any>(null)
 const zonalError = ref('')
 
+// ── 多片导出 Excel（作业化：提交 → 轮询 → 下载，与批量图表同一条通路）──
+const exportDialog = ref(false)
+const exportFileIds = ref<number[]>([])
+const exportFileOptions = computed(() =>
+  props.files.map((f) => ({ value: f.id, label: f.filename })))
+const {
+  exporting: exportExporting,
+  progress: exportProgress,
+  phase: exportPhase,
+  queuePosition: exportQueue,
+  run: runExportJob,
+} = useJobExport()
+
+function openExportDialog() {
+  exportFileIds.value = fileId.value ? [fileId.value] : []
+  exportDialog.value = true
+}
+
+async function runExport() {
+  if (!exportFileIds.value.length) return
+  const res = await runExportJob('export_wafer_maps', {
+    file_ids: [...exportFileIds.value],
+  })
+  if (res.ok) exportDialog.value = false
+}
+
 // 晶圆图数据（此前挂在 AnalysisPage 上，随文件选择一起下放到本 tab）
 const waferData = ref<any>(null)
 const waferError = ref<string | null>(null)
 const waferLoading = ref(false)
 
+// 图表上方的文件信息条：文件名/测试日期/测试总时间/程序名/Lot/操作员。
+// 详情接口才有 metadata；列表项先垫底（文件名/程序名），详情回来覆盖。
+const fileMeta = ref<WaferFileMetaInfo | null>(null)
+let fileMetaFileId: number | null = null
+let fileMetaLoadSeq = 0
+
+async function loadFileMeta() {
+  const id = fileId.value
+  if (!id) {
+    fileMeta.value = null
+    return
+  }
+  if (fileMetaFileId === id && fileMeta.value) return
+  const mySeq = ++fileMetaLoadSeq
+  fileMeta.value = extractWaferFileMeta(props.files.find((f) => f.id === id))
+  try {
+    const { data } = await datafilesApi.getHeaderMeta(id)
+    if (mySeq !== fileMetaLoadSeq || fileId.value !== id) return
+    fileMeta.value = extractWaferFileMeta(data)
+    fileMetaFileId = id
+  } catch {
+    // 详情失败保留列表垫底；信息条缺席不阻断图表
+  }
+}
+
 // 「参数值」着色降级注记（value 全空或未选参数时给图内提示，不弹横幅）
 const paramFallbackNote = ref('')
+
+// 坐标去重提示（CP 重测记录按 X/Y 取最新一次）：仅 applied 时非空，
+// 非 CP 文件/旧后端缺字段 → 空串不渲染，行为保持原样
+const dedupeNote = computed(() => formatDedupeNote(waferData.value?.dedupe))
 
 // 缺坐标列等错误走 axios 抛错路径（后端 400），不再静默空白。
 // 两条数据通道各自维护「最新请求」序号：裸 await 无守卫时，切文件/快速连点
@@ -163,21 +261,16 @@ async function loadWafer() {
   }
 }
 
-// 换文件后旧数据不再属于当前选择，直接清掉防止误读
+// 换文件后旧数据不再属于当前选择，直接清掉防止误读；缩放窗口属于上一份坐标，一并复位
 watch(fileId, () => {
   waferData.value = null
   waferError.value = null
   zonalData.value = null
+  fileMeta.value = null
+  fileMetaFileId = null
+  fileMetaLoadSeq++
+  resetZoom()
 })
-
-/**
- * Pass/Fail/分区/参数值渐变色（双主题）。night 经 CVD 色盲模拟验证：
- * Pass 蓝 #4facfe / Fail 橙 #ff9f43 为主色对（protan+deutan ΔE≥18），
- * 分区 绿/金/粉 与主色对全部 ΔE≥15；light 保持原值。
- */
-const waferColors = computed(() => isDark.value
-  ? { pass: '#4facfe', fail: '#ff9f43', zoneCenter: '#38ef7d', zoneMid: '#fdd835', zoneEdge: '#fb7185' }
-  : { pass: '#2ECC71', fail: '#E74C3C', zoneCenter: '#2ECC71', zoneMid: '#F39C12', zoneEdge: '#E74C3C' })
 
 /* 「参数值」着色的归一区间（双口径自适应，spec 2026-09-08 §后端改动）：
    有真规格限 → LSL→USL；无/退化 → 数据 min→max；全同值 → null 走降级 */
@@ -242,235 +335,132 @@ async function fetchZonalYield() {
 function onLoad() {
   loadWafer()
   fetchZonalYield()
+  loadFileMeta()
 }
 function onReRender() { /* triggers watch via ref change */ }
 
-// 上万 die 时逐点 SVG rect 是主要卡顿源（与相关性散点同阈值）：强制 canvas
-// + large，小晶圆图行为零变更
-const isLarge = computed(() => ((waferData.value?.points?.length) ?? 0) >= 5000)
+/* 晶圆图恒用 canvas：小晶圆（<5000 点）若走 SVG，拖动/缩放的逐帧补丁会重排
+   上千个 DOM 节点，且开着的动画每次合并都重播尺寸过渡（卡顿 + 闪烁）。
+   也不开 scatter 的 large 模式 —— large 下 symbolSize 固定且不支持 label，
+   而本图要求「缩放后 die 同步放大 + 方块中央写 Bin 号」（2026-11-27）。 */
 
-/* die 方块尺寸：按真实 die_size 与坐标 span 的比例换算（预览稿口径，下限 1.6px）。
-   旧实现写死 [8,8]，小 die 晶圆挤成一团、大 die 晶圆缝隙过宽 */
-const dieSymbolSize = computed(() => {
-  const wafer = waferData.value?.wafer
-  if (!wafer?.die_size || !waferData.value?.points?.length) return [8, 8]
-  const pts = waferData.value.points
-  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
-  for (const p of pts) {
-    if (p.x < x0) x0 = p.x
-    if (p.x > x1) x1 = p.x
-    if (p.y < y0) y0 = p.y
-    if (p.y > y1) y1 = p.y
-  }
-  const span = Math.max(x1 - x0, y1 - y0) || 1
-  // 数据区高约 600px（550 减 title/legend/grid 边距）：
-  // die 像素尺寸 ≈ die_size / span * 600，0.86 留缝
-  const px = Math.max(1.6, (wafer.die_size / span) * 600 * 0.86)
-  return [px, px]
-})
+/* 缩放状态：纯 inside dataZoom（slider 条已移除）。die 基准尺寸 × 缩放倍数
+   在 datazoom 事件里合并回 series，不重建数据（上万点时整份 setOption 太重）。 */
+const zoomWindow = reactive<WaferZoomWindow>({ xStart: 0, xEnd: 100, yStart: 0, yEnd: 100 })
+const zoomScale = ref(1)
+const dieBase = computed(() => computeDieBaseSize(waferData.value?.wafer, waferData.value?.points ?? []))
+const diePx = computed(() => diePixelSize(dieBase.value, zoomScale.value))
+const showBinLabels = computed(() => shouldShowBinLabels(diePx.value))
+let dieSeriesIds: string[] = []
+let zoomRaf: number | null = null
+// 上一次真正写进 series 的尺寸/标注状态（buildOption 与补丁共用），用于丢弃
+// 平移与亚像素抖动产生的无变化 setOption。
+let lastPatchPx = 0
+let lastPatchShowLabels = false
 
-function toPt(p: any, normalized?: number) {
-  return {
-    value: [p.x, p.y, ...(normalized != null ? [normalized] : [])],
-    serial: p.serial, bin: p.bin, site: p.site, status: p.status,
-  }
+function resetZoom() {
+  zoomWindow.xStart = 0
+  zoomWindow.xEnd = 100
+  zoomWindow.yStart = 0
+  zoomWindow.yEnd = 100
+  zoomScale.value = 1
 }
 
-function pushResultSeries(series: any[], pts: any[], sym: any, largeOpts: any) {
-  series.push({ name: 'Pass', type: 'scatter', ...sym, ...largeOpts, data: pts.filter((p: any) => p.status === 'Pass').map((p: any) => toPt(p)), itemStyle: { color: waferColors.value.pass, opacity: 0.9 } })
-  series.push({ name: 'Fail', type: 'scatter', ...sym, ...largeOpts, data: pts.filter((p: any) => p.status === 'Fail').map((p: any) => toPt(p)), itemStyle: { color: waferColors.value.fail, opacity: 0.95 } })
+function applyZoomPatch(px: number, showLabels: boolean) {
+  const chart = chartInstance.value
+  if (!chart || !dieSeriesIds.length) return
+  chart.setOption({
+    series: dieSeriesPatch(dieSeriesIds, px, showLabels),
+  } as any)
+  lastPatchPx = px
+  lastPatchShowLabels = showLabels
+}
+
+function scheduleZoomPatch() {
+  const px = diePx.value
+  const showLabels = showBinLabels.value
+  if (!shouldPatchDieSeries(lastPatchPx, lastPatchShowLabels, px, showLabels)) return
+  if (zoomRaf != null) return
+  zoomRaf = requestAnimationFrame(() => {
+    zoomRaf = null
+    applyZoomPatch(diePx.value, showBinLabels.value)
+  })
+}
+
+function onDataZoom(ev: any) {
+  let touched = false
+  const batches = Array.isArray(ev?.batch) ? ev.batch : [ev]
+  for (const b of batches) {
+    const id = b?.dataZoomId ?? b?.id
+    if (id === 'wafer-zoom-x') {
+      if (typeof b.start === 'number') zoomWindow.xStart = b.start
+      if (typeof b.end === 'number') zoomWindow.xEnd = b.end
+      touched = true
+    } else if (id === 'wafer-zoom-y') {
+      if (typeof b.start === 'number') zoomWindow.yStart = b.start
+      if (typeof b.end === 'number') zoomWindow.yEnd = b.end
+      touched = true
+    }
+  }
+  if (!touched) {
+    // toolbox 还原等动作的 batch 可能不带 id：低频兜底读一次 option
+    const dz = (chartInstance.value?.getOption?.() as any)?.dataZoom ?? []
+    for (const d of dz) {
+      if (d.id === 'wafer-zoom-x') {
+        zoomWindow.xStart = d.start ?? 0
+        zoomWindow.xEnd = d.end ?? 100
+        touched = true
+      } else if (d.id === 'wafer-zoom-y') {
+        zoomWindow.yStart = d.start ?? 0
+        zoomWindow.yEnd = d.end ?? 100
+        touched = true
+      }
+    }
+  }
+  if (!touched) return
+  zoomScale.value = zoomScaleFromWindow(zoomWindow)
+  scheduleZoomPatch()
 }
 
 function buildOption() {
   if (!waferData.value) return {}
-  const tc = colors.value.textColor
-  const data = waferData.value
-  const pts: any[] = data.points || []
-  const wafer = data.wafer
-  const colorBy = localColorBy.value
-  const series: any[] = []
-  const largeOpts = isLarge.value ? { large: true } : {}
-  const sym = { symbol: 'rect', symbolSize: dieSymbolSize.value }
-  paramFallbackNote.value = ''
-
-  if (localZoneMode.value && wafer) {
-    /* 分区模式（独立 checkbox，覆盖着色）：按 die 距心半径落 1/3·2/3 环带。
-       与后端 compute_wafer_zone_stats 同口径（hypot 距离 + bounds [r/3, 2r/3]，
-       末区兜底），否则画的分区和分区良率表对不上 */
-    const cx = wafer.center_x
-    const cy = wafer.center_y
-    const r = wafer.radius
-    const zoneDefs = [
-      { name: '中心区', color: waferColors.value.zoneCenter, upper: r / 3 },
-      { name: '中间区', color: waferColors.value.zoneMid, upper: (r * 2) / 3 },
-      { name: '边缘区', color: waferColors.value.zoneEdge, upper: Infinity },
-    ]
-    if (cx != null && cy != null && r > 0) {
-      const buckets = new Map<string, any[]>()
-      for (const p of pts) {
-        const d = Math.hypot(p.x - cx, p.y - cy)
-        const zd = zoneDefs.find((z) => d <= z.upper)!
-        if (!buckets.has(zd.name)) buckets.set(zd.name, [])
-        buckets.get(zd.name)!.push(toPt(p))
-      }
-      for (const zd of zoneDefs) {
-        series.push({
-          name: zd.name, type: 'scatter', ...sym, ...largeOpts,
-          data: buckets.get(zd.name) ?? [], itemStyle: { color: zd.color, opacity: 0.9 },
-        })
-      }
-      // 1/3·2/3 虚线环（预览稿形态）
-      for (const k of [1 / 3, 2 / 3]) {
-        const ringPts: number[][] = []
-        for (let i = 0; i < 120; i++) {
-          const a = (2 * Math.PI * i) / 120
-          ringPts.push([cx + r * k * Math.cos(a), cy + r * k * Math.sin(a)])
-        }
-        series.push({
-          name: `环带 ${k.toFixed(2)}R`, type: 'scatter', symbol: 'circle', symbolSize: 1.5,
-          data: ringPts.map((pt) => ({ value: pt })), itemStyle: { color: tc, opacity: 0.5 },
-          silent: true, z: 1,
-        })
-      }
-    }
-  } else if (colorBy === 'param' && paramScale.value) {
-    /* 参数值着色：单系列 + continuous visualMap（绿→红）；NaN 值灰档「无值」 */
-    const scale = paramScale.value
-    const withVal: any[] = []
-    const noVal: any[] = []
-    for (const p of pts) {
-      const t = typeof p.value === 'number' && Number.isFinite(p.value)
-        ? Math.max(0, Math.min(1, (p.value - scale.lo) / (scale.hi - scale.lo)))
-        : null
-      ;(t == null ? noVal : withVal).push(toPt(p, t ?? undefined))
-    }
-    if (!withVal.length) {
-      // 全 NaN：该档降级回落 Pass/Fail（spec §错误处理），图内给注记
-      paramFallbackNote.value = '所选参数在坐标有效点上无有效值，已回落判定结果着色'
-      pushResultSeries(series, pts, sym, largeOpts)
-    } else {
-      series.push({
-        name: localParam.value || '参数值', type: 'scatter', ...sym, ...largeOpts,
-        data: withVal, itemStyle: { opacity: 0.9 },
-      })
-      if (noVal.length) {
-        series.push({
-          name: '无值', type: 'scatter', ...sym, ...largeOpts,
-          data: noVal, itemStyle: { color: '#9ca3af', opacity: 0.9 },
-        })
-      }
-    }
-  } else if (colorBy === 'param') {
-    // 请求里没带逐点值（未选参数就切到该档）：回落并注记
-    paramFallbackNote.value = '所选参数在坐标有效点上无有效值，已回落判定结果着色'
-    pushResultSeries(series, pts, sym, largeOpts)
-  } else if (colorBy === 'bin' && pts.some((p: any) => p.bin != null)) {
-    /* Bin 着色：按 bin 分组复用 8 色板（>8 组循环取色） */
-    const binMap = new Map<string, any[]>()
-    for (const p of pts) {
-      const g = p.bin == null ? '无 Bin' : String(p.bin)
-      if (!binMap.has(g)) binMap.set(g, [])
-      binMap.get(g)!.push(toPt(p))
-    }
-    const palette = getSiteColors8(isDark.value)
-    Array.from(binMap.keys())
-      .sort((a, b) => (Number(a) - Number(b)) || a.localeCompare(b))
-      .forEach((binName, idx) => {
-        series.push({
-          name: `Bin ${binName}`, type: 'scatter', ...sym, ...largeOpts,
-          data: binMap.get(binName)!, itemStyle: { color: palette[idx % 8], opacity: 0.9 },
-        })
-      })
-  } else if (colorBy === 'site' && pts.some((p: any) => p.color_group)) {
-    const siteMap = new Map<string, any[]>()
-    for (const p of pts) {
-      const g = p.color_group || 'Unknown'
-      if (!siteMap.has(g)) siteMap.set(g, [])
-      siteMap.get(g)!.push(toPt(p))
-    }
-    Array.from(siteMap.keys()).sort().forEach((siteName, idx) => {
-      series.push({
-        name: siteName, type: 'scatter', ...sym, ...largeOpts,
-        data: siteMap.get(siteName)!,
-        itemStyle: { color: getSiteColors8(isDark.value)[idx % 8], opacity: 0.9 },
-      })
-    })
-  } else {
-    pushResultSeries(series, pts, sym, largeOpts)
-  }
-
-  // 边界圆 + Notch（原「Wafer Edge」改名，功能不变；分区模式下被环带视觉取代）
-  if (wafer && localShowEdge.value && !localZoneMode.value) {
-    const cx = wafer.center_x
-    const cy = wafer.center_y
-    const r = wafer.radius
-    if (cx != null && cy != null && r > 0) {
-      const circlePoints: number[][] = []
-      for (let i = 0; i < 200; i++) {
-        const a = (2 * Math.PI * i) / 200
-        circlePoints.push([cx + r * Math.cos(a), cy + r * Math.sin(a)])
-      }
-      series.push({ name: 'Wafer Edge', type: 'scatter', symbol: 'circle', symbolSize: 1, data: circlePoints.map((pt) => ({ value: pt })), itemStyle: { color: '#B0BEC5', borderColor: '#78909C', borderWidth: 1.5 }, silent: true, z: 0 })
-      const notchPoints: number[][] = []
-      for (let i = 0; i < 20; i++) {
-        const a = Math.PI / 2 - 0.02 + (0.04 * i) / 19
-        notchPoints.push([cx + r * Math.cos(a), cy + r * Math.sin(a)])
-      }
-      series.push({ name: 'Notch', type: 'scatter', symbol: 'circle', symbolSize: 1, data: notchPoints.map((pt) => ({ value: pt })), itemStyle: { color: '#90A4AE' }, silent: true, z: 0 })
-    }
-  }
-
-  const stats = data.stats || {}
-  const yieldRate = pts.length > 0 ? ((100 * (stats.pass_count || 0)) / pts.length).toFixed(1) : '0.0'
-  // 参数值着色时把归一口径写进副标题（spec：口径必须可见）
-  let subtext = `Total: ${pts.length} | Yield: ${yieldRate}%`
-  if (colorBy === 'param' && paramScale.value && !localZoneMode.value) subtext += ` | ${paramScale.value.label}`
-  const option: any = {
-    // 上万 symbol 的入场/更新动画是纯开销，大晶圆直接关掉
-    animation: !isLarge.value,
-    title: { text: 'Wafer Map', subtext, left: 'center', textStyle: { fontSize: chartFontSize.base, fontWeight: 'bold', color: tc }, subtextStyle: { fontSize: chartFontSize.dense, color: tc } },
-    tooltip: {
-      trigger: 'item',
-      formatter: (p: any) => {
-        if (!p.value || !Array.isArray(p.value)) return p.name
-        const d = p.data
-        let h = `<b>${d.status || p.seriesName}</b><br/>X: ${p.value[0]} | Y: ${p.value[1]}<br/>`
-        if (d.serial != null) h += `Serial: ${d.serial}<br/>`
-        if (d.bin != null) h += `Bin: ${d.bin}<br/>`
-        if (d.site != null) h += `Site: ${d.site}<br/>`
-        return h
-      },
-      backgroundColor: colors.value.tooltipBg,
-      borderColor: colors.value.tooltipBorder,
-      textStyle: { color: colors.value.tooltipText },
-      extraCssText: 'box-shadow:0 2px 8px rgba(0,0,0,0.15);border-radius:4px;padding:8px 12px;',
-    },
-    legend: { data: series.map((s: any) => s.name), bottom: 10, type: 'scroll', textStyle: { color: tc } },
-    toolbox: buildChartToolbox({ name: 'WaferMap', extra: { dataZoom: { title: { zoom: '缩放', back: '还原' } }, restore: { title: '还原' } }, right: 20, top: 20 }),
-    grid: { left: 50, right: 60, top: 60, bottom: 50 },
-    xAxis: { type: 'value', name: data.x_col ?? 'X', nameTextStyle: { color: tc }, scale: true, axisLabel: { formatter: (v: number) => v.toFixed(0), color: tc } },
-    yAxis: { type: 'value', name: data.y_col ?? 'Y', nameTextStyle: { color: tc }, scale: true, axisLabel: { formatter: (v: number) => v.toFixed(0), color: tc } },
-    dataZoom: [{ type: 'slider', xAxisIndex: 0, start: 0, end: 100 }, { type: 'slider', yAxisIndex: 0, start: 0, end: 100 }, { type: 'inside', xAxisIndex: 0 }, { type: 'inside', yAxisIndex: 0 }],
-    series,
-  }
-  if (colorBy === 'param' && paramScale.value && !localZoneMode.value) {
-    option.visualMap = {
-      show: false, min: 0, max: 1, calculable: false,
-      inRange: { color: [colors.value.successColor, colors.value.warnColor, colors.value.errorColor] },
-      // dimension 2 = toPt 塞进 value[2] 的归一值
-      dimension: 2,
-      seriesIndex: 0,
-    }
-  }
-  return option
+  const res = buildWaferOption({
+    data: waferData.value,
+    colorBy: localColorBy.value,
+    zoneMode: localZoneMode.value,
+    showEdge: localShowEdge.value,
+    isDark: isDark.value,
+    paramScale: paramScale.value,
+    param: localParam.value,
+    colors: colors.value,
+    zoom: { ...zoomWindow },
+    diePx: diePx.value,
+    showBinLabels: showBinLabels.value,
+  })
+  paramFallbackNote.value = res.note
+  dieSeriesIds = res.dieSeriesIds
+  lastPatchPx = diePx.value
+  lastPatchShowLabels = showBinLabels.value
+  return res.option
 }
 
-const { chartRef } = useChart(
+const { chartRef, chartInstance } = useChart(
   buildOption,
   [waferData, localShowEdge, localColorBy, localZoneMode],
   'chartRef',
-  () => (isLarge.value ? 'canvas' : getChartRenderer()),
+  () => 'canvas',
 )
+
+watch(chartInstance, (chart) => {
+  if (!chart) return
+  chart.off('datazoom')
+  chart.on('datazoom', onDataZoom)
+})
+
+onUnmounted(() => {
+  if (zoomRaf != null) cancelAnimationFrame(zoomRaf)
+})
+
 void chartRef // bound to <div ref="chartRef"> in template
 </script>
 
@@ -561,5 +551,32 @@ void chartRef // bound to <div ref="chartRef"> in template
   font-size: var(--p-fs-micro);
   color: var(--warn-2, var(--warn));
   text-align: center;
+}
+
+/* 坐标去重提示：图表卡下方一行，只用 token（dark/light 双主题生效） */
+.wafer-dedupe-note {
+  margin-top: 6px;
+  font-size: var(--p-fs-micro);
+  color: var(--text-2);
+}
+
+/* 导出作业态（排队/进度）：与批量图表的 chip 同风格，只用 token 双主题生效 */
+.export-inline {
+  font-size: var(--p-fs-micro);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+.export-dialog-hint {
+  font-size: var(--p-fs-dense);
+  color: var(--text-2);
+  line-height: 1.6;
+  margin-bottom: 10px;
+}
+.export-dialog-count {
+  margin-top: 8px;
+  font-size: var(--p-fs-micro);
+  color: var(--text-2);
+  text-align: right;
 }
 </style>

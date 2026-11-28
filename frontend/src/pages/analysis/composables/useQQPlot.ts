@@ -2,6 +2,7 @@ import { type Ref, ref, watch } from 'vue'
 import api from '../../../api'
 import { useAsyncData } from '../../../composables/useAsyncData'
 import { useCoalescedCall } from '../../../composables/useCoalescedCall'
+import { toRequestExclusions, type ExclusionRule } from '../exclusionRules'
 
 export function useQQPlot(
   getFileId: () => number | null,
@@ -10,6 +11,8 @@ export function useQQPlot(
   dataOnlyBin1: Ref<boolean> = ref(false),
   // 敏感度由调用方 tab 自己持有（不再从全局 store 直读）
   iqrMultiplier: Ref<number> = ref(1.5),
+  /** 请求级排除规则：变化即重发（与 useHistogram 同口径） */
+  exclusions: Ref<ExclusionRule[]> = ref([]),
 ) {
   const { loading: qqLoading, data: qqResult, error: qqError, run } = useAsyncData<any>({
     silent: true,
@@ -36,6 +39,8 @@ export function useQQPlot(
       // 批次 3 修的就是「快照导致改了敏感度仍按 1.5 发请求」。后端
       // qqplot 此前忽略该字段（写死 1.5），现已贯穿到 detect_outliers_iqr。
       iqr_multiplier: iqrMultiplier.value,
+      // 只发白名单字段（重建 + 拷贝，UI 侧状态不外泄）
+      exclusions: toRequestExclusions(exclusions.value),
     }, { signal }))
   }
 
@@ -50,6 +55,8 @@ export function useQQPlot(
   // Row-level filter change: reload with the narrowed frame (same pattern
   // as useHistogram). loadQQPlot is a no-op when not enabled.
   watch(dataOnlyBin1, () => loadQQPlot())
+  // 排除规则变化 → 重发（deep 同 useHistogram）；未启用时 loadQQPlot 自己早退
+  watch(exclusions, () => loadQQPlot(), { deep: true })
 
   // Auto-load when the enabled state changes
   if (enabled) {

@@ -14,17 +14,6 @@
         clearable
         placeholder="按文件名搜索"
       />
-      <el-select-v2
-        v-model="sourceBatch"
-        data-testid="existing-source-batch"
-        clearable
-        filterable
-        placeholder="按来源批次筛选"
-        :options="sourceOptions"
-      />
-      <el-button :disabled="!sourceBatch" data-testid="existing-select-batch" @click="selectSourceBatch">
-        选择当前来源批次全部
-      </el-button>
       <span class="selected-count" data-testid="existing-selected-count">已精确选择 {{ selectedIds.size }} 个文件</span>
     </div>
 
@@ -41,23 +30,17 @@
           <span class="file-name" :title="row.filename">{{ row.filename }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="来源批次" min-width="130">
-        <template #default="{ row }">{{ row.batch_name || '—' }}</template>
-      </el-table-column>
       <el-table-column label="当前手动标签" min-width="130">
         <template #default="{ row }">
           <FileTagsCell v-if="row.tags?.length" :row="row" :show-close="false" />
           <span v-else>—</span>
         </template>
       </el-table-column>
-      <el-table-column label="当前批次号" min-width="120">
-        <template #default="{ row }">{{ row.batch_no || '—' }}</template>
-      </el-table-column>
       <el-table-column label="归组后系统标签预览" min-width="190">
-        <template #default="{ row }">
+        <template #default>
           <div v-if="targetCombination" class="managed-preview" data-testid="existing-preview">
             <el-tag
-              v-for="tag in previewTags(row)"
+              v-for="tag in previewTags()"
               :key="tag"
               size="small"
               type="warning"
@@ -80,15 +63,6 @@
           :options="combinationOptions"
         />
       </label>
-      <label>
-        <span>批次号覆盖（可选）</span>
-        <el-input
-          v-model="batchNo"
-          data-testid="import-batch-no"
-          maxlength="40"
-          placeholder="留空保留原值"
-        />
-      </label>
     </div>
     <template #footer>
       <span class="footer-note">只提交勾选的 {{ selectedIds.size }} 个文件，未勾选文件保持不变。</span>
@@ -104,12 +78,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { DataCombination, DataFile } from '../../../../types'
 import FileTagsCell from '../FileTagsCell.vue'
 
 interface TableSelectionHandle {
-  toggleRowSelection: (row: DataFile, selected: boolean) => void
   clearSelection: () => void
 }
 
@@ -121,19 +94,14 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:visible': [value: boolean]
-  submit: [payload: { fileIds: number[]; combinationId: number; batchNo?: string }]
+  submit: [payload: { fileIds: number[]; combinationId: number }]
 }>()
 
 const tableRef = ref<TableSelectionHandle | null>(null)
 const search = ref('')
-const sourceBatch = ref('')
 const combinationId = ref<number | null>(null)
-const batchNo = ref('')
 const selectedIds = ref<Set<number>>(new Set())
 
-const sourceOptions = computed(() => [...new Set(
-  props.files.map(file => file.batch_name).filter(Boolean),
-)].sort().map(value => ({ value, label: value })))
 const combinationOptions = computed(() => props.combinations.map(combo => ({
   value: combo.id,
   label: combo.name,
@@ -144,51 +112,31 @@ const targetCombination = computed(() => props.combinations.find(
 const filteredFiles = computed(() => {
   const keyword = search.value.trim().toLowerCase()
   return props.files.filter(file => (
-    (!sourceBatch.value || file.batch_name === sourceBatch.value)
-    && (!keyword || file.filename.toLowerCase().includes(keyword))
+    !keyword || file.filename.toLowerCase().includes(keyword)
   ))
 })
 
-function previewTags(row: DataFile) {
-  if (!targetCombination.value) return []
-  const value = batchNo.value.trim() || row.batch_no || ''
-  return value
-    ? [targetCombination.value.name, `${targetCombination.value.name} / ${value}`]
-    : [targetCombination.value.name]
+// 普通组合的系统标签只有组合名：批次号只属于批次语境（2026-11-26 口径）。
+function previewTags() {
+  return targetCombination.value ? [targetCombination.value.name] : []
 }
 
 function onSelectionChange(rows: DataFile[]) {
   selectedIds.value = new Set(rows.map(row => row.id))
 }
 
-async function selectSourceBatch() {
-  if (!sourceBatch.value) return
-  search.value = ''
-  await nextTick()
-  const next = new Set(selectedIds.value)
-  for (const file of filteredFiles.value) {
-    tableRef.value?.toggleRowSelection(file, true)
-    next.add(file.id)
-  }
-  selectedIds.value = next
-}
-
 function reset() {
   search.value = ''
-  sourceBatch.value = ''
   combinationId.value = null
-  batchNo.value = ''
   selectedIds.value = new Set()
   tableRef.value?.clearSelection()
 }
 
 function submit() {
   if (combinationId.value === null || selectedIds.value.size === 0) return
-  const value = batchNo.value.trim()
   emit('submit', {
     fileIds: [...selectedIds.value].sort((a, b) => a - b),
     combinationId: combinationId.value,
-    ...(value ? { batchNo: value } : {}),
   })
 }
 
@@ -213,10 +161,6 @@ watch(() => props.files, files => {
 
 .existing-filters .el-input {
   width: 220px;
-}
-
-.existing-filters .el-select-v2 {
-  width: 200px;
 }
 
 .selected-count,

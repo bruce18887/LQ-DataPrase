@@ -12,7 +12,6 @@ from apps.datafiles.models import DataFile
 from apps.datafiles.services import get_cached_parsed_file
 from apps.datafiles.utils import resolve_file_path
 from apps.common.errors import error_response
-from apps.common.params import get_param
 from apps.common.user_settings import get_cpk_thresholds
 
 # 计算逻辑已抽到 services.py（供 HTML 报告共用，单一数据源）。这里 re-import
@@ -36,14 +35,18 @@ class DashboardSummaryView(APIView):
 
     def get(self, request):
         try:
-            try:
-                top_n = int(get_param(request, 'top_n', TOP_N_DEFAULT))
-            except (TypeError, ValueError):
-                return error_response('invalid_top_n',
-                                      f'top_n 需为 1..{TOP_N_MAX} 的整数')
-            if not 1 <= top_n <= TOP_N_MAX:
-                return error_response('invalid_top_n',
-                                      f'top_n 需在 1..{TOP_N_MAX}')
+            # 2026-11-27 起缺省 = 全部（None）；显式 top_n 仍按 1..TOP_N_MAX 校验
+            raw_top_n = request.query_params.get('top_n')
+            top_n = None
+            if raw_top_n is not None and raw_top_n.strip() != '':
+                try:
+                    top_n = int(raw_top_n)
+                except (TypeError, ValueError):
+                    return error_response('invalid_top_n',
+                                          f'top_n 需为 1..{TOP_N_MAX} 的整数')
+                if not 1 <= top_n <= TOP_N_MAX:
+                    return error_response('invalid_top_n',
+                                          f'top_n 需在 1..{TOP_N_MAX}')
 
             file_id = request.query_params.get('file_id')
             if not file_id:

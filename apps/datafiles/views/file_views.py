@@ -1,12 +1,8 @@
 """File CRUD and upload views."""
 
-import logging
 import os
-import re
-import shutil
 from datetime import datetime, time as dtime
 
-from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
@@ -25,8 +21,7 @@ from apps.datafiles.models import DataFile
 from apps.datafiles.serializers import (
     DataFileListSerializer, DataFileSerializer, normalize_tags,
 )
-from apps.datafiles.services import evict_parse_cache_for_paths
-from apps.datafiles.utils import store_file_path
+from apps.datafiles.services import evict_parse_cache_for_paths, get_cached_parsed_file
 from apps.datafiles.visibility import apply_visibility
 
 from ._helpers import (
@@ -35,15 +30,11 @@ from ._helpers import (
     _user_upload_dir,
     _parse_last_modified,
     _delete_datafile_file_only,
-    _remove_empty_dirs_up_to,
-    _plan_file_moves,
     _UNSAFE_NAME_CHARS,
 )
 from .admin_scope import scoped_files
 from .import_coordinator import import_or_refresh_file, import_owner_lock, import_path_lock
-from .import_options import parse_combine_options, parse_import_options
-
-logger = logging.getLogger(__name__)
+from .import_options import parse_import_options
 
 
 def _parse_date_bound(raw: str):
@@ -61,16 +52,6 @@ def _parse_date_bound(raw: str):
             continue
         return parsed if has_time else parsed.date()
     return None
-
-
-def _validated_move_ids(raw):
-    """Return the id list shared by combine/uncombine, or None when invalid."""
-    ids = raw or []
-    if not isinstance(ids, list) or not ids or not all(
-        isinstance(i, int) and not isinstance(i, bool) for i in ids
-    ):
-        return None
-    return ids
 
 
 def _date_bound(raw: str, end_of_day: bool):
@@ -129,9 +110,12 @@ class DataFileViewSet(viewsets.ModelViewSet):
             from apps.datafiles.combination_service import managed_tags_for
             search_lower = search.lower()
             tag_match_ids = []
-            for row in queryset.values('id', 'tags', 'combination__name', 'batch_no'):
+            for row in queryset.values(
+                'id', 'tags', 'combination__name', 'combination__kind', 'batch_no',
+            ):
                 values = list(row.get('tags') or []) + managed_tags_for(
-                    row.get('combination__name'), row.get('batch_no') or '')
+                    row.get('combination__name'), row.get('batch_no') or '',
+                    row.get('combination__kind') or '')
                 if any(search_lower in str(value).lower() for value in values):
                     tag_match_ids.append(row['id'])
             queryset = queryset.filter(
@@ -156,10 +140,13 @@ class DataFileViewSet(viewsets.ModelViewSet):
         if tag:
             tag_lower = tag.lower()
             matching_ids = []
-            for row in queryset.values('id', 'tags', 'combination__name', 'batch_no'):
+            for row in queryset.values(
+                'id', 'tags', 'combination__name', 'combination__kind', 'batch_no',
+            ):
                 from apps.datafiles.combination_service import managed_tags_for
                 values = list(row.get('tags') or []) + managed_tags_for(
-                    row.get('combination__name'), row.get('batch_no') or '')
+                    row.get('combination__name'), row.get('batch_no') or '',
+                    row.get('combination__kind') or '')
                 if any(str(value).lower() == tag_lower for value in values):
                     matching_ids.append(row['id'])
             queryset = queryset.filter(id__in=matching_ids)
@@ -288,183 +275,39 @@ class DataFileViewSet(viewsets.ModelViewSet):
                 'id', 'filename', 'file_type', 'batch_name', 'sub_batch',
                 'format_type', 'program_name', 'product_code', 'row_count',
                 'col_count', 'file_size', 'source_mtime', 'created_at', 'status',
-                'combination_id', 'combination__name', 'batch_no',
+                'combination_id', 'combination__name', 'combination__kind',
+                'batch_no',
             )[:limit]
         )
         for row in rows:
             row['combination_name'] = row.pop('combination__name')
+            row['combination_kind'] = row.pop('combination__kind')
         return Response({'results': rows})
 
-    @action(detail=False, methods=['post'])
-    def combine(self, request):
-        """Combine multiple owned single files into a batch.
+    # 文件头元数据的轻量投影：只回信息条需要的几个键，不下发 col_meta/units。
+    HEADER_META_KEYS = ('start_time', 'end_time', 'total_test_time', 'lot_id', 'operator')
 
-        Body: ``{"ids": [1, 2], "batch_name": "LOT-2026"}``.
+    @action(detail=True, methods=['get'], url_path='header_meta')
+    def header_meta(self, request, pk=None):
+        """文件名/程序名 + 文件头时间与 Lot（晶圆图信息条用）。
 
-        The files are physically moved into ``media/data/<user>/batch/<name>/``
-        (the batch model is directory-based) and their rows updated (file_type=
-        'batch', batch_name set, sub_batch cleared). The batch may be new or
-        already exist (append): a target-name collision gets a ``_<ts>`` suffix
-        and the row's filename is updated. ParseHistory rows are audit history
-        are left untouched. Only the moved rows' own cache entries are evicted
-        (both ends of each move), so other users' parsed frames stay warm.
-
-        Ordering guarantee: DB changes commit first, file moves execute after.
-        If the DB transaction fails, no file is touched on disk.
+        上传链路不把整份 parser metadata 落库，所以先看 DB（种子/旧导入），
+        缺字段时走解析缓存取文件头——上传时已写透，正常不会二次解析。
         """
-        ids = _validated_move_ids(request.data.get('ids'))
-        batch_name = (request.data.get('batch_name') or '').strip()
-        if ids is None:
-            return error_response(
-                'file_ids_required', 'ids must be a non-empty list of integers')
-        if not batch_name:
-            return error_response('param_required', 'batch_name is required')
-        if re.search(r'[<>:"/\\|?*]', batch_name):
-            return error_response('invalid_name_chars', 'batch_name 包含非法字符')
-        metadata_updates, options_error = parse_combine_options(request)
-        if options_error is not None:
-            return options_error
-
-        # Owner-scoped and single-only: batch rows moving into another batch
-        # would leave their original directory behind, breaking batch-dirs.
-        qs = DataFile.objects.filter(
-            owner=request.user, id__in=ids, file_type='single',
-        )
-        if qs.count() != len(ids):
-            return error_response(
-                'file_not_found_or_not_single',
-                '部分文件不存在、不属于当前用户或不是单文件（仅支持组合单文件）',
-                404,
-            )
-
-        batch_base = _user_upload_dir(request.user, 'batch')
-        batch_dir = os.path.join(batch_base, batch_name)
-        os.makedirs(batch_dir, exist_ok=True)
-
-        plans = _plan_file_moves(qs.order_by('id'), batch_dir, 'combine')
-
-        if not plans:
-            return Response({
-                'combined': 0,
-                'batch_name': batch_name,
-                'files': [],
-            })
-
-        updated = []
-        with transaction.atomic():
-            for df, _src, target, new_filename, _src_dir in plans:
-                df.filename = new_filename
-                df.file_path = store_file_path(target)
-                df.file_type = 'batch'
-                df.batch_name = batch_name
-                df.sub_batch = ''
-                for field, value in metadata_updates.items():
-                    setattr(df, field, value)
-                df.save(update_fields=[
-                    'filename', 'file_path', 'file_type', 'batch_name',
-                    'sub_batch', *metadata_updates, 'updated_at',
-                ])
-                updated.append(df)
-
-        # Phase 3: file moves after successful commit.
-        for df, src, target, _, _src_dir in plans:
-            try:
-                shutil.move(src, target)
-            except OSError:
-                logger.warning(
-                    'combine: file move failed after DB commit, '
-                    'df id=%s src=%s target=%s', df.pk, src, target,
-                    exc_info=True,
-                )
-
-        if updated:
-            # 移动的两端都算「动过的路径」：src 是旧条目键的第一元，target 是新入库值
-            # 解析出来那条路径（读侧下一个键就是它）。两端一起交给定点淘汰。
-            evict_parse_cache_for_paths(
-                [p for _df, src, target, _name, _dir in plans for p in (src, target)])
-
-        return Response({
-            'combined': len(updated),
-            'batch_name': batch_name,
-            'files': DataFileSerializer(updated, many=True).data,
-        })
-
-    @action(detail=False, methods=['post'])
-    def uncombine(self, request):
-        """Move batch files back to the single-file pool (reverse of combine).
-
-        Body: ``{"ids": [1, 2]}``. Each owned batch file is physically moved to
-        ``media/data/<user>/single/`` and its row becomes ``file_type='single'``
-        with batch_name/sub_batch cleared. A target-name collision gets a
-        ``_<ts>`` suffix. Once-empty sub-batch / batch directories are removed
-        (an emptied batch disappears from the batch listing). ParseHistory rows
-        are audit history and are left untouched. Only the moved rows' own
-        cache entries are evicted (both ends of each move).
-
-        Ordering guarantee: DB changes commit first, file moves execute after.
-        If the DB transaction fails, no file is touched on disk.
-        """
-        ids = _validated_move_ids(request.data.get('ids'))
-        if ids is None:
-            return error_response(
-                'file_ids_required', 'ids must be a non-empty list of integers')
-
-        # Owner-scoped and batch-only: singles are already outside any batch.
-        qs = DataFile.objects.filter(
-            owner=request.user, id__in=ids, file_type='batch',
-        )
-        if qs.count() != len(ids):
-            return error_response(
-                'file_not_found_or_not_batch',
-                '部分文件不存在、不属于当前用户或不是批次文件（仅支持批次文件）',
-                404,
-            )
-
-        single_dir = _user_upload_dir(request.user, 'single')
-        batch_base = _user_upload_dir(request.user, 'batch')
-
-        # Phase 1: plan moves (same basename/unsafe/collision rules as combine).
-        plans = _plan_file_moves(qs.order_by('id'), single_dir, 'uncombine')
-
-        if not plans:
-            return Response({'moved': 0, 'files': []})
-
-        # Phase 2: DB changes inside transaction (no file I/O here).
-        moved = []
-        with transaction.atomic():
-            for df, _src, target, new_filename, _ in plans:
-                df.filename = new_filename
-                df.file_path = store_file_path(target)
-                df.file_type = 'single'
-                df.batch_name = ''
-                df.sub_batch = ''
-                df.save(update_fields=[
-                    'filename', 'file_path', 'file_type', 'batch_name',
-                    'sub_batch', 'updated_at',
-                ])
-                moved.append(df)
-
-        # Phase 3: file moves + empty dir cleanup after successful commit.
-        for df, src, target, _, src_dirname in plans:
-            try:
-                shutil.move(src, target)
-                # 源位置空目录清理（子批次/批次目录，至 batch_base 含其自身）
-                _remove_empty_dirs_up_to(src_dirname, batch_base)
-            except OSError:
-                logger.warning(
-                    'uncombine: file move failed after DB commit, '
-                    'df id=%s src=%s target=%s', df.pk, src, target,
-                    exc_info=True,
-                )
-
-        if moved:
-            evict_parse_cache_for_paths(
-                [p for _df, src, target, _name, _dir in plans for p in (src, target)])
-
-        return Response({
-            'moved': len(moved),
-            'files': DataFileSerializer(moved, many=True).data,
-        })
+        datafile = self.get_object()
+        metadata = datafile.metadata if isinstance(datafile.metadata, dict) else {}
+        if not metadata.get('start_time') and datafile.status == 'ready':
+            df, parsed_meta, _fmt = get_cached_parsed_file(
+                datafile.id, request.user.pk, datafile)
+            if df is not None and isinstance(parsed_meta, dict):
+                metadata = parsed_meta
+        payload = {
+            'filename': datafile.filename,
+            'program_name': datafile.program_name or metadata.get('program_name', ''),
+        }
+        for key in self.HEADER_META_KEYS:
+            payload[key] = metadata.get(key) or ''
+        return Response(payload)
 
     @action(detail=True, methods=['post'])
     def set_tags(self, request, pk=None):
@@ -492,9 +335,10 @@ class DataFileViewSet(viewsets.ModelViewSet):
         prefix = (request.data.get('prefix') or '').strip()
         seen = {}
         managed_seen = {}
-        for tags, combination_name, batch_no in (
+        for tags, combination_name, combination_kind, batch_no in (
             DataFile.objects.filter(owner=request.user, is_hidden=False)
-            .values_list('tags', 'combination__name', 'batch_no')
+            .values_list(
+                'tags', 'combination__name', 'combination__kind', 'batch_no')
         ):
             if isinstance(tags, list):
                 for tag in tags:
@@ -504,7 +348,7 @@ class DataFileViewSet(viewsets.ModelViewSet):
                     if cleaned:
                         seen.setdefault(cleaned.lower(), cleaned)
             from apps.datafiles.combination_service import managed_tags_for
-            for tag in managed_tags_for(combination_name, batch_no or ''):
+            for tag in managed_tags_for(combination_name, batch_no or '', combination_kind or ''):
                 managed_seen.setdefault(tag.lower(), tag)
                 seen.setdefault(tag.lower(), tag)
         if prefix:
@@ -546,7 +390,15 @@ class FileUploadView(APIView):
                     'unsupported_file_type',
                     f'仅支持 CSV 或 ZIP 文件，无法上传 {uploaded_file.name}')
 
-        combination, batch_no, manual_tags, options_error = parse_import_options(request)
+        # A ZIP is a batch-shaped import: its rows are linked to the batch
+        # combination derived from the archive name, so a caller-supplied
+        # combination_id must be rejected rather than forwarded.
+        has_zip = any(
+            os.path.splitext(os.path.basename(item.name or ''))[1].lower() == '.zip'
+            for item in files
+        )
+        combination, batch_no, manual_tags, options_error = parse_import_options(
+            request, allow_combination=not has_zip)
         if options_error is not None:
             return options_error
 
@@ -568,8 +420,8 @@ class FileUploadView(APIView):
                 failed_paths = []
                 zip_created, zip_error = _register_zip_batch(
                     request.user, uploaded_file, base_name,
-                    combination=combination, batch_no_override=batch_no,
-                    tags=manual_tags, failed_paths=failed_paths,
+                    batch_no_override=batch_no, tags=manual_tags,
+                    failed_paths=failed_paths,
                 )
                 if zip_error:
                     return error_response('zip_import_failed', zip_error)

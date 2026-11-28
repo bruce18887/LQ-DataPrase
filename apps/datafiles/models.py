@@ -3,13 +3,20 @@ from django.db import models
 
 
 class DataCombination(models.Model):
+    KIND_CHOICES = [
+        ('batch', '批次组合'),
+        ('lab', '普通组合'),
+    ]
+
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name='data_combinations',
     )
-    name = models.CharField(max_length=40)
-    name_key = models.CharField(max_length=80)
+    name = models.CharField(max_length=255)
+    name_key = models.CharField(max_length=512)
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, default='lab')
+    batch_name = models.CharField(max_length=255, blank=True, default='')
     description = models.TextField(blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -21,12 +28,31 @@ class DataCombination(models.Model):
                 fields=['owner', 'name_key'],
                 name='uniq_combination_owner_name_key',
             ),
+            models.UniqueConstraint(
+                fields=['owner', 'batch_name'],
+                condition=models.Q(kind='batch'),
+                name='uniq_batch_combination_owner_batch_name',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(kind='lab', batch_name='')
+                    | (models.Q(kind='batch') & ~models.Q(batch_name=''))
+                ),
+                name='combination_kind_batch_name_coherent',
+            ),
         ]
 
     def save(self, *args, **kwargs):
         from apps.datafiles.combination_service import normalize_combination_name
-        self.name = normalize_combination_name(self.name)
+        max_length = 255 if self.kind == 'batch' else 40
+        self.name = normalize_combination_name(self.name, max_length=max_length)
         self.name_key = self.name.casefold()
+        if self.kind == 'batch':
+            self.batch_name = (self.batch_name or '').strip()
+            if not self.batch_name:
+                raise ValueError('批次组合必须指定 batch_name')
+        else:
+            self.batch_name = ''
         super().save(*args, **kwargs)
 
 

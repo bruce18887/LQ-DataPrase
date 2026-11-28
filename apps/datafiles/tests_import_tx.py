@@ -100,12 +100,15 @@ class ImportTransactionBoundaryTests(TransactionTestCase):
         parser = self._patch_parser()
         created, error = _helpers._register_zip_batch(
             self.user, _build_zip(['a.csv']), 'combo-tx.zip',
-            combination=None, batch_no_override='BE01-1', tags=['manual'])
+            batch_no_override='BE01-1', tags=['manual'])
         self.assertIsNone(error)
         self.assertEqual(len(created), 1)
         self.assertEqual(parser.in_atomic_block, [False])
         self.assertEqual(created[0].batch_no, 'BE01-1')
         self.assertEqual(created[0].tags, ['manual'])
+        # 批次组合由导入链路自动建立并挂到行上（不再由调用方传入）。
+        self.assertEqual(created[0].combination.kind, 'batch')
+        self.assertEqual(created[0].combination.batch_name, 'combo-tx')
 
     def test_each_file_gets_its_own_transaction(self):
         parser = self._patch_parser()

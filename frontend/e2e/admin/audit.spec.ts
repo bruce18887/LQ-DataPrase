@@ -122,7 +122,7 @@ test.describe('操作审计', { tag: ['@admin'] }, () => {
 
       await sidebarLink(page, '操作审计').click()
       await expect(page).toHaveURL(/\/admin\/audit/)
-      const table = page.locator('.audit-table')
+      const table = page.getByTestId('audit-table')
       await expect(table).toBeVisible()
       const rows = table.locator('tbody tr')
       // 不带任何条件的那一眼留着一个：默认挂载真发出了一次列表请求并拿回行 —— 否则下面的筛选腿
@@ -140,7 +140,11 @@ test.describe('操作审计', { tag: ['@admin'] }, () => {
       await keyword.fill(username)
       const [listResp] = await Promise.all([
         page.waitForResponse(
-          (r) => r.url().includes('/auth/audit-events/') && r.request().method() === 'GET',
+          // 统计带的 `/auth/audit-events/summary/` 也落在同一个前缀里：不排掉它，
+          // 这条 waiter 可能被一次统计请求先满足，于是下面断的是别人的 200 与 URL。
+          (r) => r.url().includes('/auth/audit-events/')
+            && !r.url().includes('/summary/')
+            && r.request().method() === 'GET',
           { timeout: 20_000 },
         ),
         page.getByRole('button', { name: '查询', exact: true }).click(),
@@ -200,7 +204,7 @@ test.describe('操作审计', { tag: ['@admin'] }, () => {
 
     await page.getByRole('button', { name: '重置', exact: true }).click()
     await expect(keyword).toHaveValue('')
-    await expect(page.locator('.audit-table tbody tr').first()).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByTestId('audit-table').locator('tbody tr').first()).toBeVisible({ timeout: 15_000 })
   })
 
   /**
@@ -222,7 +226,7 @@ test.describe('操作审计', { tag: ['@admin'] }, () => {
     await loginAs(page, 'admin')
     await sidebarLink(page, '操作审计').click()
     await expect(page).toHaveURL(/\/admin\/audit/)
-    const table = page.locator('.audit-table')
+    const table = page.getByTestId('audit-table')
     const rows = table.locator('tbody tr')
     await expect(rows.first()).toBeVisible({ timeout: 15_000 })
 
@@ -247,10 +251,13 @@ test.describe('操作审计', { tag: ['@admin'] }, () => {
     const query = page.getByRole('button', { name: '查询', exact: true })
     const keyword = page.locator('[data-testid="audit-username"] input')
     const dateFrom = page.locator('[data-testid="audit-date-from"] input')
-    // 只认列表请求：登录那条 POST 也在同一张网络上跑，判据带上方法与路径才不会等错眼。
+    // 只认列表请求：登录那条 POST 也在同一张网络上跑，判据带上方法与路径才不会等错眼；
+    // 统计带的 `/auth/audit-events/summary/` 前缀相同，必须显式排掉（否则会等到一次统计响应）。
     const nextList = () =>
       page.waitForResponse(
-        (r) => r.url().includes('/auth/audit-events/') && r.request().method() === 'GET',
+        (r) => r.url().includes('/auth/audit-events/')
+          && !r.url().includes('/summary/')
+          && r.request().method() === 'GET',
         { timeout: 20_000 },
       )
     /**
@@ -284,8 +291,9 @@ test.describe('操作审计', { tag: ['@admin'] }, () => {
     expect(decodeURIComponent(byEvent.request().url()), '事件条件没进请求 URL').toContain(
       'event=login_failure',
     )
-    // 第 3 列是事件（1 展开、2 时间）：每一格都得是中文标签，一格里出现码名就是标签表没接上。
-    const eventCells = rows.locator('td:nth-child(3)')
+    // 事件列每一格都带 data-testid="audit-event-cell"（列位置会随后续排版调整，别按 td:nth-child 抓）：
+    // 每一格都得是中文标签，一格里出现码名就是标签表没接上。
+    const eventCells = page.getByTestId('audit-event-cell')
     const cellCount = await eventCells.count()
     expect(cellCount, '按事件筛完一行都没有').toBeGreaterThan(0)
     for (let i = 0; i < cellCount; i += 1) {
@@ -311,7 +319,9 @@ test.describe('操作审计', { tag: ['@admin'] }, () => {
     // waitForResponse 那句本身就把「请求压根没发出去」那一半抓住了（超时即红）；
     // 这两句再补上另一半：回来的不是空态，清日期不会把结果清没。
     await expect(rows.first()).toBeVisible({ timeout: 15_000 })
-    await expect(table.locator('.el-empty')).toHaveCount(0)
+    // 空态组件换成了 Empty（`.dp-empty`）：这里仍要断「空态没被渲染出来」，
+    // 判据得跟着换类名 —— 留着旧 `.el-empty` 会变成一条恒真的假断言。
+    await expect(table.locator('.dp-empty')).toHaveCount(0)
     expect(await dateFrom.inputValue(), '重置后日期格没清空').toBe('')
 
     // ③ 每页条数：候选就是 pageSizes 那三个数（20 是 DRF 全局 PAGE_SIZE，50/100 由常量推出）。
@@ -330,15 +340,23 @@ test.describe('操作审计', { tag: ['@admin'] }, () => {
       'page_size=100',
     )
 
-    // ④ 展开行：贴的是原始 detail 的 JSON 树本身（未打码、未折行、不是摘要那一行的形状）。
-    //    这一条断的是「展开格给的是整份原文」；「原文里不该有口令」不归这里管，那道闸在写路径
+    // ④ 展开行分两层（本次重排的版式）：先给摊平的键值网格，原始 JSON 收在折叠区里。
+    //    网格那一眼断「键与值都读得出来」，原始 JSON 那一眼断「原文一字未改」；
+    //    「原文里不该有口令」不归这里管，那道闸在写路径
     //    （test/unit/audit.spec.ts 的 detail 键名 describe），reason 这个键名本来也不命中启发式。
     await keyword.fill(probe)
     const [rowResp] = await Promise.all([nextList(), query.click()])
     expect(rowResp.status(), await rowResp.text()).toBe(200)
     await expect(rows).toHaveCount(1)
     await rows.first().locator('.el-table__expand-icon').click()
-    const pre = table.locator('.el-table__expanded-cell .detail-json')
+    const expanded = table.locator('.el-table__expanded-cell')
+    // 网格：reason 这一对必须以「键 + 值」两格出现，而不是只有摘要那一行的 `reason=…` 串。
+    await expect(expanded.locator('.detail-grid__key')).toHaveText(['reason'])
+    await expect(expanded.locator('.detail-grid__value')).toHaveText(['unknown_user'])
+    // 展开行只是第一层；原始 JSON 在折叠区里，默认收起，点开后才可见 —— 不点这一下
+    // 下面那句 toBeVisible 会红（内容在 DOM 但因为 v-show 而不显示）。
+    await expanded.locator('.el-collapse-item__header').click()
+    const pre = expanded.locator('.detail-json')
     await expect(pre).toBeVisible({ timeout: 15_000 })
     const raw = (await pre.textContent()) ?? ''
     expect(raw, '展开格没贴出原始键名').toContain('"reason"')
@@ -359,7 +377,7 @@ test.describe('操作审计', { tag: ['@admin'] }, () => {
     await loginAs(page, 'admin')
     await sidebarLink(page, '操作审计').click()
     await expect(page).toHaveURL(/\/admin\/audit/)
-    const table = page.locator('.audit-table')
+    const table = page.getByTestId('audit-table')
     await expect(table.locator('tbody tr').first()).toBeVisible({ timeout: 15_000 })
 
     const dateFrom = page.locator('[data-testid="audit-date-from"] input')
@@ -369,7 +387,9 @@ test.describe('操作审计', { tag: ['@admin'] }, () => {
     await dismissDatePanel(page)
     const [resp] = await Promise.all([
       page.waitForResponse(
-        (r) => r.url().includes('/auth/audit-events/') && r.request().method() === 'GET',
+        (r) => r.url().includes('/auth/audit-events/')
+          && !r.url().includes('/summary/')
+          && r.request().method() === 'GET',
         { timeout: 20_000 },
       ),
       page.getByRole('button', { name: '查询', exact: true }).click(),
@@ -415,5 +435,113 @@ test.describe('操作审计', { tag: ['@admin'] }, () => {
     expect(widths.username, '账号输入框被压到 180 以下').toBeGreaterThanOrEqual(180)
     expect(widths.from, '起日期被压窄了').toBeGreaterThanOrEqual(190)
     expect(widths.to, '止日期被压窄了').toBeGreaterThanOrEqual(190)
+  })
+
+  /**
+   * 统计带：口径是后端固定的近 7 个自然日，与表格筛选解耦。
+   *
+   * 这条只证「接线」：带子渲染出来、总数是有数字的、窗口文案就是 7 天。数值本身的组织口径
+   * 由 T1（test/backend/test_audit_summary_api.py）钉着，浏览器里不重复算一遍账。
+   * 标签带 `@p2`：本文件其余用例都落在优先级桶里，未打标签的用例只会被 Edge 项目收走。
+   */
+  test('@p2 统计带渲染近七天口径：四格数值逐格绑到统计响应', async ({ page }) => {
+    await loginAs(page, 'admin')
+    // 统计是页面挂载后自己发的请求：waitForResponse 必须在 goto **之前**挂上。lessons R2④
+    // 禁的是「goto 返回之后再注册」（那中间有几百 ms 窗口，响应先到就永远等不到），
+    // 注册先于导航没有那个竞态。
+    const summaryResp = page.waitForResponse(
+      (r) => r.url().includes('/auth/audit-events/summary/') && r.request().method() === 'GET',
+      { timeout: 20_000 },
+    )
+    await page.goto('/admin/audit')
+    const body = (await (await summaryResp).json()) as {
+      total: number
+      login_failures: number
+      account_locks: number
+      account_changes: number
+    }
+    const band = page.getByTestId('audit-summary')
+    await expect(band).toBeVisible()
+    await expect(band).toContainText('近 7 天事件')
+    await expect(page.getByTestId('audit-summary-total')).toHaveText(String(body.total))
+    // 三个分项各断一次标签：只断总数的话，把登录失败/账号锁定/账号变更三格删掉、或把某一格
+    // 接到别的字段上，本用例仍然全绿 —— 统计带的语义就悄悄塌成「只有总数」。
+    await expect(band).toContainText('登录失败')
+    await expect(band).toContainText('账号锁定')
+    await expect(band).toContainText('账号变更')
+    // 标签对了、数值接错字段（三格互换）或某格退回 '—'，上面那组标签断言照样绿。这里把每一格
+    // 绑回本次响应的同名字段：`.audit-summary__value` 恰好 4 个（总数占 0 号位，它带
+    // data-testid="audit-summary-total"）⇒ nth(1/2/3) 对应登录失败/账号锁定/账号变更，
+    // 模板顺序与字段绑定任一漂移都会红。
+    const values = band.locator('.audit-summary__value')
+    await expect(values).toHaveCount(4)
+    await expect(values.nth(1)).toHaveText(String(body.login_failures))
+    await expect(values.nth(2)).toHaveText(String(body.account_locks))
+    await expect(values.nth(3)).toHaveText(String(body.account_changes))
+  })
+
+  /**
+   * 统计失败必须降级成「统计不可用」，且不能把取证主通路（表格）一起拖黑。
+   *
+   * 后端聚合查询挂了（500）只该影响统计带这一格：页面把两路取数分开收（统计的 `summaryError`
+   * 与列表的 `errored` 互不复用，见 AuditLogPage.vue 的 loadSummary/load）。这条用例同时钉两件事：
+   * ① 失败分支真的渲染了那句文案，且四个数值格被它替换掉；② 表格仍照常出数据 —— 删掉失败分支、
+   * 或让统计失败顺手清空 rows，这里都会红。
+   */
+  test('@p2 统计失败降级：统计带报「统计不可用」，表格照旧出数据', async ({ page }) => {
+    // 只拦统计那一发：列表 `/auth/audit-events/` 与它同前缀，所以路径必须锁到 `/summary/`。
+    await page.route('**/auth/audit-events/summary/**', (route) =>
+      route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }),
+    )
+    await loginAs(page, 'admin')
+    await page.goto('/admin/audit')
+    const band = page.getByTestId('audit-summary')
+    await expect(band).toBeVisible()
+    await expect(band).toContainText('统计不可用')
+    // 失败态是 v-if/v-else 的另一半：数值格（含总数）不该和这句文案同时在场。
+    await expect(page.getByTestId('audit-summary-total')).toHaveCount(0)
+    // 主通路不受牵连：表格第一行照样出来（行数由别的用例与 T1 钉，这里只要「没被拖黑」）。
+    await expect(page.getByTestId('audit-table').locator('tbody tr').first()).toBeVisible({
+      timeout: 15_000,
+    })
+  })
+
+  /**
+   * 快捷区间的判据（复审点出的 0 覆盖）：三颗按钮此前只出现在模板里，一条 e2e 都没点过。
+   *
+   * 只断「近 7 天」这一颗：三颗共用同一条 `setQuickRange`（只差天数），浏览器里证的是
+   * 「点了它真的把日期两格填好并发出一次带 date_from/date_to 的列表查询」。
+   * 覆盖边界要如实写：近 7 天有本条 e2e 覆盖；今日 / 近 30 天暂未单独覆盖
+   * （`test/unit/audit.spec.ts` 里**没有**快捷区间一族，别把窗口宽度记成 T2 已钉）。
+   * 两侧日期都按**本地日历天**算：页面 `setQuickRange` 用 `new Date()` 往回数 6 天，
+   * 与这里在测试进程里现算的同名值逐字比较；写成「近 7 天 = 6 天前」这个口径一旦漂移
+   * （比如改成自然周或 UTC 取日），这里当场红。
+   * 谓词里的 `/auth/audit-events/?` 把同前缀的 `/auth/audit-events/summary/` 挡在外面：
+   * 统计请求没有紧跟路径的 `?`，否则可能被它先满足（同文件其他用例的排法）。
+   */
+  test('@p2 快捷区间「近 7 天」：两格日期按本地日历天进列表请求', async ({ page }) => {
+    await loginAs(page, 'admin')
+    await sidebarLink(page, '操作审计').click()
+    await expect(page).toHaveURL(/\/admin\/audit/)
+    // 等默认列表落一屏再点：快捷区间复用同一条 load()，先有一次在途请求时断言会挑错那一发。
+    await expect(page.getByTestId('audit-table').locator('tbody tr').first()).toBeVisible({
+      timeout: 15_000,
+    })
+
+    const today = new Date()
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6)
+    const fmt = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+    const [req] = await Promise.all([
+      page.waitForRequest(
+        (r) => r.url().includes('/auth/audit-events/?') && r.url().includes('date_from='),
+        { timeout: 20_000 },
+      ),
+      page.getByRole('button', { name: '近 7 天' }).click(),
+    ])
+    const url = new URL(req.url())
+    expect(url.searchParams.get('date_from'), '「近 7 天」的起点不是今天往前第 6 天').toBe(fmt(start))
+    expect(url.searchParams.get('date_to'), '「近 7 天」的终点不是今天').toBe(fmt(today))
   })
 })

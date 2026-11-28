@@ -21,6 +21,10 @@ from apps.common.grid_filters import (
     apply_sort as _apply_sort,
 )
 from apps.datafiles.column_profile import COLUMN_PROFILE_KEYS, build_column_profile
+from apps.datafiles.combination_service import (
+    ensure_batch_combination,
+    normalize_batch_name,
+)
 from apps.datafiles.models import DataFile, ParseHistory
 from apps.datafiles.serializers import DataFileSerializer, ParseHistorySerializer
 from apps.datafiles.services import (
@@ -28,6 +32,7 @@ from apps.datafiles.services import (
     get_cached_fail_data,
     evict_parse_cache_for_paths,
 )
+from apps.datafiles.census_cache import get_cached_test_item_census
 from apps.datafiles.utils import extract_product_code, resolve_file_path
 from apps.analysis.services.statistics import (
     build_col_meta,
@@ -72,6 +77,29 @@ class ParseHistoryListView(ListAPIView):
 
 # ag-grid IRM 的 filterModel/sortModel 算子本体在 apps/common/grid_filters.py：
 # 导出 worker（spawn 子进程，无 Django）要用同一套算子，逻辑不能有两份。
+
+
+def _col_meta_json_with_census(df, metadata, census):
+    """把首包普查计数并进 ``col_meta``，返回要拼进响应体的 JSON 串。
+
+    口径（普查缓存，见 ``apps/datafiles/census_cache.py``）只在 page==1 取，所以这里
+    只服务首包；page>1 仍用解析侧预序列化的那份串（``metadata['col_meta_json']``），零重算。
+    ``metadata['col_meta']`` 是缓存条目的共享对象（``detect_fail`` 等消费方按 dict 读），
+    逐项 ``dict(v)`` 复制后再写 —— 就地改会污染后续所有请求的 col_meta。
+    普查缓存里还带着仪表板用的 total 字段，这里只挑表头需要的两项，避免漏进查看数据载荷。
+    """
+    raw = metadata.get('col_meta')
+    if not isinstance(raw, dict):
+        try:
+            raw = json.loads(metadata.get('col_meta_json') or '{}')
+        except (TypeError, ValueError):
+            raw = {}
+    col_meta = {k: dict(v) for k, v in (raw or build_col_meta(df, metadata)).items()}
+    for param, counts in census.items():
+        if param in col_meta:
+            col_meta[param]['valid_count'] = counts['valid_count']
+            col_meta[param]['only_item_fail_count'] = counts['only_item_fail_count']
+    return json.dumps(col_meta, ensure_ascii=False)
 
 
 class DataBrowserView(APIView):
@@ -155,6 +183,23 @@ class DataBrowserView(APIView):
 
         fail_set = set(fail_indices)
 
+        # 表头普查（有效 N / 仅本项 Fail N）只在首包下发，且必须在**任何展示筛选之前**
+        # 基于完整帧计算：它是表头口径，不随用户勾选站点/pass/filter_model 变化
+        # （2026-11-26 设计 §"browse 首包"，口径本体在 calculate_test_item_census）。
+        census = {}
+        if page == 1:
+            # 每文件每个内容版本只算一次（与仪表板 summary 共用）；page>1 不付这笔钱。
+            census = get_cached_test_item_census(datafile, df, metadata)
+        # 预序列化串同样在筛选前定稿：census 非空就并进 col_meta 现序列化一次，
+        # 否则沿用解析侧那份串（B5：page>1 与无普查时一字不改）。
+        if census:
+            col_meta_json = _col_meta_json_with_census(df, metadata, census)
+        else:
+            col_meta_json = (metadata.get('col_meta_json')
+                             or json.dumps(metadata.get('col_meta')
+                                           or build_col_meta(df, metadata),
+                                           ensure_ascii=False))
+
         # page==1 时下发前端所需的全文件元信息（口径 = 解析时算好的 column_profile）
         site_options: list = []
         numeric_columns: list = []
@@ -236,10 +281,7 @@ class DataBrowserView(APIView):
             + ',"page_size":' + str(page_size)
             + ',"total_pages":' + str((total + page_size - 1) // page_size)
             + ',"fail_row_count":' + str(fail_row_count)
-            + ',"col_meta":' + (metadata.get('col_meta_json')
-                                or json.dumps(metadata.get('col_meta')
-                                              or build_col_meta(df, metadata),
-                                              ensure_ascii=False))
+            + ',"col_meta":' + col_meta_json
             + ',"bin_column":' + json.dumps(get_bin_column_name(datafile.format_type), ensure_ascii=False)
             + ((',"site_options":' + json.dumps(site_options, ensure_ascii=False) + ',"numeric_columns":' + json.dumps(numeric_columns, ensure_ascii=False)
                 + ',"system_columns":' + json.dumps(system_columns, ensure_ascii=False)
@@ -447,9 +489,25 @@ class DataConsistencyCheckView(APIView):
         rolls back the rest; failures are counted in skipped_count."""
         imported_count = 0
         skipped_count = 0
-        for fp, batch_name, sub_batch in _scan_orphaned_disk(user):
+        combos = {}
+        for fp, raw_name, sub_batch in _scan_orphaned_disk(user):
+            # 批次组合自动挂接（与 BatchDirImportView 同语义），每个批次只 ensure 一次；
+            # 磁盘目录名不可信：先规范化，行与组合都用同一个键；规范化失败只放弃挂接，
+            # 不影响逐文件注册（行仍按磁盘名登记，修复中心可见）。
             try:
-                register_import_row(user, fp, 'batch', batch_name, sub_batch)
+                batch_name = normalize_batch_name(raw_name)
+            except ValueError:
+                logger.warning(
+                    '_import_orphaned_disk: invalid batch name %r, '
+                    'files keep no combination', raw_name)
+                batch_name = raw_name
+                combos.setdefault(batch_name, None)
+            if batch_name not in combos:
+                combos[batch_name] = ensure_batch_combination(user, batch_name)
+            try:
+                register_import_row(
+                    user, fp, 'batch', batch_name, sub_batch,
+                    combination=combos[batch_name])
                 imported_count += 1
             except Exception:
                 logger.warning(

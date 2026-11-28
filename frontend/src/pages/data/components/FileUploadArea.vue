@@ -16,12 +16,12 @@
           />
         </label>
         <label class="upload-option">
-          <span>批次号（可选）</span>
+          <span>批次号（可选，仅 ZIP 批次导入生效）</span>
           <el-input
             v-model="batchNo"
             maxlength="40"
             placeholder="留空则使用解析批次号"
-            aria-label="上传批次号（可选）"
+            aria-label="上传批次号（可选，仅 ZIP 生效）"
             data-testid="import-batch-no"
           />
         </label>
@@ -98,11 +98,9 @@ const selectedCombination = computed(() =>
   props.combinations.find((combo) => combo.id === selectedCombinationId.value) ?? null,
 )
 const managedTagKeys = computed(() => {
+  // 普通组合的系统标签只有组合名（批次号只属于批次语境，2026-11-26 口径）。
   const name = selectedCombination.value?.name.trim()
-  if (!name) return new Set<string>()
-  const keys = new Set([name.toLowerCase()])
-  if (batchNo.value.trim()) keys.add(`${name} / ${batchNo.value.trim()}`.toLowerCase())
-  return keys
+  return name ? new Set([name.toLowerCase()]) : new Set<string>()
 })
 
 watch(() => props.combinationId, (value) => {
@@ -146,12 +144,18 @@ async function handleUpload(options: { file: File }) {
   uploadProgress.value = 0
   const tags = sanitizeManualTags(manualTags.value)
   manualTags.value = tags
+  // ZIP 由后端解压注册为批次，批次组合自动创建 —— 手动选择的组合对它无效，直接省略。
+  const isZip = /\.zip$/i.test(options.file.name)
+  if (isZip && selectedCombinationId.value != null) {
+    ElMessage.warning('ZIP 压缩包会自动生成批次组合，已忽略手动选择的组合')
+  }
   try {
     const { data } = await datafilesApi.upload(options.file, (pct: number) => {
       uploadProgress.value = pct
     }, {
-      combinationId: selectedCombinationId.value,
-      batchNo: batchNo.value.trim(),
+      combinationId: isZip ? null : selectedCombinationId.value,
+      // 批次号只对 ZIP 批次导入生效；CSV 单文件上传不再发送批次号。
+      batchNo: isZip ? batchNo.value.trim() : '',
       tags,
     })
     // ZIP 批量导入时后端返回该 zip 注册的文件数；csv 单文件保持原提示

@@ -24,6 +24,7 @@ from apps.analysis.services.statistics import (
     get_1d_from,
     filter_finite,
     build_fail_mask,
+    build_only_item_fail_mask,
     build_col_meta,
     ensure_numeric,
     filter_bin1_rows,
@@ -31,6 +32,8 @@ from apps.analysis.services.statistics import (
     get_coord_columns,
     compute_wafer_fail_data,
 )
+from apps.analysis.services.statistics.helpers import dedupe_by_coordinate
+from apps.datafiles.services import get_cached_fail_data
 from apps.analysis.services.data_services import (
     compute_wafer_geometry,
     compute_wafer_zone_stats,
@@ -49,6 +52,7 @@ from ._helpers import (
     get_bool_param,
     get_cpk_b_threshold,
     parse_filter_flags,
+    parse_and_apply_exclusions,
     cached_low_cpk_items,
 )
 
@@ -108,6 +112,15 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
         df, datafile, metadata, err = _load_df_from_request(request)
         if err:
             return error_response(err)
+        # 请求级排除先于一切统计派生（与 histogram 同一步骤次序）
+        df, _excluded_count, _exclusion_rules, excl_err = \
+            parse_and_apply_exclusions(request, df)
+        if excl_err is not None:
+            return excl_err
+        # 「仅此项 Fail」资格按排除后的完整帧判定：df_fail_base 必须在 bin1
+        # 收窄之前捕获，否则收窄会改变「到达测试项」的先后关系。
+        df_fail_base = df
+        site_only_item_fail = get_bool_param(request, 'site_only_item_fail')
 
         param = get_param(request, 'param')
         if not param:
@@ -137,14 +150,44 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
             range_type, stats, custom_low, custom_high)
 
         site_idx = get_1d_from(df, site_col)
-        site_result = compute_site_stats(
-            data_series, site_idx, lower_limit, upper_limit,
-            None, None, False
+        site_index = site_idx.loc[data_series.index]
+        # 2026-11-27 起 `site_data` 恒为原表口径；开关只决定是否**追加**
+        # `site_data_only_item_fail`（与 histogram 内嵌结果逐字段一致）。
+        site_result = (
+            compute_site_stats(
+                data_series, site_index, lower_limit, upper_limit,
+                None, None, False
+            ) if len(data_series) else []
         )
+        site_only_result = None
+        if site_only_item_fail:
+            # 缓存命中与 histogram 同源（parse-cache 同族 fail 缓存）；
+            # 缓存不可用时现算，判据口径不随数据来源变化。
+            fail_indices, _fail_cols, fail_cells, _borderline = \
+                get_cached_fail_data(datafile.id, request.user.pk, datafile)
+            if fail_cells is None:
+                fail_indices, _fail_cols, fail_cells = detect_fail_data(
+                    df_fail_base, metadata)
+            eligible = build_only_item_fail_mask(
+                df_fail_base, metadata, param,
+                fail_indices=fail_indices, fail_cells=fail_cells,
+            ).reindex(df.index, fill_value=False).reindex(
+                data_series.index, fill_value=False)
+            only_series = data_series[eligible]
+            only_index = site_index.loc[only_series.index]
+            site_only_result = (
+                compute_site_stats(
+                    only_series, only_index, lower_limit, upper_limit,
+                    None, None, False
+                ) if len(only_series) else []
+            )
 
+        # 空序列返回 []（开关不开时第二份数组为 None）：本特性有意改变的
+        # 响应形状，勿回退成「只剩 ALL Site 全 0 行」的旧行为。
         return Response(clean_data({
             'param': param,
             'site_data': site_result,
+            'site_data_only_item_fail': site_only_result,
         }))
 
     @action(detail=False, methods=['get', 'post'])
@@ -168,6 +211,9 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
             return error_response(
                 'no_coord_columns', '该文件没有坐标列（X_COORD/Y_COORD），无法分区统计')
 
+        # 坐标守卫之后立刻去重：几何、判定与分区都必须按 die 算，
+        # 否则重测记录会把同一个 die 数两次。
+        df, dedupe = dedupe_by_coordinate(df, x_col, y_col)
         xs = pd.to_numeric(get_1d_from(df, x_col), errors='coerce')
         ys = pd.to_numeric(get_1d_from(df, y_col), errors='coerce')
         finite = xs.notna() & ys.notna()
@@ -180,6 +226,7 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
             'wafer': geometry,
             'zones': compute_wafer_zone_stats(
                 xs.tolist(), ys.tolist(), fail_mask.tolist(), geometry),
+            'dedupe': dedupe,
         }))
 
     @action(detail=False, methods=['get', 'post'])
@@ -197,6 +244,10 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
         df, datafile, metadata, err = _load_df_from_request(request)
         if err:
             return error_response(err)
+
+        # 去重先于 only-fail / low-CPK / bin1 等用户筛选：后面每个开关都按
+        # 「每个 die 最新一条」判定，与晶圆图/仪表板同一份 die 口径。
+        df, dedupe = dedupe_by_coordinate(df)
 
         params = get_param_list(request,'params')
         method = get_param(request, 'method', 'pearson')
@@ -220,9 +271,13 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
             fail_items = set(calculate_fail_test_item_statistics(df, metadata).keys())
         low_cpk_items = None
         if flags['only_low_cpk']:
+            # frame_key：本端点算在**去重后**的 die 帧上，单文件/直方图端点算在原始
+            # 行帧上；同一 datafile+阈值下两帧的集合不同，必须各占一条缓存键，否则
+            # 谁先算谁把对方污染（结果随 tab 顺序漂移）。
             low_cpk_items = cached_low_cpk_items(
                 datafile, df, metadata,
-                cpk_threshold, iqr_multiplier, flags['data_only_bin1'])
+                cpk_threshold, iqr_multiplier, flags['data_only_bin1'],
+                frame_key='coord-dedupe')
         if flags['data_only_bin1']:
             df = filter_bin1_rows(df, metadata)
 
@@ -262,6 +317,7 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
             'filename': datafile.filename,
             'total_params': total_params,
             'truncated': truncated,
+            'dedupe': dedupe,
             **result
         }))
 
@@ -304,6 +360,11 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
         df, datafile, metadata, err = _load_df_from_request(request)
         if err:
             return error_response(err)
+        # 请求级排除先于一切统计派生（与 histogram 同一步骤次序）
+        df, _excluded_count, _exclusion_rules, excl_err = \
+            parse_and_apply_exclusions(request, df)
+        if excl_err is not None:
+            return excl_err
 
         params = get_param_list(request,'params')
         group_by = get_param(request, 'group_by')

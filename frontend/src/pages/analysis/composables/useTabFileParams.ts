@@ -1,6 +1,7 @@
 import { onScopeDispose, watch, type Ref } from 'vue'
 import api from '../../../api'
 import type { DataFile } from '../../../types'
+import type { ExclusionRule } from '../exclusionRules'
 import { recallFileId, pickFallbackFile } from './fileMemory'
 
 /**
@@ -34,6 +35,8 @@ export type TabFilterPayload = {
   only_fail_test_item?: boolean
   only_low_cpk?: boolean
   iqr_multiplier?: number
+  /** 请求级排除规则：列表本身也按排除后的帧算，全排除时后端回 400 empty_exclusions */
+  exclusions?: ExclusionRule[]
 }
 
 const DEBOUNCE_MS = 250

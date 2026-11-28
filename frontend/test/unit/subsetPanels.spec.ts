@@ -217,6 +217,28 @@ describe('空态 — result 为 null 不写 error（面板据此渲染无重试�
     expect(panel.loading).toBe(false)
   })
 
+  it('后端 400 empty_exclusions（全部行被排除）→ 同空态，不写 error', async () => {
+    const store = useSingleTabStore()
+    const api = useSubsetPanels()
+    api.clearAll()
+    store.fileId = 1
+    store.selectedParam = 'P1'
+    await nextTick()
+
+    // 主图排除规则把该文件所有行都排掉时，子集请求与主图同口径，后端前置守卫回
+    // 400 {code:'empty_exclusions'}（apps/analysis/views/_helpers.py）。它和
+    // empty_selection 一样是「没有可算的数据」的空态：写 error 会让面板弹
+    // ErrorBanner+重试按钮，而重试必然再次 400 —— 用户看到的该是中性 el-empty。
+    post.mockRejectedValue({ response: { data: { code: 'empty_exclusions', message: '排除后没有剩余数据，请调整或清除排除规则' } } })
+    api.create({ kind: 'value_range', lo: 0.75, hi: 0.85 })
+    const panel = api.panels.value[0]
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(panel.result).toBeNull()
+    expect(panel.error, 'empty_exclusions 是空态，不得写 error（否则显示重试按钮）').toBeNull()
+    expect(panel.loading).toBe(false)
+  })
+
   it('真实失败（网络/其它错误码）仍写 error → 保留重试', async () => {
     const store = useSingleTabStore()
     const api = useSubsetPanels()
@@ -233,5 +255,50 @@ describe('空态 — result 为 null 不写 error（面板据此渲染无重试�
     expect(panel.result).toBeNull()
     expect(panel.error, '真实失败必须写 error，面板据此显示 ErrorBanner+重试').toBe('服务器内部错误')
     expect(panel.loading).toBe(false)
+  })
+})
+
+describe('排除规则变化 → 已有子集面板重算（派生数据，不是快照）', () => {
+  beforeEach(() => {
+    setActivePinia(pinia)
+    post.mockReset()
+  })
+
+  it('store.exclusionRules 被替换 → 同一 panel 以新规则重发，param 与 selection 不变', async () => {
+    const store = useSingleTabStore()
+    const api = useSubsetPanels()
+    // 先清面板再复位规则/文件/参数：否则这些复位会命中上一条用例遗留的面板，
+    // 抢先发请求把 post 计数弄脏。
+    api.clearAll()
+    store.exclusionRules = []
+    store.fileId = 1
+    store.selectedParam = 'P1'
+    await nextTick()
+
+    const panel = fakePanel()
+    api.panels.value = [panel]
+    post.mockResolvedValue({ data: { results: { P1: { total_count: 3 } } } })
+
+    // 承重：主图排除变了而子集还按旧帧算，就是同屏两个口径。规则变化必须对
+    // 已存在面板全部重算（不重建面板：id/param/选区都不该被动）。
+    const rules = [{ kind: 'value_range' as const, param: 'VCC', lo: 1.2, hi: 1.8 }]
+    store.exclusionRules = rules
+    await nextTick()
+
+    expect(post, '规则变化必须对已有面板重算（一次，不多不少）').toHaveBeenCalledTimes(1)
+    const body = post.mock.calls[0][1]
+    expect(body.exclusions, '重算请求必须继承新规则').toEqual(rules)
+    expect(body.params).toEqual(['P1'])
+    expect(body.selection).toEqual({ kind: 'value_range', lo: 0, hi: 1 })
+    expect(api.panels.value.length).toBe(1)
+    expect(panel.id).toBe(1)
+    expect(panel.param, '重算不得改面板参数').toBe('P1')
+    expect(panel.selection, '重算不得改面板选区').toEqual({ kind: 'value_range', lo: 0, hi: 1 })
+
+    // 响应缺 selection_serials：选区保持 value_range（冻结），结果照常落地
+    await new Promise((r) => setTimeout(r, 0))
+    expect(panel.result).toEqual({ total_count: 3 })
+    expect(panel.selection).toEqual({ kind: 'value_range', lo: 0, hi: 1 })
+    expect(panel.error).toBeNull()
   })
 })

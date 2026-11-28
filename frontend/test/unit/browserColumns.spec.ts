@@ -84,6 +84,26 @@ describe('buildBrowserColumnDefs', () => {
     expect(byField.B.headerTooltip).toBeUndefined()
   })
 
+  it('有普查计数时追加第三行与 tooltip', () => {
+    const byField = Object.fromEntries(defs({
+      colMeta: {
+        A: { unit: 'ohm', min: '0', max: '2', valid_count: 7, only_item_fail_count: 3 },
+      },
+    }).map((d: any) => [d.field, d]))
+    expect(byField.A.headerName).toBe('A (ohm)\n[0, 2]\nValid 7 · Only Fail 3')
+    expect(byField.A.headerClass).toBe('dp-header-2l dp-header-3l')
+    expect(byField.A.headerTooltip).toContain('Valid 7')
+    expect(byField.A.headerTooltip).toContain('Only Fail 3')
+    // 介绍书承诺「悬停表头可看完整解释（含测试顺序按文件列顺序）」——文案必须真的在 tooltip 里
+    expect(byField.A.headerTooltip).toContain('测试顺序按文件列顺序')
+  })
+
+  it('无计数时仍保持两行且不挂三行类', () => {
+    const byField = Object.fromEntries(defs().map((d: any) => [d.field, d]))
+    expect(byField.A.headerName).toBe('A (ohm)\n[0, 2]')
+    expect(byField.A.headerClass).toBe('dp-header-2l')
+  })
+
   it('单边规格以 - 占位', () => {
     const byField = Object.fromEntries(
       defs({ colMeta: { A: { unit: 'V', min: '', max: '5' } } }).map((d: any) => [d.field, d]),

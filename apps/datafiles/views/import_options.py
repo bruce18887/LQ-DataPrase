@@ -34,13 +34,25 @@ def resolve_owned_combination(request, raw_id, required=False):
     return combination, None
 
 
-def parse_import_options(request):
-    """Return ``(combination, batch_no, manual_tags, error_response)``."""
-    combination, error = resolve_owned_combination(
-        request, request.data.get('combination_id'),
-    )
+def parse_import_options(request, allow_combination=True):
+    """Return ``(combination, batch_no, manual_tags, error_response)``.
+
+    ``allow_combination=False`` is used by batch-shaped imports (ZIP / batch
+    directory / SFTP): their combination is derived automatically from the
+    batch name, so any ``combination_id`` in the body is rejected outright —
+    including a whitespace-only value, which would otherwise resolve to None.
+    """
+    raw_combination_id = request.data.get('combination_id')
+    if not allow_combination and raw_combination_id not in (None, ''):
+        return None, None, None, error_response(
+            'batch_combination_automatic', '批次导入不接受 combination_id')
+
+    combination, error = resolve_owned_combination(request, raw_combination_id)
     if error is not None:
         return None, None, None, error
+    if combination is not None and combination.kind != 'lab':
+        return None, None, None, error_response(
+            'combination_kind_mismatch', '单文件上传只能使用普通组合')
 
     raw_tags = request.data.get('tags')
     if raw_tags is None or raw_tags == '':
@@ -62,19 +74,18 @@ def parse_import_options(request):
         batch_no = normalize_batch_no(request.data.get('batch_no'))
     except ValueError as exc:
         return None, None, None, error_response('validation_error', str(exc))
+    # 批次号只属于批次语境：单文件上传（allow_combination=True）不接受批次号。
+    if allow_combination and batch_no:
+        return None, None, None, error_response(
+            'validation_error', '单文件上传不支持批次号，请使用 ZIP 批次导入')
     return combination, batch_no, manual_tags, None
 
 
 def parse_combine_options(request):
-    """Return only explicitly supplied combination fields for physical combine."""
-    combination, error = resolve_owned_combination(
-        request, request.data.get('combination_id'),
-    )
-    if error is not None:
-        return None, error
+    if request.data.get('combination_id') not in (None, ''):
+        return None, error_response(
+            'batch_combination_automatic', '批次组合由批次自动维护')
     updates = {}
-    if combination is not None:
-        updates['combination'] = combination
     if 'batch_no' in request.data:
         try:
             updates['batch_no'] = normalize_batch_no(request.data.get('batch_no'))

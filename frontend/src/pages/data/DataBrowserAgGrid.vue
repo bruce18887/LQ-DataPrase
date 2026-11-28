@@ -141,7 +141,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, onDeactivated } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { AgGridVue } from 'ag-grid-vue3'
 import { Refresh, Download, Document } from '@element-plus/icons-vue'
 import { datafilesApi } from '../../api/datafiles'
@@ -164,12 +164,14 @@ import { useGridHeight } from './composables/useGridHeight'
 import { useHeaderMenu } from './composables/useHeaderMenu'
 import { useIrmSizing } from './composables/useIrmSizing'
 import { useRowHighlight } from './composables/useRowHighlight'
+import { useDeferredPurgeOnDeactivate } from './components/browser/useDeferredPurge'
 import {
   buildBrowserAutoSizeStrategy,
   buildBrowserColumnDefs,
   buildBrowserDefaultColDef,
   buildBrowserRowClassRules,
   resolveDisplayCols,
+  type BrowserColMeta,
 } from './components/browser/browserColumns'
 import { zipBrowserRows } from './components/browser/browserRows'
 
@@ -224,12 +226,12 @@ onUnmounted(() => {
   markGridDead() // grid 随组件一起销毁：此后任何 purge/滚动都不许再打到它（AG Grid #26）
 })
 
-// 非激活就交出块缓存：v-show 的隐藏标签/隐藏 section 仍保持挂载（DataManagement.vue:43,57），千列文件的整叠驻留块常驻就是生产那次 oom 的体积
-onDeactivated(() => purgeCacheIfAlive()) // 整页离开走这条（MainLayout.vue:12 keep-alive）
-watch(() => props.active, (v) => { if (v === false) purgeCacheIfAlive() }) // 标签间切换走这条
+// 非激活就交出块缓存：v-show 的隐藏标签/隐藏 section 仍保持挂载（DataManagement.vue:43,57），千列文件的整叠驻留块常驻就是生产那次 oom 的体积；整页离开给 60s 宽限，快速来回不重拉
+useDeferredPurgeOnDeactivate(() => purgeCacheIfAlive()) // 整页离开走这条（MainLayout.vue:12 keep-alive）
+watch(() => props.active, (v) => { if (v === false) purgeCacheIfAlive() }) // 标签间切换走这条（立刻清）
 
 const allCols = ref<string[]>([])
-const colMeta = ref<Record<string, { unit: string; min: string; max: string }>>({})
+const colMeta = ref<Record<string, BrowserColMeta>>({})
 const numericColumns = ref<string[]>([])
 const siteOptions = ref<string[]>([])
 // Bin 列与序列列由后端 page==1 权威下发（bin_column / serial_column）。
@@ -262,8 +264,6 @@ const {
   isSystemCol: (c) => systemCols.value.includes(c),
   closeOtherMenu: () => closeBinMenu(),
 })
-
-// 统一右键路由（表头 / 序列号行菜单 / Bin fail 菜单 / 浏览器原生）
 
 // 系统列（记录级列）：恒显示且排在测试列之前，由后端按文件格式权威下发
 // （/browse/ page==1 的 system_columns，来源 apps.datafiles.parsers.SYSTEM_COLUMNS）。
@@ -511,15 +511,15 @@ const browseSource: IDatasource = {
 /** 身份随 (fileId, blockSize, maxBlocks) 更换 ⇒ 逼 ag-grid `setDatasource → resetCache` 重取 cacheParams 快照（为什么必须换身份：useIrmSizing.keyedDatasource） */
 const datasource = computed(() => keyedDatasource(browseSource))
 
-/** 首块（或代次最新块）响应的元信息落地；每块响应都带 headers/col_meta/bin_column */
+/** 首块（或代次最新块）响应的元信息落地；headers/col_meta/bin_column 每块都带，但内容不全等 */
 function applyMeta(d: any) {
-  // headers/col_meta 是**文件级**元信息：IRM 每滚一块都重传一份内容相同、引用不同的对象，
-  // 无条件赋值 ⇒ columnDefs computed 每块重算、ag-grid 重建整套列（本仓真实文件列数达
-  // 1,728，见 useIrmSizing.ts:7）。换文件时上面两处清理已把它们置空，所以
-  // 「空 = 还没落地」就是精确的「每文件只写一次」判据，不需要额外标志位。
+  // headers/col_meta 是**文件级**元信息：IRM 每滚一块都重传一份、引用不同的对象，
+  // 无条件赋值 ⇒ columnDefs computed 每块重算、ag-grid 重建整套列（真实文件列数达 1,728，
+  // 见 useIrmSizing.ts:7）。换文件时上面两处清理已置空，「空 = 还没落地」即精确的
+  // 「每文件只写一次」；首写胜出是刻意的 —— 普查计数只在 page1 的 col_meta 里，page>1 不带。
   if (!allCols.value.length) {
     allCols.value = d.headers ?? []
-    colMeta.value = (d.col_meta ?? {}) as Record<string, { unit: string; min: string; max: string }>
+    colMeta.value = d.col_meta ?? {}
   }
   rowCount.value = d.total ?? 0
   failRowCount.value = d.fail_row_count ?? 0

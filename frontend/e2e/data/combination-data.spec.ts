@@ -1,164 +1,45 @@
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { test, expect } from '@playwright/test'
 import { gotoApp } from '../helpers/nav'
 import { deleteBatchQuiet, deleteFilesByNameQuiet } from '../helpers/cleanup'
 import { popperOf } from '../helpers/elplus'
+import {
+  COMBINATION_CSV,
+  captureArea,
+  captureDialog,
+  createCombination,
+  deleteCombinationById,
+  deleteCombinationByName,
+  expectTokenColor,
+  openCombinationTab,
+  pickLabCombination,
+  selectCombination,
+  uploadCombinationFile,
+} from '../helpers/combination'
 
-const CSV = [
-  '[GENERAL],',
-  'Tester_Type,GenericTester,',
-  '[Data]',
-  'col1,col2',
-  'u1,u2',
-  'min1,min2',
-  'max1,max2',
-  '1,2',
-  '',
-].join('\n')
-
-async function openCombinationTab(page: Page) {
-  await page.locator('.tabs-nav .tab-btn').filter({ hasText: '组合数据' }).click()
-  await expect(page.getByTestId('combination-upload')).toBeVisible()
-}
-
-async function expectTokenColor(locator: Locator, property: 'color' | 'backgroundColor', token: string) {
-  const { actual, expected } = await locator.evaluate((el, input) => {
-    const probe = document.createElement('span')
-    probe.style[input.property] = `var(${input.token})`
-    document.body.appendChild(probe)
-    const expected = getComputedStyle(probe)[input.property]
-    probe.remove()
-    return { actual: getComputedStyle(el)[input.property], expected }
-  }, { property, token })
-  expect(actual, `${token} 应驱动 ${property}`).toBe(expected)
-}
-
-async function captureArea(
-  page: Page,
-  testInfo: import('@playwright/test').TestInfo,
-  theme: string,
-  step: string,
-  target: Locator,
-) {
-  await expect(target).toBeVisible()
-  const shot = testInfo.outputPath(`combination-${theme}-${step}.png`)
-  await page.screenshot({ path: shot })
-  await testInfo.attach(`combination-${theme}-${step}`, { path: shot, contentType: 'image/png' })
-}
-
-async function captureDialog(page: Page, testInfo: import('@playwright/test').TestInfo, theme: string, step: string) {
-  const target = step === 'delete' ? page.locator('.el-message-box') : page.locator('.el-dialog')
-  await expect(target).toBeVisible()
-  await expect(target).toHaveCSS('opacity', '1')
-  await expect(page.locator('.el-overlay').filter({ has: target })).toHaveCSS('opacity', '1')
-  const shot = testInfo.outputPath(`combination-${theme}-${step}.png`)
-  await page.screenshot({ path: shot })
-  await testInfo.attach(`combination-${theme}-${step}`, { path: shot, contentType: 'image/png' })
-}
-
-async function deleteCombinationByName(page: Page, name: string) {
-  await page.evaluate(async (comboName) => {
-    const token = localStorage.getItem('access_token')
-    const headers = token ? { Authorization: `Bearer ${token}` } : {}
-    const resp = await fetch('/api/v1/combinations/', { headers })
-    const rows = await resp.json()
-    const row = rows.find((item: { name: string }) => item.name === comboName)
-    if (row) {
-      await fetch(`/api/v1/combinations/${row.id}/`, { method: 'DELETE', headers })
-    }
-  }, name)
-}
-
-async function createCombination(page: Page, name: string): Promise<number> {
-  return page.evaluate(async (comboName) => {
-    const token = localStorage.getItem('access_token')
-    const resp = await fetch('/api/v1/combinations/', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({ name: comboName }),
-    })
-    if (!resp.ok) throw new Error(`创建组合失败：${resp.status} ${await resp.text()}`)
-    return (await resp.json()).id as number
-  }, name)
-}
-
-async function uploadCombinationFile(
-  page: Page,
-  combinationId: number | null,
-  filename: string,
-  batchNo?: string,
-  tags?: string[],
-): Promise<number> {
-  const token = await page.evaluate(() => localStorage.getItem('access_token'))
-  const response = await page.request.post('/api/v1/upload/', {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    multipart: {
-      file: { name: filename, mimeType: 'text/csv', buffer: Buffer.from(CSV) },
-      last_modified: String(Date.now()),
-      ...(combinationId !== null ? { combination_id: String(combinationId) } : {}),
-      ...(batchNo !== undefined ? { batch_no: batchNo } : {}),
-      ...(tags !== undefined ? { tags: JSON.stringify(tags) } : {}),
-    },
-    failOnStatusCode: false,
-  })
-  expect(response.status(), await response.text()).toBe(201)
-  const created = await response.json() as Array<{ id: number }>
-  expect(created).toHaveLength(1)
-  return created[0].id
-}
-
-async function selectCombination(page: Page, name: string) {
-  await page.getByTestId('combination-select').click()
-  await page.locator('.dp-combination-select-popper .el-select-dropdown__item')
-    .filter({ hasText: name }).click()
-  await expect(page.getByTestId('combination-current-name')).toHaveText(name)
-}
-
-async function clearCombination(page: Page) {
-  const select = page.getByTestId('combination-select')
-  await select.hover()
-  await select.locator('.el-select__clear').click()
-}
-
-async function getUngroupedCount(page: Page) {
-  return page.evaluate(async () => {
-    const token = localStorage.getItem('access_token')
-    const response = await fetch('/api/v1/files/?page_size=10000&include_hidden=1', {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-    if (!response.ok) throw new Error(`读取未分组文件失败：${response.status}`)
-    const body = await response.json()
-    const rows = Array.isArray(body) ? body : body.results
-    return rows.filter((row: { combination_id: number | null }) => row.combination_id == null).length
-  })
-}
-
-test.describe('组合数据', { tag: ['@p2', '@data'] }, () => {
+test.describe('组合管理', { tag: ['@p2', '@data'] }, () => {
   for (const theme of ['light', 'night'] as const) {
     test(`${theme}：创建、重命名与删除组合`, async ({ page }, testInfo) => {
       await page.addInitScript((value) => localStorage.setItem('theme', value), theme)
       await gotoApp(page, '/data')
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
       await openCombinationTab(page)
-      await expect(page.getByTestId('combination-select').getByRole('combobox'))
-        .toHaveAttribute('aria-label', '当前组合')
+      await expect(page.getByTestId('combination-select')).toHaveCount(0)
+      // 组合页不再有「未分组文件」伪范围：未选中组合时只显示空状态
+      await expect(page.getByTestId('combination-row-select-ungrouped')).toHaveCount(0)
+      await expect(page.getByTestId('combination-detail-empty')).toBeVisible()
 
       const name = `e2e_combo_${theme}_${Date.now()}`
       const renamed = `${name}_lab`
       try {
         await page.getByTestId('combination-create').click()
         await expect(page.getByTestId('combination-name-input')).toBeFocused()
-        await expectTokenColor(page.locator('.combination-toolbar'), 'backgroundColor', '--bg-2')
+        await expectTokenColor(page.getByTestId('combination-detail-panel'), 'backgroundColor', '--card')
         await expectTokenColor(page.locator('.el-dialog'), 'backgroundColor', '--card-glass')
         await captureDialog(page, testInfo, theme, 'create')
         await page.getByTestId('combination-name-input').fill(name)
         await page.getByTestId('combination-save').click()
         await expect(page.getByTestId('combination-current-name')).toHaveText(name)
-        const combinationSelect = page.getByTestId('combination-select')
-        await expect(combinationSelect).toContainText(name)
-        expect((await combinationSelect.boundingBox())?.width ?? 0, '组合下拉应保持可用宽度').toBeGreaterThan(200)
+        await expect(page.getByTestId('combination-manage-table')).toContainText(name)
         await expectTokenColor(page.getByTestId('combination-current-name'), 'color', '--text')
 
         await page.getByTestId('combination-rename').click()
@@ -167,7 +48,7 @@ test.describe('组合数据', { tag: ['@p2', '@data'] }, () => {
         await page.getByTestId('combination-name-input').fill(renamed)
         await page.getByTestId('combination-save').click()
         await expect(page.getByTestId('combination-current-name')).toHaveText(renamed)
-        await expect(page.getByTestId('combination-select')).toContainText(renamed)
+        await expect(page.getByTestId('combination-manage-table')).toContainText(renamed)
 
         await page.getByTestId('combination-delete').click()
         await expect(page.getByRole('button', { name: '确认删除组合', exact: true })).toBeVisible()
@@ -181,56 +62,48 @@ test.describe('组合数据', { tag: ['@p2', '@data'] }, () => {
     })
   }
 
-  test('未分组文件可见，批次号按 trim/lower 合并并单列无批次文件', async ({ page }) => {
+  test('普通组合扁平展示：不出现批次分节与批次号，未分组不在组合页展示', async ({ page }) => {
     await gotoApp(page, '/data')
-    const prefix = `e2e_combo_group_${Date.now()}`
+    const prefix = `e2e_combo_flat_${Date.now()}`
     const comboName = `${prefix}_combo`
     let combinationId: number | null = null
     try {
       combinationId = await createCombination(page, comboName)
       const first = `${prefix}_a.csv`
       const second = `${prefix}_b.csv`
-      const unbatched = `${prefix}_c.csv`
+      const third = `${prefix}_c.csv`
       const ungrouped = `${prefix}_d.csv`
-      await uploadCombinationFile(page, combinationId, first, ' Lot-A ')
-      await uploadCombinationFile(page, combinationId, second, 'lot-a')
-      await uploadCombinationFile(page, combinationId, unbatched)
+      await uploadCombinationFile(page, combinationId, first)
+      await uploadCombinationFile(page, combinationId, second)
+      await uploadCombinationFile(page, combinationId, third)
       await uploadCombinationFile(page, null, ungrouped)
 
       await gotoApp(page, '/data')
       await openCombinationTab(page)
+      // 未选中组合时只有空状态，没有「未分组文件」伪范围
+      await expect(page.getByTestId('combination-detail-empty')).toBeVisible()
+      await expect(page.getByTestId('combination-row-select-ungrouped')).toHaveCount(0)
+
       const files = page.getByTestId('combination-files')
-      await expect(files).toContainText('未分组文件')
-      await expect(files).toContainText(ungrouped)
-
-      await page.getByTestId('combination-select').click()
-      await page.locator('.dp-combination-select-popper .el-select-dropdown__item')
-        .filter({ hasText: comboName }).click()
+      await selectCombination(page, comboName)
       await expect(page.getByTestId('combination-current-name')).toHaveText(comboName)
-      await expect(files.getByText('有批次文件', { exact: true })).toBeVisible()
-      await expect(files.getByText('无批次文件', { exact: true })).toBeVisible()
-
-      const batched = files.locator('.combination-batch-group')
-      await expect(batched).toHaveCount(1)
-      await expect(batched).toContainText(/lot-a/i)
-      await expect(batched).toContainText(first)
-      await expect(batched).toContainText(second)
-      await expect(files.locator('.combination-unbatched-group')).toContainText(unbatched)
+      await expect(files.getByText(ungrouped, { exact: true })).toHaveCount(0)
+      // 普通组合不带批次：无「有批次/无批次」分节，也不出现批次号字样。
+      await expect(files.getByText('有批次文件', { exact: true })).toHaveCount(0)
+      await expect(files.getByText('无批次文件', { exact: true })).toHaveCount(0)
+      await expect(files.getByText(/批次号/)).toHaveCount(0)
+      await expect(files.locator('.combination-batch-group')).toHaveCount(0)
+      await expect(files.locator('.combination-unbatched-group')).toHaveCount(1)
+      await expect(files).toContainText(first)
+      await expect(files).toContainText(second)
+      await expect(files).toContainText(third)
     } finally {
       await deleteFilesByNameQuiet(page, prefix)
-      if (combinationId != null) {
-        await page.evaluate(async (id) => {
-          const token = localStorage.getItem('access_token')
-          await fetch(`/api/v1/combinations/${id}/`, {
-            method: 'DELETE',
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-          })
-        }, combinationId)
-      }
+      if (combinationId != null) await deleteCombinationById(page, combinationId)
     }
   })
 
-  test('清空当前组合后恢复未分组文件与计数', async ({ page }) => {
+  test('移出所有成员后当前组合为空，组合页不再展示未分组范围', async ({ page }) => {
     await gotoApp(page, '/data')
     const prefix = `e2e_combo_clear_${Date.now()}`
     const comboName = `${prefix}_combo`
@@ -244,32 +117,28 @@ test.describe('组合数据', { tag: ['@p2', '@data'] }, () => {
 
       await gotoApp(page, '/data')
       await openCombinationTab(page)
-      const ungroupedCount = await getUngroupedCount(page)
-      const scopeCount = page.locator('.combination-scope-count')
-      const files = page.getByTestId('combination-files')
-      await expect(scopeCount).toHaveText(`${ungroupedCount} 个文件`)
-      await expect(files.getByText(ungrouped, { exact: true })).toBeVisible()
+      // 未选中组合：只有空状态，范围计数不渲染
+      await expect(page.getByTestId('combination-detail-empty')).toBeVisible()
+      await expect(page.getByTestId('combination-scope-count')).toHaveCount(0)
 
+      const scopeCount = page.getByTestId('combination-scope-count')
+      const files = page.getByTestId('combination-files')
       await selectCombination(page, comboName)
+      await expect(scopeCount).toHaveText('1 个文件')
       await expect(files.getByText(grouped, { exact: true })).toBeVisible()
       await expect(files.getByText(ungrouped, { exact: true })).toHaveCount(0)
 
-      await clearCombination(page)
-      await expect(page.getByTestId('combination-current-name')).toHaveCount(0)
-      await expect(scopeCount).toHaveText(`${ungroupedCount} 个文件`)
-      await expect(files.getByText(ungrouped, { exact: true })).toBeVisible()
+      await files.locator('.el-table__row').filter({ hasText: grouped })
+        .getByRole('button', { name: '解除组合', exact: true }).click()
+      await expect(scopeCount).toHaveText('0 个文件')
       await expect(files.getByText(grouped, { exact: true })).toHaveCount(0)
+      await expect(files.getByText(`${comboName}暂无文件，可在文件列表勾选单文件后归组`))
+        .toBeVisible()
+      // 未分组文件只在文件列表可见，不在组合页出现
+      await expect(files.getByText(ungrouped, { exact: true })).toHaveCount(0)
     } finally {
       await deleteFilesByNameQuiet(page, prefix)
-      if (combinationId != null) {
-        await page.evaluate(async (id) => {
-          const token = localStorage.getItem('access_token')
-          await fetch(`/api/v1/combinations/${id}/`, {
-            method: 'DELETE',
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-          })
-        }, combinationId)
-      }
+      if (combinationId != null) await deleteCombinationById(page, combinationId)
     }
   })
 
@@ -323,19 +192,26 @@ test.describe('组合数据', { tag: ['@p2', '@data'] }, () => {
   }
 
   for (const theme of ['light', 'night'] as const) {
-    test(`${theme}：单文件保留手动标签并显示只读组合标签`, async ({ page }, testInfo) => {
+    test(`${theme}：文件列表上传归入组合并显示只读组合标签`, async ({ page }, testInfo) => {
       await page.addInitScript((value) => localStorage.setItem('theme', value), theme)
       await gotoApp(page, '/data')
       const name = `e2e_combo_tags_${theme}_${Date.now()}`
       const filename = `combo_single_${theme}_${Date.now()}.csv`
       const comboId = await createCombination(page, name)
       try {
+        // 组合列表是页面激活时拉的：新建后重进页面，上传区的「加入组合」才有该项
         await gotoApp(page, '/data')
-        await openCombinationTab(page)
-        await selectCombination(page, name)
-        const upload = page.getByTestId('combination-upload')
-        await expect(upload.getByTestId('import-combination').getByRole('combobox')).toBeDisabled()
-        await captureArea(page, testInfo, theme, 'upload-options', upload.locator('.upload-section'))
+        // 上传统一在文件列表：先选「加入组合」，再上传
+        await page.locator('button').filter({ hasText: '上传文件' }).click()
+        const upload = page.getByTestId('file-upload-area')
+        await expect(upload).toBeVisible()
+        const comboSelect = upload.getByTestId('import-combination')
+        await comboSelect.click()
+        await comboSelect.getByRole('combobox').fill(name)
+        await page.keyboard.press('ArrowDown')
+        await page.keyboard.press('Enter')
+        await expect(comboSelect).toContainText(name)
+        await captureArea(page, testInfo, theme, 'upload-options', upload)
         const manualTagInput = upload.getByTestId('import-manual-tags').locator('input[role="combobox"]')
         const manualTagSelect = upload.getByTestId('import-manual-tags')
         await manualTagInput.fill('manual')
@@ -353,11 +229,14 @@ test.describe('组合数据', { tag: ['@p2', '@data'] }, () => {
         await upload.locator('input[type=file]').setInputFiles({
           name: filename,
           mimeType: 'text/csv',
-          buffer: Buffer.from(CSV),
+          buffer: Buffer.from(COMBINATION_CSV),
         })
         const created = await (await uploadResponse).json() as Array<{ tags: string[] }>
         expect(created[0].tags).toEqual(['manual'])
 
+        // 组合管理里读该文件的只读系统标签
+        await openCombinationTab(page)
+        await selectCombination(page, name)
         const files = page.getByTestId('combination-files')
         await expect(files).toContainText(filename)
         const row = files.locator('.el-table__row').filter({ hasText: filename })
@@ -382,19 +261,13 @@ test.describe('组合数据', { tag: ['@p2', '@data'] }, () => {
         await expect(listRow.getByTestId('managed-tag').locator('.el-tag__close')).toHaveCount(0)
       } finally {
         await deleteFilesByNameQuiet(page, filename)
-        await page.evaluate(async (id) => {
-          const token = localStorage.getItem('access_token')
-          await fetch(`/api/v1/combinations/${id}/`, {
-            method: 'DELETE',
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-          })
-        }, comboId)
+        await deleteCombinationById(page, comboId)
       }
     })
   }
 
   for (const theme of ['light', 'night'] as const) {
-    test(`${theme}：文件列表组合筛选与批量归组保留或清空批次号`, async ({ page }, testInfo) => {
+    test(`${theme}：文件列表组合筛选与批量组合（普通组合不带批次）`, async ({ page }, testInfo) => {
       await page.addInitScript((value) => localStorage.setItem('theme', value), theme)
       await gotoApp(page, '/data')
       const prefix = `e2e_as_${theme}_${Date.now()}`
@@ -403,37 +276,40 @@ test.describe('组合数据', { tag: ['@p2', '@data'] }, () => {
       const second = `${prefix}_b.csv`
       const comboId = await createCombination(page, comboName)
       try {
-        const firstId = await uploadCombinationFile(page, null, first, 'Keep-Lot', ['manual'])
-        await uploadCombinationFile(page, null, second)
+        const firstId = await uploadCombinationFile(page, null, first, ['manual'])
+        const secondId = await uploadCombinationFile(page, null, second)
         await gotoApp(page, '/data')
         const row = (name: string) => page.locator('.file-list-tab .el-table__row').filter({ hasText: name })
         await expect(row(first)).toBeVisible()
         await row(first).locator('.el-checkbox').first().click()
         await row(second).locator('.el-checkbox').first().click()
-        await page.getByRole('button', { name: '加入组合', exact: true }).click()
+        // 统一组合弹窗默认「普通组合（实验室数据）」：普通组合分支不提供批次号输入
+        await page.getByTestId('file-combine').click()
         const dialog = page.locator('.el-dialog')
         await expect(dialog).toBeVisible()
+        await expect(dialog.getByTestId('combine-kind-lab').locator('input')).toBeChecked()
+        await expect(dialog.getByTestId('combine-batch-no')).toHaveCount(0)
         await captureArea(page, testInfo, theme, 'assign-options', dialog)
-        await dialog.getByTestId('import-combination').click()
-        await page.getByRole('option', { name: comboName, exact: true }).click()
-        await expect(dialog.getByTestId('import-combination')).toContainText(comboName)
+        await pickLabCombination(page, dialog, comboName)
         const assignRequest = page.waitForRequest((request) =>
           request.method() === 'POST' && request.url().endsWith('/files/assign_combination/'),
         )
-        await page.getByTestId('import-submit').click()
+        await dialog.getByTestId('combine-submit').click()
         expect((await assignRequest).postDataJSON()).toEqual({
-          file_ids: [firstId, expect.any(Number)],
+          file_ids: [firstId, secondId],
           combination_id: comboId,
         })
         await expect(dialog).toBeHidden()
-        await expect(row(first).getByTestId('managed-tag')).toHaveText([
-          comboName,
-          `${comboName} / Keep-Lot`,
-        ])
+        await expect(page.getByText('已将 2 个文件加入普通组合')).toBeVisible()
+        // 普通组合只维护组合名一个系统标签，不再生成「组合 / 批次号」子标签
+        await expect(row(first).getByTestId('managed-tag')).toHaveText([comboName])
         await expect(row(first).getByTestId('managed-tag').locator('.el-tag__close')).toHaveCount(0)
 
         await page.getByTestId('file-combination-filter').click()
-        await page.locator('.el-select-dropdown__item:visible').filter({ hasText: comboName }).first().click()
+        await page.getByTestId('file-combination-filter').getByRole('combobox').fill(comboName)
+        await page.keyboard.press('ArrowDown')
+        await page.keyboard.press('Enter')
+        await expect(page.getByTestId('file-combination-filter')).toContainText(comboName)
         await expect(row(first)).toBeVisible()
         await expect(row(second)).toBeVisible()
 
@@ -443,21 +319,17 @@ test.describe('组合数据', { tag: ['@p2', '@data'] }, () => {
         await expect(page.getByText('该标签由组合自动维护，不能作为手动标签重复添加')).toBeVisible()
         await expect(row(first).getByTestId('manual-tag')).toHaveCount(1)
 
+        // 再次组合同一文件：提交体只带 file_ids/combination_id，手动标签保持不变
         await row(first).locator('.el-checkbox').first().click()
-        await page.getByRole('button', { name: '加入组合', exact: true }).click()
-        await dialog.getByTestId('import-combination').click()
-        await page.getByRole('option', { name: comboName, exact: true }).click()
-        await expect(dialog.getByTestId('import-combination')).toContainText(comboName)
-        await page.getByTestId('import-clear-batch-no').click()
-        await expect(page.getByTestId('import-clear-batch-no').locator('input[type="checkbox"]')).toBeChecked()
-        const clearRequest = page.waitForRequest((request) =>
+        await page.getByTestId('file-combine').click()
+        await pickLabCombination(page, dialog, comboName)
+        const recombineRequest = page.waitForRequest((request) =>
           request.method() === 'POST' && request.url().endsWith('/files/assign_combination/'),
         )
-        await page.getByTestId('import-submit').click()
-        expect((await clearRequest).postDataJSON()).toEqual({
+        await dialog.getByTestId('combine-submit').click()
+        expect((await recombineRequest).postDataJSON()).toEqual({
           file_ids: [firstId],
           combination_id: comboId,
-          batch_no: '',
         })
         await expect(row(first).getByTestId('managed-tag')).toHaveText([comboName])
         const saved = await page.evaluate(async (id) => {
@@ -471,25 +343,17 @@ test.describe('组合数据', { tag: ['@p2', '@data'] }, () => {
         expect(saved.tags).toEqual(['manual'])
       } finally {
         await deleteFilesByNameQuiet(page, prefix)
-        await page.evaluate(async (id) => {
-          const token = localStorage.getItem('access_token')
-          await fetch(`/api/v1/combinations/${id}/`, {
-            method: 'DELETE',
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-          })
-        }, comboId)
+        await deleteCombinationById(page, comboId)
       }
     })
   }
 
-  test('组合为批次提交可选组合与批次号', async ({ page }) => {
+  test('批次组合由批次自动创建并接受批次号', async ({ page }) => {
     await gotoApp(page, '/data')
     const prefix = `e2e_cb_${Date.now()}`
-    const comboName = `${prefix}_combo`
     const batchName = `${prefix}_batch`
     const first = `${prefix}_a.csv`
     const second = `${prefix}_b.csv`
-    const comboId = await createCombination(page, comboName)
     try {
       await uploadCombinationFile(page, null, first)
       await uploadCombinationFile(page, null, second)
@@ -497,50 +361,83 @@ test.describe('组合数据', { tag: ['@p2', '@data'] }, () => {
       const row = (name: string) => page.locator('.file-list-tab .el-table__row').filter({ hasText: name })
       await row(first).locator('.el-checkbox').first().click()
       await row(second).locator('.el-checkbox').first().click()
-      await page.getByRole('button', { name: '组合为批次', exact: true }).click()
+      await page.getByTestId('file-combine').click()
+      await page.getByTestId('combine-kind-batch').click()
       await page.getByTestId('combine-new-name').fill(batchName)
-      await page.getByTestId('combine-combination').click()
-      await page.locator('.el-select-dropdown__item:visible').filter({ hasText: comboName }).first().click()
       await page.getByTestId('combine-batch-no').fill('Combine-Lot')
       await expect(page.getByTestId('combine-submit')).toBeEnabled()
       const combineRequest = page.waitForRequest((request) =>
         request.method() === 'POST' && request.url().endsWith('/files/combine/'),
       )
       await page.getByTestId('combine-submit').click()
-      expect((await combineRequest).postDataJSON()).toMatchObject({
+      const payload = (await combineRequest).postDataJSON()
+      expect(payload).toMatchObject({
         batch_name: batchName,
-        combination_id: comboId,
         batch_no: 'Combine-Lot',
       })
+      // 批次组合由批次自动维护，提交体不得再带 combination_id
+      expect(payload).not.toHaveProperty('combination_id')
       await expect(page.getByText(/已组合 2 个文件为批次/).first()).toBeVisible()
-      await gotoApp(page, '/data')
-      await openCombinationTab(page)
-      await selectCombination(page, comboName)
-      await expect(page.getByTestId('combination-files')).toContainText(`${comboName} / Combine-Lot`)
+      // 自动切到组合管理并激活自动创建的批次组合
+      await expect(page.getByTestId('combination-upload')).toBeVisible()
+      await expect(page.getByTestId('combination-current-name')).toHaveText(batchName)
+      await expect(page.getByTestId('combination-kind-badge').first()).toBeVisible()
+      const files = page.getByTestId('combination-files')
+      await expect(files).toContainText(`${batchName} / Combine-Lot`)
+      // 有批次号时只出现「有批次文件」，不得再出现「无批次」或「缺失」字样。
+      await expect(files.getByText('有批次文件', { exact: true })).toBeVisible()
+      await expect(files.getByText('无批次文件', { exact: true })).toHaveCount(0)
+      await expect(files.getByText('批次号：缺失', { exact: true })).toHaveCount(0)
     } finally {
       await deleteBatchQuiet(page, batchName)
       await deleteFilesByNameQuiet(page, prefix)
-      await page.evaluate(async (id) => {
-        const token = localStorage.getItem('access_token')
-        await fetch(`/api/v1/combinations/${id}/`, {
-          method: 'DELETE',
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        })
-      }, comboId)
     }
   })
 
-  test('解除组合只清组合并保留批次号和手动标签', async ({ page }) => {
+  test('批次组合缺批次号时标注缺失，不称无批次', async ({ page }) => {
+    await gotoApp(page, '/data')
+    const prefix = `e2e_cb0_${Date.now()}`
+    const batchName = `${prefix}_batch`
+    const first = `${prefix}_a.csv`
+    const second = `${prefix}_b.csv`
+    try {
+      await uploadCombinationFile(page, null, first)
+      await uploadCombinationFile(page, null, second)
+      await gotoApp(page, '/data')
+      const row = (name: string) => page.locator('.file-list-tab .el-table__row').filter({ hasText: name })
+      await row(first).locator('.el-checkbox').first().click()
+      await row(second).locator('.el-checkbox').first().click()
+      await page.getByTestId('file-combine').click()
+      await page.getByTestId('combine-kind-batch').click()
+      await page.getByTestId('combine-new-name').fill(batchName)
+      // 批次号留空：组合后的批次行 batch_no 为空，页面必须如实标注缺失。
+      await expect(page.getByTestId('combine-submit')).toBeEnabled()
+      await page.getByTestId('combine-submit').click()
+      await expect(page.getByText(/已组合 2 个文件为批次/).first()).toBeVisible()
+      await expect(page.getByTestId('combination-upload')).toBeVisible()
+      await expect(page.getByTestId('combination-current-name')).toHaveText(batchName)
+
+      const files = page.getByTestId('combination-files')
+      await expect(files.getByText('缺批次号的文件', { exact: true })).toBeVisible()
+      await expect(files.getByText('批次号：缺失', { exact: true })).toBeVisible()
+      await expect(files.getByText('无批次文件', { exact: true })).toHaveCount(0)
+      await expect(files.getByText('有批次文件', { exact: true })).toHaveCount(0)
+    } finally {
+      await deleteBatchQuiet(page, batchName)
+      await deleteFilesByNameQuiet(page, prefix)
+    }
+  })
+
+  test('解除组合只清组合并保留手动标签', async ({ page }) => {
     await gotoApp(page, '/data')
     const prefix = `e2e_combo_unassign_${Date.now()}`
     const comboName = `${prefix}_combo`
     const filename = `${prefix}.csv`
-    const batchNo = 'Lot-Keep'
     const tags = ['manual-keep', 'qa-check']
     let combinationId: number | null = null
     try {
       combinationId = await createCombination(page, comboName)
-      const fileId = await uploadCombinationFile(page, combinationId, filename, batchNo, tags)
+      const fileId = await uploadCombinationFile(page, combinationId, filename, tags)
 
       await gotoApp(page, '/data')
       await openCombinationTab(page)
@@ -559,9 +456,9 @@ test.describe('组合数据', { tag: ['@p2', '@data'] }, () => {
       })
 
       await expect(row).toHaveCount(0)
-      await expect(page.locator('.combination-scope-count')).toHaveText('0 个文件')
-      await clearCombination(page)
-      await expect(files.getByText(filename, { exact: true })).toBeVisible()
+      await expect(page.getByTestId('combination-scope-count')).toHaveText('0 个文件')
+      // 解除后的文件回到未分组，但组合页没有未分组范围，不再在此展示
+      await expect(files.getByText(filename, { exact: true })).toHaveCount(0)
 
       const saved = await page.evaluate(async (id) => {
         const token = localStorage.getItem('access_token')
@@ -573,19 +470,12 @@ test.describe('组合数据', { tag: ['@p2', '@data'] }, () => {
       }, fileId)
       expect(saved.combination_id ?? null).toBeNull()
       expect(saved.combination_name ?? null).toBeNull()
-      expect(saved.batch_no).toBe(batchNo)
+      // 普通组合不带批次：单文件解除后也没有批次号。
+      expect(saved.batch_no).toBe('')
       expect([...saved.tags].sort()).toEqual([...tags].sort())
     } finally {
       await deleteFilesByNameQuiet(page, prefix)
-      if (combinationId != null) {
-        await page.evaluate(async (id) => {
-          const token = localStorage.getItem('access_token')
-          await fetch(`/api/v1/combinations/${id}/`, {
-            method: 'DELETE',
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-          })
-        }, combinationId)
-      }
+      if (combinationId != null) await deleteCombinationById(page, combinationId)
     }
   })
 })

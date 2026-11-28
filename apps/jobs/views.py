@@ -31,6 +31,8 @@ from apps.jobs.models import TERMINAL_STATUSES, Job
 from apps.sftp.downloads import clamp_timeout as sftp_clamp_timeout
 
 LIST_LIMIT = 50
+# 一次晶圆图导出的片数上限：每片 1–2 万格，100 片已是分钟级产物；再大就拆两本。
+MAX_WAFER_FILES = 100
 
 # kind → (export_naming 的类型键, 扩展名)。文件名的模板与占位符全走
 # `apps/common/export_naming.py` 那一套（用户可在系统设置里改模板），这里只给键。
@@ -156,9 +158,57 @@ class JobSubmitView(APIView):
         if not spec:
             return error_response('unsupported_kind',
                                   f'{kind} 还不是可提交的作业类型', 400)
+        if kind == 'export_wafer_maps':
+            return self._submit_wafer_maps(request)
         if kind == 'sftp_download':
             return self._submit_sftp(request, spec)
         return self._submit_export(request, kind)
+
+    # ── 晶圆图（输入是多片 CP 文件）────────────────────────────────
+    def _submit_wafer_maps(self, request):
+        """多片导出：`file_ids` 一次定死路径快照，worker 侧不再碰 ORM。
+
+        无坐标列的文件在 worker 里跳过（此处不解析文件 —— 那正是作业化要避免的）；
+        全都没有坐标时作业以「无坐标」失败。
+        """
+        raw = request.data.get('file_ids')
+        if not isinstance(raw, list) or not raw:
+            return error_response('param_required', '缺少 file_ids 参数')
+        ids = []
+        for value in raw:
+            if isinstance(value, bool):
+                return error_response('invalid_file_ids', 'file_ids 必须是文件 id 列表')
+            try:
+                fid = int(value)
+            except (TypeError, ValueError):
+                return error_response('invalid_file_ids', 'file_ids 必须是文件 id 列表')
+            if fid not in ids:
+                ids.append(fid)
+        if len(ids) > MAX_WAFER_FILES:
+            return error_response('too_many_files', f'一次最多导出 {MAX_WAFER_FILES} 片')
+
+        rows = DataFile.objects.filter(pk__in=ids, owner=request.user).in_bulk()
+        file_specs = []
+        for fid in ids:
+            df = rows.get(fid)
+            if df is None:
+                # 越权与不存在同码 404：不告诉别人「这个 id 真的存在」（同本模块头口径）
+                return error_response('file_not_found', '文件不存在或无权访问', 404)
+            abs_path = resolve_file_path(df.file_path)
+            if not os.path.exists(abs_path):
+                return error_response('file_not_found', f'{df.filename} 已不在磁盘上', 404)
+            file_specs.append({'file_id': df.id, 'abs_path': abs_path,
+                               'fmt': df.format_type, 'filename': df.filename})
+
+        stamp = timezone.localtime(timezone.now()).strftime('%Y%m%d_%H%M%S')
+        result_name = f'Wafer_Map_{stamp}.xlsx'
+        job = Job.objects.create(
+            owner=request.user, kind='export_wafer_maps', status='pending',
+            params={'file_ids': ids, 'file_count': len(ids)})
+        task = executor.build_wafer_maps_task(
+            file_specs=file_specs, result_name=result_name,
+            job_id=job.id, owner_id=request.user.pk)
+        return self._dispatch(job, task)
 
     # ── 导出类（输入是本库里的一个文件）────────────────────────────
     def _submit_export(self, request, kind):

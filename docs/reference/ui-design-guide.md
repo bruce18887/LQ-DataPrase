@@ -330,6 +330,8 @@
 - 无斑马纹；行分隔 `--border`；行悬停品牌色 10% 淡染；表头 `--bg-3` 底 + `--text-2` 600。
 - 字号 12（`--p-fs-dense`；旧稿的 12.5 按九档就近折到 12），行内边距 7–10；数字列右对齐 + `tabular-nums`；行链接品牌色悬停下划线。
 - Fail 列 **>0 一律红字加粗**（`--error`）；热力格按 `color-mix(--error, n%)` 深浅染色。
+- 查看数据的测试列表头最多三行（同一逻辑表头，仅**首屏计数列**）：**参数名(单位) / [Min, Max] / Valid N · Only Fail N**（2026-11-27 起第三行统一英文短标签，完整中文解释进 tooltip）；
+  无规格列保持原有单行/两行形态；仅带计数的测试列多出第三行；计数按整个文件固定口径，不随 Pass/Fail、Site 或列筛选变化；列宽 150px 时较长计数可能视觉折行。
 - Level 徽标按 §10.1 CPK 族双编码。
 - 斑马纹（T1）已弃选；EP el-table 场景经主题覆写向本规格对齐。
 
@@ -407,7 +409,7 @@
   插值色为具体 rgba（`var()`/`color-mix` 不参与 visualMap 插值，由 token hex 转换），
   数值标签用具体色值保双主题可读；无 Fail Bin 时空态提示。
 - **百分比显示统一 `formatPercent`**：自适应精度、**最多 3 位小数**、极小非零显示 `<0.001`、去尾零；
-  适用热力格、测试项总览 Fail 列与 chip、Site 柱顶标签、批次趋势线标签、YieldBadge 数值等全部百分比场景。
+  适用热力格、测试项总览「Total Fail / Only Fail」列与 chip、Site 柱顶标签、批次趋势线标签、YieldBadge 数值等全部百分比场景。
 - **UPH 紧凑明细行**：平均测试时间/总耗时/并行站点数/各站点独立小格/来源标签/警告/公式（? 悬停）；
   `UphDetail` 为渲染函数组件，scoped 样式需 `:deep()`，teleported tooltip 用内联样式。
 - **Section 卡浅底带卡头 + T2 表格**（§10.4/10.5）；表格样式统一走全局 `element-plus-theme.css`，
@@ -422,8 +424,11 @@
 4. 图表双列：Bin Pareto + Site 柱线组合（<900px 堆叠）。
 5. Bin×Site 交叉表（表格/热力图页签）。
 6. 测试项总览：CPK 堆叠比例条（**短段 `min-width:10px` 保底；占比 <10% 隐藏段内文字；
-   条下方设图例行（色点 + 图标 + 等级 · 计数 (占比)）承载全量读数**）+ 11 列表格（Fail 列 `数量 (占比%)`，
-   表头全列排序，卡头双复选框「忽略无 Limit/忽略无测试值」默认勾选，行点击跳转数据分析）+ Top 10 Fail 信息 chip 行。
+   条下方设图例行（色点 + 图标 + 等级 · 计数 (占比)）承载全量读数**）+ 12 列表格（「Total Fail / Only Fail」两列并列，
+   均为 `数量 (占比%)`：Total = 该测试项失败的芯片数（含多因失败），分母为读数有限芯片数；
+   Only = 「全部测试项中只有该项失败」的芯片数，分母为到达该测试项的有效芯片数；
+   表头全列排序，卡头双复选框「忽略无 Limit/忽略无测试值」默认勾选，行点击跳转数据分析）+ Top 10 Only Fail 信息 chip 行。
+   默认下发全部参数行，仅显式 `top_n` 才截断。
 7. UPH 紧凑明细行（页面最底部）→ 导出页脚。
 
 ### 11.3 批次良率 Tab 结构（自上而下）
@@ -451,7 +456,7 @@
   （ResizeObserver + rAF 防抖，替代 window resize，避免隐藏 Tab `display:none` 时锁 0 尺寸）；
   `initEchartsWhenReady` 超时不 disconnect、容器后拿尺寸时自愈 init；`v-if` 容器重建时按元素身份
   dispose 旧实例再 init。
-- **e2e**：`dashboard.spec`（总览条/柱线/页签/11 列/批次区块）、`batch-phase.spec`、
+- **e2e**：`dashboard.spec`（总览条/柱线/页签/12 列/批次区块）、`batch-phase.spec`、
   `night-visibility` 已同步；新组件带 `data-testid`。
 
 ### 11.5 落地修正记录（与设计稿的差异，均为用户确认）

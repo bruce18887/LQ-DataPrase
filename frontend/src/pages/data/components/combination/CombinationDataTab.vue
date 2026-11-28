@@ -1,82 +1,58 @@
 <template>
   <div class="combination-data-tab" data-testid="combination-upload">
-    <header class="combination-page-header">
-      <div class="combination-page-title">
-        <span class="combination-eyebrow">COMBINATION DATA</span>
-        <h2>组合数据</h2>
-        <p>按组合整理文件，再用可选批次号区分来源批次。</p>
-      </div>
-      <div class="combination-scope-summary">
-        <span class="combination-scope-label">当前范围</span>
-        <strong
-          v-if="activeCombination"
-          class="combination-current-name"
-          data-testid="combination-current-name"
-        >{{ activeCombination.name }}</strong>
-        <span v-else class="combination-current-name">未分组文件</span>
-        <span class="combination-scope-count">{{ total }} 个文件</span>
-      </div>
-    </header>
+    <CombinationStatBand :stats="stats" />
 
-    <CombinationToolbar
-      :combinations="combinations"
-      :active-id="activeId"
-      @select="activeId = $event"
-      @create="openCreate"
-      @rename="openRename"
-      @delete="removeActiveCombination"
-    />
-
-    <div class="combination-existing-action">
-      <div class="combination-existing-copy">
-        <strong>存量文件归组</strong>
-        <span>从 {{ ungroupedFiles.length }} 个未分组文件中精确选择；批次号留空时保留原值。</span>
+    <div class="combination-page-toolbar">
+      <span class="combination-page-toolbar__hint">组合文件与来源批次目录</span>
+      <div class="combination-page-toolbar__actions">
+        <el-button type="primary" data-testid="combination-create" @click="openCreate">
+          新建普通组合
+        </el-button>
+        <el-button
+          :disabled="ungroupedFiles.length === 0"
+          data-testid="combination-existing"
+          @click="openExistingAssignment"
+        >存量归组（{{ ungroupedFiles.length }}）</el-button>
       </div>
-      <el-button
-        :disabled="ungroupedFiles.length === 0"
-        data-testid="combination-existing"
-        @click="openExistingAssignment"
-      >存量归组（{{ ungroupedFiles.length }}）</el-button>
     </div>
 
-    <FileUploadArea
-      visible
-      :active="props.active"
-      :combinations="combinations"
-      :combination-id="activeId"
-      lock-combination
-      @upload-success="handleUploadSuccess"
-    />
+    <section class="combination-workspace" data-testid="combination-workspace">
+      <CombinationManagePanel
+        :combinations="combinations"
+        :active-id="activeId"
+        @select="activeId = $event"
+      />
 
-    <div v-if="activeCombination && visibleFiles.length" class="combination-report-actions">
-      <el-button
-        data-testid="combination-open-gage"
-        @click="openReport('gage')"
-      >
-        用当前组合打开 Gage 配置
-      </el-button>
-      <el-button
-        data-testid="combination-open-buyoff"
-        @click="openReport('buyoff')"
-      >
-        用当前组合打开 Buyoff 配置
-      </el-button>
-    </div>
+      <CombinationToolbar
+        :active-combination="activeCombination"
+        :total="total"
+        :is-batch-active="isBatchActive"
+        @rename="openRename"
+        @delete="removeActiveCombination"
+        @open-report="openReport"
+      />
+    </section>
 
-    <section class="combination-files-panel" aria-label="组合文件">
+    <section v-if="activeId !== null" class="combination-files-panel" aria-label="组合文件">
+      <header v-if="activeCombination?.kind === 'batch'" class="combination-files-panel__header">
+        <strong>{{ activeCombination?.name }}</strong>
+        <span>{{ total }} 个文件</span>
+      </header>
       <CombinationFileGroups
         :files="visibleFiles"
         :combination-name="activeCombination?.name ?? null"
+        :combination-kind="activeCombination?.kind ?? null"
         :combination-id="activeId"
         :active-file-id="activeFileId"
+        :show-remove-button="!isBatchActive"
         @file-selected="emit('file-selected', $event)"
         @remove-combination="unassignFile"
       />
     </section>
 
     <BatchDirectorySection
+      ref="batchDirectoryRef"
       :active-file-id="activeFileId"
-      :combinations="combinations"
       @file-selected="emit('file-selected', $event)"
       @import-success="loadAll"
       @combination-created="addCreatedCombination"
@@ -92,7 +68,7 @@
     <ExistingAssignmentDialog
       v-model:visible="importDialogVisible"
       :files="ungroupedFiles"
-      :combinations="combinations"
+      :combinations="labCombinations"
       @submit="assignExistingFiles"
     />
   </div>
@@ -105,16 +81,20 @@ import { combinationsApi } from '../../../../api/combinations'
 import { datafilesApi } from '../../../../api/datafiles'
 import { useFilesStore } from '../../../../stores/files'
 import type { DataCombination, DataFile } from '../../../../types'
-import FileUploadArea from '../FileUploadArea.vue'
+import { filterLabCombinations, isBatchCombination } from '../../../../utils/combinationKind'
 import CombinationToolbar from './CombinationToolbar.vue'
+import CombinationStatBand from './CombinationStatBand.vue'
+import { summarizeCombinations } from './combinationStats'
 import CombinationEditDialog from './CombinationEditDialog.vue'
 import CombinationFileGroups from './CombinationFileGroups.vue'
+import CombinationManagePanel from './CombinationManagePanel.vue'
 import BatchDirectorySection from './BatchDirectorySection.vue'
 import ExistingAssignmentDialog from './ExistingAssignmentDialog.vue'
 
 const props = withDefaults(defineProps<{
   activeFileId?: number
   active?: boolean
+  combinationToOpen?: number | null
 }>(), {
   active: true,
 })
@@ -128,40 +108,60 @@ const emit = defineEmits<{
     combinationName: string | null
     fileIds: number[]
   }]
+  opened: []
 }>()
 
 const filesStore = useFilesStore()
 const combinations = ref<DataCombination[]>([])
 const files = ref<DataFile[]>([])
 const activeId = ref<number | null>(null)
+const batchDirectoryRef = ref<InstanceType<typeof BatchDirectorySection> | null>(null)
 const dialogMode = ref<'create' | 'rename'>('create')
 const dialogVisible = ref(false)
 const saving = ref(false)
 const importDialogVisible = ref(false)
 const assigningExisting = ref(false)
+let loadSeq = 0
 
 const activeCombination = computed(() =>
   combinations.value.find((combination) => combination.id === activeId.value) ?? null,
 )
+const labCombinations = computed(() =>
+  filterLabCombinations(combinations.value),
+)
+const isBatchActive = computed(() =>
+  isBatchCombination(activeCombination.value),
+)
 const ungroupedFiles = computed(() => files.value.filter(
-  (file) => file.combination_id == null,
+  (file) => file.combination_id == null && file.file_type === 'single',
 ))
-const visibleFiles = computed(() => files.value.filter(
-  (file) => (file.combination_id ?? null) === activeId.value,
-))
+// 组合页不再有「未分组」伪范围：未选中组合时当前范围就是空的（未分组文件在文件列表查看）。
+const visibleFiles = computed(() => activeId.value == null
+  ? []
+  : files.value.filter((file) => file.combination_id === activeId.value))
 const total = computed(() => visibleFiles.value.length)
+// 统计口径是页面级全量 files（含隐藏、已分页拉全），不能用 visibleFiles：
+// 否则「未分组单文件」恒 0，且「组合内文件」与存量归组的候选数对不上。
+const stats = computed(() => summarizeCombinations(combinations.value, files.value))
 
 watch(total, (value) => emit('total-change', value), { immediate: true })
+watch(() => props.combinationToOpen, (combinationId) => {
+  if (combinationId == null) return
+  activeId.value = combinationId
+  emit('opened')
+})
 watch(() => props.active, (active) => {
   if (active) loadAll()
 })
 
 async function loadAll() {
+  const my = ++loadSeq
   try {
     const [comboResp, fileResp] = await Promise.all([
       combinationsApi.list(),
       datafilesApi.listFiles({ page: 1, page_size: 100, include_hidden: 1, ordering: 'id' }),
     ])
+    if (my !== loadSeq) return
     combinations.value = Array.isArray(comboResp.data) ? comboResp.data : []
     const firstBody = fileResp.data as DataFile[] | { results?: DataFile[]; next?: string | null }
     const loaded = Array.isArray(firstBody) ? [...firstBody] : [...(firstBody.results ?? [])]
@@ -171,6 +171,7 @@ async function loadAll() {
         page: Number(new URL(next, window.location.origin).searchParams.get('page')) || undefined,
         page_size: 100, include_hidden: 1, ordering: 'id',
       })
+      if (my !== loadSeq) return
       const body = response.data as { results?: DataFile[]; next?: string | null }
       loaded.push(...(body.results ?? []))
       next = body.next ?? null
@@ -232,9 +233,12 @@ async function saveCombination(name: string) {
 async function removeActiveCombination() {
   const current = activeCombination.value
   if (!current) return
+  const message = isBatchCombination(current)
+    ? `确定删除批次组合“${current.name}”吗？批次文件会保留在批次目录中，不再属于任何组合。`
+    : `确定删除组合“${current.name}”吗？文件会保留并转为未分组文件。`
   try {
     await ElMessageBox.confirm(
-      `确定删除组合“${current.name}”吗？文件会保留并转为未分组文件。`,
+      message,
       '删除组合',
       {
         confirmButtonText: '确认删除组合',
@@ -245,15 +249,11 @@ async function removeActiveCombination() {
     await combinationsApi.remove(current.id)
     activeId.value = null
     await loadAll()
+    await batchDirectoryRef.value?.loadDirs()
     filesStore.notifyFilesChanged()
   } catch {
     // 取消删除与 API 错误分别由 MessageBox / axios 统一处理。
   }
-}
-
-async function handleUploadSuccess() {
-  await loadAll()
-  filesStore.notifyFilesChanged()
 }
 
 async function openExistingAssignment() {
@@ -265,7 +265,6 @@ async function openExistingAssignment() {
 async function assignExistingFiles(payload: {
   fileIds: number[]
   combinationId: number
-  batchNo?: string
 }) {
   if (assigningExisting.value || payload.fileIds.length === 0) return
   assigningExisting.value = true
@@ -273,10 +272,9 @@ async function assignExistingFiles(payload: {
     await datafilesApi.assignCombination({
       fileIds: payload.fileIds,
       combinationId: payload.combinationId,
-      ...(payload.batchNo !== undefined ? { batchNo: payload.batchNo } : {}),
     })
     importDialogVisible.value = false
-    ElMessage.success(`已将 ${payload.fileIds.length} 个未分组文件加入组合`)
+    ElMessage.success(`已将 ${payload.fileIds.length} 个未分组单文件加入组合`)
     await loadAll()
     filesStore.notifyFilesChanged()
   } catch {
@@ -287,6 +285,7 @@ async function assignExistingFiles(payload: {
 }
 
 async function unassignFile(row: DataFile) {
+  if (isBatchActive.value) return
   if (activeId.value == null) return
   try {
     await datafilesApi.assignCombination({
@@ -309,116 +308,73 @@ onActivated(loadAll)
   min-width: 0;
 }
 
-.combination-page-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--p-space-5);
-  margin-bottom: var(--p-space-4);
-}
-
-.combination-page-title {
-  min-width: 0;
-}
-
-.combination-eyebrow {
-  color: var(--brand);
-  font-size: var(--p-fs-micro);
-  font-weight: var(--p-fw-bold);
-  letter-spacing: 0.12em;
-}
-
-.combination-page-title h2 {
-  margin: var(--p-space-1) 0;
-  color: var(--text);
-  font-size: var(--p-fs-headline);
-  font-weight: var(--p-fw-semibold);
-}
-
-.combination-page-title p,
-.combination-scope-label,
-.combination-scope-count {
-  margin: 0;
-  color: var(--text-2);
-  font-size: var(--p-fs-dense);
-}
-
-.combination-scope-summary {
-  display: grid;
-  justify-items: end;
-  gap: var(--p-space-1);
-  min-width: 180px;
-  padding: var(--p-space-3);
-  border: 1px solid var(--border-2);
-  border-radius: var(--p-radius-md);
-  background: var(--bg-2);
-}
-
-.combination-current-name {
-  max-width: 320px;
-  color: var(--text);
-  font-size: var(--p-fs-base);
-  font-weight: var(--p-fw-semibold);
-  overflow-wrap: anywhere;
-}
-
-.combination-existing-action {
+/* 统计带自身没有外边距，与工作台之间只保留这一份间距（勿在统计带上再加）。 */
+.combination-page-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--p-space-4);
-  margin-top: var(--p-space-3);
-  padding: var(--p-space-3) var(--p-space-4);
+  flex-wrap: wrap;
+  gap: var(--p-space-3);
+  margin: var(--p-space-4) 0;
+  padding: var(--p-space-2) var(--p-space-3);
+  background: var(--bg-3);
   border: 1px solid var(--border-2);
-  border-radius: var(--p-radius-lg);
-  background: var(--bg-2);
+  border-radius: var(--p-radius-md);
 }
 
-.combination-existing-copy {
-  display: grid;
-  gap: var(--p-space-1);
-  min-width: 0;
-}
-
-.combination-existing-copy strong {
-  color: var(--text);
-  font-size: var(--p-fs-small);
-  font-weight: var(--p-fw-semibold);
-}
-
-.combination-existing-copy span {
+.combination-page-toolbar__hint {
   color: var(--text-2);
   font-size: var(--p-fs-dense);
 }
 
-.combination-report-actions {
+.combination-page-toolbar__actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--p-space-3);
-  margin-top: var(--p-space-4);
+  gap: var(--p-space-2);
+  margin-left: auto;
+}
+
+.combination-workspace {
+  display: grid;
+  grid-template-columns: minmax(360px, 0.95fr) minmax(0, 1.05fr);
+  gap: var(--p-space-4);
+  align-items: stretch;
 }
 
 .combination-files-panel {
+  min-width: 0;
   margin-top: var(--p-space-4);
-  padding: var(--p-space-4);
-  border: 1px solid var(--border-2);
-  border-radius: var(--p-radius-lg);
-  background: var(--bg-2);
 }
 
-@media (max-width: 760px) {
-  .combination-page-header {
-    flex-direction: column;
-  }
+.combination-files-panel__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--p-space-3);
+  padding: var(--p-space-2) var(--p-space-3);
+  margin-bottom: var(--p-space-2);
+  background: color-mix(in srgb, var(--bg-2) 60%, var(--card));
+  border: 1px solid var(--border);
+  border-radius: var(--p-radius-md);
+}
 
-  .combination-scope-summary {
-    justify-items: start;
-    width: 100%;
-  }
+.combination-files-panel__header strong {
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--p-fs-base);
+  font-weight: var(--p-fw-bold);
+  overflow-wrap: anywhere;
+}
 
-  .combination-existing-action {
-    align-items: stretch;
-    flex-direction: column;
+.combination-files-panel__header span {
+  flex-shrink: 0;
+  color: var(--text-2);
+  font-size: var(--p-fs-dense);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1180px) {
+  .combination-workspace {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

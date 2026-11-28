@@ -19,7 +19,7 @@ from django.test import override_settings
 
 from rest_framework.test import APITestCase
 
-from apps.datafiles.models import DataFile
+from apps.datafiles.models import DataCombination, DataFile
 from apps.sftp import downloads as dl
 from apps.sftp.views import SftpViewSet
 
@@ -168,6 +168,22 @@ class DownloadDirEventsTests(APITestCase):
         self.assertEqual(progs[-1]['bytes_done'], 3000)
         self.assertEqual(events[-1]['event'], 'done')
 
+    def test_registers_batch_files_to_combination(self):
+        """目录下载直接走 ``register_import_row``（不经 BatchDirImportView），
+        必须自己 ensure 批次组合并挂到每个已注册文件上。"""
+        sftp = FakeSftp({'/r/a.csv': b'a' * 10, '/r/b.csv': b'b' * 10})
+        fl = self._fl([('/r/a.csv', 'a.csv', 10), ('/r/b.csv', 'b.csv', 10)])
+        events = list(dl.download_dir_events(
+            sftp, self.user, fl, self.local_dir, 'bat', 600))
+
+        self.assertEqual(events[-1]['event'], 'done')
+        combo = DataCombination.objects.get(
+            owner=self.user, kind='batch', batch_name='bat')
+        rows = DataFile.objects.filter(owner=self.user, file_type='batch')
+        self.assertEqual(rows.count(), 2)
+        self.assertEqual(
+            set(rows.values_list('combination_id', flat=True)), {combo.id})
+
     def test_file_error_continues_and_cleans_partial(self):
         sftp = FakeSftp(
             {'/r/a.csv': b'a' * 10, '/r/b.csv': b'b' * 100, '/r/c.csv': b'c' * 10},
@@ -272,6 +288,38 @@ class DownloadDirApiTests(APITestCase):
         # 下载即注册（batch）
         self.assertEqual(
             DataFile.objects.filter(owner=self.user, file_type='batch').count(), 2)
+
+    def test_padded_dir_name_registers_normalized_batch(self):
+        """远端目录名带空格：本地目录、行与组合都用同一个规范化键。"""
+        sftp = FakeSftp({'/r/a.csv': b'a' * 10})
+        file_list = [('/r/a.csv', 'a.csv', 10, 0)]
+        with mock.patch.object(SftpViewSet, '_get_connection', return_value=sftp), \
+                mock.patch.object(
+                    SftpViewSet, '_collect_files',
+                    side_effect=lambda _s, _p, result, _r, _o: result.extend(file_list)):
+            resp = self.client.post(
+                '/api/v1/sftp/download_dir/',
+                {'path': '/r/ LOT-PAD '}, format='json')
+
+        self.assertEqual(resp.status_code, 200)
+        b''.join(resp.streaming_content)
+        local_file = os.path.join(
+            self._tmp, 'media', 'data', self.user.username, 'batch',
+            'LOT-PAD', 'a.csv')
+        self.assertTrue(os.path.isfile(local_file), local_file)
+        combo = DataCombination.objects.get(
+            owner=self.user, kind='batch', batch_name='LOT-PAD')
+        row = DataFile.objects.get(owner=self.user, filename='a.csv')
+        self.assertEqual(row.batch_name, 'LOT-PAD')
+        self.assertEqual(row.combination_id, combo.id)
+
+    def test_rejects_combination_id(self):
+        """与 download_and_parse 同语义：批次导入自动建组合，不接受 combination_id。"""
+        resp = self.client.post(
+            '/api/v1/sftp/download_dir/',
+            {'path': '/r', 'combination_id': 5}, format='json')
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.data['code'], 'batch_combination_automatic')
 
     def test_not_connected_returns_400(self):
         with mock.patch.object(SftpViewSet, '_get_connection', return_value=None):

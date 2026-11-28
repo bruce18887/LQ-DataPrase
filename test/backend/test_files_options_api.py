@@ -30,7 +30,7 @@ from django.test import TestCase  # noqa: E402
 from rest_framework.test import APIClient  # noqa: E402
 
 from apps.accounts.models import User  # noqa: E402
-from apps.datafiles.models import DataFile  # noqa: E402
+from apps.datafiles.models import DataCombination, DataFile  # noqa: E402
 
 PASSWORD = 'x-pass-12345678'
 
@@ -39,7 +39,7 @@ EXPECTED_KEYS = {
     'id', 'filename', 'file_type', 'batch_name', 'sub_batch',
     'format_type', 'program_name', 'product_code', 'row_count',
     'col_count', 'file_size', 'source_mtime', 'created_at', 'status',
-    'combination_id', 'combination_name', 'batch_no',
+    'combination_id', 'combination_name', 'combination_kind', 'batch_no',
 }
 
 
@@ -52,10 +52,10 @@ class FileOptionsApiTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
-    def _make(self, owner, filename, status='ready'):
+    def _make(self, owner, filename, status='ready', **extra):
         return DataFile.objects.create(
             owner=owner, filename=filename, file_size=10,
-            format_type='CTA8290D', status=status,
+            format_type='CTA8290D', status=status, **extra,
         )
 
     def test_unauthenticated_rejected(self):
@@ -101,6 +101,24 @@ class FileOptionsApiTests(TestCase):
         resp = self.client.get('/api/v1/files/options/', {'limit': 1})
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(len(resp.data['results']), 1)
+
+    def test_combination_kind_reflects_linked_combination(self):
+        """下拉行带组合类型：lab/batch 原样回传，未关联组合为 null。"""
+        lab = DataCombination.objects.create(owner=self.user, name='gage')
+        batch = DataCombination.objects.create(
+            owner=self.user, name='FT-01', kind='batch', batch_name='FT-01')
+        self._make(self.user, 'lab.csv', combination=lab)
+        self._make(self.user, 'batch.csv', combination=batch)
+        self._make(self.user, 'none.csv')
+
+        resp = self.client.get('/api/v1/files/options/')
+        self.assertEqual(resp.status_code, 200)
+        kind_by_name = {
+            row['filename']: row['combination_kind'] for row in resp.data['results']
+        }
+        self.assertEqual(kind_by_name['lab.csv'], 'lab')
+        self.assertEqual(kind_by_name['batch.csv'], 'batch')
+        self.assertIsNone(kind_by_name['none.csv'])
 
 
 if __name__ == '__main__':

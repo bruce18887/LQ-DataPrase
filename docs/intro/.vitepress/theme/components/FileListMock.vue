@@ -11,9 +11,9 @@ const vis = computed(() => files.value.filter(f => !q.value || (f.name + f.fmt +
 const nsel = computed(() => Object.values(sel).filter(Boolean).length)
 function combine() {
   const n = nsel.value
-  dialog('组合为批次',
-    `<p>已选 <b>${n}</b> 个文件。</p><p>新建批次需 ≥2 文件；追加到已有批次 1 个即可。</p>` + (n < 2 ? '<p style="color:var(--intro-warn)">新建不可用：至少勾选 2 个文件。</p>' : ''),
-    [{ label: '取消' }, { label: '组合', cls: 'pri', fn: () => toast('已组合为批次（演示）· 仪表板批次良率可选') }])
+  dialog('组合（普通组合 / 批次组合）',
+    `<p>已选 <b>${n}</b> 个文件。</p><p><b>普通组合（实验室数据）</b>：不移动文件，归入已有组合或新建。</p><p><b>批次组合（工厂数据）</b>：移入批次目录，新建需 ≥2 文件；追加到已有批次 1 个即可。</p>` + (n < 2 ? '<p style="color:var(--intro-warn)">新建批次不可用：至少勾选 2 个文件。</p>' : ''),
+    [{ label: '取消' }, { label: '组合', cls: 'pri', fn: () => toast('已组合（演示）· 批次组合可在组合管理查看') }])
 }
 function delOne(id: number) {
   const f = files.value.find(x => x.id === id)!
@@ -56,7 +56,7 @@ function upload() {
     <div class="m-toolbar">
       <input v-model="q" class="m-input" placeholder="搜索文件名 / 程序 / 标签" style="width:220px">
       <button class="m-btn pri" @click="upload">上传文件</button>
-      <button class="m-btn" :disabled="nsel < 1" @click="combine">组合为批次</button>
+      <button class="m-btn" :disabled="nsel < 1" @click="combine">组合</button>
       <button class="m-btn danger" :disabled="nsel < 1" @click="delSel">批量删除</button>
       <button class="m-btn" @click="repair">数据修复</button>
       <span class="grow"></span>
@@ -84,6 +84,6 @@ function upload() {
         </tbody>
       </table>
     </div>
-    <div class="m-foot"><span>勾选 ≥2 个文件可「组合为批次·新建」；勾选 1 个可「追加」到已有批次。</span><span>行首 ▸ 展开元数据；表头筛选与排序在真实应用中为服务端分页。</span></div>
+    <div class="m-foot"><span>勾选文件后可「组合」为普通组合或批次组合；新建批次组合需 ≥2 个文件。</span><span>行首 ▸ 展开元数据；表头筛选与排序在真实应用中为服务端分页。</span></div>
   </MockFrame>
 </template>

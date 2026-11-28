@@ -20,12 +20,41 @@ import os
 import time
 from contextlib import contextmanager
 
+from apps.accounts.services import provision_user_setting
+from apps.datafiles.combination_service import (
+    ensure_batch_combination,
+    normalize_batch_name,
+)
+from apps.datafiles.views._helpers import _safe_batch_dir, _user_upload_dir
 from apps.datafiles.views.import_coordinator import register_import_row
 
 from . import pool
 from .local_paths import remove_partial as _remove_partial
 
 logger = logging.getLogger(__name__)
+
+
+def batch_import_dir(user, raw_name):
+    """Normalize a remote-derived batch name and resolve its local directory.
+
+    Remote names are untrusted: the batch rows and the combination must key off
+    the *normalized* name (the same key BatchDirImportView stores), and the
+    directory must stay inside the user's batch root. Raises ``ValueError``
+    with a user-facing message for a name no flow may register — callers turn
+    that into a 400 ``validation_error``. Every caller uses the returned name
+    for its directory, its rows and ``ensure_batch_combination``.
+    """
+    name = normalize_batch_name(raw_name)
+    local_dir = _safe_batch_dir(_user_upload_dir(user, 'batch'), name)
+    if local_dir is None:
+        raise ValueError(f'批次名 {name!r} 包含非法字符')
+    return name, local_dir
+
+
+def batch_download_dir(user, remote_path):
+    """``batch_import_dir`` for an SFTP *directory* download (last segment)."""
+    return batch_import_dir(
+        user, os.path.basename(remote_path.rstrip('/')) or 'download')
 
 
 def collect_files(sftp, remote_dir, result, rel_prefix, only_data, depth=0):
@@ -84,6 +113,15 @@ def clamp_timeout(value):
     except (TypeError, ValueError):
         seconds = DEFAULT_TIMEOUT_SEC
     return min(MAX_TIMEOUT_SEC, max(MIN_TIMEOUT_SEC, seconds))
+
+
+def resolve_download_timeout(user, payload):
+    """下载超时（秒）：请求显式值优先，缺省取账号设置，统一钳位。"""
+    raw = (payload or {}).get('timeout')
+    if raw is None:
+        setting, _ = provision_user_setting(user)
+        raw = setting.sftp_download_timeout
+    return clamp_timeout(raw)
 
 
 @contextmanager
@@ -258,6 +296,18 @@ def download_dir_events(sftp, user, file_list, local_dir, dir_name, timeout_sec)
     last_event = 0.0
     current_partial = None
 
+    # 批次组合自动挂接（与 BatchDirImportView 同语义）。远端目录名不可信：
+    # 行与组合都用规范化后的名字；规范化失败时行退到安全的 ``'download'``，
+    # 但绝不中止流（与单文件失败「清理后继续」同语义）。
+    try:
+        batch_name = normalize_batch_name(dir_name)
+        combination = ensure_batch_combination(user, batch_name)
+    except ValueError:
+        logger.warning(
+            'SFTP dir download: invalid batch name %r, rows fall back to '
+            '"download"', dir_name)
+        batch_name, combination = 'download', None
+
     def progress_event(index, rel_path):
         elapsed = time.time() - start_time
         speed = bytes_done / elapsed if elapsed > 0 else 0
@@ -317,7 +367,9 @@ def download_dir_events(sftp, user, file_list, local_dir, dir_name, timeout_sec)
                     success_count += 1
                     # 下载即注册（与单文件/旧目录下载同语义）
                     try:
-                        register_import_row(user, local_file_path, 'batch', dir_name)
+                        register_import_row(
+                            user, local_file_path, 'batch', batch_name,
+                            combination=combination)
                     except Exception as re:
                         logger.warning(
                             f"Auto-register failed for {local_file_path}: {re}")

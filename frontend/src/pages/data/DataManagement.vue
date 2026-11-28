@@ -28,17 +28,20 @@
           @view-file="viewFile"
           @row-click="onRowClick"
           @total-change="fileTotal = $event"
+          @open-combination="openCombination"
         />
       </div>
 
-      <!-- 组合数据（组合文件 + 内嵌来源批次目录） -->
+      <!-- 组合管理（组合文件 + 内嵌来源批次目录） -->
       <div v-show="activeTab === 'batch'" role="tabpanel" class="content-section fade-in">
         <CombinationDataTab
           :active="activeTab === 'batch'"
           :active-file-id="activeFileId ?? undefined"
+          :combination-to-open="combinationToOpen"
           @file-selected="onFileManagerSelect"
           @total-change="batchTotal = $event"
           @open-report="onOpenCombinationReport"
+          @opened="combinationToOpen = null"
         />
       </div>
 
@@ -142,6 +145,7 @@ const files = shallowRef<any[]>([])
 const selectableFiles = computed(() => files.value.filter((f: any) => !f.is_hidden))
 const fileTotal = ref(0)
 const batchTotal = ref(0)
+const combinationToOpen = ref<number | null>(null)
 const activeTab = ref('files')
 const filesStore = useFilesStore()
 
@@ -221,6 +225,11 @@ function onOpenCombinationReport(payload: ReportContext) {
   activeTab.value = payload.kind
 }
 
+function openCombination(combinationId: number) {
+  combinationToOpen.value = combinationId
+  activeTab.value = 'batch'
+}
+
 function selectTab(key: string) {
   reportContext.value = null
   activeTab.value = key
@@ -228,7 +237,7 @@ function selectTab(key: string) {
 
 const tabs = [
   { key: 'files', label: '文件列表', icon: '📋' },
-  { key: 'batch', label: '组合数据', icon: '📦' },
+  { key: 'batch', label: '组合管理', icon: '📦' },
   { key: 'view', label: '查看数据', icon: '🔍' },
   { key: 'export', label: '导出工具', icon: '📥' },
   { key: 'compare', label: '文件对比', icon: '📁' },
@@ -345,12 +354,16 @@ onActivated(loadFiles)
 .tabs-nav {
   display: flex;
   gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-2) transparent;
 }
 
 .tab-btn {
   position: relative;
   display: flex;
   align-items: center;
+  flex: 0 0 auto;
   gap: 6px;
   padding: 12px 18px;
   background: transparent;
@@ -359,6 +372,7 @@ onActivated(loadFiles)
   font-size: var(--p-fs-small);
   font-weight: 500;
   color: var(--text-3);
+  white-space: nowrap;
   transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;

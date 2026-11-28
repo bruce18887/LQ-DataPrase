@@ -26,8 +26,10 @@ _LOW_CPK_CACHE_MAX_ENTRIES = 500
 _low_cpk_cache = KeyedLRU(_LOW_CPK_CACHE_MAX_ENTRIES)
 
 
-def _low_cpk_cache_key(datafile, threshold, iqr_multiplier, data_only_bin1):
-    """低 CPK 集合的内容坐标键：``(路径或行号, mtime_ns, size, format_type, threshold, iqr, bin1)``。
+def _low_cpk_cache_key(datafile, threshold, iqr_multiplier, data_only_bin1,
+                       exclusions_key: str = '', frame_key: str = ''):
+    """低 CPK 集合的键：``(路径或行号, mtime_ns, size, format_type, threshold, iqr,
+    bin1, exclusions_key, frame_key)``。
 
     路径族的第一元是 ``resolve_file_path(datafile.file_path)`` —— 盘上同一只文件的两行、
     两个 owner 解析出同一个字符串，因此共享一条；``datafile.id`` 不在键里，按行号做键
@@ -36,6 +38,16 @@ def _low_cpk_cache_key(datafile, threshold, iqr_multiplier, data_only_bin1):
     ``get_parser(datafile.format_type)`` 的产物，而 ``DataFile.file_path`` 没有唯一约束
     ⇒ 同一路径的两行可以标成不同格式、走不同 parser、bin 列也不同，漏掉它会让一行
     命中另一行那套列的集合（判据：本文件的同路径双格式用例）。
+    ``exclusions_key`` 是请求级排除规则（``exclusions_cache_key``）的规范化串：低 CPK
+    集合是**传入帧的行集合**的纯函数，而同一只文件的排除后帧随请求变化 ⇒ 漏掉它会让
+    「排除后」的低 CPK 集合与未排除/另一组排除的集合互相串味（判据：本文件的
+    ``test_exclusions_key_still_discriminates``）。空串 = 未排除，与旧键的语义一致。
+    ``frame_key`` 是**帧基准**的判别串：低 CPK 集合是传入帧的纯函数，而同一只文件的帧
+    不只有「原始行帧」一种 —— 相关矩阵端点先按 die 坐标去重再算过滤
+    （``frame_key='coord-dedupe'``），去重帧与原始帧的行集合不同 ⇒ 集合本就不同。
+    漏掉它时两个端点共享同一条键，谁先算谁把对方污染，结果随 tab 顺序漂移
+    （判据：本文件的 ``test_frame_key_discriminates_raw_and_coord_deduped_frames``）。
+    空串 = 原始行帧（单文件/直方图等既有调用方），与旧键的语义一致。
     路径读不出来时（测试替身没有 ``file_path``、文件已被删、路径为空）退回
     ``(datafile.id, 0, 0, format_type, ...)``：真实族第一元是 ``str``、退回族是 ``int``
     行号，两只键族不可能相等 ⇒ 退回不会与真实路径串味。
@@ -46,26 +58,35 @@ def _low_cpk_cache_key(datafile, threshold, iqr_multiplier, data_only_bin1):
         if path:
             st = os.stat(path)
             return (path, st.st_mtime_ns, st.st_size, format_type,
-                    threshold, iqr_multiplier, data_only_bin1)
+                    threshold, iqr_multiplier, data_only_bin1, exclusions_key,
+                    frame_key)
     except (OSError, AttributeError):
         pass
-    return (datafile.id, 0, 0, format_type, threshold, iqr_multiplier, data_only_bin1)
+    return (datafile.id, 0, 0, format_type, threshold, iqr_multiplier,
+            data_only_bin1, exclusions_key, frame_key)
 
 
 def cached_low_cpk_items(datafile, df, metadata,
                          threshold: float, iqr_multiplier: float,
-                         data_only_bin1: bool) -> Set[str]:
+                         data_only_bin1: bool,
+                         exclusions_key: str = '',
+                         frame_key: str = '') -> Set[str]:
     """低 CPK 参数集合（跨 histogram/multi_lot/correlation 端点共享缓存）。
 
     key 是**内容坐标** ``(解析后的绝对路径, mtime_ns, size, format_type, threshold,
-    iqr_multiplier, data_only_bin1)``（形状见 ``_low_cpk_cache_key``）：集合是
-    ``(df, metadata, threshold, iqr_multiplier, data_only_bin1)`` 的纯函数。df/metadata
-    不是「只随盘上文件变」：它们由 ``get_parser(datafile.format_type)`` 产出，同一路径
-    的两行可以标成不同格式（``DataFile.file_path`` 无唯一约束）⇒ ``format_type`` 与
-    内容坐标一起进键，同一坐标才必然同一份结果。``datafile.id`` 与请求用户都**不进键**：
-    行号会把同一只物理文件的两行（两个 owner）拆成两条；``threshold`` 已经把「用户设置」
-    这唯一一条用户输入折成了实参，两用户同阈值共享同一只 set 是正确行为（判据见
-    ``apps/analysis/tests_low_cpk_cache.py``）。
+    iqr_multiplier, data_only_bin1, exclusions_key, frame_key)``（形状见
+    ``_low_cpk_cache_key``）：集合是 ``(df, metadata, threshold, iqr_multiplier,
+    data_only_bin1, exclusions_key)`` 的纯函数。df/metadata 不是「只随盘上文件变」：它们由
+    ``get_parser(datafile.format_type)`` 产出，同一路径的两行可以标成不同格式
+    （``DataFile.file_path`` 无唯一约束）⇒ ``format_type`` 与内容坐标一起进键，同一坐标
+    才必然同一份结果。``exclusions_key`` 同理：排除后的帧与未排除的帧行集合不同，必须
+    由调用方传入规范化键（``exclusions_cache_key``），缺省空串即未排除。
+    ``frame_key`` 同理：默认空串 = 原始解析帧；在**派生帧**上算的调用方必须传自己的判别串
+    （相关矩阵 = ``'coord-dedupe'``，按 die 坐标去重后的帧），否则与原始帧互相污染
+    （判据：``test_frame_key_discriminates_raw_and_coord_deduped_frames``）。
+    ``datafile.id`` 与请求用户都**不进键**：行号会把同一只物理文件的两行（两个 owner）
+    拆成两条；``threshold`` 已经把「用户设置」这唯一一条用户输入折成了实参，两用户
+    同阈值共享同一只 set 是正确行为（判据见 ``apps/analysis/tests_low_cpk_cache.py``）。
 
     函数内 import 是承重的（不是防环）：``_helpers`` 经 ``apps.datafiles.services`` 本来
     就在导入期加载了 statistics 包，所以搬到模块级不会成环；但搬上去会把名字**冻在导入期**，
@@ -73,7 +94,8 @@ def cached_low_cpk_items(datafile, df, metadata,
     （R6③ patch 消费方绑定）就静默失效了。每调用一次的 dict 查找成本可忽略。
     """
     key = _low_cpk_cache_key(
-        datafile, threshold, iqr_multiplier, data_only_bin1)
+        datafile, threshold, iqr_multiplier, data_only_bin1, exclusions_key,
+        frame_key)
 
     def compute():
         from apps.analysis.services.statistics import (
@@ -107,6 +129,25 @@ def parse_filter_flags(request):
         'only_low_cpk': get_bool_param(request, 'only_low_cpk'),
         'iqr_multiplier': get_param_float(request, 'iqr_multiplier', 1.5),
     }
+
+
+def parse_and_apply_exclusions(request, df):
+    """请求级排除：返回过滤后的新帧、命中行数、规范化规则和结构化错误。"""
+    from apps.analysis.services.data_services.exclusions import parse_exclusions
+
+    raw = get_param(request, 'exclusions')
+    rules, mask, err = parse_exclusions(raw, df)
+    if err is not None:
+        return None, 0, [], err
+    if mask is None or not bool(mask.any()):
+        return df, 0, rules, None
+    excluded_count = int(mask.sum())
+    out_df = df[~mask]
+    if len(out_df) == 0:
+        from apps.common.errors import error_response
+        return None, excluded_count, rules, error_response(
+            'empty_exclusions', '排除后没有剩余数据，请调整或清除排除规则')
+    return out_df.copy(), excluded_count, rules, None
 
 
 def get_cpk_b_threshold(user):

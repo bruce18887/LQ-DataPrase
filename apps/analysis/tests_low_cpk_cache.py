@@ -5,8 +5,9 @@
 三个问题各自有判据：
 
 ① **键是内容坐标**：低 CPK 集合是 ``(df, metadata, threshold, iqr_multiplier,
-   data_only_bin1)`` 的纯函数 —— ``threshold`` 已经把「用户设置」这唯一一条用户输入
-   折成了实参。同一只物理文件的两行（两个 owner）必须共用一次计算、拿到**同一只** set；
+   data_only_bin1, exclusions_key)`` 的纯函数 —— ``threshold`` 已经把「用户设置」这唯一
+   一条用户输入折成了实参；``exclusions_key`` 折的是请求级排除规则（排除后的帧行集合
+   不同 ⇒ 集合不同，见 ``test_exclusions_key_still_discriminates``）。同一只物理文件的两行（两个 owner）必须共用一次计算、拿到**同一只** set；
    真实路径族的键里既没有 ``user_id``（形参已删）也没有 ``datafile.id``（行号会把同一只
    文件拆成两条）。生产形状的判据是 ``LowCpkCacheCrossOwnerRealRowsTests``
    （两行真 DataFile + 解析计数）。
@@ -17,7 +18,9 @@
 
 外加两条「改缓存不许弄丢」的守卫（旧实现就是绿的，先绿不假红）：
 ④ 空集也是合法结果，必须命中复用（不能用 truthiness 判「没缓存」）；
-⑤ mtime/size 变 ⇒ 换 key ⇒ 重算（文件重解析自动失效，既有语义）。
+⑤ mtime/size 变 ⇒ 换 key ⇒ 重算（文件重解析自动失效，既有语义）；
+⑥ 原始行帧与按 die 去重帧（``frame_key='coord-dedupe'``）不许共键（相关矩阵与
+   单文件/直方图共享同一只缓存，共键会让结果随 tab 顺序漂移）。
 
 键有两只族（见 ``_helpers._low_cpk_cache_key``）：真实路径族第一元是 ``str``；测试替身
 没有可用 ``file_path`` 时退回 ``(datafile.id, 0, 0, ...)``。本文件的纯单元用例用退回族
@@ -42,6 +45,7 @@ from apps.analysis.services.statistics import (
     compute_low_cpk_test_items,
     filter_bin1_rows,
 )
+from apps.analysis.services.statistics.helpers import dedupe_by_coordinate
 from apps.analysis.views import _helpers
 from apps.datafiles import services
 from apps.datafiles.models import DataFile
@@ -95,7 +99,7 @@ class _LowCpkCacheCaseBase(SimpleTestCase):
 
 
 class LowCpkCacheKeyTests(_LowCpkCacheCaseBase):
-    """① 键去 user / 去行号；阈值/iqr/bin1 仍在键里（否则就是把「共享」做成「串味」）。"""
+    """① 键去 user / 去行号；阈值/iqr/bin1/排除键仍在键里（否则就是把「共享」做成「串味」）。"""
 
     def test_same_row_twice_computes_once(self):
         """对照组（旧实现也绿）：同一行第二次必须命中。"""
@@ -121,6 +125,19 @@ class LowCpkCacheKeyTests(_LowCpkCacheCaseBase):
         self.assertEqual(spy.call_count, 3,
                          'iqr_multiplier 与 data_only_bin1 各是一个输入，必须各换一个 key')
 
+    def test_exclusions_key_still_discriminates(self):
+        """排除规则改变参与计算的行集合 ⇒ 必须换 key，否则排除/未排除的集合互相串味。"""
+        with self.spy_compute() as spy:
+            a = _helpers.cached_low_cpk_items(
+                _fake_datafile(), self.df, self.metadata, 1.33, 1.5, False,
+                exclusions_key='rules-a')
+            b = _helpers.cached_low_cpk_items(
+                _fake_datafile(), self.df, self.metadata, 1.33, 1.5, False,
+                exclusions_key='rules-b')
+        self.assertEqual(spy.call_count, 2,
+                         '两组排除规则的行集合不同，必须各算一次')
+        self.assertIsNot(a, b)
+
     def test_result_is_a_pure_function_of_the_file_and_the_resolved_threshold(self):
         """行为面的「不靠用户」：同阈值连读两次 ⇒ 同一只 set，内容等于真算。"""
         real = compute_low_cpk_test_items
@@ -137,7 +154,8 @@ class LowCpkCacheKeyTests(_LowCpkCacheCaseBase):
     def test_fallback_key_family_is_the_row_id(self):
         """路径读不出来 ⇒ 退回 ``(id, 0, 0, format, ...)``，与真实路径族（第一元 str）不可能撞。"""
         fallback = _helpers._low_cpk_cache_key(_fake_datafile(pk=7), 1.33, 1.5, False)
-        self.assertEqual(fallback, (7, 0, 0, 'CTA8290D', 1.33, 1.5, False))
+        self.assertEqual(
+            fallback, (7, 0, 0, 'CTA8290D', 1.33, 1.5, False, '', ''))
 
         fd, path = tempfile.mkstemp(suffix='.csv')
         os.close(fd)
@@ -146,7 +164,9 @@ class LowCpkCacheKeyTests(_LowCpkCacheCaseBase):
         real = _helpers._low_cpk_cache_key(
             _fake_datafile(pk=7, file_path=path), 1.33, 1.5, False)
         self.assertEqual(
-            real, (path, st.st_mtime_ns, st.st_size, 'CTA8290D', 1.33, 1.5, False))
+            real,
+            (path, st.st_mtime_ns, st.st_size, 'CTA8290D', 1.33, 1.5, False, '',
+             ''))
         self.assertIsInstance(real[0], str)
         self.assertIsInstance(fallback[0], int)
         self.assertNotEqual(real, fallback)
@@ -164,6 +184,73 @@ class LowCpkCacheKeyTests(_LowCpkCacheCaseBase):
                 [p for p in params if any(t in p.lower() for t in user_shaped)],
                 f'{fn.__name__} 的参数里出现了用户相关输入 {params}；'
                 '一旦它真依赖用户，低 CPK 缓存就不许跨用户共享')
+
+
+class LowCpkCacheFrameKeyTests(_LowCpkCacheCaseBase):
+    """⑥ 帧基准判别：原始行帧与按 die 去重帧不许共用同一条 low-CPK 集合。
+
+    矩阵端点（``correlation_matrix``）在**去重后**的 die 帧上算过滤，单文件/直方图
+    端点仍在原始行帧上算；两者 datafile/阈值/开关可以完全一样，但帧的行集合不同
+    ⇒ 低 CPK 集合本就是两个值。漏掉 ``frame_key`` 时先算的一方把另一方缓存污染，
+    结果随 tab 顺序漂移。判别键是唯一合法解法：不许把去重帧的缓存直接禁用。
+    """
+
+    def setUp(self):
+        super().setUp()
+        # P1 的 spec 用 0..10：重测行（20/30）把原始帧的 CPK 拖负，去重帧
+        # （[4, 5, 6]）的 CPK≈2.0 —— 1.33 这档阈值下两者集合不同。
+        self.metadata = dict(
+            _METADATA, mins={'P1': '0', 'P2': '9'},
+            maxs={'P1': '10', 'P2': '11'})
+
+    def _raw_and_deduped(self):
+        raw = pd.DataFrame({
+            'X_COORD': [1, 2, 1, 2, 3],
+            'Y_COORD': [1, 2, 1, 2, 3],
+            'SW_Bin': [1, 1, 1, 1, 1],
+            'P1': [20.0, 30.0, 4.0, 5.0, 6.0],   # 前两行是 (1,1)/(2,2) 的旧重测
+            'P2': [10.3, 10.4, 10.0, 10.1, 10.2],
+        })
+        deduped, info = dedupe_by_coordinate(raw)
+        self.assertEqual(
+            (info['rows_before'], info['rows_after']), (5, 3),
+            '前提：(1,1)/(2,2) 各有一条重测，keep=last 后 5 → 3 行')
+        return raw, deduped
+
+    def test_frame_key_discriminates_raw_and_coord_deduped_frames(self):
+        """同一 datafile/threshold/flags，raw 帧与 coord-dedupe 帧各算各的集合。"""
+        raw, deduped = self._raw_and_deduped()
+        real = compute_low_cpk_test_items
+        with mock.patch(
+                'apps.analysis.services.statistics.compute_low_cpk_test_items',
+                side_effect=real) as spy:
+            raw_items = _helpers.cached_low_cpk_items(
+                _fake_datafile(), raw, self.metadata, 1.33, 1.5, False)
+            deduped_items = _helpers.cached_low_cpk_items(
+                _fake_datafile(), deduped, self.metadata, 1.33, 1.5, False,
+                frame_key='coord-dedupe')
+
+        self.assertEqual(spy.call_count, 2,
+                         '两种帧基准必须各算一次；共键时第二次直接命中第一次的条目')
+        self.assertEqual(raw_items, {'P1'},
+                         '原始帧 P1 被 20/30 拖到低 CPK（真算的既有口径）')
+        self.assertEqual(deduped_items, set(),
+                         '去重帧必须拿到自己的空集（P1 CPK≈2.0），不是 {"P1"}')
+        self.assertIsNot(raw_items, deduped_items)
+        self.assertEqual(len(self.cache), 2, '同一文件两种帧基准各占一条 key')
+
+    def test_same_frame_key_still_hits_cache(self):
+        """判别键不是「每次都算」：同 frame_key 重复调用仍必须命中缓存。"""
+        _, deduped = self._raw_and_deduped()
+        with self.spy_compute() as spy:
+            first = _helpers.cached_low_cpk_items(
+                _fake_datafile(), deduped, self.metadata, 1.33, 1.5, False,
+                frame_key='coord-dedupe')
+            second = _helpers.cached_low_cpk_items(
+                _fake_datafile(), deduped, self.metadata, 1.33, 1.5, False,
+                frame_key='coord-dedupe')
+        self.assertEqual(spy.call_count, 1)
+        self.assertIs(first, second)
 
 
 class _CountingParser:
@@ -315,9 +402,9 @@ class LowCpkCacheEvictionTests(_LowCpkCacheCaseBase):
         self.assertEqual(_helpers._LOW_CPK_CACHE_MAX_ENTRIES, 500,
                          '容量口径变了就要连同本条一起改')
         keys = _cache_keys(cache)
-        self.assertNotIn((99, 0, 0, 'CTA8290D', 1.0, 1.5, False), keys,
+        self.assertNotIn((99, 0, 0, 'CTA8290D', 1.0, 1.5, False, '', ''), keys,
                          '第一条（最久未用）必须已被逐出')
-        self.assertIn((99, 0, 0, 'CTA8290D', 1.5, 1.5, False), keys,
+        self.assertIn((99, 0, 0, 'CTA8290D', 1.5, 1.5, False, '', ''), keys,
                       '最新一条必须在')
 
     def test_eviction_is_lru_not_just_capacity(self):
@@ -341,10 +428,11 @@ class LowCpkCacheEvictionTests(_LowCpkCacheCaseBase):
 
         keys = _cache_keys(cache)
         self.assertEqual(len(keys), 500)
-        self.assertIn((98, 0, 0, 'CTA8290D', 1.0, 1.5, False), keys, '刚命中过，不许逐')
-        self.assertNotIn((98, 0, 0, 'CTA8290D', 1.001, 1.5, False), keys,
+        self.assertIn((98, 0, 0, 'CTA8290D', 1.0, 1.5, False, '', ''), keys,
+                      '刚命中过，不许逐')
+        self.assertNotIn((98, 0, 0, 'CTA8290D', 1.001, 1.5, False, '', ''), keys,
                          '最久未用的那条才该走')
-        self.assertIn((98, 0, 0, 'CTA8290D', 9.9, 1.5, False), keys)
+        self.assertIn((98, 0, 0, 'CTA8290D', 9.9, 1.5, False, '', ''), keys)
 
 
 class LowCpkCacheSingleFlightTests(_LowCpkCacheCaseBase):

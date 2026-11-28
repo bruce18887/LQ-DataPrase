@@ -107,6 +107,25 @@ describe('useAsyncData 中止在途请求', () => {
     expect(data.value).toEqual({ tag: 'fresh' })
     expect(loading.value).toBe(false)
   })
+
+  it('错误分支暴露后端 code；成功/取消分支为 null', async () => {
+    const gate = makeGate()
+    const { run, errorCode } = useAsyncData<any>({ silent: true })
+    const p = run(gate.fetcher)
+    await vi.advanceTimersByTimeAsync(0)
+    gate.rejecters[0](Object.assign(new Error('bad'), {
+      response: { status: 400, data: { code: 'empty_exclusions', message: '排除后没有剩余数据' } },
+    }))
+    await p
+    expect(errorCode.value).toBe('empty_exclusions')
+
+    const gate2 = makeGate()
+    const second = run(gate2.fetcher)
+    await vi.advanceTimersByTimeAsync(0)
+    gate2.resolvers[0]({ ok: true })
+    await second
+    expect(errorCode.value).toBeNull()
+  })
 })
 
 describe('useCoalescedCall 突发合并（leading + trailing）', () => {

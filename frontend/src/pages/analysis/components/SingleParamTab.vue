@@ -37,6 +37,10 @@
           v-model:only-low-cpk="onlyLowCpk"
           v-model:outlier-handling="outlierHandling"
           v-model:iqr-multiplier="iqrMultiplier"
+          show-exclusions
+          :current-param="localSelectedParam"
+          :excluded-row-count="excludedRowCount"
+          v-model:exclusion-rules="exclusionRules"
         />
       </div>
     </template>
@@ -49,7 +53,7 @@
         v-model:custom-high="customHigh"
       />
       <RangeComparisonTable :range-table-data="rangeTableData" :range-type="rangeType" />
-      <SiteStatsTable :site-stats="siteStats" :site-stats-error="siteStatsError" />
+      <SiteStatsTable :site-stats="siteStats" :site-stats-error="siteStatsError" :site-stats-only-item-fail="siteStatsOnlyItemFail" :data-only-bin1="dataOnlyBin1" v-model:site-only-item-fail="siteOnlyItemFail" />
       <QQPlotStatsTable v-if="showQQPlot && qqResult" :result="qqResult" />
       <BoxPlotStatsTable
         v-if="showBoxPlot && currentBoxPlotData && !boxPlotLoading"
@@ -65,8 +69,23 @@
     </template>
 
     <template #right-panel>
+      <!-- 排除后无剩余数据是中性状态、不是错误：不能复用 ErrorBanner（报红 + 「重试」
+           越点越红）。两条来源合成一个空态：① `exclusionsExhausted`——参数列表快路径
+           先被全排除（selectedParam 清空、直方图那发根本不发）；② `empty_exclusions`。 -->
+      <div
+        v-if="exclusionsEmptyState"
+        class="exclusion-empty-state"
+        data-testid="exclusion-exhausted"
+      >
+        <span>排除后没有剩余数据</span>
+        <button
+          type="button"
+          data-testid="exclusion-clear-empty"
+          @click="exclusionRules = []"
+        >清除排除规则</button>
+      </div>
       <ErrorBanner
-        v-if="histError"
+        v-else-if="histError"
         :message="histError"
         title="直方图数据加载失败"
         @retry="loadHistogram"
@@ -87,6 +106,7 @@
             :selected-param="localSelectedParam"
             :outlier-handling="outlierHandling"
             enable-selection @create-subset="subsetPanels.create"
+            @exclude-selection="excludeSelection"
           />
           <el-empty v-else description="直方图数据加载中" />
         </template>
@@ -284,6 +304,8 @@ import { useQQPlot } from '../composables/useQQPlot'
 import { useTabFileParams } from '../composables/useTabFileParams'
 import { useSerialChartSettings } from '../composables/useSerialChartSettings'
 import { useChartToggles } from '../composables/useChartToggles'
+import { useSingleExclusions } from '../composables/useSingleExclusions'
+import { toRequestExclusions } from '../exclusionRules'
 const Site3DChart = defineAsyncComponent(() => import('./Site3DChart.vue'))
 
 const props = defineProps<{
@@ -315,7 +337,12 @@ const {
   customHigh,
   outlierHandling,
   iqrMultiplier,
+  exclusionRules,
+  siteOnlyItemFail,
 } = storeToRefs(useSingleTabStore())
+
+// 排除规则接线：框选 → 规则、换文件清空（规则本身住 store，见 useSingleExclusions）
+const { excludeSelection } = useSingleExclusions(fileId, localSelectedParam, exclusionRules)
 
 // 本 tab 的文件→参数列表（与晶圆图/相关性 tab 互不影响）
 useTabFileParams({
@@ -329,6 +356,10 @@ useTabFileParams({
     only_fail_test_item: onlyFailTestItem.value,
     only_low_cpk: onlyLowCpk.value,
     iqr_multiplier: iqrMultiplier.value,
+    // 参数列表也按排除后的帧算（全排除时快路径 400 empty_exclusions → 列表空 →
+    // exclusionsExhausted 空态）。只发白名单字段（`toRequestExclusions` 重建 +
+    // 拷贝），别把 store 里的规则对象原样塞进请求体。空数组后端按「未排除」处理。
+    exclusions: toRequestExclusions(exclusionRules.value),
   }),
 })
 // 序列列手动选择（空串 = 自动检测）；多候选文件（Serial_No + Dut_No）由
@@ -354,6 +385,8 @@ const {
   rangeTableData,
   histLoading,
   histError,
+  histErrorCode,
+  excludedRowCount,
   loadHistogram,
 } = useHistogram(
   () => fileId.value,
@@ -368,8 +401,23 @@ const {
   dataOnlyBin1,
   onlyFailTestItem,
   onlyLowCpk,
-  chartConfig
+  chartConfig,
+  exclusionRules,
+  siteOnlyItemFail,
 )
+
+/**
+ * 空态判据：规则 > 0、参数列表空、不在加载、有文件 ⇒ 快路径已被全排除（列表 400
+ * 后 selectedParam 被清空，直方图那一发走早退分支，`histErrorCode` 一闪即逝）；
+ * 或计算那一发真的回了 `empty_exclusions`。两者同属「排除后没有剩余数据」。
+ */
+const exclusionsExhausted = computed(() =>
+  exclusionRules.value.length > 0
+  && !params.value.length
+  && !tabLoading.value
+  && !!fileId.value)
+const exclusionsEmptyState = computed(
+  () => exclusionsExhausted.value || histErrorCode.value === 'empty_exclusions')
 
 // 柱宽 slider 上限：随系列数 + 重合度联动（N 系列柱组必须 ≤ bin 宽，否则贴限
 // 柱体越过 USL 线——回归 limit-line-cross；重合越高柱组越窄、上限越高）
@@ -399,6 +447,7 @@ const {
   iqrMultiplier,
   customLow,
   customHigh,
+  exclusionRules,
 )
 
 // 面板头的序列列选择器：多候选（Serial_No 与 Dut_No 并存等）才出现，
@@ -423,10 +472,7 @@ const {
 } = useSerialChartSettings(serialDistData)
 
 // Composable: Site Stats（纯派生自直方图响应，不再有独立请求）
-const {
-  siteStats,
-  siteStatsError,
-} = useSiteStats(histResult)
+const { siteStats, siteStatsError, siteStatsOnlyItemFail } = useSiteStats(histResult)
 
 // Composable: BoxPlot（showBoxPlot 来自 useChartToggles）
 const showJitter = ref(false)
@@ -447,6 +493,7 @@ const {
   showBoxPlot,
   dataOnlyBin1,
   iqrMultiplier,
+  exclusionRules,
 )
 const currentBoxPlotData = computed(() => {
   if (!boxPlotData.value || !localSelectedParam.value) return null
@@ -466,6 +513,7 @@ const {
   showQQPlot,
   dataOnlyBin1,
   iqrMultiplier,
+  exclusionRules,
 )
 
 // ========== Chart dock（可停靠拼格布局）==========
@@ -504,6 +552,7 @@ watch(fileId, () => {
 // 测试项的文件上等于每次浏览都漏掉一项。删掉父组件这份副本。
 </script>
 
+<style scoped src="../singleParamTabControls.css"></style>
 <style scoped>
 /* 冻结行（AnalysisTabLayout #toolbar）：文件选择 + 参数选择 + 图表勾选。
    行本身由 .dp-analysis-toolbar 提供 flex/间距/底色，这里只负责占满与换行。 */
@@ -543,47 +592,5 @@ watch(fileId, () => {
   align-self: start;
   margin: 16px;
   height: auto;
-}
-
-/* 面板头的序列列选择器：slot 内容带本组件 scope，样式留在本文件。
-   原在 SerialChart 图体内独占一行（24+8=32px），2026-10-17 上提到 .chart-h__controls。
-   宽度从 200 收到 150 让位给齿轮；面板头挤不下时先缩 .chart-h__title（它有
-   overflow:hidden + ellipsis，自动最小尺寸=0），控件与被裁的按钮顺序不受影响。 */
-.serial-col-selector {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.serial-col-selector__label {
-  font-size: var(--p-fs-dense);
-  color: var(--el-text-color-secondary);
-  white-space: nowrap;
-}
-.serial-col-selector__select {
-  width: 150px;
-  max-width: 100%;
-}
-
-/* 面板头的「回到默认视角」：与 ChartPanel 自带 ⤢/× 同尺寸族（slot 内容带本组件
-   scope，样式写在这里而不是 Site3DChart 内） */
-.site3d-view-reset {
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  color: var(--text-3, #9ca3af);
-  font-size: var(--p-fs-base);
-  line-height: 1;
-  padding: 2px 6px;
-  border-radius: 3px;
-}
-.site3d-view-reset:hover { color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, transparent); }
-
-/* 箱线图宿主：为加载骨架提供定位上下文，并铺满面板 */
-.box-chart-host {
-  position: relative;
-  height: 100%;
-  width: 100%;
-  min-height: 0;
 }
 </style>

@@ -117,7 +117,8 @@ def resolve_bin_range(range_type, stats, custom_low, custom_high, data_series):
 def compute_histogram_stats(df, metadata, param, site_col,
                             range_type='RDL', custom_low=None, custom_high=None,
                             iqr_multiplier=1.5, cpk_thresholds=None,
-                            include_kde=True, kde_variant=None, degraded=None):
+                            include_kde=True, kde_variant=None, degraded=None,
+                            site_only_item_fail_mask=None):
     """Compute histogram binning, CPK stats, and per-site histograms.
 
     ``cpk_thresholds`` 是 ``apps.common.user_settings.CpkThresholds``：账号在系统设置
@@ -149,6 +150,12 @@ def compute_histogram_stats(df, metadata, param, site_col,
     ``site_stats`` 的判定限跟随 ``range_type``（CL 时跟用户自定义限），与 Site 统计
     表原本单独调的 ``/statistics/site_stats/`` 同口径 —— 两者共用
     ``range_limits.site_table_limits``，前端因此不必为同一张表再发一个请求。
+
+    ``site_only_item_fail_mask`` 为 None 时 ``site_stats_only_item_fail`` 为 None；
+    非 None 时**原** ``site_stats`` 仍按整份数据计算，同时把掩码 reindex 到
+    ``data_series`` 后额外产出一份 ``site_stats_only_item_fail``（2026-11-27 起
+    前端同卡片堆叠两张表）。直方图统计卡、DR/CL 取数范围与 ``site_table_limits``
+    始终基于整份当前过滤数据。
     """
     th = cpk_thresholds or DEFAULT_CPK_THRESHOLDS
     data_series = filter_finite(get_1d_from(df, param))
@@ -228,6 +235,9 @@ def compute_histogram_stats(df, metadata, param, site_col,
                 filtered_cpk_color = filtered_cpk_result['cpk_color']
 
     site_data = None
+    # 2026-11-27：原表口径始终保留；「仅此项 Fail」改为**追加**第二份数组，
+    # 不再替换原表（前端同卡片堆叠展示）。flag 关闭时该键恒为 None。
+    site_data_only_item = None
     site_idx = None
     if site_col:
         # 用已 coerce 的 data_series（filter_finite 后）而不是原始列：
@@ -242,13 +252,20 @@ def compute_histogram_stats(df, metadata, param, site_col,
         # 同一张 Site 统计表再发一个请求（2026-10-17 切测试项提效）。
         site_lo, site_hi = site_table_limits(range_type, stats,
                                              custom_low, custom_high)
-        site_series = data_series
         site_idx = get_1d_from(df, site_col)
+        site_index = site_idx.loc[data_series.index]
         site_data = compute_site_stats(
-            site_series, site_idx.loc[data_series.index],
-            site_lo, site_hi,
-            None, None, False
-        )
+            data_series, site_index, site_lo, site_hi, None, None, False)
+        if site_only_item_fail_mask is not None:
+            eligible = site_only_item_fail_mask.reindex(
+                data_series.index, fill_value=False)
+            only_series = data_series[eligible]
+            only_index = site_index.loc[only_series.index]
+            site_data_only_item = (
+                compute_site_stats(
+                    only_series, only_index, site_lo, site_hi, None, None, False)
+                if len(only_series) else []
+            )
 
     # Binning range + 退化区间的兜底见 resolve_bin_range
     bin_min, bin_max = resolve_bin_range(range_type, stats, custom_low,
@@ -360,6 +377,7 @@ def compute_histogram_stats(df, metadata, param, site_col,
         'sigma6_min': round(stats['s6'][0], 6),
         'sigma6_max': round(stats['s6'][1], 6),
         'site_stats': site_data,
+        'site_stats_only_item_fail': site_data_only_item,
         'site_histograms': site_histograms,
         'bin_centers': [round(c, 6) for c in bin_centers],
         'bin_percentages': bin_percentages,

@@ -59,14 +59,20 @@ class DataCombinationSerializer(serializers.ModelSerializer):
     class Meta:
         model = DataCombination
         fields = [
-            'id', 'name', 'description', 'file_count', 'batched_file_count',
-            'unbatched_file_count', 'created_at', 'updated_at',
+            'id', 'name', 'kind', 'batch_name', 'description',
+            'file_count', 'batched_file_count', 'unbatched_file_count',
+            'created_at', 'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
 
     def validate_name(self, value):
+        kind = (
+            self.instance.kind if self.instance is not None
+            else self.initial_data.get('kind', 'lab')
+        )
+        max_length = 255 if kind == 'batch' else 40
         try:
-            return normalize_combination_name(value)
+            return normalize_combination_name(value, max_length=max_length)
         except ValueError as exc:
             raise serializers.ValidationError(str(exc)) from exc
 
@@ -90,6 +96,8 @@ class DataFileSerializer(serializers.ModelSerializer):
     data_date = serializers.SerializerMethodField()
     combination_id = serializers.IntegerField(source='combination.id', read_only=True)
     combination_name = serializers.CharField(source='combination.name', read_only=True)
+    combination_kind = serializers.CharField(
+        source='combination.kind', read_only=True)
     managed_tags = serializers.SerializerMethodField()
 
     class Meta:
@@ -100,12 +108,17 @@ class DataFileSerializer(serializers.ModelSerializer):
             'batch_name', 'sub_batch', 'row_count', 'col_count',
             'program_name', 'product_code', 'source_mtime',
             'metadata', 'tags', 'stage', 'data_date',
-            'combination_id', 'combination_name', 'batch_no', 'managed_tags',
+            'combination_id', 'combination_name', 'combination_kind',
+            'batch_no', 'managed_tags',
             'is_hidden', 'status', 'status_display',
             'created_at', 'updated_at',
         ]
         read_only_fields = [
             'id', 'owner', 'filename', 'batch_no', 'created_at', 'updated_at',
+            # 这三列只由专用流程改写（combine/uncombine、批次导入/删除）；
+            # 放开 PATCH 会写出无 UI 可修复的非法态（single 行挂在批次里、
+            # 批次行没有组合/没有 batch_name）。前端唯一的 PATCH 是 is_hidden。
+            'file_type', 'batch_name', 'sub_batch',
         ]
 
     def get_file_path(self, obj) -> str:
@@ -119,7 +132,9 @@ class DataFileSerializer(serializers.ModelSerializer):
 
     def get_managed_tags(self, obj) -> list[str]:
         combination_name = obj.combination.name if obj.combination_id else None
-        return managed_tags_for(combination_name, obj.batch_no or '')
+        combination_kind = obj.combination.kind if obj.combination_id else ''
+        return managed_tags_for(
+            combination_name, obj.batch_no or '', combination_kind)
 
     def validate_tags(self, value):
         return normalize_tags(value)
@@ -141,6 +156,8 @@ class DataFileListSerializer(serializers.ModelSerializer):
     data_date = serializers.SerializerMethodField()
     combination_id = serializers.IntegerField(source='combination.id', read_only=True)
     combination_name = serializers.CharField(source='combination.name', read_only=True)
+    combination_kind = serializers.CharField(
+        source='combination.kind', read_only=True)
     managed_tags = serializers.SerializerMethodField()
 
     class Meta:
@@ -151,7 +168,8 @@ class DataFileListSerializer(serializers.ModelSerializer):
             'batch_name', 'sub_batch', 'row_count', 'col_count', 'program_name',
             'product_code', 'source_mtime',
             'tags', 'stage', 'data_date',
-            'combination_id', 'combination_name', 'batch_no', 'managed_tags',
+            'combination_id', 'combination_name', 'combination_kind',
+            'batch_no', 'managed_tags',
             'is_hidden', 'status', 'status_display', 'created_at', 'updated_at',
         ]
 
@@ -163,7 +181,9 @@ class DataFileListSerializer(serializers.ModelSerializer):
 
     def get_managed_tags(self, obj) -> list[str]:
         combination_name = obj.combination.name if obj.combination_id else None
-        return managed_tags_for(combination_name, obj.batch_no or '')
+        combination_kind = obj.combination.kind if obj.combination_id else ''
+        return managed_tags_for(
+            combination_name, obj.batch_no or '', combination_kind)
 
     def validate_tags(self, value):
         return normalize_tags(value)

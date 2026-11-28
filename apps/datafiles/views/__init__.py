@@ -30,6 +30,10 @@ from .admin_usage_views import (  # noqa: F401
     AdminFileUserUsageView,
 )
 
+from .admin_file_stats_views import (  # noqa: F401
+    AdminFileStatsView,
+)
+
 from .batch_views import (  # noqa: F401
     BatchDirListView,
     BatchDirImportView,

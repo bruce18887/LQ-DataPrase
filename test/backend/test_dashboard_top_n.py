@@ -1,12 +1,13 @@
-"""B4：仪表板逐参数总览默认 50 行、top_n 可调（用户 2026-11-01 拍板）。
+"""仪表板逐参数总览的封顶契约。
 
-总览行随参数个数线性膨胀，425 参数的文件整份进响应。默认 50、显式 top_n 上限 200；
+2026-11-01（B4）默认封顶 200；**2026-11-27 用户要求放开到全部**：不带 ``top_n``
+时返回全部参数行（`top_n` 回显 null），显式 ``top_n`` 仍接受 1..10000；
 `test_item_overview` 取列序前 N，`param_stats`（CPK 升序、最差在前）同样取前 N ——
 两条表口径不同，但都是「前 N」。
 
 **切片绝不能改缓存对象**：`get_dashboard_summary` 的返回值是共享只读对象
 （`apps/dashboard/services.py` 的 docstring 写明调用方不得修改）。本文件最后一条
-用例专门钉这一点：先 top_n=5 再默认请求，必须仍拿到 50 行。
+用例专门钉这一点：先 top_n=5 再默认请求，必须仍拿到全量。
 
 runner: ``python -X utf8 manage.py test test.backend.test_dashboard_top_n``
 """
@@ -17,6 +18,7 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User
 from apps.dashboard.services import clear_dashboard_summary_cache, summary_cache_stats
+from apps.datafiles.census_cache import clear_test_item_census_cache
 from apps.datafiles.models import DataFile
 
 
@@ -42,6 +44,7 @@ class DashboardTopNTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.user)
         clear_dashboard_summary_cache()
+        clear_test_item_census_cache()
         self.datafile = DataFile.objects.create(
             owner=self.user, filename='topn.csv', file_path='topn.csv',
             file_size=1, format_type='CTA8280F', status='ready')
@@ -58,18 +61,19 @@ class DashboardTopNTests(TestCase):
         return self.client.get('/api/v1/summary/',
                                {'file_id': self.datafile.id, **params})
 
-    def test_default_caps_overview_and_reports_the_total(self):
+    def test_default_returns_every_row(self):
         self._frame_cache[0] = _frame(n=260)
         self.meta = _meta(n=260)
         clear_dashboard_summary_cache()
+        clear_test_item_census_cache()
         resp = self._get()
         self.assertEqual(resp.status_code, 200, resp.content)
         data = resp.data
         self.assertEqual([r['name'] for r in data['test_item_overview']],
-                         [f'P{i:03d}' for i in range(200)])
-        self.assertEqual(len(data['param_stats']), 200, 'param_stats 没跟着封顶')
+                         [f'P{i:03d}' for i in range(260)])
+        self.assertEqual(len(data['param_stats']), 260, 'param_stats 没跟着放开')
         self.assertEqual(data['param_total'], 260)
-        self.assertEqual(data['top_n'], 200)
+        self.assertIsNone(data['top_n'], '缺省 = 不封顶')
 
     def test_explicit_top_n_is_honoured(self):
         data = self._get(top_n=10).data
@@ -79,13 +83,13 @@ class DashboardTopNTests(TestCase):
         self.assertEqual(data['top_n'], 10)
 
     def test_top_n_above_the_file_size_returns_everything(self):
-        data = self._get(top_n=200).data
+        data = self._get(top_n=2000).data
         self.assertEqual(len(data['test_item_overview']), 60)
         self.assertEqual(data['param_total'], 60)
-        self.assertEqual(data['top_n'], 200)
+        self.assertEqual(data['top_n'], 2000)
 
     def test_bad_top_n_is_a_client_error(self):
-        for bad in (0, -3, 201, 'abc'):
+        for bad in (0, -3, 10001, 'abc'):
             with self.subTest(top_n=bad):
                 resp = self._get(top_n=bad)
                 self.assertEqual(resp.status_code, 400, f'{bad!r} 应判 400')
@@ -106,7 +110,8 @@ class DashboardTopNTests(TestCase):
         self._frame_cache[0] = _frame(n=12)
         self.meta = _meta(n=12)
         clear_dashboard_summary_cache()
+        clear_test_item_census_cache()
         data = self._get().data
         self.assertEqual(len(data['test_item_overview']), 12)
         self.assertEqual(data['param_total'], 12)
-        self.assertEqual(data['top_n'], 200)
+        self.assertIsNone(data['top_n'])

@@ -38,6 +38,39 @@ async function seriesNames(chart: ReturnType<import('@playwright/test').Page['lo
 }
 
 test.describe('@p1 晶圆图重设计形态', { tag: ['@p1', '@analysis'] }, () => {
+  test('缩放：不挂 slider 条；放大后 die 同步变大并在中央显示 Bin 号', async ({ page }) => {
+    const panel = await enterWafer(page)
+    const chart = panel.locator('div[_echarts_instance_]').first()
+    await expectChartRendered(chart, 0, 60_000)
+
+    const readPass = () => chart.evaluate((el: any) => {
+      const inst = el.__echartsInstance__
+      const opt = inst.getOption()
+      const pass = (opt.series as any[]).find((s) => s.id === 'die-pass')
+      const label = Array.isArray(pass.label) ? pass.label[0] : pass.label
+      return {
+        types: (opt.dataZoom as any[]).map((d) => d.type),
+        size: Array.isArray(pass.symbolSize) ? pass.symbolSize[0] : pass.symbolSize,
+        labelShown: !!label?.show,
+      }
+    })
+
+    const before = await readPass()
+    expect(before.types, '晶圆图应只有 inside 缩放，slider 条必须移除').toEqual(['inside', 'inside'])
+    expect(before.labelShown, '全图视图下 die 太小，不应显示 Bin 号').toBe(false)
+
+    // 缩到 10% 窗口（约 10 倍）：die 应放大到可写字的尺寸
+    await chart.evaluate((el: any) => {
+      const inst = el.__echartsInstance__
+      inst.dispatchAction({ type: 'dataZoom', dataZoomId: 'wafer-zoom-x', start: 40, end: 50 })
+      inst.dispatchAction({ type: 'dataZoom', dataZoomId: 'wafer-zoom-y', start: 40, end: 50 })
+    })
+    await expect.poll(() => readPass()).toMatchObject({ labelShown: true })
+    const after = await readPass()
+    expect(after.size).toBeGreaterThan(before.size)
+    expect(after.size).toBeGreaterThanOrEqual(12)
+  })
+
   test('着色 4 档：result 双系列 → bin 多分组 → param 档选参数前回落注记', async ({ page }) => {
     const panel = await enterWafer(page)
     const chart = panel.locator('div[_echarts_instance_]').first()
@@ -68,6 +101,30 @@ test.describe('@p1 晶圆图重设计形态', { tag: ['@p1', '@analysis'] }, () 
     expect(names).toContain('Pass')
     expect(names).toContain('Fail')
     await expect(panel.locator('.wafer-fallback-note')).toContainText('回落')
+  })
+
+  test('导出 Excel：对话框默认当前文件，提交作业并下载 xlsx', async ({ page }) => {
+    test.setTimeout(180_000)
+    const panel = await enterWafer(page)
+    await expectChartRendered(panel.locator('div[_echarts_instance_]').first(), 0, 60_000)
+
+    await panel.getByRole('button', { name: '导出 Excel' }).click()
+    const dialog = page.locator('.el-dialog:visible').filter({ hasText: '导出晶圆图 Excel' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.locator('.export-dialog-count'), '默认带上当前文件').toHaveText('已选 1 片')
+
+    const submitPromise = page.waitForResponse(
+      (r) => r.url().includes('/jobs/export_wafer_maps/'),
+      { timeout: 180_000 },
+    )
+    const dlPromise = page.waitForEvent('download', { timeout: 180_000 }).catch(() => null)
+    await dialog.getByRole('button', { name: '开始导出' }).click()
+    const [submit, dl] = await Promise.all([submitPromise, dlPromise])
+
+    expect(submit.status(), '多片导出必须走作业（202），200 说明池没起来').toBe(202)
+    expect(dl, '应触发 xlsx 下载').not.toBeNull()
+    expect(dl!.suggestedFilename()).toMatch(/\.xlsx$/)
+    await expect(dialog).toBeHidden()
   })
 
   test('分区 checkbox：勾选 → 环带三系列，取消 → 回判定结果着色', async ({ page }) => {

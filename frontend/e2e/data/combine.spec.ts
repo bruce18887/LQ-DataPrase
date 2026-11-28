@@ -5,16 +5,17 @@ import fs from 'node:fs'
 import { PRIMARY_SAMPLE_FILE } from '../fixtures/test-data'
 import { gotoApp } from '../helpers/nav'
 import { uploadMultipleFiles, expectUploadSuccess } from '../helpers/upload'
-import { cleanupQuiet } from '../helpers/cleanup'
+import { cleanupQuiet, deleteFilesByNameQuiet } from '../helpers/cleanup'
 
 /**
- * 组合功能（2026-08-29 需求 2 + 二轮增强）：
- * - 勾选多个单文件 → 组合为新批次（弹窗，非 prompt）
- * - 组合成功后：单文件列表消失、批次 Tab 表格化显示（行×列/大小/产品可见）
+ * 组合功能（2026-08-29 需求 2 + 二轮增强 + 2026-11-25 两类组合改造）：
+ * - 勾选多个单文件 → 工具栏「组合」打开统一弹窗 → 选「批次组合（工厂数据）」→ 新建批次
+ * - 组合成功后：自动切到「组合管理」并激活该批次组合，单文件列表里原文件消失
+ * - 组合管理里的来源批次目录仍表格化显示批次文件（行×列/大小/产品可见）
  * - 误组合的文件可「移出批次」→ 还原为单文件
  * - 追加语义：单文件可加入已有批次
  *
- * 注意：组合是物理移动（batch/<名称>/），删除批次 = 删除磁盘 + DB 记录，
+ * 注意：批次组合是物理移动（batch/<名称>/），删除批次 = 删除磁盘 + DB 记录，
  * 因此测试以「删除批次」收尾即完成清理。
  */
 
@@ -27,14 +28,19 @@ async function uploadSingles(page: Page, prefix: string, count: number): Promise
     fs.copyFileSync(PRIMARY_SAMPLE_FILE, p)
     paths.push(p)
   }
-  // 上传区已展开则不点按钮（按钮是 toggle，重复点击会关闭上传区）
-  const uploadVisible = await page.locator('.content-section:visible .upload-section').isVisible().catch(() => false)
-  if (!uploadVisible) {
-    await page.locator('button').filter({ hasText: '上传文件' }).click()
+  try {
+    // 上传区已展开则不点按钮（按钮是 toggle，重复点击会关闭上传区）
+    const uploadVisible = await page.locator('.content-section:visible .upload-section').isVisible().catch(() => false)
+    if (!uploadVisible) {
+      await page.locator('button').filter({ hasText: '上传文件' }).click()
+    }
+    await uploadMultipleFiles(page, paths)
+    await expectUploadSuccess(page)
+    return paths
+  } catch (error) {
+    for (const p of paths) cleanupQuiet(p)
+    throw error
   }
-  await uploadMultipleFiles(page, paths)
-  await expectUploadSuccess(page)
-  return paths
 }
 
 /** 展开默认折叠的来源批次目录，不改产品的默认折叠行为 */
@@ -64,8 +70,8 @@ async function deleteBatchViaApi(page: Page, batchName: string) {
   }, batchName).catch(() => {})
 }
 
-test.describe('数据管理 → 组合为批次 / 批次文件管理', { tag: ['@p2', '@data'] }, () => {
-  test('组合为新批次 → 批次表格显示信息 → 移出还原单文件', async ({ page }) => {
+test.describe('数据管理 → 组合（批次组合）/ 批次文件管理', { tag: ['@p2', '@data'] }, () => {
+  test('组合为新批次 → 自动打开组合管理 → 移出还原单文件', async ({ page }) => {
     test.skip(!fs.existsSync(PRIMARY_SAMPLE_FILE), '样例数据缺失，跳过')
 
     await gotoApp(page, '/data')
@@ -74,25 +80,35 @@ test.describe('数据管理 → 组合为批次 / 批次文件管理', { tag: ['
     const batchName = `E2E_CMB_${Date.now()}`
 
     try {
-      // 勾选两行 → 打开组合弹窗（新建模式）→ 输入名称提交
+      // 勾选两行 → 打开组合弹窗（默认普通组合）→ 显式切到批次组合 → 输入名称提交
       for (const n of names) {
         await rowByName(page, n).locator('.el-checkbox').first().click()
       }
-      const combineBtn = page.locator('button').filter({ hasText: '组合为批次' })
+      const combineBtn = page.getByTestId('file-combine')
       await expect(combineBtn).toBeEnabled({ timeout: 5_000 })
       await combineBtn.click()
-      await page.locator('[data-testid="combine-new-name"]').fill(batchName)
-      await page.locator('[data-testid="combine-submit"]').click()
+      await page.getByTestId('combine-kind-batch').click()
+      await page.getByTestId('combine-new-name').fill(batchName)
+      await page.getByTestId('combine-submit').click()
 
-      await expect(page.getByText(`已组合 2 个文件为批次 "${batchName}"`).first())
+      await expect(page.getByText('已组合 2 个文件为批次').first())
         .toBeVisible({ timeout: 20_000 })
+
+      // 组合成功后自动切到「组合管理」并激活该批次组合（类型徽标可见）
+      await expect(page.locator('.tab-btn.active')).toContainText('组合管理')
+      await expect(page.getByTestId('combination-current-name')).toHaveText(batchName)
+      await expect(page.getByTestId('combination-kind-badge').first()).toBeVisible()
+      await expect(page.getByTestId('combination-manage-table')).toContainText(batchName)
+
+      // 单文件列表里原来的两个文件已消失
+      await page.locator('.tabs-nav .tab-btn').filter({ hasText: '文件列表' }).click()
       for (const n of names) {
         await expect(rowByName(page, n)).toHaveCount(0, { timeout: 15_000 })
       }
 
-      // 组合数据 Tab：表格化展示（行数 = 2，含行列/大小信息）
-      await page.locator('.tabs-nav .tab-btn').filter({ hasText: '组合数据' }).click()
-      await expect(page.locator('.tab-btn.active')).toContainText('组合数据')
+      // 组合管理 Tab：来源批次目录表格化展示（行数 = 2，含行列/大小信息）
+      await page.locator('.tabs-nav .tab-btn').filter({ hasText: '组合管理' }).click()
+      await expect(page.locator('.tab-btn.active')).toContainText('组合管理')
       await expandSourceDirectory(page)
       const header = page.locator(`[data-testid="batch-header-${batchName}"]`)
       await expect(header).toBeVisible({ timeout: 15_000 })
@@ -129,6 +145,51 @@ test.describe('数据管理 → 组合为批次 / 批次文件管理', { tag: ['
     }
   })
 
+  test('末页组合后页码收缩回到有效页并保留剩余文件', async ({ page }) => {
+    test.skip(!fs.existsSync(PRIMARY_SAMPLE_FILE), '样例数据缺失，跳过')
+
+    await gotoApp(page, '/data')
+    const prefix = `cmb_page_${Date.now()}`
+    const paths: string[] = []
+    const batchName = `E2E_CMB_PAGE_${Date.now()}`
+    const invalidPages: string[] = []
+    const trackInvalidPage = (response: import('@playwright/test').Response) => {
+      const url = new URL(response.url())
+      if (url.pathname === '/api/v1/files/' && response.status() === 404) {
+        invalidPages.push(url.search)
+      }
+    }
+    page.on('response', trackInvalidPage)
+
+    try {
+      paths.push(...await uploadSingles(page, prefix, 22))
+      await page.locator('.search-input input').fill(prefix)
+      await expect(page.locator('.file-list-tab .section-title + .section-count')).toHaveText('22 个文件')
+      await page.locator('.list-pagination .el-pager li.number').filter({ hasText: '2' }).click()
+      await expect(page.locator('.file-list-tab .el-table__row')).toHaveCount(2)
+      const lastPageRows = page.locator('.file-list-tab .el-table__row')
+      await lastPageRows.nth(0).locator('.el-checkbox').first().click()
+      await lastPageRows.nth(1).locator('.el-checkbox').first().click()
+      await page.getByTestId('file-combine').click()
+      await page.getByTestId('combine-kind-batch').click()
+      await page.getByTestId('combine-new-name').fill(batchName)
+      await page.getByTestId('combine-submit').click()
+
+      await expect(page.getByText(/已组合 2 个文件为批次/).first()).toBeVisible()
+      // 组合成功会自动切到组合管理：回到文件列表核对页码收缩到最后一页
+      await page.locator('.tabs-nav .tab-btn').filter({ hasText: '文件列表' }).click()
+      await expect(page.locator('.file-list-tab .section-title + .section-count')).toHaveText('20 个文件')
+      await expect(page.locator('.file-list-tab .el-table__row')).toHaveCount(20)
+      await expect(page.locator('.list-pagination .el-pagination')).toBeHidden()
+      expect(invalidPages).toEqual([])
+    } finally {
+      page.off('response', trackInvalidPage)
+      await deleteBatchViaApi(page, batchName)
+      await deleteFilesByNameQuiet(page, prefix)
+      for (const p of paths) cleanupQuiet(p)
+    }
+  })
+
   test('追加到已有批次：单文件加入批次后文件数 +1', async ({ page }) => {
     test.skip(!fs.existsSync(PRIMARY_SAMPLE_FILE), '样例数据缺失，跳过')
 
@@ -143,27 +204,29 @@ test.describe('数据管理 → 组合为批次 / 批次文件管理', { tag: ['
       for (const n of names1) {
         await rowByName(page, n).locator('.el-checkbox').first().click()
       }
-      await page.locator('button').filter({ hasText: '组合为批次' }).click()
-      await page.locator('[data-testid="combine-new-name"]').fill(batchName)
-      await page.locator('[data-testid="combine-submit"]').click()
-      await expect(page.getByText(`已组合 2 个文件为批次`).first()).toBeVisible({ timeout: 20_000 })
+      await page.getByTestId('file-combine').click()
+      await page.getByTestId('combine-kind-batch').click()
+      await page.getByTestId('combine-new-name').fill(batchName)
+      await page.getByTestId('combine-submit').click()
+      await expect(page.getByText('已组合 2 个文件为批次').first()).toBeVisible({ timeout: 20_000 })
 
-      // 再上传 1 个文件，追加到已有批次
+      // 组合成功会自动切到组合管理，回文件列表继续追加
+      await page.locator('.tabs-nav .tab-btn').filter({ hasText: '文件列表' }).click()
       paths2 = await uploadSingles(page, 'cmbb', 1)
       const name2 = path.basename(paths2[0])
       await expect(rowByName(page, name2)).toBeVisible({ timeout: 15_000 })
       await rowByName(page, name2).locator('.el-checkbox').first().click()
-      await page.locator('button').filter({ hasText: '组合为批次' }).click()
+      await page.getByTestId('file-combine').click()
+      await page.getByTestId('combine-kind-batch').click()
       // 弹窗切到「追加到已有批次」并选择目标
       await page.locator('.el-radio').filter({ hasText: '追加到已有批次' }).click()
-      await page.locator('[data-testid="combine-existing-select"]').click()
+      await page.getByTestId('combine-existing-select').click()
       await page.locator('.el-select-dropdown__item:visible').filter({ hasText: batchName }).first().click()
-      await page.locator('[data-testid="combine-submit"]').click()
-      await expect(page.getByText(`已组合 1 个文件为批次 "${batchName}"`).first())
-        .toBeVisible({ timeout: 20_000 })
+      await page.getByTestId('combine-submit').click()
+      await expect(page.getByText('已组合 1 个文件为批次').first()).toBeVisible({ timeout: 20_000 })
 
-      // 组合数据 Tab 文件数 = 3
-      await page.locator('.tabs-nav .tab-btn').filter({ hasText: '组合数据' }).click()
+      // 自动切到组合管理并激活该批次组合；来源批次文件数 = 3
+      await expect(page.locator('.tab-btn.active')).toContainText('组合管理')
       await expandSourceDirectory(page)
       const header = page.locator(`[data-testid="batch-header-${batchName}"]`)
       await expect(header).toBeVisible({ timeout: 15_000 })

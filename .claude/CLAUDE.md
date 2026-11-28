@@ -106,6 +106,10 @@ IO 壳与全仓断言 `frontend/test/unit/lineLimit.spec.ts`（T2 档，`cd fron
   **别把这条当掉线的修法**：换基址后 slot 的 preview 照样掉，N=4 轮约半数会掉 1–2 个服务、掉完就成片
   `ERR_CONNECTION_REFUSED`，**真因未定**，别归因给端口。
 - 后端套件的失败**不要默认归因给编码**：那条「不带 `PYTHONUTF8=1` 稳定假红 6 条」在 2026-10-16 已被本地 A/B 否证（详见 `docs/reference/testing-gates.md` §4）。
+- **`Data/` 是本机私有真实样例，任何清理都不许碰**（2026-11-27 用户点名）：`/Data/` 被 `.gitignore` 整目录忽略（含 `Data/SampleData` 种子），
+  `git clean -fdx`、worktree 清理、`rm -rf` 都会把它整棵删掉，而它不随 clone 传播、删了**不能从 git 恢复**。
+  清理只许走白名单回收器 `npm run clean`（`Data/` 已写进 `scripts/test_data_gc.py` 的禁区）；
+  缺料时用 `python scripts/restore_sample_data.py --all --apply` 从本机既有副本恢复（源与布局见脚本 docstring）。
 任何前端改动都要去维护两套主题：dark和light
 
 ## 产品介绍书定期维护（docs/intro/）

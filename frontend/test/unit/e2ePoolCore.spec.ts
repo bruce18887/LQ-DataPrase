@@ -211,6 +211,24 @@ describe('partitionFiles', () => {
     const buckets = partitionFiles(['a.spec.ts', 'z.spec.ts'], { 'a.spec.ts': 50 }, 4)
     expect(buckets.filter((b) => b.length === 0).length).toBe(2)
   })
+  it('权重全 0 时按文件数轮转：4 文件 4 槽不得折成 1 个非空桶', () => {
+    const files = ['a.spec.ts', 'b.spec.ts', 'c.spec.ts', 'd.spec.ts']
+    const buckets = partitionFiles(files, {}, 4)
+    expect(buckets.filter((b) => b.length > 0).length).toBe(4)
+    expect(buckets.map((b) => b.length)).toEqual([1, 1, 1, 1])
+  })
+  it('权重全 0 时均分：10 文件 4 槽桶大小差不超过 1', () => {
+    const files = Array.from({ length: 10 }, (_, i) => `f${i}.spec.ts`)
+    const sizes = partitionFiles(files, {}, 4).map((b) => b.length).sort((a, b) => a - b)
+    expect(sizes).toEqual([2, 2, 3, 3])
+  })
+  it('权重不完整时：有实测的走 LPT，无权重文件按文件数轮转', () => {
+    const weighted = { 'a.spec.ts': 1000, 'b.spec.ts': 900 }
+    const files = [...Object.keys(weighted), ...Array.from({ length: 10 }, (_, i) => `u${i}.spec.ts`)]
+    const sizes = partitionFiles(files, weighted, 4).map((b) => b.length)
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(files.length)
+    expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1)
+  })
   it('桶内按文件名升序 → 同分区表下组合可复现', () => {
     const [only] = partitionFiles(['b.spec.ts', 'a.spec.ts'], {}, 1)
     expect(only).toEqual(['a.spec.ts', 'b.spec.ts'])

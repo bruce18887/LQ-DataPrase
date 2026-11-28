@@ -3,6 +3,7 @@ import api from '../../../api'
 import { useAsyncData } from '../../../composables/useAsyncData'
 import { useCoalescedCall } from '../../../composables/useCoalescedCall'
 import { useThemeStore } from '../../../stores/theme'
+import { toRequestExclusions, type ExclusionRule } from '../exclusionRules'
 
 export function useHistogram(
   getSelectedFileId: () => number | null,
@@ -19,11 +20,19 @@ export function useHistogram(
   onlyLowCpk: Ref<boolean> = ref(false),
   /** 图表配置：KDE 曲线要不要算、算哪一条（见下方 showKde/kdeIncludeFail） */
   chartConfig: Ref<string[]> = ref([]),
+  /** 请求级排除规则（Task 8）：变化即重发；后端把它并进行级掩码后再算统计 */
+  exclusions: Ref<ExclusionRule[]> = ref([]),
+  /** 「仅此项 Fail」SITE 口径：只改 SITE 表的分子分母，直方图/统计卡不变 */
+  siteOnlyItemFail: Ref<boolean> = ref(false),
 ) {
   const histResult = ref<any>(null)
   const statCards = ref<{ label: string; value: string; color?: string }[]>([])
   const rangeTableData = ref<any[]>([])
-  const { loading: histLoading, error: histError, run } = useAsyncData<any>({ silent: true })
+  // 后端口径的「已排除 N 行」（排除后、其它筛选前的行数差）；面板底部展示
+  const excludedRowCount = ref(0)
+  const {
+    loading: histLoading, error: histError, errorCode: histErrorCode, run,
+  } = useAsyncData<any>({ silent: true })
 
   const themeStore = useThemeStore()
   const isDark = computed(() => themeStore.currentTheme === 'night')
@@ -46,10 +55,15 @@ export function useHistogram(
     const fileId = getSelectedFileId()
     // 未真正发请求的分支也要清错误态，否则切文件/清空参数后旧横幅会一直挂着
     histError.value = null
+    excludedRowCount.value = 0
     if (!fileId || !localSelectedParam.value) {
       // 切文件清参数的早退：旧文件的图表/统计卡/范围表滞留会误导（与
       // useQQPlot 早退清态同口径）。lastResults 一并清，否则 outlierHandling
-      // 的重渲染 watch 会把旧数据写回卡片
+      // 的重渲染 watch 会把旧数据写回卡片。
+      // histErrorCode 也必须在这里清：排除规则被清空后直方图这一发走早退，
+      // 旧的 `empty_exclusions` 机器码会让「排除后没有剩余数据」空态在规则
+      // 已清空后继续挂着（只有下一次真请求 run() 才会重置它）。
+      histErrorCode.value = null
       histResult.value = null
       statCards.value = []
       rangeTableData.value = []
@@ -68,10 +82,17 @@ export function useHistogram(
       data_only_bin1: dataOnlyBin1.value,
       only_fail_test_item: onlyFailTestItem.value,
       only_low_cpk: onlyLowCpk.value,
+      site_only_item_fail: siteOnlyItemFail.value,
       include_kde: showKde.value,
       kde_variant: showKde.value ? (kdeIncludeFail.value ? 'all' : 'filtered') : null,
+      // 只发生成器认的白名单字段（`toRequestExclusions` 重建 + 拷贝，UI 侧状态不外泄）
+      exclusions: toRequestExclusions(exclusions.value),
     }, { silent: true, signal }))
-    if (result?.results) histogramUpdateView(result.results as Record<string, any>)
+    if (result?.results) {
+      // 排除后的行数差由后端回（前端不自己数）；缺字段按 0，旧后端也不会炸
+      excludedRowCount.value = Number(result.excluded_row_count ?? 0)
+      histogramUpdateView(result.results as Record<string, any>)
+    }
   }
 
   let lastResults: Record<string, any> | null = null
@@ -170,6 +191,12 @@ export function useHistogram(
   watch(iqrMultiplier, () => loadHistogram())
   watch(outlierHandling, () => { if (lastResults) histogramUpdateView(lastResults) })
   watch(getSelectedFileId, () => { if (getSelectedFileId() && localSelectedParam.value) loadHistogram() })
+  // 排除规则：增删 chip 都要重算（deep 因为规则是对象数组，chip 的 lo/hi 可能原地改）
+  watch(exclusions, () => loadHistogram(), { deep: true })
+  watch(siteOnlyItemFail, () => loadHistogram())
 
-  return { histResult, statCards, rangeTableData, loadHistogram, histLoading, histError }
+  return {
+    histResult, statCards, rangeTableData, loadHistogram,
+    histLoading, histError, histErrorCode, excludedRowCount,
+  }
 }

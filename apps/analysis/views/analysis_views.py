@@ -21,6 +21,8 @@ from apps.analysis.services.statistics import (
     get_1d_from,
     filter_finite,
     calculate_fail_test_item_statistics,
+    build_only_item_fail_masks,
+    detect_fail_data,
     filter_bin1_rows,
     filter_test_items,
 )
@@ -32,7 +34,8 @@ from apps.analysis.services.data_services import (
     compute_common_params,
     compute_correlation_scatter,
 )
-from apps.datafiles.services import get_cached_parsed_file
+from apps.analysis.services.data_services.exclusions import exclusions_cache_key
+from apps.datafiles.services import get_cached_parsed_file, get_cached_fail_data
 from apps.common.params import get_param, get_param_float, get_param_list
 from apps.common.admission import HeavyActionMixin
 from apps.common.errors import error_response
@@ -54,6 +57,7 @@ from ._helpers import (
     get_cpk_b_threshold,
     parse_filter_flags,
     cached_low_cpk_items,
+    parse_and_apply_exclusions,
 )
 from apps.common.user_settings import get_cpk_thresholds
 
@@ -84,6 +88,12 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
         df, datafile, metadata, err = _load_df_from_request(request)
         if err:
             return error_response(err)
+        # 请求级排除（spec §5.4 第 2 步）：先于所有统计派生口径，全排除 →
+        # 400 empty_exclusions；excluded_count 按「排除后、其它筛选前」计数。
+        df, excluded_count, exclusion_rules, excl_err = \
+            parse_and_apply_exclusions(request, df)
+        if excl_err is not None:
+            return excl_err
 
         params = get_param_list(request,'params')
         ignore_no_limit = get_bool_param(request, 'ignore_no_limit')
@@ -95,6 +105,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
         data_only_bin1 = get_bool_param(request, 'data_only_bin1')
         only_fail_test_item = get_bool_param(request, 'only_fail_test_item')
         only_low_cpk = get_bool_param(request, 'only_low_cpk')
+        site_only_item_fail = get_bool_param(request, 'site_only_item_fail')
         # 一次读账号阈值：B 阈 = 「仅低 CPK 项」判定线，三值 = cpk_level/cpk_color 分级线
         cpk_thresholds = get_cpk_thresholds(request.user)
         cpk_threshold = cpk_thresholds.cpk_b
@@ -112,9 +123,17 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
                 fail_items = set(calculate_fail_test_item_statistics(df_full, metadata).keys())
             low_cpk_items = None
             if only_low_cpk:
+                # df 是排除后的帧 ⇒ 排除规则必须进缓存键，否则与未排除/
+                # 另一组排除的请求互相串味（Task 1 的规范化键）。无规则时必须
+                # 折成空串：multi_lot/correlation 的默认键也是 ''，同一只未排除
+                # 的文件共用一条缓存（'[]' 会把它拆成两条各算一遍）。
+                exclusions_key = (
+                    exclusions_cache_key(exclusion_rules)
+                    if exclusion_rules else '')
                 low_cpk_items = _cached_low_cpk_items(
                     datafile, df, metadata,
-                    cpk_threshold, iqr_multiplier, data_only_bin1)
+                    cpk_threshold, iqr_multiplier, data_only_bin1,
+                    exclusions_key=exclusions_key)
             # data_only_bin1 narrows the frame before the base param list is
             # derived, so the list is consistent with the histogram stats.
             if data_only_bin1:
@@ -152,6 +171,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
                 'filename': datafile.filename,
                 'format_type': datafile.format_type,
                 'results': {p: {} for p in params},
+                'excluded_row_count': excluded_count,
             })
 
         if ignore_no_limit:
@@ -230,6 +250,21 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
                 resolved = resolve_selection_serials(df)
                 if resolved is not None:
                     selection_serials, selection_serial_col = resolved
+        # 「仅此项 Fail」资格按排除后的完整帧判定一次（spec §5.4 第 3 步）：
+        # 失败上下文不能随 selection/data_only_bin1 收窄，否则更早失败/多失败
+        # 芯片的排除关系会失真。缓存命中走 parse-cache 同族的 fail 缓存。
+        fail_indices = fail_cells = None
+        site_masks = {}
+        if site_only_item_fail:
+            fail_indices, _fail_cols, fail_cells, _borderline = \
+                get_cached_fail_data(datafile.id, request.user.pk, datafile)
+            if fail_cells is None:
+                fail_indices, _fail_cols, fail_cells = detect_fail_data(
+                    df_full, metadata)
+            # 失败上下文只建一次：多参数请求不再逐项重扫全帧
+            site_masks = build_only_item_fail_masks(
+                df_full, metadata, params,
+                fail_indices=fail_indices, fail_cells=fail_cells)
         skipped_params = []
         for param in params:
             # KDE 内存降级通道：内存不足时不让整条请求变 503，而是把「哪条曲线
@@ -237,6 +272,10 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
             # 一份 —— 服务侧会往传入的 list 里 append，跨参数复用会把 A 的
             # reason 串到 B 上（B 还会出现重复项）。
             degraded = []
+            site_mask = None
+            if site_only_item_fail:
+                # 掩码与 df_full 对齐；reindex 到当前帧（可能已被子集收窄）
+                site_mask = site_masks[param].reindex(df.index, fill_value=False)
             # 计算路径不吞异常：任何意外内部错误直接 500 暴露（param 不在 df
             # 的情况已在上面作为 400 处理）
             result = compute_histogram_stats(
@@ -244,7 +283,8 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
                 range_type=range_type, custom_low=custom_low, custom_high=custom_high,
                 iqr_multiplier=iqr_multiplier, cpk_thresholds=cpk_thresholds,
                 include_kde=include_kde, kde_variant=kde_variant,
-                degraded=degraded)
+                degraded=degraded,
+                site_only_item_fail_mask=site_mask)
             if result is not None:
                 results[param] = result
             else:
@@ -265,6 +305,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
             'format_type': datafile.format_type,
             'results': results,
             'skipped_params': skipped_params,
+            'excluded_row_count': excluded_count,
         }
         if selection_serials is not None:
             payload['selection_serials'] = selection_serials
@@ -307,6 +348,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
             'points': wm['points'],
             'stats': wm['stats'],
             'wafer': wm['wafer'],
+            'dedupe': wm['dedupe'],
             'spec_low': spec_low,
             'spec_high': spec_high,
         }))
@@ -521,6 +563,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
                 df, metadata, columns=[param_x, param_y]).keys())
         low_cpk_items = None
         if flags['only_low_cpk']:
+            # only_low_cpk 仍按原始行帧（矩阵已按 die）；对齐待 todo「散点低 CPK 口径」
             low_cpk_items = _cached_low_cpk_items(
                 datafile, df, metadata,
                 cpk_threshold, iqr_multiplier, flags['data_only_bin1'])

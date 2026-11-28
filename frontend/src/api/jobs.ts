@@ -13,6 +13,7 @@ export type JobKind =
   | 'export_excel'
   | 'export_batch_charts'
   | 'export_html_report'
+  | 'export_wafer_maps'
   | 'sftp_download'
 
 export type JobState = 'pending' | 'running' | 'done' | 'error' | 'cancelled'

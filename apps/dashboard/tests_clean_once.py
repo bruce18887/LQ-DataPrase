@@ -31,13 +31,14 @@ class SummaryCleanOnceTests(TestCase):
             owner=user, filename='a.csv', file_path='a.csv',
             file_size=1, format_type='CTA8290D', status='ready')
         raw = {'rows': [{'v': float('nan'), 'ok': 1.0}]}
+        df = pd.DataFrame({'SW_Bin': [1], 'A': [1.0]})
         dash_services._summary_cache.clear()
         self.addCleanup(dash_services._summary_cache.clear)
         with mock.patch.object(dash_services, 'compute_dashboard_summary',
                                return_value=raw), \
              mock.patch.object(dash_services, 'clean_data', wraps=clean_data) as spy:
-            first = dash_services.get_dashboard_summary(datafile, None, 'CTA8290D', {}, None)
-            second = dash_services.get_dashboard_summary(datafile, None, 'CTA8290D', {}, None)
+            first = dash_services.get_dashboard_summary(datafile, df, 'CTA8290D', {}, None)
+            second = dash_services.get_dashboard_summary(datafile, df, 'CTA8290D', {}, None)
 
         self.assertEqual(spy.call_count, 1, '第二次是缓存命中，不该再清洗')
         self.assertIs(second, first, '命中必须返回同一只对象')
@@ -71,12 +72,13 @@ class SummaryCleanOnceTests(TestCase):
             ],
             'strings': ['x', None, 3],
         }
+        df = pd.DataFrame({'SW_Bin': [1], 'A': [1.0]})
         dash_services._summary_cache.clear()
         self.addCleanup(dash_services._summary_cache.clear)
         with mock.patch.object(dash_services, 'compute_dashboard_summary',
                                return_value=raw):
             cached = dash_services.get_dashboard_summary(
-                datafile, None, 'CTA8290D', {}, None)
+                datafile, df, 'CTA8290D', {}, None)
 
         # 旧写法（出口清洗）产出的字节。B4 之后 payload 还带两个计数键（param_total /
         # top_n），它们不是清洗产物，清洗口径的对照只看原有键；两键另行断言。
@@ -85,7 +87,7 @@ class SummaryCleanOnceTests(TestCase):
         capped_way = json.dumps(capped, allow_nan=False, sort_keys=True)
         self.assertEqual(capped_way, old_way, '清洗挪侧不得改变响应字节')
         self.assertEqual(cached['param_total'], 2)
-        self.assertEqual(cached['top_n'], 200)
+        self.assertIsNone(cached['top_n'], '缺省 = 不封顶（2026-11-27 起）')
         self.assertEqual(json.loads(old_way), clean_data(raw))
         self.assertNotIn('NaN', capped_way)
         self.assertNotIn('Infinity', capped_way)

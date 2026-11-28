@@ -1,5 +1,5 @@
 import api from './index'
-import type { DataFile } from '../types'
+import type { DataFile, FileHeaderMeta } from '../types'
 
 export interface BatchDirInfo {
   name: string
@@ -15,6 +15,10 @@ export interface BatchDirInfo {
   files_truncated?: number
   /** 未注册目录的文件预览（文件名+大小，服务端最多 200 条） */
   preview_files?: Array<{ name: string; size: number }>
+  /** 关联的批次组合（由批次自动维护；无组合为 null） */
+  combination_id: number | null
+  combination_name: string
+  combination_kind: 'batch' | 'lab' | null
 }
 
 export interface ListFilesParams {
@@ -75,6 +79,8 @@ export interface FileOption {
   combination_id: number | null
   combination_name: string | null
   batch_no: string
+  /** 旧测试夹具可以省略；API 新响应会返回 */
+  combination_kind?: 'batch' | 'lab' | null
 }
 
 export interface FileOptionsParams {
@@ -144,11 +150,9 @@ export interface UploadOptions {
 export interface AssignCombinationInput {
   fileIds: number[]
   combinationId: number | null
-  batchNo?: string | null
 }
 
 export interface CombineFilesOptions {
-  combinationId?: number | null
   batchNo?: string
 }
 
@@ -194,6 +198,10 @@ export const datafilesApi = {
   listFiles(params: ListFilesParams = {}) {
     return api.get('/files/', { params: cleanParams(params) })
   },
+  /** 文件头投影：晶圆图信息条用（只回文件名/程序名/时间/Lot/操作员） */
+  getHeaderMeta(id: number) {
+    return api.get<FileHeaderMeta>(`/files/${id}/header_meta/`)
+  },
   /**
    * 当前用户的磁盘占用。fresh=true 绕过后端 30s 分桶缓存：本地做完一次写操作
    * （上传/删除/组合/修复）后要立刻看到新数就带它。
@@ -223,9 +231,6 @@ export const datafilesApi = {
       '/files/combine/', {
         ids,
         batch_name: batchName,
-        ...(options.combinationId !== undefined
-          ? { combination_id: options.combinationId }
-          : {}),
         ...(options.batchNo ? { batch_no: options.batchNo } : {}),
       },
     )
@@ -234,7 +239,6 @@ export const datafilesApi = {
     return api.post<DataFile[]>('/files/assign_combination/', {
       file_ids: input.fileIds,
       combination_id: input.combinationId,
-      ...(input.batchNo !== undefined ? { batch_no: input.batchNo } : {}),
     })
   },
   /** 移出批次：批次文件物理移回 single/ 并恢复 file_type='single' */
@@ -257,10 +261,9 @@ export const datafilesApi = {
   listBatchDirs() {
     return api.get<BatchDirInfo[]>('/batch-dirs/')
   },
-  importBatchDir(dirName: string, options: UploadOptions = {}) {
+  importBatchDir(dirName: string, options: { batchNo?: string } = {}) {
     return api.post('/batch-dirs/import/', {
       dir_name: dirName,
-      ...(options.combinationId != null ? { combination_id: options.combinationId } : {}),
       ...(options.batchNo ? { batch_no: options.batchNo } : {}),
     }, { timeout: 120_000 })
   },

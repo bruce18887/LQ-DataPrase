@@ -39,6 +39,9 @@ export interface UseAsyncDataReturn<T> {
   loading: Ref<boolean>
   data: Ref<T | null>
   error: Ref<string | null>
+  /** 后端错误信封里的机器码（`{code, message}` 的 code）；成功 / 取消一律 null。
+   *  文案会变、码不会：需要按错误种类分支的调用方（如「全排除」空态）读这个。 */
+  errorCode: Ref<string | null>
   /** Execute an async function with automatic loading/error handling.
    *  The fetcher receives an AbortSignal it should hand to axios.
    *  Optional `transform` maps the raw result to the desired value. */
@@ -57,6 +60,9 @@ export function useAsyncData<T = any>(opts?: UseAsyncDataOptions): UseAsyncDataR
   const loading = ref(false) as Ref<boolean>
   const data = ref<T | null>(null) as Ref<T | null>
   const error = ref<string | null>(null) as Ref<string | null>
+  // 机器码与 error 同进同出：每次 run 开头一起清空，只有真失败才写入。
+  // 中止 / 过期请求走的是 catch 里的早退分支，不会写到它。
+  const errorCode = ref<string | null>(null) as Ref<string | null>
   // 请求序号守卫：快速连续触发（切换参数/修改配置）时旧响应可能后到，
   // 只应用最后一次请求 —— 过期响应不写 data/error/successMsg，finally 中
   // 也不清空仍在途的最新请求的 loading。run() 对过期请求返回 null，
@@ -75,6 +81,7 @@ export function useAsyncData<T = any>(opts?: UseAsyncDataOptions): UseAsyncDataR
     const mySeq = ++seq
     loading.value = true
     error.value = null
+    errorCode.value = null
     try {
       const result = await fetcher(myController?.signal)
       if (mySeq !== seq) return null // 过期响应：丢弃
@@ -94,11 +101,13 @@ export function useAsyncData<T = any>(opts?: UseAsyncDataOptions): UseAsyncDataR
       if (mySeq !== seq) return null // 过期请求的错误同样丢弃
       // 非中止的失败：toast 由 axios 拦截器统一弹出，这里只记录内联展示用的 error.value。
       error.value = formatError(e)
+      // 后端信封 `{code, message}` 的机器码；没有 response（网络层）或信封无 code 时为 null。
+      errorCode.value = (e?.response?.data?.code as string | undefined) ?? null
       return null
     } finally {
       if (mySeq === seq) loading.value = false
     }
   }
 
-  return { loading, data, error, run }
+  return { loading, data, error, errorCode, run }
 }

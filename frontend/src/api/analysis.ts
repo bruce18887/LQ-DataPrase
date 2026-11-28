@@ -15,16 +15,26 @@ export const analysisApi = {
   postWaferMap(payload: Record<string, any>) {
     return api.post('/analysis/wafer_map/', payload)
   },
+  /**
+   * 箱线图主路径：POST JSON body（后端 methods 两种都收）。
+   * 排除规则可能含数万序列号，GET query 会撞 URL 长度上限，故不走 query。
+   */
   getBoxPlot(fileId: number, params: string[], groupBy?: string, dataOnlyBin1?: boolean,
-             iqrMultiplier?: number, config?: AxiosRequestConfig) {
-    const query: Record<string, any> = { file_id: fileId, params }
-    if (groupBy) query.group_by = groupBy
-    if (dataOnlyBin1) query.data_only_bin1 = dataOnlyBin1
+             iqrMultiplier?: number, exclusions?: unknown[],
+             config?: AxiosRequestConfig) {
+    const body: Record<string, unknown> = {
+      file_id: fileId,
+      params,
+      // 显式发空数组 = 未排除（后端 get_param 缺省同样按未排除处理）
+      exclusions: exclusions ?? [],
+    }
+    if (groupBy) body.group_by = groupBy
+    if (dataOnlyBin1) body.data_only_bin1 = dataOnlyBin1
     // 敏感度（IQR 倍数）：后端箱线图的 whisker 此前写死 1.5*iqr，调敏感度后
     // 同屏直方图/QQ/序列/散点都变了、只有箱线图没变。
-    if (iqrMultiplier != null) query.iqr_multiplier = iqrMultiplier
+    if (iqrMultiplier != null) body.iqr_multiplier = iqrMultiplier
     // config：连切测试项时把 AbortSignal 交给 axios，让被放弃的那趟真的中止
-    return api.get('/statistics/boxplot/', { params: query, ...config })
+    return api.post('/statistics/boxplot/', body, config)
   },
   getZonalYield(fileId: number, param?: string) {
     return api.get('/statistics/zonal_yield/', { params: { file_id: fileId, param } })

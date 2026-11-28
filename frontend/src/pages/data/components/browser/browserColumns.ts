@@ -10,6 +10,8 @@ export interface BrowserColMeta {
   unit: string
   min: string
   max: string
+  valid_count?: number
+  only_item_fail_count?: number
 }
 
 export interface BrowserRowData {
@@ -79,37 +81,56 @@ export function buildBrowserColumnDefs(opts: BuildBrowserColumnDefsOptions): any
   const pinnedSet = new Set(opts.pinnedCols)
   for (const col of opts.displayCols) {
     const meta = opts.colMeta[col]
-    let header = col
-    let headerTooltip: string | undefined
+    let lines = [col]
+    let tooltipParts = [col]
     let hasRange = false
+    let hasCounts = false
     if (meta) {
       const parts = [col]
       if (meta.unit && meta.unit !== '-' && meta.unit !== 'None') {
         parts.push(` (${meta.unit})`)
       }
       const nameLine = parts.join('')
+      lines = [nameLine]
+      tooltipParts = [nameLine]
       if (meta.min !== '' || meta.max !== '') {
         // 两行表头：第一行列名(单位)，第二行规格范围（次行小字由 .dp-header-2l 样式负责）
         const rangeLine = `[${meta.min || '-'}, ${meta.max || '-'}]`
-        header = `${nameLine}\n${rangeLine}`
-        headerTooltip = `${nameLine} ${rangeLine}`
+        lines.push(rangeLine)
+        tooltipParts.push(rangeLine)
         hasRange = true
-      } else {
-        header = nameLine
+      }
+      // 三行表头（2026-11-26 普查计数）：只有首包 col_meta 带计数时才追加，
+      // page>1 沿用两行；第三行小字由 .dp-header-3l 样式负责。
+      // 2026-11-27 起标签统一为 Valid / Only Fail（150px 列宽下中文第三行过长），
+      // 完整中文解释仍保留在 tooltip。
+      if (typeof meta.valid_count === 'number'
+          && typeof meta.only_item_fail_count === 'number') {
+        const countLine =
+          `Valid ${meta.valid_count} · Only Fail ${meta.only_item_fail_count}`
+        lines.push(countLine)
+        tooltipParts.push(
+          `${countLine}（有效 = 到达且数值有限；Only Fail = 全部测试项中只有该项失败；测试顺序按文件列顺序）`)
+        hasCounts = true
       }
     }
+    const header = lines.join('\n')
+    const headerTooltip = (hasRange || hasCounts) ? tooltipParts.join(' ') : undefined
+    const headerClasses = []
+    if (hasRange) headerClasses.push('dp-header-2l')
+    if (hasCounts) headerClasses.push('dp-header-3l')
 
     const colDef: any = {
       field: col,
       headerName: header,
+      headerTooltip,
+      ...(headerClasses.length ? { headerClass: headerClasses.join(' ') } : {}),
       // ag-grid v35 已无 defaultColWidth 选项（不配列宽时每列 200px）；收窄到 150 让单屏多显示约 1/3 列
       width: 150,
       // 服务端列过滤（方案 A）：数值列挂 number filter（等/不等/大于/小于/区间），
       // 其余挂 text filter（包含/开头/结尾）——IRM 下 filter 类型必须显式指定
       filter: numericSet.has(col) ? 'agNumberColumnFilter' : 'agTextColumnFilter',
     }
-    if (headerTooltip) colDef.headerTooltip = headerTooltip
-    if (hasRange) colDef.headerClass = 'dp-header-2l'
     if (hiddenSet.has(col)) {
       colDef.hide = true
     }

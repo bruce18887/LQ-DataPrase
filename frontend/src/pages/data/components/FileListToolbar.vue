@@ -56,15 +56,6 @@
         data-testid="file-combination-filter"
         @update:model-value="emit('combination-change', $event)"
       />
-      <el-button
-        type="primary"
-        plain
-        :disabled="selectedCount < 1"
-        @click="emit('assign-click')"
-      >
-        <el-icon><Plus /></el-icon>
-        加入组合
-      </el-button>
       <!-- popper-class 是实例级下拉身份：面板 teleport 到 body，全局
            `.el-select-dropdown:visible` 在「上一个面板还在 leave 过渡」时会挑错家
            （机理见 e2e/helpers/elplus.ts 的 popperOf）。e2e 侧身份串是
@@ -98,11 +89,12 @@
         type="primary"
         plain
         :disabled="selectedCount < 1"
-        :title="selectedCount < 1 ? '请先勾选文件' : '组合/追加为批次'"
+        :title="selectedCount < 1 ? '请先勾选文件' : '组合为普通组合或批次组合'"
+        data-testid="file-combine"
         @click="emit('combine-click')"
       >
         <el-icon><Collection /></el-icon>
-        组合为批次
+        组合
       </el-button>
       <el-button
         type="primary"
@@ -134,7 +126,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Search, Delete, Upload, Tools, Collection, Plus } from '@element-plus/icons-vue'
+import { Search, Delete, Upload, Tools, Collection } from '@element-plus/icons-vue'
 import type { FileUsage } from '../../../api/datafiles'
 import type { DataCombination } from '../../../types'
 import {
@@ -162,7 +154,6 @@ const emit = defineEmits<{
   'fix-click': []
   'bulk-delete': []
   'combine-click': []
-  'assign-click': []
   'combination-change': [value: number | null]
   'hidden-filter-change': [value: HiddenFilter]
 }>()

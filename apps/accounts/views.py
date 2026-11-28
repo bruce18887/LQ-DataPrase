@@ -32,7 +32,7 @@ from .serializers import (
     UserSettingSerializer,
 )
 from .services import get_user_setting
-from .tokens import revoke_refresh_tokens
+from .tokens import get_tokens_for_user, revoke_refresh_tokens
 
 MAX_LOGIN_ATTEMPTS = 5
 LOCKOUT_DURATION = timedelta(minutes=15)
@@ -57,14 +57,6 @@ LOGIN_ERROR_CODES = {
     'ACCOUNT_DISABLED': 'account_disabled',
     'ACCOUNT_LOCKED': 'account_locked',
 }
-
-
-def get_tokens_for_user(user):
-    refresh = RefreshToken.for_user(user)
-    return {
-        'refresh': str(refresh),
-        'access': str(refresh.access_token),
-    }
 
 
 def _error(code, detail, *, status_code, **extra):
@@ -217,7 +209,8 @@ class LoginView(APIView):
         user.lockout_until = None
         user.save(update_fields=['last_login', 'login_attempts', 'lockout_until'])
 
-        tokens = get_tokens_for_user(user)
+        remember = serializer.validated_data.get('remember', False)
+        tokens = get_tokens_for_user(user, remember=remember)
         audit.record(request, 'login_success', actor=user, target=user)
 
         response_data = TokenResponseSerializer({

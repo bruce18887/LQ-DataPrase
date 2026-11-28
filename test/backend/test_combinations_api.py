@@ -116,7 +116,9 @@ class CombinationApiTests(APITestCase):
         row.refresh_from_db()
         self.assertEqual(row.updated_at, before)
         detail = self.client.get(f'/api/v1/files/{row.id}/')
-        self.assertEqual(detail.data['managed_tags'], ['buyoff', 'buyoff / BE01-1'])
+        # 普通组合只维护组合名系统标签（批次号只属于批次语境）。
+        self.assertEqual(detail.data['managed_tags'], ['buyoff'])
+        self.assertNotIn('buyoff / BE01-1', detail.data['managed_tags'])
         self.assertEqual(detail.data['tags'], ['manual'])
 
     def test_delete_combination_keeps_file_and_manual_tags(self):
@@ -136,7 +138,6 @@ class CombinationApiTests(APITestCase):
         resp = self.client.post('/api/v1/files/assign_combination/', {
             'file_ids': [mine.id, theirs.id, theirs.id + 1000],
             'combination_id': combo.id,
-            'batch_no': 'BE01-1',
         }, format='json')
         self.assertEqual(resp.status_code, 404)
         mine.refresh_from_db()
@@ -175,7 +176,6 @@ class CombinationApiTests(APITestCase):
             response = self.client.post('/api/v1/files/assign_combination/', {
                 'file_ids': [survivor.pk, disappearing.pk],
                 'combination_id': combo.pk,
-                'batch_no': 'NEW',
             }, format='json')
 
         self.assertEqual(response.status_code, 404)
@@ -186,34 +186,33 @@ class CombinationApiTests(APITestCase):
             self.assertIsNone(row.combination_id)
             self.assertEqual(row.batch_no, 'OLD')
 
-    def test_bulk_assign_preserves_clears_and_sets_batch_number(self):
+    def test_bulk_assign_rejects_batch_number_without_changes(self):
+        """普通组合不接受批次号：任何形态的 batch_no 都在写库前被拒。"""
         combo = DataCombination.objects.create(owner=self.owner, name='gage')
         row = self._file(self.owner, 'a.csv', batch_no='OLD')
+        original_updated_at = row.updated_at
         url = '/api/v1/files/assign_combination/'
-        self.client.post(url, {'file_ids': [row.id], 'combination_id': combo.id}, format='json')
+        for value in ('BE01-1', '', None, ' BE01-2 '):
+            with self.subTest(batch_no=value):
+                response = self.client.post(url, {
+                    'file_ids': [row.id],
+                    'combination_id': combo.id,
+                    'batch_no': value,
+                }, format='json')
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.data.get('code'), 'validation_error')
+                row.refresh_from_db()
+                self.assertIsNone(row.combination_id)
+                self.assertEqual(row.batch_no, 'OLD')
+                self.assertEqual(row.updated_at, original_updated_at)
+
+        ok = self.client.post(url, {
+            'file_ids': [row.id], 'combination_id': combo.id,
+        }, format='json')
+        self.assertEqual(ok.status_code, 200, ok.data)
         row.refresh_from_db()
+        self.assertEqual(row.combination_id, combo.id)
         self.assertEqual(row.batch_no, 'OLD')
-        self.client.post(url, {
-            'file_ids': [row.id], 'combination_id': combo.id, 'batch_no': '',
-        }, format='json')
-        row.refresh_from_db()
-        self.assertEqual(row.batch_no, '')
-        self.client.post(url, {
-            'file_ids': [row.id], 'combination_id': combo.id, 'batch_no': ' BE01-1 ',
-        }, format='json')
-        row.refresh_from_db()
-        self.assertEqual(row.batch_no, 'BE01-1')
-        self.client.post(url, {
-            'file_ids': [row.id], 'combination_id': combo.id, 'batch_no': None,
-        }, format='json')
-        row.refresh_from_db()
-        self.assertEqual(row.batch_no, '')
-        self.client.post(url, {
-            'file_ids': [row.id], 'combination_id': None,
-        }, format='json')
-        row.refresh_from_db()
-        self.assertIsNone(row.combination)
-        self.assertEqual(row.batch_no, '')
 
     def test_bulk_assign_rejects_non_integer_combination_ids_without_changes(self):
         combo = DataCombination.objects.create(owner=self.owner, name='gage')
@@ -230,7 +229,6 @@ class CombinationApiTests(APITestCase):
                 response = self.client.post('/api/v1/files/assign_combination/', {
                     'file_ids': [row.id],
                     'combination_id': invalid_id,
-                    'batch_no': 'NEW',
                 }, format='json')
 
                 self.assertEqual(response.status_code, 400)

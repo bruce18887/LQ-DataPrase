@@ -102,6 +102,8 @@ def test_item_table(rows):
         cpk_cell = Cell(f'{cpk:.2f}', '') if cpk is not None else '-'
         fail = fmt_num(r.get('fail_count'))
         pct = fmt_pct(r.get('percentage'))
+        total = fmt_num(r.get('total_fail_count'))
+        tpct = fmt_pct(r.get('total_fail_percentage'))
         data.append([
             r.get('name', ''),
             fmt_num(r.get('data_count')),
@@ -113,10 +115,11 @@ def test_item_table(rows):
             fmt_num(r.get('usl')),
             cpk_cell,
             r.get('cpk_level') or '-',
+            f'{total} ({tpct}%)',
             f'{fail} ({pct}%)',
         ])
     headers = ['参数名称', '数据点数', 'Mean', 'STD', 'Min', 'Max',
-               'LSL', 'USL', 'CPK', 'CPK Level', 'Fail']
+               'LSL', 'USL', 'CPK', 'CPK Level', 'Total Fail', 'Only Fail']
     return simple_table(headers, data, left_cols=1, empty_text='无测试项数据')
 
 
@@ -140,6 +143,9 @@ def cpk_strip(rows):
     )
     return (f'<div class="cpk-strip">{segs}</div>'
             f'<div class="cpk-legend">CPK 分级：{legend}</div>')
+
+
+TOP_FAIL_TITLE = 'Top 10 Only Fail 测试项'
 
 
 def top_fail_chips(fail_test_items, limit=10):

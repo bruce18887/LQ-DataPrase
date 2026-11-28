@@ -32,6 +32,23 @@ export interface AuditPage {
   results: AuditEventRow[]
 }
 
+/**
+ * 统计带（`GET /api/v1/auth/audit-events/summary/`，只读）。
+ *
+ * 固定近 7 个自然日窗口，与列表筛选**解耦**：改了下面那张表的筛选条件，这排数字不该跟着变，
+ * 所以页面上的「近 N 天」读的是响应里的 `window_days` 而不是前端自己数。
+ * 计数口径的唯一事实来源是 `apps/accounts/audit_summary_views.py`：`total` 是窗口内全部事件，
+ * `account_changes` 是五个账号类事件之和（不是单码），`by_event` 补齐了全部十个码（缺的给 0）。
+ */
+export interface AuditSummary {
+  window_days: number
+  total: number
+  login_failures: number
+  account_locks: number
+  account_changes: number
+  by_event: Record<string, number>
+}
+
 export const auditApi = {
   /** 参数由 `utils/audit.buildAuditQuery` 归一化后给出，本层不再加工：
    *  非法值在后端是 400（统一信封）/ 404（非法页码），静默改写会把「填错了」变成「什么都没有」。
@@ -39,5 +56,9 @@ export const auditApi = {
    *  默认参数只会让「忘记转 query、直接打全量」这条错路看起来能跑。 */
   listEvents(params: Record<string, string | number>) {
     return api.get<AuditPage>('/auth/audit-events/', { params })
+  },
+  /** 无参数：窗口是后端常量（`WINDOW_DAYS`），前端传一个天数只会造出第二份口径。 */
+  getSummary() {
+    return api.get<AuditSummary>('/auth/audit-events/summary/')
   },
 }

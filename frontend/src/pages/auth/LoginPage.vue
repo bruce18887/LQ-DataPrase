@@ -36,6 +36,15 @@
             />
           </el-form-item>
           <el-form-item>
+            <el-checkbox
+              v-model="remember"
+              data-testid="login-remember"
+              class="remember-checkbox"
+            >
+              记住我（30 天内免登录）
+            </el-checkbox>
+          </el-form-item>
+          <el-form-item>
             <el-button
               type="primary"
               size="large"
@@ -77,6 +86,7 @@ import { useAuthStore } from '../../stores/auth'
 import AppLogo from '../../components/common/AppLogo.vue'
 import GridBackground from '../../components/common/GridBackground.vue'
 import { parseLoginError, type LoginFailureCategory } from '../../api/auth'
+import { safeGetItem, safeRemoveItem, safeSetItem } from '../../utils/safeStorage'
 import type { FormInstance } from 'element-plus'
 
 const router = useRouter()
@@ -88,10 +98,16 @@ const formRef = ref<FormInstance>()
 // frontend/.env.development.local 里写 VITE_DEV_LOGIN_USER / VITE_DEV_LOGIN_PASS；
 // import.meta.env.DEV 分支在生产构建中被 tree-shake 掉，不会泄露。
 // e2e 不受影响：helpers/auth.ts 的 uiLogin 用 fill() 覆盖式输入。
+const REMEMBERED_USERNAME_KEY = 'remembered_username'
+const rememberedUsername = safeGetItem(REMEMBERED_USERNAME_KEY)
 const form = reactive({
-  username: import.meta.env.DEV ? (import.meta.env.VITE_DEV_LOGIN_USER ?? '') : '',
+  username:
+    rememberedUsername ??
+    (import.meta.env.DEV ? (import.meta.env.VITE_DEV_LOGIN_USER ?? '') : ''),
   password: import.meta.env.DEV ? (import.meta.env.VITE_DEV_LOGIN_PASS ?? '') : '',
 })
+// 「记住我」：勾选状态由上次是否记住用户名推得（不单独持久化，避免两份状态漂移）。
+const remember = ref(rememberedUsername !== null)
 const rules = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
@@ -115,7 +131,12 @@ async function handleLogin() {
   remainingAttempts.value = null
   retryAfterMinutes.value = null
   try {
-    await auth.login(form.username, form.password)
+    await auth.login(form.username, form.password, remember.value)
+    if (remember.value) {
+      safeSetItem(REMEMBERED_USERNAME_KEY, form.username)
+    } else {
+      safeRemoveItem(REMEMBERED_USERNAME_KEY)
+    }
     router.push('/dashboard')
   } catch (e: unknown) {
     const info = parseLoginError(e)
@@ -215,6 +236,10 @@ async function handleLogin() {
 :deep(.el-form-item__error) {
   color: var(--error);
   font-size: var(--p-fs-dense);
+}
+
+:deep(.remember-checkbox .el-checkbox__label) {
+  color: var(--text-2);
 }
 
 /* 输入框（指南 §10.3：--bg 底 + --border-2 + 品牌焦点环） */

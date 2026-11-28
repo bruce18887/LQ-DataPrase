@@ -35,6 +35,7 @@ KIND_TIMEOUT_SECONDS = {
     'export_excel': 1800,
     'export_batch_charts': 3600,
     'export_html_report': 1800,
+    'export_wafer_maps': 1800,
     'sftp_download': 7200,
 }
 

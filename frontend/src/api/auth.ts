@@ -137,8 +137,8 @@ function translateLoginCode(code: LoginErrorCode, fallback: string): string {
 }
 
 export const authApi = {
-  login(username: string, password: string) {
-    return api.post('/auth/login/', { username, password })
+  login(username: string, password: string, remember = false) {
+    return api.post('/auth/login/', { username, password, remember })
   },
   logout(refresh: string, access?: string) {
     // 显式带 access：store.logout() 紧接着会 clearSession()，而 axios 请求

@@ -37,9 +37,7 @@
         :key="dir.name"
         :dir="dir"
         :importing="importingDir === dir.name"
-        :combinations="combinations"
         @import="importDir"
-        @combination-created="addCombination"
         @delete="deleteDir"
       />
     </template>
@@ -147,7 +145,7 @@
 
     <el-empty
       v-if="batchDirs.length === 0"
-      description="暂无批次数据 — 上传 ZIP 压缩包或在文件列表勾选单文件「组合为批次」会生成批次"
+      description="暂无批次数据 — 上传 ZIP 压缩包，或在文件列表勾选单文件「组合」并选择批次组合"
     />
   </div>
 </template>
@@ -157,7 +155,6 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { Upload, Delete, Search, ArrowRight, ArrowDown, ArrowUp } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { datafilesApi, type BatchDirInfo } from '../../../api/datafiles'
-import type { DataCombination } from '../../../types'
 import { useFilesStore } from '../../../stores/files'
 import { formatSize } from '../../../utils/format'
 import { groupStats, groupFilesBySub, filterBatchGroups, groupFileCount, groupFilesCapHint, sumFileCount, type BatchGroup } from '../composables/useBatchGroupStats'
@@ -167,14 +164,12 @@ import UnregisteredDirCard from './UnregisteredDirCard.vue'
 
 const props = defineProps<{
   activeFileId?: number
-  combinations: DataCombination[]
 }>()
 
 const emit = defineEmits<{
   'file-selected': [id: number]
   'total-change': [total: number]
   'import-success': []
-  'combination-created': [combination: DataCombination]
 }>()
 
 const filesStore = useFilesStore()
@@ -285,19 +280,13 @@ async function loadBatchDirs() {
 
 // ── 导入/删除目录 ───────────────────────────────────────────────────
 
-function addCombination(combination: DataCombination) {
-  emit('combination-created', combination)
-}
-
 async function importDir(payload: {
   dir: BatchDirInfo
-  combinationId: number | null
   batchNo?: string
 }) {
   importingDir.value = payload.dir.name
   try {
     await datafilesApi.importBatchDir(payload.dir.name, {
-      combinationId: payload.combinationId,
       batchNo: payload.batchNo,
     })
     ElMessage.success(`批次 "${payload.dir.name}" 已导入`)

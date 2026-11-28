@@ -12,7 +12,7 @@ import pandas as pd
 
 from apps.analysis.services.statistics import (
     calculate_fail_bin_statistics,
-    calculate_fail_test_item_statistics,
+    calculate_test_item_census,
     get_site_column,
     get_columns_with_limits,
     compute_site_yield_data,
@@ -20,6 +20,7 @@ from apps.analysis.services.statistics import (
     compute_pass_yield,
     filter_finite,
 )
+from apps.analysis.services.statistics.helpers import dedupe_by_coordinate
 from apps.common.keyed_lru import KeyedLRU
 from apps.datafiles.utils import resolve_file_path
 
@@ -140,6 +141,10 @@ def compute_test_item_overview(df, metadata, fail_stats, thresholds=None):
             'fail_count': int(fail_stats.get(param, {}).get('fail_count', 0)),
             # 透传 limits 已保 6 位小数的值，不再二次 round(…, 2)（0.002% 会被再吞一次）
             'percentage': float(fail_stats.get(param, {}).get('percentage', 0.0)),
+            # 总 Fail（含同时在其他项失败）：与「仅本项 Fail」并列展示，避免后者被误读为全部失败
+            'total_fail_count': int(fail_stats.get(param, {}).get('total_fail_count', 0)),
+            'total_fail_percentage': float(
+                fail_stats.get(param, {}).get('total_fail_percentage', 0.0)),
         }
 
         if is_limit_param:
@@ -269,11 +274,22 @@ def compute_quality_alerts(yield_pct, param_stats, site_yield_data, thresholds=N
     return alerts
 
 
-def compute_dashboard_summary(df, datafile, fmt, metadata, thresholds=None):
+def compute_dashboard_summary(df, datafile, fmt, metadata, thresholds=None,
+                              census=None):
     """组装仪表板单文件汇总 payload（`/summary/` 响应体同形）。
 
     ``thresholds`` = 当前账号 CPK 分级阈值（get_cpk_thresholds(user)）；None 用默认。
+    ``census`` = 可选的测试项普查结果（含 total_fail 字段）；API 路径由
+    ``get_dashboard_summary`` 传入进程内缓存的那份，HTML 报告/测试直接调用时
+    本函数自己算一遍（此时不依赖 datafile 的磁盘路径，兼容纯内存调用方）。
+
+    良率口径按 die 算：CP 重测记录只保留每个坐标的最新一条，Bin 统计、
+    ``compute_pass_yield``、Site 良率与质量警报都基于去重后的 df，``total_rows``
+    也是去重后的 die 数；``test_item_overview`` / 参数普查仍按原始记录（参数分析
+    不去重，用户已定范围），payload 顶层带回 ``dedupe`` 供前端提示。
     """
+    raw_df = df
+    df, dedupe = dedupe_by_coordinate(df)
     total_rows = df.shape[0]
     bin_stats = calculate_fail_bin_statistics(df, metadata)
     site_col = get_site_column(df)
@@ -301,7 +317,33 @@ def compute_dashboard_summary(df, datafile, fmt, metadata, thresholds=None):
             except Exception as e:
                 logger.warning(f"compute_site_yield_data failed: {e}")
 
-    test_item_stats = calculate_fail_test_item_statistics(df, metadata)
+    # 仪表板 Fail 口径 = 「仅本项 Fail」（2026-11-26 设计）：fail_count 取该行
+    # 失败格恰为本项的个数，percentage 的分母是同项有效到达数 valid_count，
+    # 不再是失败事件总份额。2026-11-27 起同时下发 total_fail_count / total_fail_percentage
+    # （总 Fail，含多因失败），供总览并列展示；排行仍按 only 计数降序。
+    # test_item_overview 行序仍是 df 列序（见 compute_test_item_overview）。
+    # API 路径的普查按内容坐标缓存（每文件一次），与查看数据首包共用同一份结果。
+    if census is None:
+        census = calculate_test_item_census(
+            raw_df, metadata, include_total_fail=True)
+    census_stats = {}
+    for param, counts in census.items():
+        only = int(counts['only_item_fail_count'])
+        total = int(counts.get('total_fail_count', 0))
+        if only <= 0 and total <= 0:
+            continue
+        valid = int(counts['valid_count'])
+        census_stats[param] = {
+            'fail_count': only,
+            'percentage': round(only / valid * 100, 6) if valid else 0.0,
+            'total_fail_count': total,
+            'total_fail_percentage': float(
+                counts.get('total_fail_percentage', 0.0)),
+        }
+    only_stats = {
+        p: v for p, v in census_stats.items() if v['fail_count'] > 0}
+    test_item_stats = dict(sorted(
+        only_stats.items(), key=lambda kv: kv[1]['fail_count'], reverse=True))
     fail_test_items = [
         {'name': k, 'fail_count': v['fail_count'], 'percentage': v['percentage']}
         for k, v in list(test_item_stats.items())[:20]
@@ -317,7 +359,7 @@ def compute_dashboard_summary(df, datafile, fmt, metadata, thresholds=None):
     # CPK 分级阈值取当前账号的系统设置，与「低 CPK」警报判定线同源，
     # 避免总览说 A 级而警报按 1.33 判。
     test_item_overview = compute_test_item_overview(
-        df, metadata, test_item_stats, thresholds=thresholds)
+        raw_df, metadata, census_stats, thresholds=thresholds)
     param_stats = _derive_param_stats(test_item_overview)
 
     # 生成质量警报
@@ -335,6 +377,9 @@ def compute_dashboard_summary(df, datafile, fmt, metadata, thresholds=None):
             'yield_pct': yield_pct,
             'format': fmt,
         },
+        # 良率口径的去重读数（顶层键，与晶圆图/分区/相关性同形）：
+        # rows_before 是文件记录数，rows_after 是 die 数。
+        'dedupe': dedupe,
         'bin_pie_data': bin_pie_data,
         'site_yield_data': site_yield_data,
         'fail_test_items': fail_test_items,
@@ -379,29 +424,31 @@ def _summary_cache_key(datafile, fmt, thresholds, top_n):
     )
 
 
-#: B4 载荷封顶（用户 2026-11-01 拍板，后按仪表板 e2e 契约改为「默认=上限 200」）：
-#: 前端仍按 100 条/页本地分页、且 `/summary/` 调用不带 top_n；默认 50 会让
-#: 「高列数文件总项数 > 100」判据真红。默认 200 既保住前端契约，又把 1728 列的
-#: 文件从 1728 行压到 200 行。
-TOP_N_DEFAULT = 200
-TOP_N_MAX = 200
+#: B4 载荷封顶（2026-11-01 引入，2026-11-27 用户要求放开到全部）：
+#: `/summary/` 不带 `top_n` 时返回**全部**参数行（None = 不封顶）；显式 `top_n`
+#: 仍接受 1..10000，供外部调用与测试压小载荷。封顶提示由前端按
+#: `param_total`/`top_n` 自行判断，默认路径下自然消失。
+TOP_N_DEFAULT = None
+TOP_N_MAX = 10000
 
 
 def _cap_overview(payload, top_n):
     """把逐参数总览截到前 ``top_n`` 行，并记下总量与实际生效值。
 
-    ``top_n=None`` 表示不封顶（供测试与服务层调用方取全量）。截在**写入侧**
-    （清洗之后、进缓存之前）：`get_dashboard_summary` 的返回值仍是同一只对象
-    （视图出口不重建 payload 的既有契约不改），不同 top_n 各有自己的缓存条目。
-    ``quality_alerts`` / ``quality_overview`` 用的是截断前的全量，不受影响。
+    ``top_n=None`` = 不封顶（2026-11-27 起的默认值）：列表原样保留，不产生切片拷贝。
+    显式 ``top_n`` 时截在**写入侧**（清洗之后、进缓存之前）：`get_dashboard_summary`
+    的返回值仍是同一只对象（视图出口不重建 payload 的既有契约不改），不同 top_n
+    各有自己的缓存条目。``quality_alerts`` / ``quality_overview`` 用的是截断前的
+    全量，不受影响。
     """
     rows = payload.get('test_item_overview')
     stats = payload.get('param_stats')
     payload['param_total'] = len(rows) if rows is not None else 0
-    if rows is not None:
-        payload['test_item_overview'] = rows[:top_n]
-    if stats is not None:
-        payload['param_stats'] = stats[:top_n]
+    if top_n is not None:
+        if rows is not None:
+            payload['test_item_overview'] = rows[:top_n]
+        if stats is not None:
+            payload['param_stats'] = stats[:top_n]
     payload['top_n'] = top_n
     return payload
 
@@ -414,14 +461,21 @@ def get_dashboard_summary(datafile, df, fmt, metadata, thresholds=None,
     存入的是**已清洗、已按 top_n 截断**的结果，命中直接返回；出口侧不再过 `clean_data`。
     （`clean_data` 是纯函数、递归新建 list/dict —— 放在视图出口就是「每次命中都把整份
     几十 KB 的 payload 重建一遍」，挪到写入侧后每只 key 只付一次，且缓存里不再有 NaN/±inf。）
-    ``top_n`` 进缓存 key：总览行数不同的两份 payload 各有条目，不会互相串。
+    ``top_n`` 进缓存 key：总览行数不同的两份 payload 各有条目，不会互相串
+    （None = 不封顶，仍是独立的一条）。
     **返回值是共享只读对象，调用方不得修改**（现有调用方只读取/序列化）。
     """
+    # 延迟导入：本模块被 `apps.jobs.runner` 顶层导入，而 worker 子进程没有
+    # `django.setup()`。`census_cache` 会拉 `datafiles.services → models`，写成
+    # 文件头 import 就是「一行 import 让整条导出作业池崩掉」——API 路径才需要它。
+    from apps.datafiles.census_cache import get_cached_test_item_census
+
     key = _summary_cache_key(datafile, fmt, thresholds, top_n)
     return _summary_cache.get_or_compute(
         key,
         lambda: _cap_overview(clean_data(compute_dashboard_summary(
-            df, datafile, fmt, metadata, thresholds=thresholds)), top_n))
+            df, datafile, fmt, metadata, thresholds=thresholds,
+            census=get_cached_test_item_census(datafile, df, metadata))), top_n))
 
 
 def summary_cache_stats() -> dict:

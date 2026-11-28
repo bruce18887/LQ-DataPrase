@@ -79,7 +79,12 @@ class Plan:
 
 
 def protected_roots() -> list:
-    """真实数据目录：主目录那份 + system_config.json 指认的那份。"""
+    """禁区：主目录那份 + system_config.json 指认的那份 + 仓库内私有种子 `Data/`。
+
+    `Data/` 被 `.gitignore` 整目录忽略（含 `Data/SampleData` 种子）：删了 git 找不回，
+    且换 clone / worktree 本来就没有。它从不注册成可回收树，这里再加一道显式禁区，
+    防的是「未来某次往注册表里加项」把真实样例一起端掉（2026-11-27 用户点名）。
+    """
     out = [(Path.home() / 'LQ-DataPrase').resolve()]
     cfg = Path(os.environ.get('LQDP_SYSTEM_CONFIG_FILE', '')).expanduser() \
         if os.environ.get('LQDP_SYSTEM_CONFIG_FILE', '').strip() else None
@@ -90,6 +95,7 @@ def protected_roots() -> list:
             data_dir = ''
         if str(data_dir).strip():
             out.append(Path(str(data_dir)).resolve())
+    out.append((REPO_ROOT / 'Data').resolve())
     return out
 
 

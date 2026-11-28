@@ -69,16 +69,34 @@ export function allocatePortBlock(n, isTaken, baseBackend = SLOT_BACKEND_BASE, b
  * LPT：按实测时长降序，逐个投进当前最轻的桶。
  * 用实测时长而非文件数 —— 386 例里 top5 文件占 31%、中位只有 7.8s，等文件数切分必然一个桶拖尾。
  * 同权重以文件名字序定，使跨运行的桶组合尽量稳定（污染才可复现）。
+ * 无权重文件（夜间 JSON 缺失或陈旧）第二遍按桶内文件数轮转，平票看 ms：
+ * 否则 0 权重会让它们全堆进毫秒数最低的桶；全 0 时还会把所有文件折进 0 号桶（空桶被过滤后变 1 slot）。
  */
 export function partitionFiles(files, durationsMs, n) {
   if (n < 1) throw new Error('slot 数 n 必须 ≥ 1')
   const buckets = Array.from({ length: n }, () => ({ ms: 0, files: [] }))
   const order = [...files].sort((a, b) => (durationsMs[b] ?? 0) - (durationsMs[a] ?? 0) || a.localeCompare(b))
-  for (const file of order) {
+  const weighted = order.filter((f) => (durationsMs[f] ?? 0) > 0)
+  const unweighted = order.filter((f) => !((durationsMs[f] ?? 0) > 0))
+  for (const file of weighted) {
     let lightest = buckets[0]
-    for (const bucket of buckets) if (bucket.ms < lightest.ms) lightest = bucket
+    for (const bucket of buckets) {
+      if (bucket.ms < lightest.ms || (bucket.ms === lightest.ms && bucket.files.length < lightest.files.length)) {
+        lightest = bucket
+      }
+    }
     lightest.files.push(file)
     lightest.ms += durationsMs[file] ?? 0
+  }
+  for (const file of unweighted) {
+    let lightest = buckets[0]
+    for (const bucket of buckets) {
+      if (bucket.files.length < lightest.files.length
+        || (bucket.files.length === lightest.files.length && bucket.ms < lightest.ms)) {
+        lightest = bucket
+      }
+    }
+    lightest.files.push(file)
   }
   return buckets.map((b) => b.files.sort((a, c) => a.localeCompare(c)))
 }

@@ -29,6 +29,32 @@ export const auditEventLabel = (event: string): string =>
   Object.hasOwn(AUDIT_EVENT_LABELS, event) ? AUDIT_EVENT_LABELS[event] : event
 
 /**
+ * 事件格的语义色档：与 `AUDIT_EVENT_LABELS` 同一份十个码，但**不是**同一张表 ——
+ * 标签表只负责「叫什么」，色调表只负责「该不该红」。两张表都以码为键，未知码（后端不拒写、
+ * 只留 warning）一律回退 `neutral`，于是配色漂移不会把一条没登记的码画成「登录成功」。
+ *
+ * 色调本身只交给页面上的 `audit-event-tag--<tone>` 落到语义 token：这里刻意不出颜色值，
+ * dark/light 两套主题由 CSS 侧的 `var(--success)` / `var(--error)` 等自解。
+ */
+export type AuditTone = 'success' | 'warn' | 'danger' | 'info' | 'neutral'
+
+const AUDIT_EVENT_TONES: Record<string, AuditTone> = {
+  login_success: 'success',
+  login_failure: 'danger',
+  account_locked: 'warn',
+  account_unlocked: 'info',
+  password_changed: 'info',
+  password_reset: 'info',
+  user_created: 'info',
+  user_updated: 'info',
+  user_deleted: 'info',
+  system_paths_changed: 'warn',
+}
+
+export const auditEventTone = (event: string): AuditTone =>
+  Object.hasOwn(AUDIT_EVENT_TONES, event) ? AUDIT_EVENT_TONES[event] : 'neutral'
+
+/**
  * 表单里的日期两格：EP 的 date-picker 清空时交回的是 `null` 而不是空串，所以契约里就得让它可为
  * null —— 可空性在纯层收口，组件不再自己维护第二份「页面态」类型，也不再有个 `queryFilters()`
  * 把 null 折成 `''`：那一层是第三次拷贝，折叠写漏一格的症状不是报错，而是 `null.trim()` 抛在
@@ -165,6 +191,25 @@ export function summarizeDetail(detail: unknown): string {
   if (!parts.length) return AUDIT_PLACEHOLDER
   const text = parts.join('，')
   return text.length > DETAIL_SUMMARY_MAX ? `${text.slice(0, DETAIL_SUMMARY_MAX - 1)}${ELLIPSIS}` : text
+}
+
+export interface AuditDetailEntry {
+  key: string
+  value: string
+}
+
+/**
+ * 展开行的键值网格：只把 detail 摊成「键 / 值」两列，值走与摘要同一把 `renderValue`
+ * （数组用 `/` 连、嵌套对象折 JSON），于是两组读法的形状不会各说各话。
+ *
+ * 与 `summarizeDetail` 的分工不同：摘要那一行按键名打码，这里**不打顶层键**，与下面那段原始 JSON
+ * 同档 —— 展开行是取证原文的入口，打码会让「原文长什么样」这件事没有一处能看见（分工的依据与
+ * 反向自证见 test/unit/auditFormat.spec.ts 的「刻意不打码」那一腿）。
+ * 非对象与空对象给空数组而不是占位行：空网格自然只剩原始 JSON，多画一行 Dash 反而像有条目。
+ */
+export function auditDetailEntries(detail: unknown): AuditDetailEntry[] {
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return []
+  return Object.entries(detail).map(([key, value]) => ({ key, value: renderValue(value) }))
 }
 
 /**

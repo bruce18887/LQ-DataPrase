@@ -164,4 +164,64 @@ test.describe('认证与路由守卫', { tag: ['@auth'] }, () => {
     })
     await expect(page.getByTestId('login-error-hint')).toContainText('次尝试')
   })
+
+  test('@p1 勾选记住我：退出后用户名预填且保持勾选', async ({ page }) => {
+    await page.goto('/login')
+    const remember = page.getByTestId('login-remember')
+    await page.getByPlaceholder('用户名').fill(ACCOUNTS.admin.username)
+    await page.getByPlaceholder('密码').fill(ACCOUNTS.admin.password)
+    await remember.click()
+    await expect(remember.locator('input')).toBeChecked()
+    await page.locator('button.login-button').click()
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 15_000 })
+    // 浏览器层真的拿到了 30 天 remember 会话，不只是 localStorage 里记了用户名：
+    // 解码 refresh token 的 payload，认领 remember 声明与 exp-iat 寿命。
+    // 后端 set_exp 以 token 创建时刻（self.current_time）为基准，exp-iat 恰为
+    // 30 天整秒，不含「跨秒」抖动。
+    const claims = await page.evaluate(() => {
+      const raw = localStorage.getItem('refresh_token')
+      if (!raw) return null
+      const b64 = raw.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+      const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=')
+      return JSON.parse(atob(padded)) as { remember?: boolean; exp: number; iat: number }
+    })
+    expect(claims?.remember).toBe(true)
+    expect(claims!.exp - claims!.iat).toBe(30 * 24 * 60 * 60)
+    expect(
+      await page.evaluate(() => localStorage.getItem('remembered_username')),
+    ).toBe(ACCOUNTS.admin.username)
+    await logout(page)
+    await expect(page.getByPlaceholder('用户名')).toHaveValue(
+      ACCOUNTS.admin.username,
+    )
+    await expect(page.getByTestId('login-remember').locator('input')).toBeChecked()
+  })
+
+  test('@p1 未勾选记住我：退出后不预填用户名', async ({ page }) => {
+    // 先种一条「上次记住的用户名」再走完整登录：从空 storage 起步的话
+    // remembered_username 从未存在，登录页删掉「未勾选 → 清除」那一支也照样绿
+    // （断言 null 恒真）。也不用 page.addInitScript 种 —— 它在每次导航（含跳
+    // /dashboard、登出回 /login）都会重新执行，会把 key 又写回去。
+    await page.goto('/login')
+    await page.evaluate(() => localStorage.setItem('remembered_username', 'stale-user'))
+    await page.reload()
+
+    const remember = page.getByTestId('login-remember')
+    // 预填路径先自证：key 存在 ⇒ 用户名回填 + 复选框勾上
+    await expect(page.getByPlaceholder('用户名')).toHaveValue('stale-user')
+    await expect(remember.locator('input')).toBeChecked()
+
+    await page.getByPlaceholder('用户名').fill(ACCOUNTS.admin.username)
+    await page.getByPlaceholder('密码').fill(ACCOUNTS.admin.password)
+    await remember.click()
+    await expect(remember.locator('input')).not.toBeChecked()
+    await page.locator('button.login-button').click()
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 15_000 })
+    expect(
+      await page.evaluate(() => localStorage.getItem('remembered_username')),
+    ).toBeNull()
+    await logout(page)
+    await expect(page.getByPlaceholder('用户名')).toHaveValue('')
+    await expect(page.getByTestId('login-remember').locator('input')).not.toBeChecked()
+  })
 })

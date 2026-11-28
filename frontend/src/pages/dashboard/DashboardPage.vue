@@ -36,6 +36,7 @@
         :uph="uphData"
         :program="data?.program_name || ''"
         :test-start="testStartTime"
+        :dedupe="data?.dedupe ?? null"
       />
 
       <!-- 质量警报（单横幅，可展开明细） -->
@@ -61,7 +62,7 @@
         :bin-site-columns="binSiteColumns"
       />
 
-      <!-- 测试项总览（11 列表格 + CPK 比例条 + Top 10 Fail chip） -->
+      <!-- 测试项总览（12 列表格 + CPK 比例条 + Top 10 Only Fail chip） -->
       <TestItemOverviewSection
         :items="testItemOverview"
         :file-id="data?.file_id || null"
@@ -101,7 +102,7 @@ import BinDistribution from './components/BinDistribution.vue'
 import SiteYieldAnalysis from './components/SiteYieldAnalysis.vue'
 import BinSiteCrossTable from './components/BinSiteCrossTable.vue'
 import TestItemOverviewSection from './components/TestItemOverviewSection.vue'
-import type { TestItemOverview, UphData } from '../../types'
+import type { DedupeInfo, TestItemOverview, UphData } from '../../types'
 import ExportFooter from './components/ExportFooter.vue'
 import FileSelect from '../../components/common/FileSelect.vue'
 
@@ -112,6 +113,8 @@ interface DashboardData {
   filename: string
   program_name: string
   metrics: { total_rows: number; pass_count: number; fail_count: number; yield_pct: number; format: string }
+  /** 坐标去重读数在 payload 顶层（不是 metrics.dedupe）；旧后端/非 CP 文件缺省 */
+  dedupe?: DedupeInfo
   bin_pie_data: { name: string; value: number }[]
   site_yield_data: { Site: string; Yield: string; Total: number; PassCount: number }[]
   fail_test_items: { name: string; fail_count: number; percentage: number }[]
@@ -125,9 +128,9 @@ interface DashboardData {
   bin_table_data?: any[]
   bin_site_columns?: string[]
   param_stats?: any[]
-  /** 后端封顶前的参数数与本次生效上限（B4）；缺省 = 这份响应没截断 */
+  /** 后端封顶前的参数数与本次生效上限；2026-11-27 起缺省 = 不封顶（top_n=null） */
   param_total?: number
-  top_n?: number
+  top_n?: number | null
   test_item_overview?: TestItemOverview[]
   quality_alerts?: any[]
 }

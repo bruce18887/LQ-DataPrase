@@ -542,6 +542,11 @@ tags=None
 - 存量手动标签不变；
 - 存量批次报表不变。
 
+显式运维补齐（2026-11-27 补记）：`manage.py backfill_batch_no [--dry-run]` 只处理
+`file_type='batch'` 且 `batch_no=''` 的行，重新解析文件内容取 `metadata.lot_id` 填回，
+只填空值、不覆盖、不从目录名猜测，也不改 `combination/tags/updated_at`。它是运维命令，
+不是自动回填；存量的单文件行与解析不到 LotID 的文件保持为空。
+
 后续提供“存量归组”向导：
 
 - 选择文件或来源批次；

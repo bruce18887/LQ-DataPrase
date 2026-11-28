@@ -95,6 +95,73 @@ def get_coord_columns(df: pd.DataFrame) -> Tuple[Optional[str], Optional[str]]:
     return x_col, y_col
 
 
+def _dedupe_info(rows_before, rows_after, duplicate_coords) -> Dict:
+    return {
+        'applied': rows_after < rows_before,
+        'rows_before': int(rows_before),
+        'rows_after': int(rows_after),
+        'removed': int(rows_before - rows_after),
+        'duplicate_coords': int(duplicate_coords),
+    }
+
+
+# 坐标多样性守卫（2026-11-27 裁决）：非 CP 文件常带恒定占位坐标——实测 Gage
+# ``gage_m_S1.csv`` 100 行/1 坐标、CTA8280F 10000 行/1 坐标、CTA8290D 2525 行/1
+# 坐标。把它们当重测去重会塌成 1 die（良率失真、相关性/仪表板样本被毁）。
+# 真实 CP 样例（17159 行 / 15103 坐标 ≈ 88%）远远过线，不会受影响。
+MIN_UNIQUE_COORDS = 2
+MIN_UNIQUE_RATIO = 0.2
+
+
+def dedupe_by_coordinate(df: pd.DataFrame, x_col: Optional[str] = None,
+                         y_col: Optional[str] = None) -> Tuple[pd.DataFrame, Dict]:
+    """同一 (x, y) 只保留行序最后一条，返回 ``(df, info)``。
+
+    只在 CP 重测场景生效：测试机把重测记录追加在文件尾部，所以「最新」
+    = 行序最后一条（``keep='last'``）。坐标缺失/非数值的行不参与去重、
+    原样保留；结果按原始 index 排序保证顺序稳定；入参 df 不被修改。
+
+    先去经过坐标多样性守卫：唯一坐标数 < ``MIN_UNIQUE_COORDS`` 或
+    ``unique_coords / valid_rows < MIN_UNIQUE_RATIO`` 时视为占位坐标
+    （非 CP 文件的恒定 X/Y），整表 no-op 返回同一 df 对象。
+
+    ``duplicate_coords`` 数的是「有 >1 条有效记录的不同坐标」，同一坐标
+    测了 3 次以上时与 ``removed``（记录数之差）不相等。
+    """
+    if not x_col or not y_col:
+        auto_x, auto_y = get_coord_columns(df)
+        x_col = x_col or auto_x
+        y_col = y_col or auto_y
+    rows_before = int(len(df))
+    if not x_col or not y_col:
+        return df, _dedupe_info(rows_before, rows_before, 0)
+
+    # astype(float) 同时把可空整型（含 pd.NA）摊平成 NaN，供位置化掩码使用
+    xs = pd.to_numeric(get_1d_from(df, x_col), errors='coerce').astype(float)
+    ys = pd.to_numeric(get_1d_from(df, y_col), errors='coerce').astype(float)
+    valid = (xs.notna() & ys.notna()).to_numpy(dtype=bool)
+    # 坐标按位置（而非 index 标签）重建，index 非唯一/非单调时也不会错位
+    coords = pd.DataFrame({'x': xs.to_numpy(), 'y': ys.to_numpy()})[valid]
+    kept_pos = coords.drop_duplicates(['x', 'y'], keep='last').index
+    valid_rows = int(valid.sum())
+    unique_coords = int(len(kept_pos))
+    removed = valid_rows - unique_coords
+    if removed == 0:
+        return df, _dedupe_info(rows_before, rows_before, 0)
+    # removed > 0 蕴含 valid_rows >= 2，除法安全；退化网格（占位坐标）no-op
+    if (unique_coords < MIN_UNIQUE_COORDS
+            or unique_coords / valid_rows < MIN_UNIQUE_RATIO):
+        return df, _dedupe_info(rows_before, rows_before, 0)
+
+    duplicate_coords = int((coords.groupby(['x', 'y'], sort=False).size() > 1).sum())
+    keep_mask = np.zeros(rows_before, dtype=bool)
+    keep_mask[kept_pos.to_numpy()] = True
+    keep_mask |= ~valid
+    deduped = df.iloc[keep_mask].sort_index()
+    return deduped, _dedupe_info(rows_before, rows_before - removed,
+                                 duplicate_coords)
+
+
 def get_bin_column(df: pd.DataFrame, metadata: Dict) -> Optional[str]:
     """Return the Bin column name based on metadata format type, if it exists in df."""
     format_type = metadata.get('format', '')

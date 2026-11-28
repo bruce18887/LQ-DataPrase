@@ -14,7 +14,7 @@
     </AdminPageToolbar>
 
     <el-card class="table-card">
-      <el-table :data="users" stripe>
+      <el-table :data="users" stripe scrollbar-always-on>
         <el-table-column prop="username" label="用户名" min-width="120" />
         <el-table-column prop="display_name" label="显示名" min-width="120" />
         <el-table-column label="角色" width="120">
@@ -52,7 +52,7 @@
              合计 264；相邻按钮的外距 12px × 4 = 48；单元格内距 12px × 2 = 24 ⇒ 总计 336px。
              340 是盖过 336 的第一个整十值；往下退到 330 就不够了 —— .cell 允许折行，
              最后一枚按钮会被折到第二行（按钮自身不折，因为它 white-space 是 nowrap）。 -->
-        <el-table-column label="操作" min-width="340">
+        <el-table-column label="操作" min-width="340" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="primary" plain @click="openEdit(row)">
               编辑
@@ -371,6 +371,19 @@ onMounted(loadUsers)
   --el-table-border-color: var(--border-2);
   --el-table-text-color: var(--text);
   --el-table-row-hover-bg-color: var(--bg-3);
+}
+
+:deep(.el-table__header th.el-table-fixed-column--right) {
+  background: var(--bg-3);
+}
+
+:deep(.el-table__body td.el-table-fixed-column--right) {
+  background: var(--bg-2);
+}
+
+:deep(.el-table__body tr:hover > td.el-table-fixed-column--right),
+:deep(.el-table__body tr.current-row > td.el-table-fixed-column--right) {
+  background: var(--bg-3);
 }
 
 :deep(.el-button) {

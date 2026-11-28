@@ -48,6 +48,12 @@ DML 数组上是隐形的。所以干净账号那条用例**额外**把含簿记
 
 登录各用例用互不相同的 `REMOTE_ADDR`，避开 `login` 端点 200/min 的 IP 限速与共享 cache 的串扰
 （`test_login_throttle.py` 那类用例自己清自己造的风暴，这里不共写一份 cache）。
+
+**`remember=true` 的成功路径比默认多 1 条 `UPDATE token_blacklist_outstandingtoken`（合计 6 条
+DML）**：`get_tokens_for_user` 签完 30 天 refresh 后必须把落库行的 `token`/`expires_at` 同步成
+30 天（否则改密吊销漏掉第 8–30 天的 remember token）。本模块只记这条预算、不负责钉它 ——
+落库断言（行数、到期时刻、改密后 401）在 `apps/accounts/tests_remember_me.py`；
+若把同步挪进 `get_tokens_for_user` 之外或删掉，红的是那边，这里的 5 条形状判据不动。
 """
 from datetime import timedelta
 

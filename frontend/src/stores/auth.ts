@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authApi } from '../api/auth'
+import { useAnalysisStore } from './analysis'
 import { useUserSettingsStore } from './userSettings'
 import { resetChartMemoryCache } from '../composables/useChartMemory'
 import { resetChartDockMemoryState } from '../pages/analysis/composables/useChartDock'
@@ -20,9 +21,13 @@ import type { User } from '../types'
  *   这三样 store 管不到，摘掉这次调用就给图表记忆留一个 SPA 内跨账号串值的窗口，故保留。
  * - resetChartDockMemoryState() 与本项无关：纯 localStorage 会话态，从不请求
  *   /auth/settings/（pages/analysis/composables/useChartDock.ts:337），保持原样。
+ * - useAnalysisStore().reset() 清的是**分析页四个 tab 子 store**（文件/参数/筛选/
+ *   排除规则）：排除面板文案承诺「换账号清空」，而规则住 tab store，不在
+ *   userSettings 里；reset 的 docstring 本就写明「保留给清空会话类入口」，这里就是。
  */
 function resetUserSettingsCaches(): void {
   useUserSettingsStore().reset()
+  useAnalysisStore().reset()
   resetChartMemoryCache()
   resetChartDockMemoryState()
   resetSubsetPanels()
@@ -38,9 +43,9 @@ export const useAuthStore = defineStore('auth', () => {
   const isLoggedIn = computed(() => !!token.value)
   const isAdmin = computed(() => user.value?.role === 'administrator')
 
-  async function login(username: string, password: string) {
+  async function login(username: string, password: string, remember = false) {
     resetUserSettingsCaches()
-    const { data } = await authApi.login(username, password)
+    const { data } = await authApi.login(username, password, remember)
     token.value = data.token
     refreshToken.value = data.refresh
     safeSetItem('access_token', data.token)

@@ -7,7 +7,9 @@ per-test-item 的失效统计。与 ``services/range_limits.py`` 是两件事：
 """
 from typing import Optional, Dict, List, Tuple
 import math
+import numpy as np
 import pandas as pd
+from pandas.api.types import is_bool_dtype, is_numeric_dtype
 
 from .helpers import (
     NON_NUMERIC_KEYWORDS,
@@ -333,3 +335,139 @@ def calculate_fail_test_item_statistics(df: pd.DataFrame, metadata: Dict, ignore
         result[test_item] = {'fail_count': int(fail_count), 'percentage': round(percentage, 6)}
 
     return dict(sorted(result.items(), key=lambda x: x[1]['fail_count'], reverse=True))
+
+
+def _test_item_fail_context(df, metadata, fail_indices=None, fail_cells=None):
+    """把 fail_cells 归约成普查/掩码共用的五个量。
+
+    口径（灰度）：一行只要某项测试项红，就再也到不了它后面的测试项；
+    ``first_fail`` 记录该行第一个红的测试项位置（无测试项红 = ``len(params)``）。
+    ``bin_only`` 是仅 Bin!=1、无测试项红的行为——它们不算到达任何测试项，
+    所以 ``reached_base`` 里被置 False；仅坏一项的行 ``only_fail`` 记下那项。
+    """
+    if fail_cells is None:
+        fail_indices, _cols, fail_cells = detect_fail_data(df, metadata)
+    fail_cells = fail_cells or {}
+    fail_indices = set(fail_indices) if fail_indices is not None else set(fail_cells)
+    bin_col = get_bin_column_name(metadata.get('format', 'CTA8290D'))
+    params = get_columns_with_limits(df, metadata)
+    pos = {p: i for i, p in enumerate(params)}
+
+    fail_sets = {idx: set(cols) - {bin_col} for idx, cols in fail_cells.items()}
+    first_fail = pd.Series(len(params), index=df.index, dtype='int64')
+    only_fail = pd.Series(None, index=df.index, dtype='object')
+    bin_only = []
+    for idx, cols in fail_sets.items():
+        if idx not in first_fail.index:
+            continue
+        if not cols:
+            bin_only.append(idx)
+            continue
+        positions = [pos[c] for c in cols if c in pos]
+        first_fail.at[idx] = min(positions) if positions else 0
+        if len(cols) == 1:
+            only_fail.at[idx] = next(iter(cols))
+
+    reached_base = pd.Series(True, index=df.index, dtype=bool)
+    if bin_only:
+        reached_base.loc[bin_only] = False
+    no_fail = pd.Series(~df.index.isin(fail_indices), index=df.index)
+    return (params, pos, first_fail, only_fail, reached_base, no_fail,
+            fail_sets)
+
+
+def _finite_mask(df, param):
+    values = ensure_numeric(df, param)
+    return pd.Series(np.isfinite(values.to_numpy(dtype=float)), index=df.index)
+
+
+def _finite_array(df, param):
+    """``_finite_mask`` 的 numpy 形态：数值列直取底层数组，避免两次 pandas 拷贝。
+
+    普查对每个测试项都要做一次全列有限性判定；宽文件上 ``ensure_numeric``
+    的 ``to_numeric`` + ``astype(float)`` 两跳是全流程最大的单项开销
+    （2026-11-27 实测 1700 列 × 5000 行：Series 版 336ms → 本函数 118ms）。
+    非数值列（str/object/bool）仍走 ``ensure_numeric``，语义与旧实现逐字相同。
+    """
+    series = get_1d_from(df, param)
+    if is_numeric_dtype(series) and not is_bool_dtype(series):
+        values = series.to_numpy(dtype=float, na_value=np.nan)
+    else:
+        values = ensure_numeric(df, param).to_numpy(dtype=float)
+    return np.isfinite(values)
+
+
+def calculate_test_item_census(df, metadata, fail_indices=None, fail_cells=None,
+                               include_total_fail=False):
+    """每个测试项的 ``valid_count`` / ``only_item_fail_count`` 普查。
+
+    ``valid_count`` = 到达该测试项且当前值有限的μ数（口径：到达 = 前面的
+    测试项都没红，且该行不是仅 Bin!=1）；``only_item_fail_count`` = 该行
+    失败格集合恰为本项的个数（当前值必须有限，±inf / NaN 不算）。
+
+    ``include_total_fail=True`` 时每项额外带 ``total_fail_count``（该测试项
+    失败的芯片数，**含同时在其他项失败**，即旧仪表板 Fail 列口径）与
+    ``total_fail_percentage``（分母 = 该参数读数有限的芯片数，与 valid 的
+    「到达」口径不同：更早失败但本项有读数的芯片也进分母）。
+    """
+    (params, _pos, first_fail, only_fail, reached_base, _no_fail,
+     fail_sets) = _test_item_fail_context(
+        df, metadata, fail_indices, fail_cells)
+    ff = first_fail.to_numpy(dtype='int64')
+    rb = reached_base.to_numpy(dtype=bool)
+    of = only_fail.to_numpy(dtype=object)
+    totals = {}
+    if include_total_fail:
+        for cols in fail_sets.values():
+            for param in cols:
+                totals[param] = totals.get(param, 0) + 1
+    census = {}
+    for i, param in enumerate(params):
+        finite = _finite_array(df, param)
+        reached = rb & (ff >= i)
+        counts = {
+            'valid_count': int(np.count_nonzero(reached & finite)),
+            'only_item_fail_count': int(np.count_nonzero((of == param) & finite)),
+        }
+        if include_total_fail:
+            finite_count = int(np.count_nonzero(finite))
+            total = int(totals.get(param, 0))
+            counts['total_fail_count'] = total
+            counts['total_fail_percentage'] = (
+                round(total / finite_count * 100, 6) if finite_count else 0.0)
+        census[param] = counts
+    return census
+
+
+def build_only_item_fail_masks(df, metadata, params, fail_indices=None,
+                               fail_cells=None):
+    """一次构建失败上下文，返回多个参数的资格掩码 ``{param: Series}``。
+
+    到达 ``param`` 且该行只红这一项（或全绿）的掩码；排除「前面已有测试项红」
+    的行、仅 Bin!=1 的行、以及本项值非有限的失效行。多参数请求（直方图一次带
+    几个 params）走这里，失败上下文只扫一遍全帧。
+    """
+    _params, pos, first_fail, only_fail, reached_base, no_fail, _fail_sets = \
+        _test_item_fail_context(df, metadata, fail_indices, fail_cells)
+    masks = {}
+    for param in params:
+        if param not in pos:
+            masks[param] = false_mask(df.index)
+            continue
+        i = pos[param]
+        finite = _finite_mask(df, param)
+        reached = reached_base & (first_fail >= i)
+        valid = reached & finite
+        only = (only_fail == param) & finite
+        masks[param] = valid & (no_fail | only)
+    return masks
+
+
+def build_only_item_fail_mask(df, metadata, param, fail_indices=None, fail_cells=None):
+    """到达 ``param`` 且该行只红这一项（或全绿）的掩码。
+
+    单参数兼容壳，语义全在 :func:`build_only_item_fail_masks`（多参数共用一次
+    失败上下文，避免逐参数重建）。
+    """
+    return build_only_item_fail_masks(
+        df, metadata, [param], fail_indices, fail_cells)[param]

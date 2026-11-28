@@ -49,7 +49,7 @@ class CombinationIntegrityTests(TransactionTestCase):
         self.assertEqual(first.status_code, 201, first.data)
         original = DataFile.objects.get(filename='a.csv')
         second = self.upload(
-            'a.csv', combination_id=self.combo.id, batch_no=' BE01-1 ',
+            'a.csv', combination_id=self.combo.id,
             tags=json.dumps(['new']),
         )
         self.assertEqual(second.status_code, 201, second.data)
@@ -57,13 +57,15 @@ class CombinationIntegrityTests(TransactionTestCase):
         original.refresh_from_db()
         self.assertEqual(original.pk, second.data[0]['id'])
         self.assertEqual(original.combination_id, self.combo.id)
-        self.assertEqual(original.batch_no, 'BE01-1')
+        # 单文件上传不接受批次号（批次号只属于批次语境）。
+        self.assertEqual(original.batch_no, '')
         self.assertEqual(original.tags, ['old', 'new'])
         self.assertFalse(any('_17' in name for name in os.listdir(
             os.path.dirname(_helpers.resolve_file_path(original.file_path)))))
 
     def test_single_reupload_write_failure_preserves_old_file_and_row(self):
-        self.assertEqual(self.upload('a.csv', batch_no='BE01-OLD').status_code, 201)
+        self.assertEqual(
+            self.upload('a.csv', tags=json.dumps(['old'])).status_code, 201)
         row = DataFile.objects.get(filename='a.csv')
         path = _helpers.resolve_file_path(row.file_path)
 
@@ -99,12 +101,13 @@ class CombinationIntegrityTests(TransactionTestCase):
         with open(path, 'rb') as fh:
             self.assertEqual(fh.read(), MIN_CSV)
         row.refresh_from_db()
-        self.assertEqual(row.batch_no, 'BE01-OLD')
+        self.assertEqual(row.tags, ['old'])
         self.assertEqual(DataFile.objects.count(), 1)
         self.assertEqual(os.listdir(os.path.dirname(path)), ['a.csv'])
 
     def test_single_reupload_parse_failure_preserves_old_file_and_row(self):
-        self.assertEqual(self.upload('a.csv', batch_no='BE01-OLD').status_code, 201)
+        self.assertEqual(
+            self.upload('a.csv', tags=json.dumps(['old'])).status_code, 201)
         row = DataFile.objects.get(filename='a.csv')
         path = _helpers.resolve_file_path(row.file_path)
         self.client.raise_request_exception = False
@@ -117,12 +120,12 @@ class CombinationIntegrityTests(TransactionTestCase):
         with open(path, 'rb') as fh:
             self.assertEqual(fh.read(), MIN_CSV)
         row.refresh_from_db()
-        self.assertEqual(row.batch_no, 'BE01-OLD')
+        self.assertEqual(row.tags, ['old'])
         self.assertEqual(DataFile.objects.count(), 1)
         self.assertEqual(os.listdir(os.path.dirname(path)), ['a.csv'])
 
     def test_single_reupload_replaces_final_path_atomically_after_parsing(self):
-        self.assertEqual(self.upload('a.csv', batch_no='BE01-OLD').status_code, 201)
+        self.assertEqual(self.upload('a.csv').status_code, 201)
         original = DataFile.objects.get(filename='a.csv')
         original_pk = original.pk
         path = _helpers.resolve_file_path(original.file_path)
@@ -182,10 +185,10 @@ class CombinationIntegrityTests(TransactionTestCase):
     @skipUnless(os.name == 'nt', 'Windows paths are case-insensitive')
     def test_case_only_single_reupload_reuses_one_row(self):
         self.assertEqual(self.upload('case.csv').status_code, 201)
-        second = self.upload('CASE.csv', batch_no='BE01-CASE')
+        second = self.upload('CASE.csv')
         self.assertEqual(second.status_code, 201, second.data)
         self.assertEqual(DataFile.objects.filter(file_type='single').count(), 1)
-        self.assertEqual(DataFile.objects.get().batch_no, 'BE01-CASE')
+        self.assertEqual(DataFile.objects.get().batch_no, '')
 
     def test_refresh_after_read_deletion_does_not_resurrect_row(self):
         self.assertEqual(self.upload('a.csv').status_code, 201)
@@ -323,7 +326,8 @@ class CombinationIntegrityTests(TransactionTestCase):
         self.assertIsNotNone(refreshed)
         self.assertGreaterEqual(sum(locked_reads), 1)
         row.refresh_from_db()
-        self.assertEqual(row.batch_no, 'BE01-NEW')
+        # 单文件刷新不写批次号（批次号只属于批次语境）。
+        self.assertEqual(row.batch_no, '')
 
     def test_refresh_conditional_update_zero_rows_does_not_report_success(self):
         self.assertEqual(self.upload('a.csv').status_code, 201)
@@ -333,7 +337,7 @@ class CombinationIntegrityTests(TransactionTestCase):
         original_update = QuerySet.update
 
         def delete_then_report_zero(queryset, **kwargs):
-            if queryset.model is DataFile and 'batch_no' in kwargs:
+            if queryset.model is DataFile and 'combination_id' in kwargs:
                 DataFile.objects.filter(pk=original_pk).delete()
                 return 0
             return original_update(queryset, **kwargs)
@@ -342,7 +346,7 @@ class CombinationIntegrityTests(TransactionTestCase):
             from apps.datafiles.views.import_coordinator import import_or_refresh_file
             result = import_or_refresh_file(
                 self.owner, _helpers.resolve_file_path(row.file_path), 'single',
-                parsed=('CTA8290D', None, {}, 0, 0, ''), batch_no_override='BE01-NEW',
+                parsed=('CTA8290D', None, {}, 0, 0, ''), combination=self.combo,
             )
         self.assertIsNone(result)
         self.assertFalse(DataFile.objects.filter(pk=original_pk).exists())
@@ -385,8 +389,12 @@ class CombinationIntegrityTests(TransactionTestCase):
         self.assertTrue(resp.data['failed_paths'][0].endswith('a.csv'))
 
     def test_generic_patch_cannot_change_batch_no(self):
-        self.assertEqual(self.upload('a.csv', batch_no='BE01-1').status_code, 201)
-        row = DataFile.objects.get(filename='a.csv')
+        # 单文件不再能通过上传写入批次号，直接造一行带历史值的记录验证只读。
+        row = DataFile.objects.create(
+            owner=self.owner, filename='a.csv', file_path='data/a.csv',
+            file_size=1, format_type='CTA8290D', status='ready',
+            batch_no='BE01-1',
+        )
         for value in ('BE01-2', 'bad/value', 'bad\\value', 'bad\x01', 'x' * 41, 123):
             with self.subTest(value=value):
                 resp = self.client.patch(f'/api/v1/files/{row.pk}/', {

@@ -35,6 +35,7 @@
       size="small"
       max-height="480"
       class="panel-table overview-table"
+      scrollbar-always-on
       @sort-change="handleSortChange"
       @row-click="goToAnalysis"
     >
@@ -92,11 +93,28 @@
           <span v-else class="cell-na">N/A</span>
         </template>
       </el-table-column>
-      <!-- Fail 列：原「Fail数量 + Fail占比」合并为 `数量 (占比%)`（0 时显示 0） -->
-      <el-table-column prop="fail_count" label="Fail" width="130" align="center" sortable="custom">
+      <!-- 总 Fail 列：该测试项失败的芯片数（含同时在其他项失败），
+           分母为读数有限的芯片数；与右列并排，避免把「仅本项」误读成全部失败 -->
+      <el-table-column prop="total_fail_count" label="Total Fail" width="120" align="center" sortable="custom">
         <template #default="{ row }">
-          <span v-if="row.fail_count > 0" class="cell-fail">{{ row.fail_count }} ({{ formatPercent(row.percentage) }}%)</span>
-          <span v-else class="cell-inactive">0</span>
+          <span
+            v-if="row.total_fail_count > 0"
+            class="cell-fail"
+            title="该测试项失败的芯片数（含同时在其他测试项失败的芯片）；分母为读数有限的芯片数"
+          >{{ row.total_fail_count }} ({{ formatPercent(row.total_fail_percentage) }}%)</span>
+          <span v-else class="cell-inactive" title="没有芯片在该测试项失败">0</span>
+        </template>
+      </el-table-column>
+      <!-- Only Fail 列：只统计「全部测试项中只有该项失败」的芯片，
+           分母为到达该测试项的有效芯片数；0 时显示 0 -->
+      <el-table-column prop="fail_count" label="Only Fail" width="130" align="center" sortable="custom">
+        <template #default="{ row }">
+          <span
+            v-if="row.fail_count > 0"
+            class="cell-fail"
+            title="仅统计全部测试项中只有该项失败的芯片；分母为到达该测试项的有效芯片数"
+          >{{ row.fail_count }} ({{ formatPercent(row.percentage) }}%)</span>
+          <span v-else class="cell-inactive" title="仅统计全部测试项中只有该项失败的芯片">0</span>
         </template>
       </el-table-column>
     </el-table>
@@ -115,9 +133,9 @@
       />
     </div>
 
-    <!-- Top 10 Fail 测试项：信息 chip 行（取代柱状图），点击跳转数据分析 -->
+    <!-- Top 10 Only Fail 测试项：信息 chip 行（取代柱状图），点击跳转数据分析 -->
     <template v-if="topFailChips.length">
-      <div class="ov-sub">🔥 Top 10 Fail 测试项 <span>信息形式 · 点击跳转分析</span></div>
+      <div class="ov-sub">🔥 Top 10 Only Fail 测试项 <span>信息形式 · 点击跳转分析</span></div>
       <div class="fail-chips">
         <button
           v-for="chip in topFailChips"
@@ -146,8 +164,8 @@ const props = defineProps<{
   fileId: number | null
   /** 截断前的参数数（后端 param_total） */
   paramTotal?: number
-  /** 本次生效的显示上限（后端 top_n，默认 200） */
-  topN?: number
+  /** 本次生效的显示上限（后端 top_n；null/缺省 = 不封顶） */
+  topN?: number | null
 }>()
 
 const router = useRouter()
@@ -221,7 +239,7 @@ const cpkSegments = computed(() => {
     }))
 })
 
-/** Top 10 Fail 信息 chip（降序，与表格行点击同源交互） */
+/** Top 10 Only Fail 信息 chip（降序，与表格行点击同源交互） */
 const topFailChips = computed(() =>
   props.items
     .filter((t) => t.fail_count > 0)
@@ -439,7 +457,7 @@ function getCpkTagType(cpkColor: string | null): 'success' | 'warning' | 'danger
 }
 
 /* ================================================================
-   Top 10 Fail 信息 chip 行
+   Top 10 Only Fail 信息 chip 行
    ================================================================ */
 .ov-sub {
   display: flex;

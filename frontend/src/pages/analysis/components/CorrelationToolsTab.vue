@@ -127,6 +127,8 @@
           <el-empty v-else description="选择 X/Y 轴参数或点击矩阵格以分析相关性" :image-size="72" />
         </div>
         <div v-if="sampledText" class="sample-note">{{ sampledText }}</div>
+        <!-- CP 重测去重提示：卡底同一位置，仅 dedupe.applied 时渲染 -->
+        <div v-if="scatterDedupeNote" class="sample-note" data-corr-dedupe-note>{{ scatterDedupeNote }}</div>
       </div>
 
       <OutlierHintBar
@@ -163,6 +165,7 @@ import { useEChartsTheme, getChartRenderer } from '../../../utils/echarts-theme'
 import { minMax } from '../../../utils/minmax'
 import { toOptions } from '../../../utils/selectOptions'
 import { getSiteColors8 } from '../../../utils/chart-bar'
+import { formatDedupeNote, formatDedupeSuffix } from '../../../utils/dedupe'
 import { useCorrelationTabStore } from '../../../stores/analysisTabs'
 import type { DataFile } from '../../../types'
 import OutlierHintBar from './OutlierHintBar.vue'
@@ -255,6 +258,9 @@ const sampledText = computed(() => {
   const total = corrResult.value.n ?? 0
   return drawn < total ? `抽样 ${drawn.toLocaleString()}/${total.toLocaleString()} 点` : ''
 })
+
+// 坐标去重提示（散点卡）：仅 corrResult.dedupe.applied 时非空
+const scatterDedupeNote = computed(() => formatDedupeNote(corrResult.value?.dedupe))
 
 // 大数据量（≥5000 点）启用 large 模式 + canvas：上万散点不再产生上万
 // DOM 节点（与 SerialChart/QQPlotChart 一致）
@@ -406,7 +412,10 @@ const matrixCapSuffix = computed(() => buildMatrixCapSuffix(matrixData.value))
 const matrixMeta = computed(() => {
   if (!matrixData.value) return ''
   const n = matrixData.value.sample_size ?? 0
-  return `${method.value} · n=${n.toLocaleString()} · 星标 <0.001 ***/<0.01 **/<0.05 * · 色相表方向，非表好坏`
+  const base = `${method.value} · n=${n.toLocaleString()} · 星标 <0.001 ***/<0.01 **/<0.05 * · 色相表方向，非表好坏`
+  // 同一份去重读数（matrixData.dedupe）：未应用时无后缀
+  const dedupeSuffix = formatDedupeSuffix(matrixData.value.dedupe)
+  return dedupeSuffix ? `${base} ${dedupeSuffix}` : base
 })
 
 function buildMatrixOption() {

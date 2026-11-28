@@ -4,7 +4,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from rest_framework.test import APITestCase
 
-from apps.datafiles.models import DataFile
+from apps.datafiles.models import DataCombination, DataFile
 from apps.datafiles.utils import (
     extract_data_date, extract_product_code, extract_stage,
     resolve_file_path, store_file_path,
@@ -1424,6 +1424,40 @@ class CombineFilesTests(APITestCase):
         self.assertTrue(DataFile.objects.filter(pk=f2.id).exists())
         f2.refresh_from_db()
         self.assertEqual(f2.file_type, 'single')  # untouched
+
+    def test_combine_creates_batch_combination_and_rejects_combination_id(self):
+        f1 = self._make_single('kind_x.csv')
+        f2 = self._make_single('kind_y.csv')
+        rejected = self.client.post('/api/v1/files/combine/', {
+            'ids': [f1.id, f2.id],
+            'batch_name': 'LOT-K',
+            'combination_id': 1,
+        }, format='json')
+        self.assertEqual(rejected.status_code, 400)
+        self.assertEqual(rejected.data['code'], 'batch_combination_automatic')
+
+        resp = self._post([f1.id, f2.id], 'LOT-K')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        combo = DataCombination.objects.get(
+            owner=self.user, kind='batch', batch_name='LOT-K')
+        for row in (f1, f2):
+            row.refresh_from_db()
+            self.assertEqual(row.combination_id, combo.id)
+
+    def test_uncombine_clears_combination_and_deletes_empty_combo(self):
+        f1 = self._make_single('kind_u1.csv')
+        f2 = self._make_single('kind_u2.csv')
+        self.assertEqual(self._post([f1.id, f2.id], 'LOT-U').status_code, 200)
+
+        resp = self.client.post(
+            '/api/v1/files/uncombine/', {'ids': [f1.id, f2.id]}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        for row in (f1, f2):
+            row.refresh_from_db()
+            self.assertEqual(row.file_type, 'single')
+            self.assertIsNone(row.combination_id)
+        self.assertFalse(DataCombination.objects.filter(
+            owner=self.user, kind='batch', batch_name='LOT-U').exists())
 
 
 class UncombineTests(APITestCase):

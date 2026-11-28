@@ -84,12 +84,27 @@ describe('fileSelectModel', () => {
     expect(metaText(file(2, 'b.csv'))).toBe('FT · 0 行')
   })
 
-  it('metaText 展示组合名与批次号', () => {
-    const f = file(1, 'a.csv', {
+  it('metaText 批次号只对批次文件展示', () => {
+    const single = file(1, 'a.csv', {
       combination_name: 'Gage Lab',
       batch_no: 'BE01-2608130015',
     })
-    expect(metaText(f)).toContain('Gage Lab')
-    expect(metaText(f)).toContain('BE01-2608130015')
+    expect(metaText(single)).toContain('Gage Lab')
+    // 单文件即使残留旧批次号也不展示（批次号只属于批次语境）。
+    expect(metaText(single)).not.toContain('BE01-2608130015')
+
+    const batch = file(2, 'b.csv', {
+      file_type: 'batch',
+      batch_name: 'LOT',
+      batch_no: 'BE01-2608130015',
+    })
+    expect(metaText(batch)).toContain('BE01-2608130015')
+  })
+
+  it('组合富信息带类型前缀', () => {
+    expect(metaText({ combination_name: 'gage', combination_kind: 'lab' } as DataFile))
+      .toContain('普通组合 · gage')
+    expect(metaText({ combination_name: 'FT-01', combination_kind: 'batch' } as DataFile))
+      .toContain('批次组合 · FT-01')
   })
 })

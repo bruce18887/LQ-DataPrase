@@ -1,10 +1,13 @@
 from rest_framework import serializers
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.common.constants import PAGE_SIZE_MAX, PAGE_SIZE_MIN
 from apps.common.export_naming import EXPORT_TEMPLATE_DEFAULTS, MAX_TEMPLATE_LENGTH
 from apps.common.usernames import is_safe_username
 from .models import AuditEvent, User, UserSetting, DEFAULT_HIDDEN_COLUMNS
 from .password_policy import validate_password_or_raise
+from .tokens import REMEMBER_CLAIM, REMEMBER_REFRESH_LIFETIME, sync_outstanding_expiry
 
 # 图表 DPI 合法区间：须与设置页 el-input-number 的 min/max（ChartSettingsForm.vue）
 # 以及 apps/export/charts.py 的 EXPORT_DPI_MIN/MAX 三处一致，
@@ -98,6 +101,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
 class LoginSerializer(serializers.Serializer):
     username = serializers.CharField()
     password = serializers.CharField()
+    remember = serializers.BooleanField(required=False, default=False)
 
 
 class TokenResponseSerializer(serializers.Serializer):
@@ -235,3 +239,21 @@ class AuditEventSerializer(serializers.ModelSerializer):
         fields = ['id', 'created_at', 'event', 'actor_username',
                   'target_username', 'ip_address', 'detail']
         read_only_fields = fields
+
+
+class RememberAwareTokenRefreshSerializer(TokenRefreshSerializer):
+    """SimpleJWT 轮换会把 refresh 重置回默认 7 天；这里给 remember 会话续回 30 天。"""
+
+    def validate(self, attrs):
+        remember = RefreshToken(attrs['refresh']).payload.get(
+            REMEMBER_CLAIM, False
+        )
+        data = super().validate(attrs)
+        if remember and 'refresh' in data:
+            rotated = RefreshToken(data['refresh'])
+            rotated[REMEMBER_CLAIM] = True
+            rotated.set_exp(lifetime=REMEMBER_REFRESH_LIFETIME)
+            data['refresh'] = str(rotated)
+            # super() 已按 7 天 outstand() 过，把落库到期时间同步成 30 天。
+            sync_outstanding_expiry(rotated)
+        return data

@@ -101,7 +101,7 @@ def build_single_html_report(payload, metadata, uph, *, dpi, generated_at):
 
     top_fail = tables.top_fail_chips(payload.get('fail_test_items'))
     if top_fail:
-        parts.append(tables.section('Top 10 Fail 测试项', top_fail))
+        parts.append(tables.section(tables.TOP_FAIL_TITLE, top_fail))
 
     uph_body = tables.uph_table(uph)
     if uph_body:

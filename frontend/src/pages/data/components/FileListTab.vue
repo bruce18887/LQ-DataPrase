@@ -6,23 +6,22 @@
       :selected-count="selectedIds.length"
       :usage="usage"
       :hidden-filter="hiddenFilter"
-      :combinations="combinations"
+      :combinations="labCombinations"
       :combination-id="combinationFilter"
       @combination-change="onCombinationFilterChange"
-      @assign-click="openImportDialog"
       @search="onSearch"
       @hidden-filter-change="onHiddenFilterChange"
       @upload-click="showUpload = !showUpload"
       @fix-click="showConsistencyCheck = true"
       @bulk-delete="onBulkDelete"
-      @combine-click="onCombine"
+      @combine-click="openCombine"
     />
 
     <!-- Upload Area -->
     <FileUploadArea
       :visible="showUpload"
       :active="active"
-      :combinations="combinations"
+      :combinations="labCombinations"
       @upload-success="onUploadSuccess"
     />
 
@@ -72,20 +71,13 @@
       @done="onConsistencyDone"
     />
 
-    <!-- 组合为批次（新建 / 追加到已有批次） -->
-    <CombineBatchDialog
-      v-model:visible="showCombineDialog"
+    <!-- 统一组合弹窗：普通组合（实验室数据）/ 批次组合（工厂数据） -->
+    <CombineFilesDialog
+      v-model:visible="combineVisible"
       :selected-count="selectedIds.length"
+      :lab-combinations="labCombinations"
       :batch-options="combineBatchNames"
-      :combinations="combinations"
-      @submit="onCombineSubmit"
-    />
-
-    <ImportOptionsDialog
-      v-model:visible="importDialogVisible"
-      :combinations="combinations"
-      :selected-count="selectedIds.length"
-      @submit="assignCombination"
+      @submit="submitCombine"
     />
   </div>
 </template>
@@ -99,12 +91,13 @@ import { useCoalescedCall } from '../../../composables/useCoalescedCall'
 import FileListToolbar, { type HiddenFilter } from './FileListToolbar.vue'
 import FileUploadArea from './FileUploadArea.vue'
 import ConsistencyCheckDialog from './ConsistencyCheckDialog.vue'
-import CombineBatchDialog from './CombineBatchDialog.vue'
-import ImportOptionsDialog from './ImportOptionsDialog.vue'
+import CombineFilesDialog from './CombineFilesDialog.vue'
 import FileListTable, { type FileFilters } from './FileListTable.vue'
 import { useCombinationSelection } from '../composables/useCombinationSelection'
+import { useFileCombine } from '../composables/useFileCombine'
+import { filterLabCombinations } from '../../../utils/combinationKind'
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   active?: boolean
 }>(), {
   active: true,
@@ -114,6 +107,7 @@ const emit = defineEmits<{
   'view-file': [id: number, filename: string]
   'row-click': [id: number, filename: string]
   'total-change': [total: number]
+  'open-combination': [combinationId: number]
 }>()
 
 const filesStore = useFilesStore()
@@ -133,21 +127,40 @@ const selectedIds = ref<number[]>([])
 const tableRef = ref<InstanceType<typeof FileListTable>>()
 
 const {
-  combinations, combinationFilter, importDialogVisible, loadCombinations,
-  onCombinationFilterChange, openImportDialog, assignCombination,
+  combinations, combinationFilter, loadCombinations,
+  onCombinationFilterChange,
 } = useCombinationSelection({
-  selectedIds,
   onFilterChange() {
     currentPage.value = 1
     tableRef.value?.clearSelection()
     loadFiles()
   },
-  async onAssigned() {
+})
+
+const labCombinations = computed(() =>
+  filterLabCombinations(combinations.value),
+)
+
+const {
+  visible: combineVisible,
+  batchNames: combineBatchNames,
+  open: openCombine,
+  submit: submitCombine,
+} = useFileCombine({
+  selectedIds,
+  onDone: async (combinedCount = 0) => {
     tableRef.value?.clearSelection()
     selectedIds.value = []
+    if (combinedCount > 0) {
+      currentPage.value = Math.min(
+        currentPage.value,
+        Math.max(1, Math.ceil((total.value - combinedCount) / pageSize)),
+      )
+    }
     await loadFiles()
     filesStore.notifyFilesChanged()
   },
+  onOpenCombination: (id) => emit('open-combination', id),
 })
 
 // Current global keyword search (toolbar)
@@ -391,47 +404,6 @@ function onConsistencyDone() {
   filesStore.notifyFilesChanged()
 }
 
-// ── 组合为批次（新建 / 追加到已有批次） ─────────────────────────────
-const showCombineDialog = ref(false)
-const combineBatchNames = ref<string[]>([])
-
-async function onCombine() {
-  if (selectedIds.value.length === 0) {
-    ElMessage.warning('请先勾选要组合的文件')
-    return
-  }
-  // 追加模式的候选批次（已注册批次名）
-  try {
-    const { data } = await datafilesApi.listBatchDirs()
-    const dirs = Array.isArray(data) ? data : []
-    combineBatchNames.value = dirs.filter((d) => d.registered).map((d) => d.name)
-  } catch {
-    combineBatchNames.value = []
-  }
-  showCombineDialog.value = true
-}
-
-async function onCombineSubmit(payload: {
-  batchName: string
-  combinationId?: number | null
-  batchNo?: string
-}) {
-  try {
-    const { data } = await datafilesApi.combineFiles([...selectedIds.value], payload.batchName, {
-      combinationId: payload.combinationId,
-      batchNo: payload.batchNo,
-    })
-    ElMessage.success(`已组合 ${data.combined} 个文件为批次 "${data.batch_name}"`)
-    tableRef.value?.clearSelection()
-    selectedIds.value = []
-    showCombineDialog.value = false
-    await loadFiles()
-    filesStore.notifyFilesChanged()
-  } catch {
-    // 失败时保留弹窗（错误 toast 由拦截器弹出），用户可改批次名重试
-  }
-}
-
 // ── Pagination ──────────────────────────────────────────────────────
 function onPageChange(page: number) {
   currentPage.value = page
@@ -555,13 +527,23 @@ watch(filters, () => {
 // 已知代价（接受）：`onActivated` **只在 keep-alive 内生效**。若将来有入口不经
 // `MainLayout.vue` 的 `<keep-alive>` 直接渲染本组件，这里五个 loader 会**一次都不跑** ——
 // 表现为空表、且没有任何报错（不是 500、不是超时，是压根没发请求）。
-onActivated(() => {
+function refreshOnActivation() {
   loadFiles()
   loadProductCodes()
   loadFormatTypes()
   loadAllTags()
   loadCombinations()
   loadUsage()
+}
+
+// 2026-11-27：只在**文件列表页签可见**时刷新。查看数据页签返回时这六类请求
+// 每次白跑（实测 113KB 全量列表之外还有 63KB 分页与 50KB 搜索列表）；
+// 页签可见性由父页传入的 active 决定，页内从别页签切回来时用 watch 补一次。
+onActivated(() => {
+  if (props.active) refreshOnActivation()
+})
+watch(() => props.active, (v) => {
+  if (v) refreshOnActivation()
 })
 
 defineExpose({ reload: loadFiles })

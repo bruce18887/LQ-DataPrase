@@ -16,10 +16,14 @@ from types import SimpleNamespace
 logger = logging.getLogger(__name__)
 
 from apps.analysis.services.statistics import (
-    compute_uph, filter_bin1_rows, get_site_column)
+    compute_uph, filter_bin1_rows, get_coord_columns, get_site_column)
 from apps.common.user_settings import CpkThresholds
 from apps.dashboard.services import compute_dashboard_summary
 from apps.datafiles.parsers import get_parser
+# 具体模块导入（不用 data_services 包）：包 __init__ 会把 correlation/multi_lot
+# 一族一起拉进来，worker 的 Django-free 面越小越安全（同上方 export 门面的理由）。
+from apps.analysis.services.data_services.wafer_map import compute_wafer_map_data
+from apps.export.wafer_map_export import build_wafer_map_workbook
 from apps.datafiles.parsers.base import SYSTEM_COLUMNS
 # 刻意**不**走 `apps.export.export_complete` 那个门面：它会带上
 # export_batch_charts_xlsx → apps.common.user_settings → apps.accounts.models，
@@ -171,6 +175,50 @@ def run_export_batch_charts(task: dict) -> dict:
 
     size = _write_out(payload, task['out_path'])
     write_progress(progress, 3, 3)
+    return {'out_path': task['out_path'], 'bytes_written': size,
+            'progress_percent': 100}
+
+
+def run_export_wafer_maps(task: dict) -> dict:
+    """多片晶圆图 Summary xlsx：逐文件解析 → 取有效坐标点 → 统一排版。
+
+    无坐标列的文件跳过（CP 以外格式混进来是常态）；**全部**没有坐标时抛错，
+    让作业以一句人话失败，而不是产出一本只有表头的空工作簿。
+    """
+    progress = task.get('progress_path') or progress_path_for(task['out_path'])
+    specs = task.get('file_specs') or []
+    total_units = max(1, len(specs)) * 2     # 解析一半、排版一半
+    records, skipped = [], []
+    for i, spec in enumerate(specs, 1):
+        df, metadata = get_parser(spec['fmt']).parse(spec['abs_path'])
+        x_col, y_col = get_coord_columns(df)
+        if not x_col or not y_col:
+            skipped.append(spec.get('filename') or os.path.basename(spec['abs_path']))
+            write_progress(progress, i, total_units)
+            continue
+        wm = compute_wafer_map_data(df, metadata, None, 'result', x_col, y_col)
+        records.append({
+            'wafer_id': os.path.splitext(
+                spec.get('filename') or os.path.basename(spec['abs_path']))[0],
+            'device_name': metadata.get('device_name', ''),
+            'lot_id': metadata.get('lot_id', ''),
+            'points': wm['points'],
+            'stats': wm['stats'],
+        })
+        write_progress(progress, i, total_units)
+
+    if not records:
+        detail = f'（已跳过 {len(skipped)} 个无坐标文件）' if skipped else ''
+        raise ValueError('所选文件都不含坐标列（X_COORD/Y_COORD），无法导出晶圆图' + detail)
+
+    base = max(1, len(specs))
+
+    def _cb(done_cells: int, total_cells: int):
+        write_progress(progress, base + int(done_cells * base / max(1, total_cells)), total_units)
+
+    payload = build_wafer_map_workbook(records, progress_cb=_cb)
+    size = _write_out(payload, task['out_path'])
+    write_progress(progress, total_units, total_units)
     return {'out_path': task['out_path'], 'bytes_written': size,
             'progress_percent': 100}
 

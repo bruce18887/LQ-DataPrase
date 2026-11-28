@@ -822,7 +822,7 @@ class ExecutorRegistryTests(unittest.TestCase):
         self.assertEqual(
             set(executor.KIND_RUNNERS),
             {'export_excel', 'export_batch_charts', 'export_html_report',
-             'sftp_download'})
+             'export_wafer_maps', 'sftp_download'})
 
     def test_every_kind_has_a_complete_spec(self):
         """每类作业都必须给齐 entry / lane / timeout —— 漏一个就是运行时 KeyError。"""
@@ -836,7 +836,7 @@ class ExecutorRegistryTests(unittest.TestCase):
         """新增两类不能把 Django 又拽回 worker。"""
         code = ('import apps.jobs.runner as r;'
                 'assert callable(r.run_export_batch_charts) and '
-                'callable(r.run_export_html_report); print("ok")')
+                'callable(r.run_export_html_report) and callable(r.run_export_wafer_maps); print("ok")')
         proc = _worker_probe(code)
         self.assertEqual(proc.returncode, 0, msg=proc.stderr[-1500:])
         self.assertIn('ok', proc.stdout)

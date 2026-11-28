@@ -2,7 +2,7 @@
 
 <details class="faq"><summary>支持哪些上传格式？上传后发生了什么？</summary><div class="faq-a">CSV 单文件 / 多选，以及 ZIP 批量包。ZIP 仍解析为「来源批次」，用于管理同一物理批次的文件；上传后后端自动解析 CP/FT 阶段、测试程序、限值与测试列并写入本地数据库。文件列表可见解析状态与行列规模，失败会给出原因。业务批次号来自文件 LotID 或用户填写，缺失时留空，不从文件名或目录自动猜测。</div></details>
 
-<details class="faq"><summary>组合数据会改变 ZIP / SFTP 的来源批次吗？</summary><div class="faq-a">不会。组合是实验室调试数据集，每个文件最多属于一个组合，可选批次号只用于组合内的业务区分；「来源批次目录」继续管理 ZIP / SFTP 的物理批次。归组或删除组合不会删除原文件，删除组合后文件恢复为未分组。</div></details>
+<details class="faq"><summary>组合管理会改变 ZIP / SFTP 的来源批次吗？</summary><div class="faq-a">不会。组合分两类：普通组合是实验室调试数据集，每个文件最多属于一个组合，可选批次号只用于组合内的业务区分；批次组合与来源批次目录一一对应，由导入自动创建，删除批次组合也不会删除批次文件。「来源批次目录」继续管理 ZIP / SFTP 的物理批次。归组或删除普通组合不会删除原文件，删除后文件恢复为未分组。</div></details>
 
 <details class="faq"><summary>组合的系统标签和手动标签会互相覆盖吗？</summary><div class="faq-a">不会。手动标签与系统标签分开保存、共同展示；系统标签由组合名及可选批次号生成，重命名组合后同步更新，手动标签保持不变。</div></details>
 
@@ -17,6 +17,14 @@
 <details class="faq"><summary>Gage Summary / Buyoff Form 最少要几个文件？</summary><div class="faq-a">Gage：8 个 Site 槽位中至少 2 个槽位选了文件（同一文件可复用）。Buyoff：FT / QA1 / QA2 三角色中至少 2 个角色分配了文件，且分配互斥。两者都默认只选 Bin1，产物为 xlsx。</div></details>
 
 <details class="faq"><summary>框选子集怎么用？会影响原图统计吗？</summary><div class="faq-a">在直方图 / 序列分布图上按住左键拖框，右键菜单「新建子集直方图」生成子集面板（N / Mean / STD / CPK / 规格限），「清除选择」复原。子集是独立视图，不改原图过滤口径。</div></details>
+
+<details class="faq"><summary>排除数据会修改源文件或影响别的页面吗？</summary><div class="faq-a">不会。排除规则只作用于当前文件的单文件分析计算（参数列表、直方图、序列图、QQ、箱线图、子集与 SITE/3D 统计），不写入源文件，也不影响仪表板、查看数据和导出。规则之间取并集、范围含上下限；切换测试项保留，切换文件或换账号清空。全部行被排除时显示中性的「排除后没有剩余数据」，点「清除排除规则」即可复原。</div></details>
+
+<details class="faq"><summary>「仅此项 Fail」和直方图的 Fail 是一回事吗？</summary><div class="faq-a">不是。SITE 卡齿轮里的「仅此项 Fail」不改原 Site 表，而是在它下方追加一张只统计「到达当前测试项且只有该项失败」芯片的小表；多处失败或更早失败的不进入追加表。直方图的 N 与统计卡不变。开启「仅 Bin1」时该开关禁用。</div></details>
+
+<details class="faq"><summary>查看数据表头的「Valid N · Only Fail N」会随筛选变化吗？</summary><div class="faq-a">不会。两个计数都按整个文件固定计算，不随表格的 Pass/Fail、Site 或列筛选变化；Valid（有效）是到达该测试项且读数有限的芯片数，Only Fail（仅本项 Fail）是全部测试项中只有该项失败的芯片数。列宽 150px 时较长计数可能视觉折行，悬停表头可看完整解释。</div></details>
+
+<details class="faq"><summary>仪表板的 Total Fail 和 Only Fail 有什么区别？百分比怎么算？</summary><div class="faq-a">Total Fail 是该测试项失败的芯片数，含同时在其他测试项也失败的芯片，占比分母是该参数读数有限的芯片数；Only Fail 只统计全部测试项中只有该项失败的芯片，每颗芯片最多只计入一个测试项，占比分母是到达该测试项的有效芯片数。测试项总览为 12 列，Top 10 榜单与 HTML 报表标题同步为「Top 10 Only Fail 测试项」。</div></details>
 
 <details class="faq"><summary>SFTP 搜索为什么有时显示「引擎 client」？</summary><div class="faq-a">平台优先探测服务器端 grep 加速；服务器不支持 exec、或关键词含非 ASCII 字符等情况下自动回落客户端扫描。状态条会写明回落原因（如「Channel closed.」），结果口径一致，只是速度换兼容。</div></details>
 

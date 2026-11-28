@@ -35,6 +35,7 @@ export const ERROR_CODE_MAP: Record<string, string> = {
   duplicate_assignment: '同一文件与工位重复分配',
   no_files: '没有文件',
   no_data: '没有数据',
+  empty_exclusions: '排除后没有剩余数据，请调整或清除排除规则',
   no_coord_columns: '缺少坐标列',
   no_common_items: '没有公共项目',
   need_two_files: '至少需要两个文件',
@@ -53,6 +54,11 @@ export const ERROR_CODE_MAP: Record<string, string> = {
   invalid_groups: '测试项归类无效，请检查后重试',
   invalid_page_size: '每页测试项数不合法',
   groups_not_supported: 'PPT 格式不支持测试项归类',
+  // 组合类型（kind）与批次组合自动维护（apps/datafiles/views/combination_views.py 同源）
+  combination_kind_mismatch: '组合类型与文件类型不匹配',
+  batch_combination_automatic: '批次组合由批次自动维护，不能手动指定',
+  duplicate_batch_combination: '该批次已有批次组合',
+  batch_not_found: '批次目录不存在',
 }
 
 interface ErrorLike {

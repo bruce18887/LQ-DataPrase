@@ -10,6 +10,7 @@ KIND_CHOICES = [
     ('export_excel', '导出 Excel'),
     ('export_batch_charts', '批量图表'),
     ('export_html_report', 'HTML 报告'),
+    ('export_wafer_maps', '晶圆图导出'),
     ('sftp_download', 'SFTP 批量下载'),
 ]
 STATUS_CHOICES = [

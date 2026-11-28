@@ -86,6 +86,31 @@ test.describe('@p2 相关性同屏新增能力', { tag: ['@p2', '@analysis'] }, 
     await expect(head).toContainText(/散点明细 · .+ × .+/)
   })
 
+  test('散点图只有 inside 缩放：slider 条已移除', async ({ page }) => {
+    await gotoApp(page, '/analysis')
+    await page.getByRole('tab', { name: /相关性对比/ }).click()
+    await pickTabFile(page, 'correlation', RECOMMENDED.analysis)
+
+    const layout = page.locator('.analysis-tab-layout:visible')
+    const respPromise = page.waitForResponse(
+      (r) => r.url().includes('/analysis/correlation/') && r.request().method() === 'POST' && r.status() < 500,
+      { timeout: 25_000 },
+    )
+    await pickAxisOption(page, 'x', 0)
+    await page.waitForTimeout(600)
+    await pickAxisOption(page, 'y', 1)
+    await respPromise
+
+    const chart = layout.locator(`${SCATTER_CARD} div[_echarts_instance_]`).first()
+    await expect(chart).toBeVisible({ timeout: 30_000 })
+    // getOption 会把 dataZoom 的轴索引归一化（第二项也可能带 xAxisIndex:0），
+    // 所以浏览器里只钉「类型全为 inside」；轴向由 T2 的 source option 判据承重。
+    await expect.poll(() => chart.evaluate((el: any) => {
+      const dz = (el.__echartsInstance__?.getOption?.().dataZoom ?? []) as any[]
+      return { types: dz.map((d) => d.type) }
+    })).toEqual({ types: ['inside', 'inside'] })
+  })
+
   test('抽样注记：已画点数 < n 时显示「抽样 N/M 点」', async ({ page }) => {
     await gotoApp(page, '/analysis')
     await page.getByRole('tab', { name: /相关性对比/ }).click()

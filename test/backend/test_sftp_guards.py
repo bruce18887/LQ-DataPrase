@@ -23,7 +23,7 @@ from django.contrib.auth import get_user_model
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
-from apps.datafiles.models import DataFile
+from apps.datafiles.models import DataCombination, DataFile
 from apps.sftp.views import SftpViewSet
 
 User = get_user_model()
@@ -229,6 +229,57 @@ class BatchParseCollisionTests(_SftpApiBase):
             self.client.post('/api/v1/sftp/download_and_parse/',
                              {'paths': ['/r/x.csv']}, format='json')
         self.assertTrue(any('x.csv' in line for line in cm.output), cm.output)
+
+
+class BatchCombinationLinkTests(_SftpApiBase):
+    """批次组合自动挂接：``_batch_download_parse`` 直接走 ``register_import_row``
+    （不经 ``BatchDirImportView``），必须自己 ensure 批次组合并拒绝
+    ``combination_id``。"""
+
+    def test_batch_download_parse_links_batch_combination(self):
+        self._with_connection(_ok_sftp())
+        resp = self.client.post('/api/v1/sftp/download_and_parse/', {
+            'paths': ['/remote/LOT-SFTP/a.csv'],
+        }, format='json')
+        self.assertEqual(resp.status_code, 200, getattr(resp, 'data', resp))
+        combo = DataCombination.objects.get(
+            owner=self.user, kind='batch', batch_name='LOT-SFTP')
+        row = DataFile.objects.get(owner=self.user, filename='a.csv')
+        self.assertEqual(row.combination_id, combo.id)
+
+    def test_batch_download_parse_rejects_combination_id(self):
+        self._with_connection(_ok_sftp())
+        resp = self.client.post('/api/v1/sftp/download_and_parse/', {
+            'paths': ['/remote/LOT-SFTP/a.csv'],
+            'combination_id': 1,
+        }, format='json')
+        self.assertEqual(resp.status_code, 400, getattr(resp, 'data', resp))
+        self.assertEqual(resp.data['code'], 'batch_combination_automatic')
+        self.assertEqual(DataFile.objects.count(), 0)
+
+    def test_batch_download_parse_normalizes_padded_parent_name(self):
+        """远端父目录带空格：本地目录、行与组合都用同一个规范化键。"""
+        self._with_connection(_ok_sftp())
+        resp = self.client.post('/api/v1/sftp/download_and_parse/', {
+            'paths': ['/remote/ LOT-SFTP /a.csv'],
+        }, format='json')
+        self.assertEqual(resp.status_code, 200, getattr(resp, 'data', resp))
+        self.assertTrue(os.path.isfile(
+            os.path.join(self._batch_dir('LOT-SFTP'), 'a.csv')))
+        combo = DataCombination.objects.get(
+            owner=self.user, kind='batch', batch_name='LOT-SFTP')
+        row = DataFile.objects.get(owner=self.user, filename='a.csv')
+        self.assertEqual(row.batch_name, 'LOT-SFTP')
+        self.assertEqual(row.combination_id, combo.id)
+
+    def test_batch_download_parse_rejects_unsafe_parent_name(self):
+        self._with_connection(_ok_sftp())
+        resp = self.client.post('/api/v1/sftp/download_and_parse/', {
+            'paths': ['/remote/bad\x01name/a.csv'],
+        }, format='json')
+        self.assertEqual(resp.status_code, 400, getattr(resp, 'data', resp))
+        self.assertEqual(resp.data['code'], 'validation_error')
+        self.assertEqual(DataFile.objects.count(), 0)
 
 
 class SilentExceptLoggingTests(_SftpApiBase):

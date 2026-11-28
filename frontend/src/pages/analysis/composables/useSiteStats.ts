@@ -16,11 +16,18 @@ import { computed, type Ref } from 'vue'
 export function useSiteStats(histResult: Ref<any>) {
   const siteStats = computed<any[]>(() => histResult.value?.site_stats ?? [])
 
+  // 2026-11-27：开关开启时后端**追加**第二份数组；关闭时为 null。
+  // 空数组 ≠ null：前者是「当前口径下无芯片」，后者是「没有这份口径」。
+  const siteStatsOnlyItemFail = computed<null | any[]>(() => {
+    const value = histResult.value?.site_stats_only_item_fail
+    return Array.isArray(value) ? value : null
+  })
+
   const siteStatsError = computed(() => (
     histResult.value && histResult.value.site_stats == null
       ? '该文件没有 Site 列，无法进行站点统计'
       : ''
   ))
 
-  return { siteStats, siteStatsError }
+  return { siteStats, siteStatsError, siteStatsOnlyItemFail }
 }

@@ -278,6 +278,15 @@ export function useChartBrushSelect(opts: {
     // 选区在创建时刻被消费（只展示一次）：clearSelection 已含关菜单 + 清浮层 + 清 rectLanes。
     clearSelection()
   }
+  /**
+   * 把当前选区交给任意消费者（排除选中数据等），随后清空。
+   * 与 createAndClose 的区别只有去处：`onCreate` 是构造时就定下的那一个回调，
+   * 这里给调用方按菜单项临场决定消费方式（同一次框选只能被消费一次）。
+   */
+  function consumeSelection(cb: (sel: ChartSelection) => void) {
+    if (selection.value) cb(selection.value)
+    clearSelection()
+  }
 
   watch(opts.chartInstance, (chart) => {
     unbind()
@@ -287,5 +296,5 @@ export function useChartBrushSelect(opts: {
 
   onBeforeUnmount(() => { unbind(); clearSelection() })
 
-  return { menu, selection, clearSelection, closeMenu, createAndClose }
+  return { menu, selection, clearSelection, closeMenu, createAndClose, consumeSelection }
 }

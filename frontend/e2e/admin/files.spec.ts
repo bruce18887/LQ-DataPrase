@@ -79,7 +79,7 @@ test.describe('全部文件 / 管理员跨用户只读', { tag: ['@admin'] }, ()
       expect(target, '用户清单里没有种子账号 user').toBeTruthy()
 
       // 未选用户 ≠ 该用户没文件：两种空态必须有区别，否则管理员读不出「还没选」。
-      const table = page.locator('.admin-files-table')
+      const table = page.getByTestId('admin-files-table')
       await expect(table.getByText('请先选择一个用户')).toBeVisible()
 
       // filterable 下拉点外层 .el-select：非 filterable 时里面的 input 被排出文档流，
@@ -87,12 +87,17 @@ test.describe('全部文件 / 管理员跨用户只读', { tag: ['@admin'] }, ()
       await page.locator('[data-testid="admin-files-user"] .el-select').click()
       const popper = page.locator('.el-popper[aria-hidden="false"] .el-select-dropdown')
       await expect(popper, '同时有两个开着的下拉 ⇒ 这一眼挑不出是谁').toHaveCount(1)
-      const [listResp] = await Promise.all([
+      const [listResp, statsResp] = await Promise.all([
         page.waitForResponse(
           (r) =>
             r.url().includes('/api/v1/files/') &&
             r.request().method() === 'GET' &&
             r.url().includes('owner_id='),
+          { timeout: 20_000 },
+        ),
+        // 统计与列表是同一动作触发的两条请求，必须在点击前一起挂上（lessons R2）。
+        page.waitForResponse(
+          (r) => r.url().includes('/api/v1/admin/files/stats/') && r.request().method() === 'GET',
           { timeout: 20_000 },
         ),
         popper
@@ -105,6 +110,26 @@ test.describe('全部文件 / 管理员跨用户只读', { tag: ['@admin'] }, ()
         decodeURIComponent(listResp.request().url()),
         '选中的用户没进 owner_id（写死当前登录人时这里会红）',
       ).toContain(`owner_id=${target!.id}`)
+      // 统计请求必须带同一个 owner_id：这里 admin 登录、选 user，两者 id 不同，
+      // 「拿当前登录人顶替选中人」在这一条会红；另一条用例是 admin 选 admin，同 id，放得过。
+      expect(statsResp.status(), await statsResp.text()).toBe(200)
+      expect(
+        decodeURIComponent(statsResp.request().url()),
+        'stats 没带选中用户的 owner_id（写死当前登录人时这里会红）',
+      ).toContain(`owner_id=${target!.id}`)
+      // 第四格「文件数」必须绑到这次 stats 响应的 file_count：统计带四格里前三格是三颗体积
+      // KPI（由下面那组断言钉着），第四格接错键或恒渲染 '—'，此前没有任何断言看得见。
+      // `statsResp.text()` 在上面读状态码时已消费过 body，Playwright 的 APIResponse 会缓存
+      // 这一份 buffer，所以这里 json() 读的是同一份响应体，不是第二次请求。
+      const statsBody = (await statsResp.json()) as { file_count: number }
+      const fileCountCell = page
+        .getByTestId('admin-files-summary')
+        .locator('.admin-files-summary__item')
+        .filter({ hasText: '文件数' })
+        .locator('.admin-files-summary__value')
+      await expect(fileCountCell, '文件数那格没绑到 stats.file_count（或退回了 —）').toHaveText(
+        String(statsBody.file_count),
+      )
 
       const rows = table.locator('tbody tr')
       await expect(rows.filter({ hasText: fileName }).first()).toBeVisible({ timeout: 15_000 })
@@ -113,7 +138,7 @@ test.describe('全部文件 / 管理员跨用户只读', { tag: ['@admin'] }, ()
       // 旧写法 /^(\d|--)/ 把 '--' 也当合法 ⇒ 三颗全空也能绿，等于没断。
       // 种子账号 'user' 的用户名可安全解析，usage 必为对象；本用例刚给它传过 CSV，
       // data 段非 0，jobs 段可能是 '0 B'，但三颗都没有理由退回 '--'。
-      const kpis = page.locator('.admin-files-kpis')
+      const kpis = page.getByTestId('admin-files-kpis')
       for (const label of ['数据体积', '作业产物体积', '总占用']) {
         await expect(kpis).toContainText(label)
       }
@@ -145,6 +170,36 @@ test.describe('全部文件 / 管理员跨用户只读', { tag: ['@admin'] }, ()
       }
       await ctx.close()
     }
+  })
+
+  /**
+   * 统计带随用户选择更新：未选用户时只有一句引导，选中后才去 `/admin/files/stats/` 取
+   * 文件数与格式分布。这里证的是「格式芯片确实由统计响应喂出来」（选 admin 后出现），
+   * 而「非零键才画、按量降序」的纯逻辑由 T2 的 `test/unit/adminFileStats.spec.ts` 钉着 ——
+   * 按 testing-gates §2 的冲突裁决，浏览器只留这一条接线证明，不逐格式点。
+   *
+   * 为什么断 `CTA8290D` 而不只断容器可见：容器可见只能说明「有芯片」，芯片内容被写死或
+   * 接错字段时照样绿。`CTA8290D` 是种子数据里必然存在的格式（`seed_test_data.py` 解析不出
+   * 时还回落到它），与既有 e2e 按 `SEEDED_FILES.CTA8290D_FT` 定位种子文件同源。
+   */
+  test('@p1 选中用户后统计带出现格式分布', async ({ page }) => {
+    await loginAs(page, 'admin')
+    await page.goto('/admin/files')
+    const summary = page.getByTestId('admin-files-summary')
+    await expect(summary).toBeVisible()
+    // 未选用户的引导句逐字钉住（设计 §5.1），并禁掉「上方/下方」这类随布局漂移的方向词：
+    // 统计带挪到工具条之上后，「先在上方选」就自相矛盾了。
+    await expect(summary).toContainText('先选择一个用户，查看其占用与文件')
+    await expect(summary).not.toContainText('上方')
+    // 三页共同骨架是「统计带 → 工具条 → 内容卡」：只断两块都在分不出谁在上，
+    // 用几何位置钉住次序，避免下次改动把它翻回「工具条在上」。
+    const summaryBox = await summary.boundingBox()
+    const toolbarBox = await page.locator('.admin-page-toolbar').boundingBox()
+    expect(summaryBox!.y).toBeLessThan(toolbarBox!.y)
+    await page.getByTestId('admin-files-user').locator('.el-select').click()
+    await page.locator('.el-select-dropdown__item').filter({ hasText: 'admin' }).first().click()
+    await expect(page.getByTestId('admin-files-format-stats')).toBeVisible()
+    await expect(page.getByTestId('admin-files-format-stats')).toContainText('CTA8290D')
   })
 
   test('@p1 普通用户：侧栏无「全部文件」，直达被守卫送回仪表板', async ({ page }) => {

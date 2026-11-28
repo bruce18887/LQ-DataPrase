@@ -258,7 +258,9 @@ test.describe('@p1 图表配置数据筛选开关', { tag: ['@p1', '@analysis'] 
     await expect(page.getByRole('tab', { name: /单文件分析/ })).toBeVisible({ timeout: 20_000 })
     await waitLoadingGone(page.locator(SINGLE))
 
-    // 开启箱线图（首次请求无开关，GET query 断言 data_only_bin1=true）。
+    // 开启箱线图（首次请求无开关）。
+    // 箱线图已改 POST JSON（2026-11-26 排除规则接线），开关在请求体里而不是 query：
+    // 断言必须查 postData，查 URL 会永远等不到。
     // 收敛而不是翻动：进来时若已是开的，盲点会把它关掉，下面的谓词就永远等不到。
     await ensureChartToggles(page, { box: true })
     await expect
@@ -268,13 +270,15 @@ test.describe('@p1 图表配置数据筛选开关', { tag: ['@p1', '@analysis'] 
     const respPromise = page.waitForResponse(
       (r) =>
         r.url().includes('/statistics/boxplot/') &&
-        r.url().includes('data_only_bin1=true') &&
+        r.request().method() === 'POST' &&
+        r.request().postData()?.includes('"data_only_bin1":true') === true &&
         r.status() < 500,
       { timeout: 20_000 },
     )
     await toggleFilter(page, '仅用Pass数据(Bin1)')
     const resp = await respPromise
-    expect(resp.url(), '箱线图请求应携带 data_only_bin1').toContain('data_only_bin1=true')
+    expect(resp.request().postData() || '', '箱线图请求应携带 data_only_bin1')
+      .toContain('"data_only_bin1":true')
     await waitLoadingGone(page.locator(SINGLE))
     await expect
       .poll(() => page.locator(`${SINGLE} .chart-wrapper--bottom svg`).count(), { timeout: 15_000 })

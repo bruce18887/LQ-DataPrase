@@ -49,6 +49,16 @@
         </el-checkbox>
       </div>
 
+      <!-- 排除数据面板：只有真正把 exclusions 发进请求的 tab 才显示（单文件 tab） -->
+      <div v-if="showExclusions" class="exclusion-slot">
+        <ExclusionRulesPanel
+          :rules="exclusionRules"
+          :current-param="currentParam"
+          :excluded-count="excludedRowCount"
+          @update:rules="emit('update:exclusionRules', $event)"
+        />
+      </div>
+
       <!-- 异常值处理：只在前端确实消费裁剪口径的 tab 显示（多文件不消费） -->
       <div v-if="showOutlier" class="control-line control-outlier">
         <span class="section-label control-label">异常值处理</span>
@@ -106,6 +116,8 @@
  */
 import { computed } from 'vue'
 import type { OutlierMode } from '../../../stores/analysisTabs'
+import ExclusionRulesPanel from './ExclusionRulesPanel.vue'
+import type { ExclusionRule } from '../exclusionRules'
 
 const props = withDefaults(defineProps<{
   ignoreNoLimit: boolean
@@ -126,6 +138,14 @@ const props = withDefaults(defineProps<{
   scope?: string
   /** 'card' 独立卡（默认）；'bar' 内联进顶部控件面板 */
   variant?: 'card' | 'bar'
+  /** 是否显示排除面板（只有把 exclusions 发进请求的单文件 tab 打开它） */
+  showExclusions?: boolean
+  /** 排除面板里的「当前参数」（值域规则的作用对象） */
+  currentParam?: string
+  /** 后端回的行数差（`excluded_row_count`），面板底部「已排除 N 行」 */
+  excludedRowCount?: number
+  /** 排除规则（v-model:exclusion-rules；状态归属调用方的 store） */
+  exclusionRules?: ExclusionRule[]
 }>(), {
   outlierHandling: 'off',
   iqrMultiplier: 1.5,
@@ -133,6 +153,10 @@ const props = withDefaults(defineProps<{
   showSensitivity: true,
   scope: 'single',
   variant: 'card',
+  showExclusions: false,
+  currentParam: '',
+  excludedRowCount: 0,
+  exclusionRules: () => [],
 })
 
 const emit = defineEmits<{
@@ -143,6 +167,7 @@ const emit = defineEmits<{
   (e: 'update:onlyLowCpk', val: boolean): void
   (e: 'update:outlierHandling', val: OutlierMode): void
   (e: 'update:iqrMultiplier', val: number): void
+  (e: 'update:exclusionRules', val: ExclusionRule[]): void
 }>()
 
 const sensitivityVisible = computed(
@@ -232,4 +257,6 @@ const sensitivityHint = computed(() => {
 .filter-section--bar .control-sens { order: 2; }
 .filter-section--bar .filter-title { order: 3; }
 .filter-section--bar .filter-checkboxes { order: 4; gap: 0 10px; }
+/* 排除面板排在数据筛选复选之后（bar 变体只在单文件 tab 出现） */
+.filter-section--bar .exclusion-slot { order: 5; }
 </style>

@@ -74,6 +74,7 @@ class SharedFrameSafetyTests(SimpleTestCase):
         'apps/common/file_loading.py',
         'apps/dashboard/views.py',
         'apps/datafiles/views/browse_views.py',
+        'apps/datafiles/views/file_views.py',
         'apps/gage/views.py',
     ]
     CALL = 'get_cached_parsed_file'
@@ -161,7 +162,13 @@ class SharedFailCellsSafetyTests(SimpleTestCase):
     共享身份由 ``test/backend/test_fail_cache_sharing.py`` 的行为判据兜。
     """
 
-    CARRIERS = ['apps/datafiles/views/browse_views.py']
+    CARRIERS = [
+        'apps/analysis/views/analysis_views.py',
+        'apps/analysis/views/statistics_views.py',
+        'apps/datafiles/views/browse_views.py',
+        # 2026-11-27：普查缓存把共享 fail 四元组只读传给 calculate_test_item_census
+        'apps/datafiles/census_cache.py',
+    ]
     CALL = 'get_cached_fail_data'
     DEFINITION_SITE = 'apps/datafiles/services.py'
     NAMES = _FAIL_NAMES

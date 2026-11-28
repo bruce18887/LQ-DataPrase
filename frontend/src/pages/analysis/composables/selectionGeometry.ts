@@ -3,6 +3,8 @@
  * 图表 glue（convertFromPixel/grid 矩形/zrender 事件）在 useChartBrushSelect.ts。
  */
 
+import { toRequestExclusions, type ExclusionRule } from '../exclusionRules'
+
 export interface PxRect { x0: number; y0: number; x1: number; y1: number }
 /** x = 轴下标（category 映射后）；y = 绘制值（含 jitter/锚定，D5 WYSIWYG） */
 export interface DataPoint { x: number; y: number; serial: number | string }
@@ -104,6 +106,8 @@ export interface SubsetRequestCtx {
   onlyLowCpk: boolean
   iqrMultiplier: number
   chartConfig: string[]
+  /** 请求级排除规则（与主图同口径）：子集面板不得绕过当前排除 */
+  exclusions?: ExclusionRule[]
 }
 
 /** 子集请求体：强制 DR 分箱（D1）、custom 限置空、KDE 跟随图表配置（与 useHistogram 同口径）。 */
@@ -123,6 +127,7 @@ export function buildSubsetRequest(ctx: SubsetRequestCtx, param: string, selecti
     only_low_cpk: ctx.onlyLowCpk,
     include_kde: showKde,
     kde_variant: showKde ? (ctx.chartConfig.includes('kde_full') ? 'all' : 'filtered') : null,
+    exclusions: toRequestExclusions(ctx.exclusions ?? []),
     selection,
   }
 }

@@ -75,19 +75,29 @@
   color: var(--text);
 }
 
-/* 两行表头（有规格的列，headerClass=dp-header-2l）：headerName 里带 \n，pre-line 保留换行；
-   次行规格范围用小字弱化，首行经 ::first-line 恢复常规字号与主色。
+/* 多行表头（headerName 里带 \n）：pre-line 保留换行；次行规格/计数用小字弱化，
+   首行经 ::first-line 恢复常规字号与主色。2l = 参数名+规格，3l = 再追加普查计数行
+   （headerClass 追加而非替换，故两者可能同时存在；这里两个类并列，避免
+   「只带计数不带规格」的列丢掉换行样式）。
    ::first-line 在本表的 flex 子项（.ag-header-cell-text）上实测生效（Chromium）。 */
-:deep(.ag-custom-theme.ag-theme-quartz .ag-header-cell.dp-header-2l .ag-header-cell-text) {
+:deep(.ag-custom-theme.ag-theme-quartz .ag-header-cell.dp-header-2l .ag-header-cell-text),
+:deep(.ag-custom-theme.ag-theme-quartz .ag-header-cell.dp-header-3l .ag-header-cell-text) {
   white-space: pre-line;
   font-size: var(--p-fs-micro);
   line-height: 1.25;
   color: var(--text-2);
 }
 
-:deep(.ag-custom-theme.ag-theme-quartz .ag-header-cell.dp-header-2l .ag-header-cell-text::first-line) {
+:deep(.ag-custom-theme.ag-theme-quartz .ag-header-cell.dp-header-2l .ag-header-cell-text::first-line),
+:deep(.ag-custom-theme.ag-theme-quartz .ag-header-cell.dp-header-3l .ag-header-cell-text::first-line) {
   font-size: var(--p-fs-dense);
   color: var(--text);
+}
+
+/* 三行表头（首包带普查计数的列，headerClass 追加 dp-header-3l）：
+   三行下 1.25 的行高会把表头撑高，收到 1.2 让三行更紧凑（autoHeaderHeight 仍按内容放大）。 */
+:deep(.ag-custom-theme.ag-theme-quartz .ag-header-cell.dp-header-3l .ag-header-cell-text) {
+  line-height: 1.2;
 }
 
 :deep(.ag-custom-theme.ag-theme-quartz .ag-pinned-left-cols-container) {

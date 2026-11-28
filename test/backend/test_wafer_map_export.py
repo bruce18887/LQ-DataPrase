@@ -1,0 +1,205 @@
+"""晶圆图 Summary xlsx 导出（T1）：版式判据 + worker 接线 + 多片提交降级通路。
+
+版式对齐用户样例：Summary 一行一片（Total/Pass/Fail/Yield + BIN n 计数占比）；
+每片一页 X 降序 / Y 降序、格内写 BIN 号、Pass 绿 / Fail 红 / M 黄。
+跑法：python -X utf8 manage.py test test.backend.test_wafer_map_export
+"""
+import io
+import os
+import shutil
+import tempfile
+from unittest import mock
+
+import openpyxl
+import pandas as pd
+from django.test import SimpleTestCase
+from rest_framework.test import APITestCase
+
+from apps.accounts.models import User
+from apps.datafiles.models import DataFile
+from apps.export.wafer_map_export import (
+    COLOR_FAIL, COLOR_MISSING, COLOR_PASS, build_wafer_map_workbook)
+from apps.jobs import executor, runner
+from apps.jobs.models import Job
+
+PASSWORD = 'x-wafer-export-12345678'
+
+
+def _points():
+    return [
+        {'x': 0, 'y': 0, 'status': 'Pass', 'bin': '1'},
+        {'x': 1, 'y': 0, 'status': 'Pass', 'bin': '1'},
+        {'x': 0, 'y': 1, 'status': 'Fail', 'bin': '5'},
+        {'x': 1, 'y': 1, 'status': 'Pass', 'bin': 'M'},
+    ]
+
+
+def _record(wafer_id='TTTA082982.05-02'):
+    return {
+        'wafer_id': wafer_id,
+        'device_name': 'BN281R3CYCAA',
+        'lot_id': 'TTTA082982.05',
+        'points': _points(),
+        'stats': {'total': 4, 'pass_count': 3, 'fail_count': 1, 'yield_pct': 75.0},
+    }
+
+
+def _load(content):
+    return openpyxl.load_workbook(io.BytesIO(content), data_only=True)
+
+
+class _FakeParser:
+    def __init__(self, df, meta):
+        self.df, self.meta = df, meta
+
+    def parse(self, _path):
+        return self.df, self.meta
+
+
+GOOD_DF = pd.DataFrame({'X_COORD': [0, 1, 0], 'Y_COORD': [0, 0, 1],
+                        'SOFT_BIN': ['1', '1', '5']})
+BAD_DF = pd.DataFrame({'A': [1]})
+PARSERS = {
+    'GOOD': _FakeParser(GOOD_DF, {'format': 'STS8200'}),
+    'BAD': _FakeParser(BAD_DF, {'format': 'STS8200'}),
+}
+
+
+def _fake_get_parser(fmt):
+    return PARSERS[fmt]
+
+
+class WaferWorkbookLayoutTests(SimpleTestCase):
+    def test_summary_row_and_bin_columns(self):
+        wb = _load(build_wafer_map_workbook([_record()]))
+        self.assertEqual(wb.sheetnames, ['Summary', '001.TTTA082982.05-02'])
+        ws = wb['Summary']
+        headers = [ws.cell(9, c).value for c in range(1, 9)]
+        self.assertEqual(headers, ['Wafer ID', 'Total', 'Pass', 'Fail', 'Yield',
+                                   'BIN 1', 'BIN 2', 'BIN 3'])
+        row = [ws.cell(10, c).value for c in range(1, 8)]
+        self.assertEqual(row[:4], ['TTTA082982.05-02', 4, 3, 1])
+        self.assertAlmostEqual(row[4], 0.75)
+        self.assertEqual(ws['E10'].number_format, '0.00%')
+        self.assertEqual(row[5], '2 (50.00)%')      # BIN 1
+        self.assertEqual(row[6], '0 (0.00)%')       # BIN 2
+
+    def test_grid_orientation_fills_and_labels(self):
+        wb = _load(build_wafer_map_workbook([_record()]))
+        ws = wb['001.TTTA082982.05-02']
+        self.assertEqual(ws['C1'].value, 'X')
+        # X 降序：1 在 C2、0 在 D2；Y 降序：1 在 B3、0 在 B4
+        self.assertEqual([ws['C2'].value, ws['D2'].value], [1, 0])
+        self.assertEqual([ws['B3'].value, ws['B4'].value], [1, 0])
+        # X 降序 ⇒ x=1 在 C、x=0 在 D；(x=1,y=1) M 黄；(x=0,y=1) Fail bin5
+        self.assertEqual(ws['C3'].value, 'M')
+        self.assertEqual(ws['C3'].fill.fgColor.rgb, 'FF' + COLOR_MISSING)
+        self.assertEqual(ws['D3'].value, 5)
+        self.assertEqual(ws['D3'].fill.fgColor.rgb, 'FF' + COLOR_FAIL)
+        self.assertEqual(ws['C4'].fill.fgColor.rgb, 'FF' + COLOR_PASS)
+        self.assertEqual(ws['E2'].value, None)      # 晶圆外空格
+        self.assertEqual(ws.freeze_panes, 'C3')     # 与样例一致
+        self.assertEqual(ws.sheet_view.zoomScale, 25)
+
+    def test_grid_column_width_matches_sample_aspect(self):
+        """网格页全列 2.875 字符宽 + 22.5pt 行高（对齐样例，防 die 被拉扁）。"""
+        wb = _load(build_wafer_map_workbook([_record()]))
+        ws = wb['001.TTTA082982.05-02']
+        covered = {}
+        for dim in ws.column_dimensions.values():
+            if dim.width:
+                for col in range(dim.min, dim.max + 1):
+                    covered[col] = dim.width
+        for col in range(1, 5):          # A(Y 表头) + B(Y 值) + C/D(X 值)
+            self.assertEqual(covered.get(col), 2.875, f'column {col}')
+        self.assertEqual(ws.row_dimensions[3].height, 22.5)
+
+    def test_two_wafers_get_ordered_unique_sheet_names(self):
+        wb = _load(build_wafer_map_workbook(
+            [_record('A'), _record('A'), _record('B')]))
+        self.assertEqual(len(wb.sheetnames), 4)
+        self.assertTrue(wb.sheetnames[1].startswith('001.A'))
+        self.assertTrue(wb.sheetnames[2].startswith('002.A'))
+        self.assertTrue(wb.sheetnames[3].startswith('003.B'))
+
+
+class WaferMapRunnerTests(SimpleTestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='lqdp-wafer-run-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _task(self, specs):
+        return {
+            'file_specs': specs,
+            'out_path': os.path.join(self.tmp, 'out.xlsx'),
+            'result_name': 'out.xlsx',
+            'progress_path': os.path.join(self.tmp, '.progress'),
+        }
+
+    def test_worker_skips_coordless_files_and_writes_workbook(self):
+        specs = [
+            {'abs_path': 'g1.csv', 'fmt': 'GOOD', 'filename': 'g1.csv'},
+            {'abs_path': 'b1.csv', 'fmt': 'BAD', 'filename': 'b1.csv'},
+        ]
+        with mock.patch.object(runner, 'get_parser', _fake_get_parser):
+            result = runner.run_export_wafer_maps(self._task(specs))
+        self.assertTrue(os.path.exists(result['out_path']))
+        wb = _load(open(result['out_path'], 'rb').read())
+        self.assertEqual(len(wb.sheetnames), 2)      # Summary + 唯一的 good
+        with open(os.path.join(self.tmp, '.progress'), encoding='utf-8') as fh:
+            self.assertEqual(int(fh.read()), 100)
+
+    def test_all_coordless_raises_a_sentence(self):
+        with mock.patch.object(runner, 'get_parser', _fake_get_parser):
+            with self.assertRaisesMessage(ValueError, '坐标列'):
+                runner.run_export_wafer_maps(self._task([
+                    {'abs_path': 'b.csv', 'fmt': 'BAD', 'filename': 'b.csv'}]))
+
+
+class WaferMapSubmitTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user('wafer_owner', 'w@localhost', PASSWORD)
+        self.other = User.objects.create_user('wafer_other', 'wo@localhost', PASSWORD)
+        self.client.force_authenticate(user=self.user)
+        self.tmp = tempfile.mkdtemp(prefix='lqdp-wafer-submit-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _file(self, name, fmt='GOOD', owner=None):
+        path = os.path.join(self.tmp, name)
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write('x')
+        return DataFile.objects.create(
+            owner=owner or self.user, filename=name, file_path=path,
+            file_size=1, format_type=fmt, status='ready')
+
+    def test_multi_file_fallback_returns_workbook_and_marks_job_done(self):
+        f1 = self._file('g1.csv')
+        f2 = self._file('g2.csv')
+        f3 = self._file('b1.csv', fmt='BAD')
+        with mock.patch.object(runner, 'get_parser', _fake_get_parser), \
+                mock.patch.object(executor, 'executor_available', lambda: False), \
+                self.settings(MEDIA_ROOT=os.path.join(self.tmp, 'media')):
+            resp = self.client.post('/api/v1/jobs/export_wafer_maps/',
+                                    {'file_ids': [f1.id, f2.id, f3.id]}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.get('Content-Type'))
+        self.assertEqual(resp['X-Job-Fallback'], '1')
+        wb = _load(b''.join(resp.streaming_content))
+        self.assertEqual(len(wb.sheetnames), 3)   # Summary + 2 good（bad 无坐标被跳过）
+        job = Job.objects.get(owner=self.user)
+        self.assertEqual(job.kind, 'export_wafer_maps')
+        self.assertEqual(job.status, 'done')
+        self.assertTrue(job.result_name.startswith('Wafer_Map_'))
+
+    def test_validation_errors(self):
+        resp = self.client.post('/api/v1/jobs/export_wafer_maps/', {}, format='json')
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json()['code'], 'param_required')
+        resp = self.client.post('/api/v1/jobs/export_wafer_maps/',
+                                {'file_ids': ['x']}, format='json')
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json()['code'], 'invalid_file_ids')
+        foreign = self._file('g1.csv', owner=self.other)
+        resp = self.client.post('/api/v1/jobs/export_wafer_maps/',
+                                {'file_ids': [foreign.id]}, format='json')
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(resp.json()['code'], 'file_not_found')

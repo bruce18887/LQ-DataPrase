@@ -263,12 +263,12 @@ test.describe('磁盘占用 chip', { tag: ['@p2', '@data'] }, () => {
      * —— 合成形状轮：`by_type['']`（根目录散文件）——
      *
      * 为什么是**注入**而不是造出真实数据：`''` 桶是后端的合法形状但**不可经 UI 达到** ——
-     * - `_iter_files` 按根下第一段建桶，直接躺在根下的散文件 `top === ''`
-     *   （apps/datafiles/storage_usage.py:74，建桶在 :147-152）⇒ 返回体里出现 `''` 是
+     * - `storage_usage._iter_files` 按根下第一段建桶，直接躺在根下的散文件 `top === ''`
+     *   （建桶在 `_scan_tree`）⇒ 返回体里出现 `''` 是
      *   契约内的事（资源管理器手工往数据根目录拷文件就会造出它，真实用户可达）。
-     * - 但 UI 的**每一条落盘路径**都经 `_user_upload_dir`（apps/datafiles/views/_helpers.py:183
-     *   把路径钉死为 `<user>/single|batch/`）：上传 file_views.py:549,568、组合为批次
-     *   file_views.py:336-338、移出批次 file_views.py:420-424、ZIP 注册 _helpers.py:378-380
+     * - 但 UI 的**每一条落盘路径**都经 `_user_upload_dir`（把路径钉死为 `<user>/single|batch/`）：
+     *   上传 `FileUploadView.post`、批次组合与移出批次 `combine_views` 的 combine/uncombine、
+     *   ZIP 注册 `_register_file`/`_zip_base_name`
      *   ——没有任何视图把文件写到 `<user>/` 根下。所以「经由 UI 操作造出 '' 桶」做不到，
      *   而本仓 e2e 数据纪律是夹具或响应拦截、不动 slot 树磁盘（磁盘手术会污染共用
      *   这棵树的其它用例）。注入是**唯一不越界的造法**，不是因为它省事。

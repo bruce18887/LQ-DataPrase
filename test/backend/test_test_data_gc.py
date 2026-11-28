@@ -49,6 +49,13 @@ class PathGuardTests(SimpleTestCase):
         self.assertFalse(GC.inside(root, root / '..' / 'elsewhere'))
         self.assertFalse(GC.inside(root, root), '树自己也不算「树内」，否则会把根删了')
 
+    def test_repo_data_dir_is_protected(self):
+        """`Data/` 是 gitignored 的本机种子库（含 SampleData）：回收器一律不许碰。"""
+        guards = GC.protected_roots()
+        self.assertTrue(GC.is_protected(REPO / 'Data', guards))
+        self.assertTrue(GC.is_protected(
+            REPO / 'Data' / 'SampleData' / 'Gage' / 'gage_m_S1.csv', guards))
+
     def test_protected_hits_the_real_data_dir_and_lets_test_roots_pass(self):
         real = Path(tempfile.mkdtemp(prefix='lqdp-gc-')) / 'LQ-DataPrase'
         real.mkdir(parents=True)

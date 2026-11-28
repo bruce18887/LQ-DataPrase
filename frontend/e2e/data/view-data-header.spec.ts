@@ -3,11 +3,15 @@ import { SEEDED_FILES } from '../fixtures/test-data'
 import { openViewTab } from '../helpers/viewTab'
 
 /**
- * T3：查看数据表头的两行布局（真实渲染判据）。
+ * T3：查看数据表头的三行布局（真实渲染判据）。
  *
  * 只有浏览器能证明三件事：headerName 里的 \n 被 pre-line 保留、::first-line 真的让
  * 次行变成小字、列宽收窄到 150 后仍在首屏外可滚达。T2（browserColumns.spec.ts）
  * 只钉 colDef 的形状，证明不了这些渲染事实。
+ *
+ * 探针必须是 `.dp-header-3l` 而不是 `.dp-header-2l`：种子文件里第一个两行表头是
+ * Serial_No 这类系统列（元信息里字面 `Unit/Min/Max` 被当成规格 ⇒ 只有两行、无普查
+ * 计数），三行断言要落在真正带计数的测试列上。
  */
 
 /** 横向渐进滚动直到 probe 渲染（与 view-data.spec.ts 的 scrollGridUntil 同形） */
@@ -28,12 +32,14 @@ async function scrollGridUntil(page: Page, probe: string) {
   }, probe)
 }
 
-async function readTwoLineHeader(page: Page) {
+async function readThreeLineHeader(page: Page) {
   await openViewTab(page, SEEDED_FILES.CTA8280F_FT)
   await expect(page.locator('.ag-row').first()).toBeVisible({ timeout: 30_000 })
-  // 系统列在前，有规格的测试列首屏在横向视口外（表头虚拟化），先滚到它渲染
-  await scrollGridUntil(page, '.ag-header-cell.dp-header-2l')
-  const header = page.locator('.ag-header-cell.dp-header-2l').first()
+  // 系统列在前，有规格+计数的测试列首屏在横向视口外（表头虚拟化），先滚到它渲染。
+  // 固定列（Kelvin_VIN 是该种子文件第一个带限值的测试项）让几何断言与具体单元格绑定，
+  // 不随虚拟窗口的落点漂移。
+  await scrollGridUntil(page, '.ag-header-cell.dp-header-3l[col-id="Kelvin_VIN"]')
+  const header = page.locator('.ag-header-cell.dp-header-3l[col-id="Kelvin_VIN"]')
   await expect(header).toBeVisible({ timeout: 10_000 })
   const textSpan = header.locator('.ag-header-cell-text')
 
@@ -67,12 +73,12 @@ async function readTwoLineHeader(page: Page) {
 }
 
 for (const theme of ['light', 'night'] as const) {
-  test.describe(`数据管理 → 查看数据两行表头（${theme}）`, { tag: ['@data'] }, () => {
-    test(`@p2 有规格列：次行小字显示范围，默认列宽 150`, async ({ page }) => {
+  test.describe(`数据管理 → 查看数据三行表头（${theme}）`, { tag: ['@data'] }, () => {
+    test(`@p2 有规格列：次行小字显示范围、第三行普查计数，默认列宽 150`, async ({ page }) => {
       if (theme === 'night') {
         await page.addInitScript(() => localStorage.setItem('theme', 'night'))
       }
-      const { text, geom, styles, width } = await readTwoLineHeader(page)
+      const { text, geom, styles, width } = await readThreeLineHeader(page)
       if (theme === 'night') {
         await expect
           .poll(() => page.evaluate(() => document.documentElement.getAttribute('data-theme')))
@@ -80,9 +86,14 @@ for (const theme of ['light', 'night'] as const) {
       }
 
       const lines = text.split('\n')
-      expect(lines.length, `表头应为两行，实际：${JSON.stringify(text)}`).toBe(2)
+      expect(lines.length, `表头应为三行，实际：${JSON.stringify(text)}`).toBe(3)
       expect(lines[1]).toMatch(/^\[.+, .+\]$/)
-      expect(geom.length, '真实行盒应恰好两行').toBe(2)
+      expect(lines[2]).toMatch(/^Valid \d+ · Only Fail \d+$/)
+      // 真实行盒：名称、规格各占一行；计数行（Valid 10000 · Only Fail 65）在 150px
+      // 列宽下（文本区实测 117px）折成两行 ⇒ 共 4 个行盒。三行文本必须完整渲染不裁切，
+      // 所以这里钉精确的 4 而不是放宽成 >=3（精确三行文本的 3 个行盒由
+      // view-data-header-counts.spec.ts 的短计数夹具承担）。
+      expect(geom.length, '真实行盒：名称/规格各一行 + 计数行折两行').toBe(4)
       expect(styles.firstLineSize).toBeGreaterThan(styles.baseSize)
       expect(styles.firstLineColor, '首行与次行不能同色').not.toBe(styles.baseColor)
       expect(width, '默认列宽应为 150px（v35 无 defaultColWidth，不配会退回 200）').toBe(150)

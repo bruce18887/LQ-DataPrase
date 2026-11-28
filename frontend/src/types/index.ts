@@ -49,6 +49,10 @@ export interface SettingsData {
 export interface DataCombination {
   id: number
   name: string
+  /** 组合类型：lab=普通组合（只含单文件），batch=批次组合（由批次自动维护） */
+  kind: 'batch' | 'lab'
+  /** 批次组合对应的批次名；普通组合为空串 */
+  batch_name: string
   description: string
   file_count: number
   batched_file_count: number
@@ -84,8 +88,21 @@ export interface DataFile {
   tags?: string[]
   combination_id?: number | null
   combination_name?: string | null
+  /** 所属组合的类型；旧测试夹具可以省略，API 新响应会返回 */
+  combination_kind?: 'batch' | 'lab' | null
   batch_no?: string
   managed_tags?: string[]
+}
+
+/** GET /files/{id}/header_meta/：文件头投影（晶圆图信息条用，不含 col_meta） */
+export interface FileHeaderMeta {
+  filename: string
+  program_name: string
+  start_time: string
+  end_time: string
+  total_test_time: string
+  lot_id: string
+  operator: string
 }
 
 export interface DashboardMetrics {
@@ -93,6 +110,19 @@ export interface DashboardMetrics {
   pass_count: number
   yield_pct: number
   format: string
+}
+
+/**
+ * 坐标去重读数（CP 重测记录按 X/Y 取最新一次）。
+ * 晶圆图/分区/相关性/矩阵把它挂在各自业务键旁；`/summary/` 挂在 payload 顶层
+ * （`payload.dedupe`，不是 `metrics.dedupe`）。旧后端或非 CP 文件可能整体缺省。
+ */
+export interface DedupeInfo {
+  applied: boolean
+  rows_before: number
+  rows_after: number
+  removed: number
+  duplicate_coords: number
 }
 
 export interface BinStat {
@@ -147,8 +177,14 @@ export interface TestItemOverview {
   cpk_level: string | null
   cpk_color: string | null
   unit: string
+  /** 仅本项 Fail：失败集合恰好只有该项的芯片数 */
   fail_count: number
+  /** 仅本项 Fail ÷ 到达该测试项的有效芯片数 */
   percentage: number
+  /** 总 Fail：该测试项失败的芯片数（含同时在其他项失败） */
+  total_fail_count: number
+  /** 总 Fail ÷ 该参数读数有限的芯片数 */
+  total_fail_percentage: number
 }
 
 /** UPH 分析数据（/analysis/uph/ 返回；批次态由后端 yield_data 内嵌，结构同形） */

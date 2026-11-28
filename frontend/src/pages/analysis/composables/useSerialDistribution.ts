@@ -2,6 +2,7 @@ import { watch, ref, type Ref } from 'vue'
 import api from '../../../api'
 import { useAsyncData } from '../../../composables/useAsyncData'
 import { useCoalescedCall } from '../../../composables/useCoalescedCall'
+import { toRequestExclusions, type ExclusionRule } from '../exclusionRules'
 
 export function useSerialDistribution(
   getSelectedFileId: () => number | null,
@@ -21,6 +22,8 @@ export function useSerialDistribution(
   /** CL 模式的用户自定义限：与 histogram 同口径（后端 resolve 'CL'） */
   customLow?: Ref<number | null>,
   customHigh?: Ref<number | null>,
+  /** 请求级排除规则：变化即重发（与 useHistogram 同口径，否则序列图与主图不同帧） */
+  exclusions: Ref<ExclusionRule[]> = ref([]),
 ) {
   const { data: serialDistData, error: serialError, run } = useAsyncData<any>({ silent: true })
 
@@ -53,6 +56,8 @@ export function useSerialDistribution(
       // 敏感度在**发请求时**实时读 ref（不是挂载时快照）。后端本端点
       // 此前连 parse_filter_flags 都没调，异常值栅栏写死 1.5，现已贯穿。
       iqr_multiplier: iqrMultiplier.value,
+      // 只发白名单字段（重建 + 拷贝，UI 侧状态不外泄）
+      exclusions: toRequestExclusions(exclusions.value),
     }, { signal }))
   }
 
@@ -71,6 +76,10 @@ export function useSerialDistribution(
   watch(localSelectedParam, () => { if (serialEnabled.value) loadSerialDistribution() })
   if (dataOnlyBin1) watch(dataOnlyBin1, () => { if (serialEnabled.value) loadSerialDistribution() })
   if (serialCol) watch(serialCol, () => { if (serialEnabled.value) loadSerialDistribution() })
+  // 排除规则变化 → 重发（deep 同 useHistogram：规则对象字段可能原地改）
+  watch(exclusions, () => {
+    if (serialEnabled.value) loadSerialDistribution()
+  }, { deep: true })
 
   return { serialDistData, serialError, loadSerialDistribution }
 }

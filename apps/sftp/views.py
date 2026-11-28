@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django.http import StreamingHttpResponse
 from apps.datafiles.views import _is_summary_csv
+from apps.datafiles.combination_service import ensure_batch_combination
 from apps.datafiles.views.import_coordinator import register_import_row
 logger = logging.getLogger(__name__)
 
@@ -24,11 +25,13 @@ from . import pool
 from .local_paths import remove_partial, resolve_local_path
 from .listing import page_entries, parse_pagination
 from .downloads import (
+    batch_download_dir,
+    batch_import_dir,
     collect_files,
-    clamp_timeout,
     download_dir_events,
     download_events_to_sse,
     download_file_events,
+    resolve_download_timeout,
 )
 
 CSV_EXTENSIONS = {'.csv'}
@@ -362,11 +365,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
         if not sftp:
             return error_response('not_connected')
 
-        timeout_sec = request.data.get('timeout')
-        if timeout_sec is None:
-            setting, _ = provision_user_setting(request.user)
-            timeout_sec = setting.sftp_download_timeout
-        timeout_sec = clamp_timeout(timeout_sec)
+        timeout_sec = resolve_download_timeout(request.user, request.data)
 
         try:
             upload_dir = _user_upload_dir(request.user, 'single')
@@ -400,11 +399,10 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
         remote_path = request.data.get('path')
         if not remote_path:
             return error_response('缺少 path 参数')
-        timeout_sec = request.data.get('timeout')
-        if timeout_sec is None:
-            setting, _ = provision_user_setting(request.user)
-            timeout_sec = setting.sftp_download_timeout
-        timeout_sec = clamp_timeout(timeout_sec)
+        # 批次导入自动建组合（同 BatchDirImportView），不接受 combination_id。
+        if request.data.get('combination_id') not in (None, ''):
+            return error_response('batch_combination_automatic', '批次导入不接受 combination_id')
+        timeout_sec = resolve_download_timeout(request.user, request.data)
 
         sftp = self._get_connection(request)
         if not sftp:
@@ -417,9 +415,11 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
         if not file_list:
             return error_response('目录为空')
 
-        dir_name = os.path.basename(remote_path.rstrip('/')) or 'download'
-        upload_dir = _user_upload_dir(request.user, 'batch')
-        local_dir = os.path.join(upload_dir, dir_name)
+        try:
+            # 远端目录名不可信：规范化后的名字同时用作本地目录、行与组合键。
+            dir_name, local_dir = batch_download_dir(request.user, remote_path)
+        except ValueError as exc:
+            return error_response('validation_error', str(exc))
         os.makedirs(local_dir, exist_ok=True)
 
         events = download_dir_events(
@@ -538,12 +538,20 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
             return error_response('not_connected')
 
         try:
-            # Determine batch name from first path's parent dir
+            # 批次导入自动建组合（同 BatchDirImportView），不接受 combination_id。
+            if request.data.get('combination_id') not in (None, ''):
+                return error_response(
+                    'batch_combination_automatic', '批次导入不接受 combination_id')
+            # Batch name = first path's parent dir. The remote name is untrusted:
+            # the normalized name keys the local dir, every row and the combo.
             first_parent = os.path.basename(os.path.dirname(paths[0]))
-            batch_name = first_parent or f"batch_{int(time.time())}"
-
-            upload_dir = _user_upload_dir(request.user, 'batch')
-            batch_dir = os.path.join(upload_dir, batch_name)
+            try:
+                batch_name, batch_dir = batch_import_dir(
+                    request.user,
+                    first_parent or f"batch_{int(time.time())}")
+                combination = ensure_batch_combination(request.user, batch_name)
+            except ValueError as exc:
+                return error_response('validation_error', str(exc))
             os.makedirs(batch_dir, exist_ok=True)
 
             created = []
@@ -560,7 +568,9 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
 
                     sftp.get(remote_path, file_path)
 
-                    datafile = register_import_row(request.user, file_path, 'batch', batch_name)
+                    datafile = register_import_row(
+                        request.user, file_path, 'batch', batch_name,
+                        combination=combination)
                     created.append({'id': datafile.id, 'filename': datafile.filename})
                 except Exception as e:
                     # 旧实现是裸 ``except:``（会吞 KeyboardInterrupt/SystemExit）

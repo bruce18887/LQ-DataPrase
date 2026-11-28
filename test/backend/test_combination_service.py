@@ -14,11 +14,13 @@ from django.contrib.auth import get_user_model
 class CombinationServiceTests(TestCase):
     def test_managed_tags_are_derived_from_combination_and_batch(self):
         self.assertEqual(managed_tags_for('gage', ''), ['gage'])
+        # 批次号只属于批次语境：普通组合不生成子标签（2026-11-26 口径）。
+        self.assertEqual(managed_tags_for('gage', 'BE01-2608130015', 'lab'), ['gage'])
         self.assertEqual(
-            managed_tags_for('gage', 'BE01-2608130015'),
+            managed_tags_for('gage', 'BE01-2608130015', 'batch'),
             ['gage', 'gage / BE01-2608130015'],
         )
-        self.assertEqual(managed_tags_for(None, 'BE01-2608130015'), [])
+        self.assertEqual(managed_tags_for(None, 'BE01-2608130015', 'batch'), [])
 
     def test_normalization_trims_and_rejects_separators(self):
         self.assertEqual(normalize_combination_name('  Gage Lab  '), 'Gage Lab')

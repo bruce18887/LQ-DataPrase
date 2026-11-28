@@ -11,8 +11,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.common.errors import error_response
-from apps.datafiles.combination_service import managed_tags_for
-from apps.datafiles.models import DataFile
+from apps.datafiles.combination_service import (
+    ensure_batch_combination,
+    managed_tags_for,
+    remove_empty_batch_combination,
+)
+from apps.datafiles.models import DataCombination, DataFile
 from apps.datafiles.serializers import DataFileSerializer
 from apps.datafiles.services import evict_parse_cache_for_paths
 from apps.datafiles.utils import extract_data_date, extract_stage, resolve_file_path
@@ -41,11 +45,25 @@ class BatchDirListView(APIView):
         if not os.path.isdir(batch_base):
             return Response([])
 
-        # Get all batch_names that already have DataFile records
-        registered = set(
-            DataFile.objects.filter(owner=request.user, file_type='batch')
-            .values_list('batch_name', flat=True)
-        )
+        # Get all batch_names that already have DataFile records. Keys are
+        # stripped: import/ensure store normalized names, while a legacy row may
+        # still carry padding — both sides must group under the same key.
+        registered = {
+            (name or '').strip()
+            for name in DataFile.objects.filter(
+                owner=request.user, file_type='batch'
+            ).values_list('batch_name', flat=True)
+        }
+
+        # One batch-combination map per owner (no per-directory N+1). Keyed by
+        # the stored ``batch_name`` — the stripped physical dir name the import
+        # flow wrote — and looked up with the same stripped key as the file
+        # grouping below, so both levels agree on which batch a combo owns.
+        batch_combos = {
+            combo.batch_name.strip(): combo
+            for combo in DataCombination.objects.filter(
+                owner=request.user, kind='batch')
+        }
 
         # Get registered file paths per batch for partial-import detection.
         # Normalize separators: SFTP folder downloads historically stored
@@ -63,12 +81,14 @@ class BatchDirListView(APIView):
             'id', 'filename', 'tags', 'batch_name', 'sub_batch', 'file_path',
             'format_type', 'row_count', 'col_count', 'program_name',
             'file_size', 'product_code', 'status', 'created_at',
-            'combination_id', 'combination__name', 'batch_no',
+            'combination_id', 'combination__name', 'combination__kind',
+            'batch_no',
         ):
-            registered_files.setdefault(df['batch_name'], set()).add(
+            df_key = (df['batch_name'] or '').strip()
+            registered_files.setdefault(df_key, set()).add(
                 os.path.normpath(resolve_file_path(df['file_path']))
             )
-            batch_file_rows.setdefault(df['batch_name'], []).append({
+            batch_file_rows.setdefault(df_key, []).append({
                 'id': df['id'],
                 'filename': df['filename'],
                 'tags': df['tags'] or [],
@@ -79,13 +99,15 @@ class BatchDirListView(APIView):
                 'file_size': df['file_size'],
                 'product_code': df['product_code'],
                 'file_type': 'batch',
-                'batch_name': df['batch_name'],
+                'batch_name': df_key,
                 'sub_batch': df['sub_batch'] or '',
                 'combination_id': df['combination_id'],
                 'combination_name': df['combination__name'] or '',
+                'combination_kind': df['combination__kind'],
                 'batch_no': df['batch_no'] or '',
                 'managed_tags': managed_tags_for(
-                    df['combination__name'], df['batch_no'] or ''),
+                    df['combination__name'], df['batch_no'] or '',
+                    df['combination__kind'] or ''),
                 'status': df['status'],
                 'stage': extract_stage(df['filename'], df['program_name']),
                 'data_date': extract_data_date(df['filename']),
@@ -97,6 +119,12 @@ class BatchDirListView(APIView):
             if not entry.is_dir():
                 continue
             dir_name = entry.name
+            # DB keys are the stripped batch names written by the import/combine
+            # flows (`normalize_batch_name`), so every lookup below uses the same
+            # stripped key. Raw ``name``/``path`` still drive the display and the
+            # disk scan; a legacy padded physical dir therefore lists as
+            # registered instead of a phantom unregistered duplicate.
+            batch_key = dir_name.strip()
             # Count CSV files and total size
             file_count = 0
             total_size = 0
@@ -124,17 +152,21 @@ class BatchDirListView(APIView):
                 {'name': name, 'size': size} for name, size in preview[:200]
             ]
             # Check registration: fully registered when all disk files are in DB
-            batch_registered_paths = registered_files.get(dir_name, set())
+            batch_registered_paths = registered_files.get(batch_key, set())
             unregistered_count = len(disk_paths - batch_registered_paths)
-            is_fully_registered = dir_name in registered and unregistered_count == 0
-            all_files = batch_file_rows.get(dir_name, [])
+            is_fully_registered = batch_key in registered and unregistered_count == 0
+            all_files = batch_file_rows.get(batch_key, [])
             files = all_files[:BATCH_FILES_LIMIT]
+            combo = batch_combos.get(batch_key)
             result.append({
                 'name': dir_name,
                 'path': entry.path,
                 'file_count': file_count,
                 'total_size': total_size,
                 'registered': is_fully_registered,
+                'combination_id': combo.id if combo else None,
+                'combination_name': combo.name if combo else '',
+                'combination_kind': 'batch' if combo else None,
                 'files': files,
                 # 被省略的条数（0 = 全量）；前端计数用 len(files) + files_truncated
                 'files_truncated': len(all_files) - len(files),
@@ -154,7 +186,10 @@ class BatchDirImportView(APIView):
         dir_name = request.data.get('dir_name')
         if not dir_name:
             return error_response('param_required', 'dir_name is required')
-        combination, batch_no, manual_tags, options_error = parse_import_options(request)
+        if isinstance(dir_name, str):
+            dir_name = dir_name.strip()
+        combination, batch_no, manual_tags, options_error = parse_import_options(
+            request, allow_combination=False)
         if options_error is not None:
             return options_error
 
@@ -174,6 +209,14 @@ class BatchDirImportView(APIView):
         # Owner lock serializes imports for the same user; the directory lock
         # narrows it to this batch. Parsing stays outside each short DB transaction.
         with import_owner_lock(request.user), import_path_lock(request.user, dir_path):
+            # Create/reuse the batch combination under the owner lock, before
+            # the loop: the same stripped dir_name feeds dir validation, each
+            # row's batch_name and this key, and two concurrent imports of the
+            # same batch must not race the INSERT.
+            try:
+                combination = ensure_batch_combination(request.user, dir_name)
+            except ValueError as exc:
+                return error_response('validation_error', str(exc))
             for root, _dirs, files in os.walk(dir_path):
                 for f in files:
                     if not _is_data_csv(f):
@@ -217,6 +260,10 @@ class BatchDirDeleteView(APIView):
         batch_base = _user_upload_dir(request.user, 'batch')
         # A bare ``..`` segment passes the ``<str:>`` converter and used to make
         # the rmtree below delete the whole per-user upload root (batch + single).
+        # ``_safe_batch_dir`` strips the path segment; the row/combo keys must be
+        # stripped the same way, or a padded name leaves every row behind while
+        # rmtree still wipes the directory (``deleted_files: 0`` + gone files).
+        batch_name = dir_name.strip()
         dir_path = _safe_batch_dir(batch_base, dir_name)
         if dir_path is None:
             return error_response('invalid_name_chars', 'dir_name 包含非法字符')
@@ -226,8 +273,13 @@ class BatchDirDeleteView(APIView):
 
         # Use transaction to ensure consistency
         rows = DataFile.objects.filter(
-            owner=request.user, file_type='batch', batch_name=dir_name
+            owner=request.user, file_type='batch', batch_name=batch_name
         )
+        # The batch combination belongs to this directory: delete it inside the
+        # same transaction as the rows, so a failure cannot leave a combo whose
+        # batch rows are already gone. Resolved first only for the response flag.
+        combination = DataCombination.objects.filter(
+            owner=request.user, kind='batch', batch_name=batch_name).first()
         # 先按**同一个 filter** 取一遍路径：行删掉就拿不到 file_path 了，
         # 而淘汰要的正是这些行解析出来的绝对路径（缓存键的第一元）。
         # 同一档残留：`values_list` 那一遍之后才匹配上的行会被 `rows.delete()` 删掉（它重新
@@ -237,6 +289,8 @@ class BatchDirDeleteView(APIView):
                          for p in rows.values_list('file_path', flat=True)]
         with transaction.atomic():
             deleted_count, _ = rows.delete()
+            if combination is not None:
+                combination.delete()
 
         # Delete directory from disk (outside transaction to avoid long locks)
         shutil.rmtree(dir_path, ignore_errors=True)
@@ -246,6 +300,7 @@ class BatchDirDeleteView(APIView):
             'status': 'ok',
             'deleted_files': deleted_count,
             'dir_name': dir_name,
+            'deleted_combination': combination is not None,
         })
 
 
@@ -255,6 +310,10 @@ class SubBatchDeleteView(APIView):
 
     def delete(self, request, batch_name, sub_batch_name):
         batch_base = _user_upload_dir(request.user, 'batch')
+        # Same strip asymmetry as BatchDirDeleteView: ``_safe_batch_dir`` strips
+        # the path segments, so the row/combo keys must be stripped too.
+        batch_name = batch_name.strip()
+        sub_batch_name = sub_batch_name.strip()
         # ``..`` as sub_batch_name resolves to batch_dir itself, which the
         # rmtree below would then delete wholesale.
         batch_dir = _safe_batch_dir(batch_base, batch_name)
@@ -285,6 +344,8 @@ class SubBatchDeleteView(APIView):
                          for p in rows.values_list('file_path', flat=True)]
         with transaction.atomic():
             deleted_count, _ = rows.delete()
+            deleted_combination = remove_empty_batch_combination(
+                request.user, batch_name)
 
         # Delete sub-batch directory from disk
         shutil.rmtree(sub_batch_dir, ignore_errors=True)
@@ -295,4 +356,5 @@ class SubBatchDeleteView(APIView):
             'deleted_files': deleted_count,
             'batch_name': batch_name,
             'sub_batch_name': sub_batch_name,
+            'deleted_combination': deleted_combination,
         })

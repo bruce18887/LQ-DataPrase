@@ -379,6 +379,7 @@ async function main() {
   await prefetchPorts()
   const { byFile: durations, perSpecMs: basisPerSpec } = latestDurations()
   const files = FILES.length ? FILES : allFiles()
+  const unweighted = files.filter((f) => !((durations[f] ?? 0) > 0)).length
   const rawTotalMs = files.reduce((a, f) => a + (durations[f] ?? 0), 0)
   // 分桶只看相对权重（缩放不影响），slot 数看折算后的串行等价总量
   const totalMs = normalizeTotalMs(rawTotalMs, basisPerSpec)
@@ -386,7 +387,9 @@ async function main() {
   log(`文件 ${files.length} · 加权总量 ${(totalMs / 1000).toFixed(0)}s`
     + (basisPerSpec ? `（原始 ${(rawTotalMs / 1000).toFixed(0)}s ÷ 争用系数 ${(basisPerSpec / SERIAL_REF_PER_SPEC_MS).toFixed(2)}）` : '')
     + ` · 计划 slot ${buckets.length}`
-    + (Object.keys(durations).length ? '' : '（无夜跑 JSON ⇒ 分区未加权）'))
+    + (Object.keys(durations).length
+      ? (unweighted ? `（${unweighted}/${files.length} 文件无权重 ⇒ 按文件数轮转）` : '')
+      : '（无夜跑 JSON ⇒ 按文件数均分）'))
   if (ARGS.dryRun) {
     buckets.forEach((b, i) => log(`slot${i}: ${b.length} 文件 · ${(b.reduce((a, f) => a + (durations[f] ?? 0), 0) / 1000).toFixed(0)}s`))
     return 0

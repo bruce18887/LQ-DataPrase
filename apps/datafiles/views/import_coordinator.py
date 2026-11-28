@@ -111,9 +111,11 @@ def _refresh_in_transaction(row, combination, batch_no_override, tags, parsed):
     updates = {}
     if combination is not None and row.combination_id != combination.id:
         updates['combination_id'] = combination.id
-    resolved = resolve_batch_no(batch_no_override, parsed[2])
-    if (batch_no_override or (resolved and not row.batch_no)) and row.batch_no != resolved:
-        updates['batch_no'] = resolved
+    # 批次号只属于批次语境：单文件刷新不解析、不回填 LotID。
+    if row.file_type == 'batch':
+        resolved = resolve_batch_no(batch_no_override, parsed[2])
+        if (batch_no_override or (resolved and not row.batch_no)) and row.batch_no != resolved:
+            updates['batch_no'] = resolved
     if tags:
         existing = {str(tag).strip().lower() for tag in (row.tags or [])}
         merged = list(row.tags or [])

@@ -254,15 +254,20 @@ class SummaryApiGageTests(APITestCase):
         rows = resp.data['test_item_overview']
         self.assertGreater(len(rows), 0)
         _df, meta = get_parser('CTA8290D').parse(GAGE_S1_PATH)
+        # a9916979 起仪表板总览带 Total Fail 两列（include_total_fail=True）。
+        # 这条用例依赖 SampleData，缺料年代一直 skip；2026-11-27 种子恢复后暴露。
         expected_keys = {
             'name', 'data_count', 'mean', 'std', 'min', 'max', 'lsl', 'usl',
             'cpk', 'cpk_level', 'cpk_color', 'unit', 'fail_count', 'percentage',
+            'total_fail_count', 'total_fail_percentage',
         }
         placeholder_rows = []
         for row in rows:
             self.assertEqual(set(row.keys()), expected_keys, f'{row["name"]} 键集')
             self.assertEqual(row['fail_count'], 0)  # GAGE 无 fail
             self.assertEqual(row['percentage'], 0.0)
+            self.assertEqual(row['total_fail_count'], 0)
+            self.assertEqual(row['total_fail_percentage'], 0.0)
             self.assertGreaterEqual(row['data_count'], 0)
             if row['data_count'] > 0:
                 self.assertIsInstance(row['mean'], float)
@@ -350,10 +355,14 @@ class SummaryApiCta8280fTests(APITestCase):
         )
 
     def test_fail_items_included_in_overview(self):
-        """每个 fail 测试项都出现在 overview 行集，且 fail_count 与独立复算一致。
+        """每个 fail 测试项都出现在 overview 行集；fail_count/percentage 与普查一致。
 
         该样例 188 个参数 < top_n 上限 200，显式要满档即可拿到完整行集。
+        仪表板 Fail 口径是「仅本项 Fail」（2026-11-26 设计），所以对照值取自
+        ``calculate_test_item_census``（only_item_fail_count / valid_count），
+        不再是失败事件次数。
         """
+        from apps.analysis.services.statistics import calculate_test_item_census
         from apps.datafiles.parsers import get_parser
         resp = self.client.get('/api/v1/summary/',
                                {'file_id': self.datafile.id, 'top_n': 200})
@@ -363,10 +372,23 @@ class SummaryApiCta8280fTests(APITestCase):
         fails = calculate_fail_test_item_statistics(df, meta)
         self.assertGreater(len(fails), 0, '样例应含 fail 项')
         overview_by_name = {r['name']: r for r in resp.data['test_item_overview']}
-        for name, info in fails.items():
+        for name in fails:
             self.assertIn(name, overview_by_name, f'{name} 应在 overview 中')
-            self.assertEqual(overview_by_name[name]['fail_count'], info['fail_count'])
-            self.assertEqual(overview_by_name[name]['percentage'], info['percentage'])
+        census = calculate_test_item_census(df, meta)
+        checked = 0
+        for name, counts in census.items():
+            only = counts['only_item_fail_count']
+            if only <= 0:
+                continue
+            valid = counts['valid_count']
+            self.assertEqual(overview_by_name[name]['fail_count'], only, name)
+            self.assertEqual(
+                overview_by_name[name]['percentage'],
+                round(only / valid * 100, 6) if valid else 0.0,
+                name,
+            )
+            checked += 1
+        self.assertGreater(checked, 0, '样例应含仅本项 fail 项')
         # 有 fail 的行统计列有值（fail 判定依赖规格限，均值应为数值）
         first_fail = next(iter(fails))
         self.assertIsInstance(overview_by_name[first_fail]['mean'], float)
@@ -460,4 +482,4 @@ class SummaryInfApiTests(APITestCase):
         expected = clean_data(raw)
         self.assertEqual({k: payload[k] for k in expected}, expected)
         self.assertEqual(payload['param_total'], 1)
-        self.assertEqual(payload['top_n'], 200)
+        self.assertIsNone(payload['top_n'], '缺省 = 不封顶（2026-11-27 起）')

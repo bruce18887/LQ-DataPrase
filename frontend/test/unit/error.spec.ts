@@ -22,6 +22,10 @@ describe('ERROR_CODE_MAP', () => {
     expect(ERROR_CODE_MAP.server_busy).toBe('服务器繁忙，请稍后重试')
     expect(ERROR_CODE_MAP.throttled).toBe('请求过于频繁，请稍后再试')
   })
+
+  it('全排除空态码有中文映射', () => {
+    expect(ERROR_CODE_MAP.empty_exclusions).toBe('排除后没有剩余数据，请调整或清除排除规则')
+  })
 })
 
 describe('formatError', () => {

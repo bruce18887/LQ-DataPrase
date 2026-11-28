@@ -10,6 +10,7 @@ from apps.analysis.services.statistics import (
     filter_finite,
 )
 from apps.analysis.services.statistics.distributions import t_sf
+from apps.analysis.services.statistics.helpers import dedupe_by_coordinate
 from apps.analysis.services.statistics.outliers import detect_outliers_iqr
 from apps.analysis.services.statistics.downsample import (
     bucket_minmax_indices,
@@ -24,8 +25,12 @@ def compute_correlation_scatter(df, param_x, param_y, metadata=None,
     Returns a dict with ``param_x``, ``param_y``, ``n``, ``pearson_r``,
     ``p_value`` (two-sided, ``None`` when r is undefined),
     ``series_data`` (one series per site if a site column exists, otherwise
-    a single "Data" series).
+    a single "Data" series), and ``dedupe`` (coordinate dedupe info: CP
+    retests keep only the last record per die, so n/r/points are die-based).
     """
+    # 视图筛选（bin1/仅 fail 项等）发生在调用前，这里只做坐标去重：
+    # 重测记录会把同一个 die 数两次、把 r 拉向重测样本。
+    df, dedupe = dedupe_by_coordinate(df)
     # 向量化去 inf/nan（原实现逐值 lambda，68k 行文件 ~300ms 的元凶之一）。
     # filter_finite 同时完成 str/bool 列 coerce：裸 `.astype(float)` 在 pandas 3.0
     # 的 str 列（真实文件存在 `Start_T`）上抛 ValueError → 500；视图层守卫
@@ -125,4 +130,5 @@ def compute_correlation_scatter(df, param_x, param_y, metadata=None,
         'series_data': series_data,
         'x_outlier_info': x_outlier_info,
         'y_outlier_info': y_outlier_info,
+        'dedupe': dedupe,
     }

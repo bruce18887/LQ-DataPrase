@@ -12,7 +12,7 @@ from django.test import SimpleTestCase
 from apps.dashboard.services import compute_dashboard_summary
 
 EXPECTED_KEYS = {
-    'file_id', 'filename', 'program_name', 'metrics', 'bin_pie_data',
+    'file_id', 'filename', 'program_name', 'metrics', 'dedupe', 'bin_pie_data',
     'site_yield_data', 'fail_test_items', 'quality_overview',
     'bin_table_data', 'bin_site_columns', 'param_stats',
     'test_item_overview', 'quality_alerts',

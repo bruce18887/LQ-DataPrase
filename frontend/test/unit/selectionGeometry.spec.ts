@@ -171,4 +171,21 @@ describe('buildSubsetRequest', () => {
     expect(body.include_kde).toBe(false)
     expect(body.kde_variant).toBeNull()
   })
+  it('子集请求继承排除规则', () => {
+    const exclusions = [
+      { kind: 'value_range' as const, param: 'VCC', lo: 1.2, hi: 1.8 },
+    ]
+    const body = buildSubsetRequest({
+      fileId: 1,
+      ignoreNoLimit: false,
+      ignoreNoTestValue: false,
+      dataOnlyBin1: false,
+      onlyFailTestItem: false,
+      onlyLowCpk: false,
+      iqrMultiplier: 1.5,
+      chartConfig: ['kde'],
+      exclusions,
+    }, 'VCC', { kind: 'value_range', lo: 2.0, hi: null })
+    expect(body.exclusions).toEqual(exclusions)
+  })
 })

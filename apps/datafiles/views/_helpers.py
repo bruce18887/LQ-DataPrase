@@ -14,7 +14,11 @@ from django.utils import timezone
 
 from apps.common.exceptions import UnsafeUsernameError
 from apps.common.usernames import is_safe_username
-from apps.datafiles.combination_service import resolve_batch_no
+from apps.datafiles.combination_service import (
+    ensure_batch_combination,
+    normalize_batch_name,
+    resolve_batch_no,
+)
 from apps.datafiles.models import DataFile, ParseHistory
 from apps.datafiles.parsers import BaseATEParser, get_parser
 from apps.datafiles.serializers import normalize_tags
@@ -26,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 
 # Windows-illegal + path-separator + control characters. Mirrors the blacklist
-# already used by ``FileViewSet.combine`` (``file_views.py``) and
+# already used by ``CombineFilesView.post`` (``combine_views.py``) and
 # ``_zip_base_name`` below, so every name that becomes a directory goes
 # through the same character rule.
 _UNSAFE_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -173,7 +177,11 @@ def _register_file(user, file_path, file_type='single', batch_name='', sub_batch
         product_code=extract_product_code(filename, program_name),
         source_mtime=source_mtime,
         combination=combination,
-        batch_no=resolve_batch_no(batch_no_override, metadata),
+        # 批次号只属于批次语境：单文件恒为空（LotID 仅在批次导入时落库）。
+        batch_no=(
+            resolve_batch_no(batch_no_override, metadata)
+            if file_type == 'batch' else ''
+        ),
         tags=normalize_tags(tags or []),
         status='ready' if format_type != 'Unknown' else 'error',
     )
@@ -314,6 +322,16 @@ def _remove_empty_dirs_up_to(start_dir, root):
         parent = os.path.dirname(parent)
 
 
+def _validated_move_ids(raw):
+    """Return the id list shared by combine/uncombine, or None when invalid."""
+    ids = raw or []
+    if not isinstance(ids, list) or not ids or not all(
+        isinstance(i, int) and not isinstance(i, bool) for i in ids
+    ):
+        return None
+    return ids
+
+
 def _plan_file_moves(files, target_dir, action):
     """Plan moves into ``target_dir`` without touching any file.
 
@@ -364,10 +382,14 @@ def _batch_ctx(file_path, batch_base):
 def _zip_base_name(filename):
     """Strip a trailing ``.zip`` (case-insensitive) and clean Windows-illegal
     filename characters so the name is safe as a batch directory name.
+
+    ``.zip`` / ``..zip`` reduce to a bare ``.``/``..``, which must not be used as
+    a directory name (it resolves to the batch root itself) — both fall back to
+    ``archive`` instead.
     """
     base = re.sub(r'\.zip$', '', filename, flags=re.IGNORECASE)
     base = re.sub(r'[<>:"/\\|?*]', '_', base).strip()
-    return base or 'archive'
+    return 'archive' if base in ('', '.', '..') else base
 
 
 def _safe_extract_zip(zip_file, dest_dir):
@@ -409,19 +431,23 @@ def _safe_extract_zip(zip_file, dest_dir):
     return extracted
 
 
-def _register_zip_batch(user, zip_file, filename, combination=None,
+def _register_zip_batch(user, zip_file, filename,
                         batch_no_override='', tags=None, failed_paths=None):
     """Serialize ZIP extraction/registration by owner and batch directory."""
-    batch_name = _zip_base_name(filename)
+    try:
+        # Same boundary as BatchDirImportView: every row/ensure/combo key below
+        # must be the normalized name, never the raw archive-derived one.
+        batch_name = normalize_batch_name(_zip_base_name(filename))
+    except ValueError:
+        return [], f'压缩包 {filename} 的名称不能作为批次名'
     dest_dir = os.path.join(_user_upload_dir(user, 'batch'), batch_name)
     with import_owner_lock(user), import_path_lock(user, dest_dir):
         return _register_zip_batch_locked(
-            user, zip_file, filename, combination, batch_no_override, tags,
-            failed_paths,
+            user, zip_file, filename, batch_no_override, tags, failed_paths,
         )
 
 
-def _register_zip_batch_locked(user, zip_file, filename, combination=None,
+def _register_zip_batch_locked(user, zip_file, filename,
                                batch_no_override='', tags=None, failed_paths=None):
     """Extract ``filename``'s zip and register every CSV inside as batch data.
 
@@ -434,9 +460,11 @@ def _register_zip_batch_locked(user, zip_file, filename, combination=None,
       existing batch directory.
 
     Mirrors ``BatchDirImportView.post`` registration semantics: already
-    registered paths are skipped, ``Sum_*`` summary dumps are ignored.
+    registered paths are skipped, ``Sum_*`` summary dumps are ignored, and
+    every registered row is linked to the batch combination created/reused
+    from the archive-derived batch name (``ensure_batch_combination``).
     """
-    batch_name = _zip_base_name(filename)
+    batch_name = normalize_batch_name(_zip_base_name(filename))
     dest_dir = os.path.join(_user_upload_dir(user, 'batch'), batch_name)
     dir_existed = os.path.isdir(dest_dir)
     os.makedirs(dest_dir, exist_ok=True)
@@ -454,6 +482,7 @@ def _register_zip_batch_locked(user, zip_file, filename, combination=None,
 
     from .import_coordinator import import_or_refresh_file
     batch_base = _user_upload_dir(user, 'batch')
+    combination = ensure_batch_combination(user, batch_name)
     created = []
     failed_paths = [] if failed_paths is None else failed_paths
     for fp in csv_paths:

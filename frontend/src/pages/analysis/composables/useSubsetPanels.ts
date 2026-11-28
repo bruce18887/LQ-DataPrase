@@ -44,6 +44,8 @@ function create() {
         onlyLowCpk: store.onlyLowCpk,
         iqrMultiplier: store.iqrMultiplier,
         chartConfig: store.chartConfig,
+        // 子集面板与主图同口径：当前排除规则一并下发（store 是规则唯一所有者）
+        exclusions: store.exclusionRules,
       }
       const resp = await api.post(
         '/analysis/histogram/',
@@ -61,11 +63,13 @@ function create() {
       panel.selection = fixateSelection(panel.selection, resp.data)
     } catch (e) {
       if (panel.epoch !== myEpoch) return
-      // 后端对「选区内无有效数值数据」回 400 empty_selection（analysis_views.histogram）——
-      // 这是空态不是失败：不写 error，面板据此渲染中性 el-empty（无重试按钮）。
+      // 后端对「选区内无有效数值数据」回 400 empty_selection（analysis_views.histogram），
+      // 排除规则把该文件所有行都排掉时回 400 empty_exclusions（views/_helpers.py，
+      // 前置守卫，不进入计算）——两者都是空态不是失败：不写 error，面板据此渲染
+      // 中性 el-empty（无重试按钮；重试必然再次 400）。
       // 其余错误（网络/500/参数守卫）才写 error 走 ErrorBanner+重试。
       const code = (e as { response?: { data?: { code?: string } } })?.response?.data?.code
-      if (code === 'empty_selection') {
+      if (code === 'empty_selection' || code === 'empty_exclusions') {
         panel.result = null
       } else {
         panel.error = formatError(e, '子集数据加载失败')
@@ -110,6 +114,11 @@ function create() {
         void load(panel)
       }
     })
+    // 排除规则变化 → 已存在的子集面板全部重算（面板是派生数据，不是快照：
+    // 主图排除变了、子集还按旧帧算就是两个口径同屏）。deep 同 useHistogram。
+    watch(() => store.exclusionRules, () => {
+      for (const panel of panels.value) void load(panel)
+    }, { deep: true })
   })
 
   return { panels, create: createPanel, remove, clearAll, retry }

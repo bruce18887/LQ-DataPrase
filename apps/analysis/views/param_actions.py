@@ -44,6 +44,7 @@ from ._helpers import (
     _filter_blank_params,
     _load_df_from_request,
     get_bool_param,
+    parse_and_apply_exclusions,
 )
 
 
@@ -55,6 +56,11 @@ class ParamStatActions:
         df, datafile, metadata, err = _load_df_from_request(request)
         if err:
             return error_response(err)
+        # 请求级排除先于一切统计派生（与 histogram 同一步骤次序）
+        df, _excluded_count, _exclusion_rules, excl_err = \
+            parse_and_apply_exclusions(request, df)
+        if excl_err is not None:
+            return excl_err
 
         param = get_param(request, 'param')
         if not param:
@@ -120,6 +126,11 @@ class ParamStatActions:
         df, datafile, metadata, err = _load_df_from_request(request)
         if err:
             return error_response(err)
+        # 请求级排除先于一切统计派生（与 histogram 同一步骤次序）
+        df, _excluded_count, _exclusion_rules, excl_err = \
+            parse_and_apply_exclusions(request, df)
+        if excl_err is not None:
+            return excl_err
 
         params = get_param_list(request, 'params')
         if not params:
@@ -153,6 +164,11 @@ class ParamStatActions:
         df, datafile, metadata, err = _load_df_from_request(request)
         if err:
             return error_response(err)
+        # 请求级排除先于一切统计派生（与 histogram 同一步骤次序）
+        df, _excluded_count, _exclusion_rules, excl_err = \
+            parse_and_apply_exclusions(request, df)
+        if excl_err is not None:
+            return excl_err
 
         param = get_param(request, 'param')
         if not param:

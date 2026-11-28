@@ -20,6 +20,8 @@ import { defineStore } from 'pinia'
 import { ref, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import type { ExclusionRule } from '../pages/analysis/exclusionRules'
+
 /** 异常值处理模式：`exclude` 是后端与图表保留的口径，UI 目前只暴露 clip/off */
 export type OutlierMode = 'clip' | 'exclude' | 'off'
 
@@ -75,6 +77,10 @@ function createSingleState() {
     customLow: ref<number | null>(null),
     customHigh: ref<number | null>(null),
     ...createFilterState(),
+    // 排除规则与「仅失败测试项计数」标记只属于单文件 tab：其它 tab 的后端
+    // 端点不消费这两项，放进它们的状态袋只会造出「看起来生效了」的假开关。
+    exclusionRules: ref<ExclusionRule[]>([]),
+    siteOnlyItemFail: ref(false),
   }
 }
 

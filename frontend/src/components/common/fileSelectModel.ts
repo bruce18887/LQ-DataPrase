@@ -7,6 +7,7 @@
  */
 import type { DataFile } from '../../types'
 import { formatSize, formatTime } from '../../utils/format'
+import { combinationKindLabel } from '../../utils/combinationKind'
 
 /** el-select-v2 的 option 形状：value/label 供下拉，file 供行 slot 渲染富信息 */
 export interface FileSelectOption {
@@ -80,13 +81,18 @@ export function buildFileOptions(
   }))
 }
 
-/** 富信息行：program · 组合 · format · 批次号 · N 行 · 大小 · 上传时间（空值跳过） */
+/** 富信息行：program · 组合(类型 · 名称) · format · 批次号(仅批次文件) · N 行 · 大小 · 上传时间（空值跳过） */
 export function metaText(f: DataFile): string {
+  const combinationText = f.combination_name
+    ? `${combinationKindLabel(f.combination_kind)} · ${f.combination_name}`
+    : ''
+  // 批次号只属于批次语境：单文件即使残留旧数据也不展示（2026-11-26 口径）。
+  const batchNoText = f.file_type === 'batch' ? f.batch_no : ''
   return [
     f.program_name,
-    f.combination_name,
+    combinationText,
     f.format_type,
-    f.batch_no,
+    batchNoText,
     `${f.row_count ?? 0} 行`,
     f.file_size ? formatSize(f.file_size) : '',
     f.created_at ? formatTime(f.created_at) : '',

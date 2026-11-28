@@ -11,7 +11,7 @@
       @selection-change="onSelectionChange"
     >
       <el-table-column type="selection" width="40" align="center" />
-      <el-table-column label="文件名" min-width="200">
+      <el-table-column label="文件名" :min-width="mode === 'combination' ? 188 : 200">
         <template #default="{ row }">
           <div class="bf-name-cell">
             <div class="bf-name-main">
