@@ -338,3 +338,13 @@ class BatchYieldHtmlBranchTests(_BatchFixture):
         for key in sorted(JSON_COMPAT_KEYS):
             self.assertEqual(body[key], JSON_COMPAT_EMPTY_VALUES[key],
                              f'{key} 经序列化后不再是空占位')
+
+
+class PhaseFileIdContractTests(_BatchFixture):
+    """批次 Excel 导出靠 phases[*].file_id 取真实文件；阶段序号不是文件 ID。"""
+
+    def test_phases_carry_real_file_ids(self):
+        out = compute_batch_yield_data(self.user, 'D3')
+        ids = [p.get('file_id') for p in out['phases']]
+        self.assertEqual(set(ids), set(self.ids))
+        self.assertTrue(all(isinstance(fid, int) for fid in ids), ids)
