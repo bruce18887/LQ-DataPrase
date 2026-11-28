@@ -317,7 +317,7 @@
 - 分析页文件列表失败被静默吞掉，用户看到“请先上传”：`frontend/src/pages/analysis/AnalysisPage.vue:3,64-72`。
 - 顶栏曾保留禁用“搜索（开发中）”入口，已在 B4 移除（提交 `207732a0`）。
 - 最近九项增强的文档同步曾因并行修改未完成：`docs/tasks/todo.md:2566-2568`。
-- 功能卡仍写 `Only Fail`，代码实际使用 `total_fail_count`：`docs/intro/.vitepress/theme/features/data.ts:50`、`frontend/src/pages/data/components/browser/browserColumns.ts:104-114`。
+- 功能卡原写 `Only Fail`（已在 B5 改为 Valid / Fail），代码实际使用 `total_fail_count`：`docs/intro/.vitepress/theme/features/data.ts:50`、`frontend/src/pages/data/components/browser/browserColumns.ts:104-114`。
 
 **影响**
 
