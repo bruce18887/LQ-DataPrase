@@ -467,7 +467,7 @@ def _write_back(job_id: int, future: 'Future') -> None:
     （partial failure 时它把「哪几只失败」写进 error），这里无脑覆盖会把那句人话抹掉。
 
     被取消的作业**一律不在这里落终态**：取消的发起方才知道该说什么 ——
-    `cancel_queued` 说「已取消」、看门狗的 `_timed_out` 说「超时 N 分钟，已中止」、
+    `cancel_queued` 说「已取消」、看门狗的 `_timed_out` 说「超时 N 分钟，已停止等待」、
     崩池的 `_reap_discarded` 说「进程池已重建，作业被丢弃」。这里要是抢先写
     `error='CancelledError: '`，用户看到的就是一段内部异常文本。
     这道收手由 `test/backend/test_job_cancel.py::WriteBackGuardTests` 钉着；

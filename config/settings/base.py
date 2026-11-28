@@ -347,6 +347,13 @@ SFTP_SESSION_TTL = int(os.environ.get('SFTP_SESSION_TTL', '3600'))
 # SFTP session cache falls back to REDIS_URL, then to Django's default cache.
 SFTP_SESSION_REDIS_URL = os.environ.get('SFTP_SESSION_REDIS_URL') or None
 
+# 作业队列上限（OPS-03）：超限在提交侧拒绝，不建 pending 行。
+# 单进程服务器默认 32 条在飞 / 单用户 8 条；按目标机内存与磁盘水位调整。
+JOBS_MAX_ACTIVE_TOTAL = max(
+    1, int(os.environ.get('LQDP_JOBS_MAX_ACTIVE_TOTAL', '32')))
+JOBS_MAX_ACTIVE_PER_USER = max(
+    1, int(os.environ.get('LQDP_JOBS_MAX_ACTIVE_PER_USER', '8')))
+
 # Project-wide Redis URL — the **only** shared-Redis consumer left is the SFTP
 # session cache (``apps/sftp/cache.py``), which probes it lazily and silently
 # falls back to LocMemCache when it is unreachable. It is therefore optional

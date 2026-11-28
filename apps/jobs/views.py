@@ -10,6 +10,7 @@
 
 import os
 
+from django.conf import settings
 from django.db.models import Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
@@ -41,6 +42,29 @@ KIND_EXPORT_TYPE = {
     'export_batch_charts': ('batch_charts', 'xlsx'),
     'export_html_report': ('html_report', 'html'),
 }
+
+
+ACTIVE_JOB_STATUSES = ('pending', 'running')
+
+
+def _active_job_limit_error(user):
+    """提交前的队列准入：单用户上限 → 429，全局上限 → 503。
+
+    在**建 Job 行之前**判定：超限请求不该留下没人会领取的 pending 行。
+    """
+    per_user = settings.JOBS_MAX_ACTIVE_PER_USER
+    mine = Job.objects.filter(
+        owner=user, status__in=ACTIVE_JOB_STATUSES).count()
+    if mine >= per_user:
+        return error_response(
+            'job_quota_exceeded',
+            f'当前账号排队/运行中的作业已达上限（{per_user}），请等待完成后再提交',
+            429)
+    total_limit = settings.JOBS_MAX_ACTIVE_TOTAL
+    total = Job.objects.filter(status__in=ACTIVE_JOB_STATUSES).count()
+    if total >= total_limit:
+        return error_response('server_busy', '服务器作业队列已满，请稍后重试', 503)
+    return None
 
 
 def _timeout_seconds(job: Job):
@@ -200,6 +224,9 @@ class JobSubmitView(APIView):
             file_specs.append({'file_id': df.id, 'abs_path': abs_path,
                                'fmt': df.format_type, 'filename': df.filename})
 
+        limit_error = _active_job_limit_error(request.user)
+        if limit_error is not None:
+            return limit_error
         stamp = timezone.localtime(timezone.now()).strftime('%Y%m%d_%H%M%S')
         result_name = f'Wafer_Map_{stamp}.xlsx'
         job = Job.objects.create(
@@ -240,6 +267,9 @@ class JobSubmitView(APIView):
             else:
                 params.pop('groups', None)
                 params.pop('max_items_per_sheet', None)
+        limit_error = _active_job_limit_error(request.user)
+        if limit_error is not None:
+            return limit_error
         prefs = _flatten_prefs(request.user, params, datafile, kind)
         job = Job.objects.create(owner=request.user, kind=kind,
                                  status='pending', params=params)
@@ -255,6 +285,10 @@ class JobSubmitView(APIView):
         remote_path = request.data.get('path')
         if not remote_path:
             return error_response('param_required', '缺少 path 参数')
+
+        limit_error = _active_job_limit_error(request.user)
+        if limit_error is not None:
+            return limit_error
 
         timeout_sec = request.data.get('timeout')
         if timeout_sec is None:
