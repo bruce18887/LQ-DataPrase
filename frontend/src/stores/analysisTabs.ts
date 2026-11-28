@@ -1,8 +1,8 @@
 /**
  * 分析页「按 tab 独立」的状态袋（2026-09-05 设计）。
  *
- * 数据分析页的 4 个 tab 各自选文件、各自筛数据：单文件分析选 A 文件、晶圆图选
- * B 文件、相关性对比选 C 文件、多文件分析选一组文件，四者互不影响。因此状态不
+ * 数据分析页的各 tab 各自选文件、各自筛数据：单文件分析选 A 文件、晶圆图选
+ * B 文件、相关性对比选 C 文件、多文件分析选一组文件，彼此互不影响。因此状态不
  * 能再是一份全局 `selectedFileId` + 一组全局开关（旧结构下任一 tab 改选择，
  * 其余 tab 的数据源与参数列表会被静默换掉）。
  *
@@ -182,4 +182,22 @@ export const useMultiTabStore = defineStore('analysisTabMulti', () => {
   }
 
   return { ...bag, reset, initFromQuery, syncToQuery }
+})
+
+/** SPC：文件/参数选择与能力趋势、I-MR 图共用的请求筛选。 */
+function createSpcState() {
+  return {
+    fileId: ref<number | null>(null),
+    params: ref<string[]>([]),
+    selectedParam: ref(''),
+    loading: ref(false),
+    bucketSize: ref(100),
+    bin1Only: ref(false),
+    exclusionRules: ref<ExclusionRule[]>([]),
+  }
+}
+
+export const useSpcTabStore = defineStore('analysisTabSpc', () => {
+  const { bag, reset } = useStateBag(createSpcState)
+  return { ...bag, reset }
 })
