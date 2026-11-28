@@ -208,7 +208,8 @@ def _repack_xlsx(template: bytes, sheet_path: str, new_sheet_xml: str) -> bytes:
 
 
 def export_to_xlsx_optimized(df: pd.DataFrame, metadata: Dict,
-                             hidden_columns: Optional[Sequence[str]] = None) -> bytes:
+                             hidden_columns: Optional[Sequence[str]] = None,
+                             collapse_stats: bool = False) -> bytes:
     f = excelize.new_file()
     try:
         sheet_name = "Data"
@@ -300,6 +301,13 @@ def export_to_xlsx_optimized(df: pd.DataFrame, metadata: Dict,
         # 样式（范围调用）：表头行 + 统计区
         f.set_cell_style(sheet_name, f"A1", f"{last_col_name}1", header_style_id)
         f.set_cell_style(sheet_name, f"A2", f"{last_col_name}11", data_style_id)
+
+        # 查看数据页导出：统计行（5–10）进 Excel 分级显示「组合」并默认折叠，
+        # 表头/单位/限值（1–4）与数据区（11 起）保持展开。其他导出不传此参数。
+        if collapse_stats:
+            for row in range(5, 11):
+                f.set_row_outline_level(sheet_name, row, 1)
+                f.set_row_visible(sheet_name, row, False)
 
         target_bin_col = get_bin_column_name(format_type)
         target_bin_col_idx = cols.index(target_bin_col) + 1 if target_bin_col in cols else 1

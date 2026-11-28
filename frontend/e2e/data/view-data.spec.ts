@@ -494,7 +494,7 @@ test.describe('数据管理 → 查看数据页优化', { tag: ['@data'] }, () =
     const xlsx = await captureDownload(
       page,
       async () => {
-        await viewScope(page).locator('button').filter({ hasText: '导出 Excel' }).click()
+        await viewScope(page).locator('button').filter({ hasText: '导出标红Excel' }).click()
       },
       'view-data',
       180_000,
@@ -1476,7 +1476,7 @@ test.describe('数据管理 → 查看数据页优化', { tag: ['@data'] }, () =
 
     const banner = page.locator('.active-file-banner:visible').first()
     await expect(banner).toBeVisible()
-    for (const label of ['加载数据', '导出 Excel', '导出 CSV']) {
+    for (const label of ['加载数据', '导出标红Excel', '导出 CSV']) {
       await expect(
         banner.locator('button').filter({ hasText: label }).first(),
         `「${label}」应在文件横幅右端，而不是另占一行`,

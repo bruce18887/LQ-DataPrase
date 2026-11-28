@@ -1,6 +1,6 @@
 <template>
   <div>
-    <!-- 筛选控制栏（5 控件 × span4 = 20） -->
+    <!-- 筛选控制栏（6 控件 × span4 = 24） -->
     <el-row :gutter="12" style="margin-bottom: 12px">
       <el-col :span="4">
         <span class="ctl-label">显示测试列</span>
@@ -75,6 +75,19 @@
           @update:model-value="emit('update:pinnedCols', $event)"
         />
       </el-col>
+      <el-col :span="4">
+        <span class="ctl-label">表头统计</span>
+        <el-tooltip
+          content="开启后表头显示 Valid / Fail 数量；首次开启需要扫描全表，会影响加载性能"
+          placement="top"
+        >
+          <el-switch
+            :model-value="showHeaderCounts"
+            data-testid="header-counts-switch"
+            @update:model-value="emit('update:showHeaderCounts', $event === true)"
+          />
+        </el-tooltip>
+      </el-col>
     </el-row>
   </div>
 </template>
@@ -94,6 +107,7 @@ interface Props {
   autosizeMode: string
   pinnedCols: string[]
   allCols: string[]
+  showHeaderCounts: boolean
 }
 
 interface Emits {
@@ -102,6 +116,7 @@ interface Emits {
   (e: 'update:siteFilter', v: string): void
   (e: 'update:autosizeMode', v: string): void
   (e: 'update:pinnedCols', v: string[]): void
+  (e: 'update:showHeaderCounts', v: boolean): void
 }
 
 const props = defineProps<Props>()
@@ -149,5 +164,9 @@ const selectOptions = computed(() => toOptions(props.allCols))
 
 :deep(.el-select) {
   --el-select-input-focus-border-color: var(--brand);
+}
+
+:deep(.el-switch) {
+  --el-switch-on-color: var(--brand);
 }
 </style>

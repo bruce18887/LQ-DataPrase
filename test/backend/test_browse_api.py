@@ -131,7 +131,7 @@ class BrowseApiTests(TestCase):
         ]
 
     def test_response_structure(self):
-        resp = self._browse(page_size=99999)
+        resp = self._browse(page_size=99999, include_counts=1)
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
         self.assertEqual(body['total'], 8)
@@ -156,12 +156,12 @@ class BrowseApiTests(TestCase):
         self.assertEqual(len(body['data']), 8)
         # headers 不含内部 fail 列
         self.assertNotIn('__fail_cells__', body['headers'])
-        # col_meta 契约（page==1 追加普查计数，见 test_page1_col_meta_carries_census）
+        # col_meta 契约（include_counts=1 的首包追加普查计数，见 test_page1_col_meta_carries_census）
         self.assertEqual(
             body['col_meta']['KELVIN_VIN'],
             {
                 'unit': 'ohm', 'min': '0', 'max': '2',
-                'valid_count': 6, 'only_item_fail_count': 3,
+                'valid_count': 6, 'only_item_fail_count': 3, 'total_fail_count': 3,
             },
         )
         # 死键 fail_mask 已移除
@@ -419,12 +419,11 @@ class BrowseApiTests(TestCase):
     # row7/8 bin-only），无行仅 EDGE_HI 失败 → 3 / 0。
 
     def test_page1_col_meta_carries_census(self):
-        body = self._browse(page_size=99999).json()
-        k = body['col_meta']['KELVIN_VIN']
-        self.assertEqual(k['valid_count'], 6)       # 8 行中 2 行仅 Bin fail（row7/row8）
-        self.assertEqual(k['only_item_fail_count'], 3)
-        self.assertEqual(body['col_meta']['EDGE_HI']['valid_count'], 3)
-        self.assertEqual(body['col_meta']['EDGE_HI']['only_item_fail_count'], 0)
+        body = self._browse(page_size=99999, include_counts=1).json()
+        for name, expected in (('KELVIN_VIN', (6, 3, 3)), ('EDGE_HI', (3, 0, 0))):
+            meta = body['col_meta'][name]
+            self.assertEqual((meta['valid_count'], meta['only_item_fail_count'],
+                              meta['total_fail_count']), expected)
         # 非测试项（无 Min/Max 的列）不得挂计数键
         self.assertNotIn('valid_count', body['col_meta']['SW_Bin'])
         self.assertNotIn('valid_count', body['col_meta']['Serial_No'])
@@ -432,8 +431,7 @@ class BrowseApiTests(TestCase):
     def test_page_gt1_omits_census_fields(self):
         body = self._browse(page=2, page_size=3).json()
         for meta in body['col_meta'].values():
-            self.assertNotIn('valid_count', meta)
-            self.assertNotIn('only_item_fail_count', meta)
+            self.assertFalse({'valid_count', 'only_item_fail_count', 'total_fail_count'} & set(meta))
         # 同一请求链上先要一次首包：缓存条目里的 col_meta 不得被就地改写，
         # 否则 page>1（以及后续所有文件）都会带出上一次的计数。
         self._browse(page_size=10)
@@ -442,12 +440,13 @@ class BrowseApiTests(TestCase):
                          '首包普查就地改了缓存的 col_meta')
 
     def test_display_filters_do_not_change_census(self):
-        all_body = self._browse(page_size=99999).json()
-        fail_body = self._browse(page_size=99999, pass_filter='FAIL').json()
-        site_body = self._browse(page_size=99999, site_filter='1').json()
+        all_body = self._browse(page_size=99999, include_counts=1).json()
+        fail_body = self._browse(page_size=99999, pass_filter='FAIL', include_counts=1).json()
+        site_body = self._browse(page_size=99999, site_filter='1', include_counts=1).json()
         for body in (all_body, fail_body, site_body):
             self.assertEqual(body['col_meta']['KELVIN_VIN']['valid_count'], 6)
-            self.assertEqual(body['col_meta']['KELVIN_VIN']['only_item_fail_count'], 3)
+            self.assertEqual((body['col_meta']['KELVIN_VIN']['only_item_fail_count'],
+                              body['col_meta']['KELVIN_VIN']['total_fail_count']), (3, 3))
 
     # ── 序列列下发（2026-10-17 固定列支持 serial） ──
 

@@ -74,7 +74,7 @@ class ColMetaPreSerializedTests(TestCase):
                          json.dumps(metadata['col_meta'], ensure_ascii=False))
 
     def test_response_splices_the_stored_string_verbatim(self):
-        """page>1 原样拼接缓存串；page1 是例外（2026-11-26 起并入普查计数，见下条）。"""
+        """page>1 原样拼接缓存串；page1 只在 include_counts=1 时才并入普查计数。"""
         body = self.client.get('/api/v1/browse/', {
             'datafile_id': self.datafile.id, 'page': 2, 'page_size': 1}).content
         _df, metadata, _fmt = self._loaded()
@@ -85,9 +85,9 @@ class ColMetaPreSerializedTests(TestCase):
     def test_browse_prefers_the_pre_serialized_string(self):
         """判别力：把缓存串换成标记值，page>1 必须原样带出标记 —— 没重算 dict。
 
-        page1 自 2026-11-26 起把 ``valid_count`` / ``only_item_fail_count`` 并进
-        ``col_meta``（设计「browse 首包」），字节不再一字不改，故「原样拼接」这条
-        判据只在 census 不参与的 page>1 上成立。
+        page1 在 ``include_counts=1`` 时把 ``valid_count`` / ``only_item_fail_count`` /
+        ``total_fail_count`` 并进 ``col_meta``（2026-11-28 起默认不算），字节不再
+        一字不改，故「原样拼接」这条判据只在 census 不参与的请求上成立。
         """
         _df, metadata, fmt = self._loaded()
         marker = '{"__MARKER__":1}'

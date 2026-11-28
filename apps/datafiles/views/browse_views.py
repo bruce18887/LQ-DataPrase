@@ -99,6 +99,7 @@ def _col_meta_json_with_census(df, metadata, census):
         if param in col_meta:
             col_meta[param]['valid_count'] = counts['valid_count']
             col_meta[param]['only_item_fail_count'] = counts['only_item_fail_count']
+            col_meta[param]['total_fail_count'] = counts['total_fail_count']
     return json.dumps(col_meta, ensure_ascii=False)
 
 
@@ -183,11 +184,14 @@ class DataBrowserView(APIView):
 
         fail_set = set(fail_indices)
 
-        # 表头普查（有效 N / 仅本项 Fail N）只在首包下发，且必须在**任何展示筛选之前**
-        # 基于完整帧计算：它是表头口径，不随用户勾选站点/pass/filter_model 变化
+        # 表头普查（有效 N / Fail N）只在首包、且前端显式开启时下发；必须在**任何展示
+        # 筛选之前**基于完整帧计算：它是表头口径，不随站点/pass/filter_model 变化
         # （2026-11-26 设计 §"browse 首包"，口径本体在 calculate_test_item_census）。
+        # 宽表上普查要扫全表，产品口径是默认不算（2026-11-28）：只有 include_counts=1 才付。
+        include_counts = str(request.query_params.get('include_counts', '')).lower() in (
+            '1', 'true', 'yes')
         census = {}
-        if page == 1:
+        if page == 1 and include_counts:
             # 每文件每个内容版本只算一次（与仪表板 summary 共用）；page>1 不付这笔钱。
             census = get_cached_test_item_census(datafile, df, metadata)
         # 预序列化串同样在筛选前定稿：census 非空就并进 col_meta 现序列化一次，

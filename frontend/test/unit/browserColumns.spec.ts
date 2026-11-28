@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest'
 import {
   browserCellStyle,
   buildBrowserColumnDefs,
+  buildBrowserGridModels,
   headerMenuCopyLabel,
   resolveDisplayCols,
   type BuildBrowserColumnDefsOptions,
@@ -49,6 +50,27 @@ describe('browserCellStyle', () => {
   })
 })
 
+describe('buildBrowserGridModels', () => {
+  it('grid 未就绪时返回空模型', () => {
+    expect(buildBrowserGridModels(null)).toEqual({ sort_model: '[]', filter_model: '{}' })
+  })
+
+  it('排序按 sortIndex 还原，过滤模型原样透传', () => {
+    const api = {
+      getColumnState: () => [
+        { colId: 'B', sort: 'desc', sortIndex: 1 },
+        { colId: 'A', sort: 'asc', sortIndex: 0 },
+        { colId: 'C', sort: null },
+      ],
+      getFilterModel: () => ({ A: { filterType: 'number', filter: 1 } }),
+    }
+    expect(buildBrowserGridModels(api)).toEqual({
+      sort_model: JSON.stringify([{ colId: 'A', sort: 'asc' }, { colId: 'B', sort: 'desc' }]),
+      filter_model: JSON.stringify({ A: { filterType: 'number', filter: 1 } }),
+    })
+  })
+})
+
 describe('buildBrowserColumnDefs', () => {
   const opts = {
     displayCols: ['A', 'B', 'SERIAL'],
@@ -84,18 +106,32 @@ describe('buildBrowserColumnDefs', () => {
     expect(byField.B.headerTooltip).toBeUndefined()
   })
 
-  it('有普查计数时追加第三行与 tooltip', () => {
+  it('有普查计数时追加第三行与 tooltip，Fail 用实际失败数', () => {
+    const byField = Object.fromEntries(defs({
+      colMeta: {
+        A: {
+          unit: 'ohm', min: '0', max: '2',
+          valid_count: 7, only_item_fail_count: 9, total_fail_count: 3,
+        },
+      },
+    }).map((d: any) => [d.field, d]))
+    expect(byField.A.headerName).toBe('A (ohm)\n[0, 2]\nValid 7 · Fail 3')
+    expect(byField.A.headerClass).toBe('dp-header-2l dp-header-3l')
+    expect(byField.A.headerTooltip).toContain('Valid 7')
+    expect(byField.A.headerTooltip).toContain('Fail 3')
+    expect(byField.A.headerTooltip).toContain('含同时多项失败')
+    // 介绍书承诺「悬停表头可看完整解释（含测试顺序按文件列顺序）」——文案必须真的在 tooltip 里
+    expect(byField.A.headerTooltip).toContain('测试顺序按文件列顺序')
+  })
+
+  it('只有 Only Fail 计数时不渲染第三行（Fail 必须是实际失败数）', () => {
     const byField = Object.fromEntries(defs({
       colMeta: {
         A: { unit: 'ohm', min: '0', max: '2', valid_count: 7, only_item_fail_count: 3 },
       },
     }).map((d: any) => [d.field, d]))
-    expect(byField.A.headerName).toBe('A (ohm)\n[0, 2]\nValid 7 · Only Fail 3')
-    expect(byField.A.headerClass).toBe('dp-header-2l dp-header-3l')
-    expect(byField.A.headerTooltip).toContain('Valid 7')
-    expect(byField.A.headerTooltip).toContain('Only Fail 3')
-    // 介绍书承诺「悬停表头可看完整解释（含测试顺序按文件列顺序）」——文案必须真的在 tooltip 里
-    expect(byField.A.headerTooltip).toContain('测试顺序按文件列顺序')
+    expect(byField.A.headerName).toBe('A (ohm)\n[0, 2]')
+    expect(byField.A.headerClass).toBe('dp-header-2l')
   })
 
   it('无计数时仍保持两行且不挂三行类', () => {

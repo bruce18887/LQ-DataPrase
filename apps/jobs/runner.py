@@ -126,7 +126,8 @@ def run_export_excel(task: dict) -> dict:
     write_progress(progress, 2, 3)
     export_df = apply_export_filters(df, metadata, task['filters'])
     payload = export_to_xlsx_optimized(
-        export_df, metadata, hidden_columns=task['hidden_columns'])
+        export_df, metadata, hidden_columns=task['hidden_columns'],
+        collapse_stats=True)
     size = _write_out(payload, task['out_path'])
     write_progress(progress, 3, 3)
     return {'out_path': task['out_path'], 'bytes_written': size,

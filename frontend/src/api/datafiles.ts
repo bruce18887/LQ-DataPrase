@@ -100,12 +100,17 @@ export interface BrowseParams {
   sort_model?: string
   /** ag-grid filterModel JSON 字符串（IRM 服务端列过滤） */
   filter_model?: string
+  /** 1 = 首包计算并下发 Valid / Fail 表头计数（宽表扫描，默认关闭） */
+  include_counts?: number
 }
 
 export interface BrowseColMeta {
   unit: string
   min: string
   max: string
+  valid_count?: number
+  only_item_fail_count?: number
+  total_fail_count?: number
 }
 
 export interface BrowseResponse {

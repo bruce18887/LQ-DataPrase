@@ -11,7 +11,7 @@
           <el-icon><Refresh /></el-icon> 加载数据
         </el-button>
         <el-button :loading="exportingExcel" :disabled="!props.fileId" @click="exportExcel">
-          <el-icon><Download /></el-icon> 导出 Excel
+          <el-icon><Download /></el-icon> 导出标红Excel
         </el-button>
         <!-- 导出改成作业后请求会立刻返回，进度条是用户唯一的「它还在跑」凭据 -->
         <JobProgressChip :percent="excelProgress" :active="exportingExcel" :queue-position="excelQueuePosition" />
@@ -32,11 +32,13 @@
       :autosize-mode="autosizeMode"
       :pinned-cols="pinnedCols"
       :all-cols="allCols"
+      :show-header-counts="showHeaderCounts"
       @update:selected-test-cols="selectedTestCols = $event"
       @update:passfail="passfail = $event"
       @update:site-filter="siteFilter = $event"
       @update:autosize-mode="autosizeMode = $event"
       @update:pinned-cols="pinnedCols = $event"
+      @update:show-header-counts="showHeaderCounts = $event"
     />
 
     <!-- 质量概览条（复用 /summary/ 接口，失败静默隐藏） -->
@@ -169,6 +171,7 @@ import {
   buildBrowserAutoSizeStrategy,
   buildBrowserColumnDefs,
   buildBrowserDefaultColDef,
+  buildBrowserGridModels,
   buildBrowserRowClassRules,
   resolveDisplayCols,
   type BrowserColMeta,
@@ -202,6 +205,8 @@ const bannerFiles = computed(() => props.files.filter((f: any) => !f.is_hidden))
 const passfail = ref('')
 const siteFilter = ref('')
 const autosizeMode = ref('none')
+// 表头 Valid / Fail 计数默认关（宽表普查要扫全表）；切换时清列元信息再重载（applyMeta 首写胜出）。
+const showHeaderCounts = ref(false)
 // 固定列可多选（ag-grid 社区版原生支持多列 pinned:'left'）；顺序由 displayCols
 // 的列序决定，系统列本就前置，所以 Bin 与序列列天然挨在一起。
 const pinnedCols = ref<string[]>([])
@@ -442,6 +447,12 @@ watch(siteFilter, () => {
   }, 300)
 })
 
+watch(showHeaderCounts, () => {
+  if (!props.fileId) return
+  allCols.value = []; colMeta.value = {}; dataLoaded.value = false
+  reload()
+})
+
 // 文件变更（删除等）后重新校验当前文件；若已被删除，后端 404 → 清空表格。
 watch(() => filesStore.filesVersion, () => {
   if (props.fileId) reload()
@@ -491,6 +502,7 @@ const browseSource: IDatasource = {
         site_filter: siteFilter.value,
         sort_model: JSON.stringify(params.sortModel),
         filter_model: JSON.stringify(params.filterModel),
+        include_counts: showHeaderCounts.value ? 1 : 0,
       })
       const d = resp.data
       // 新旧响应都喂 grid（IRM 有块版本号守卫丢弃过期块数据）；块数据 zip 成行对象
@@ -569,21 +581,9 @@ function reload(purgeBlocks = true) {
   withLiveGrid((api) => api.ensureIndexVisible(0))
 }
 
-/**
- * 当前表格的排序/列过滤模型（与 IRM getRows 同语义），供导出透传后端：
- * 看到的行 == 导出的行。grid 未就绪时返回空模型（= 不筛选不排序）。
- */
+/** 导出透传后端用：看到的行 == 导出的行（模型构造在 browserColumns 的纯函数里）。 */
 function currentGridModels(): { sort_model: string; filter_model: string } {
-  const api = gridApi.value
-  if (!api) return { sort_model: '[]', filter_model: '{}' }
-  // IRM sortModel 形状 [{colId, sort}]：从列状态按 sortIndex 还原
-  const cols = api.getColumnState().filter((c) => c.sort).sort(
-    (a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0),
-  )
-  return {
-    sort_model: JSON.stringify(cols.map((c) => ({ colId: c.colId, sort: c.sort }))),
-    filter_model: JSON.stringify(api.getFilterModel() ?? {}),
-  }
+  return buildBrowserGridModels(gridApi.value)
 }
 
 const {

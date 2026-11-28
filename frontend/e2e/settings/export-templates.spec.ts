@@ -156,7 +156,7 @@ test.describe('@p2 导出文件名模板交互', { tag: ['@p2', '@settings'] }, 
         page,
         async () => {
           await page.locator('.content-section:visible').first()
-            .locator('button').filter({ hasText: '导出 Excel' }).click()
+            .locator('button').filter({ hasText: '导出标红Excel' }).click()
         },
         'export-templates',
         180_000,

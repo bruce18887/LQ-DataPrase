@@ -12,6 +12,7 @@ export interface BrowserColMeta {
   max: string
   valid_count?: number
   only_item_fail_count?: number
+  total_fail_count?: number
 }
 
 export interface BrowserRowData {
@@ -100,17 +101,17 @@ export function buildBrowserColumnDefs(opts: BuildBrowserColumnDefsOptions): any
         tooltipParts.push(rangeLine)
         hasRange = true
       }
-      // 三行表头（2026-11-26 普查计数）：只有首包 col_meta 带计数时才追加，
-      // page>1 沿用两行；第三行小字由 .dp-header-3l 样式负责。
-      // 2026-11-27 起标签统一为 Valid / Only Fail（150px 列宽下中文第三行过长），
-      // 完整中文解释仍保留在 tooltip。
+      // 三行表头（2026-11-28 起默认关闭，由查看数据工具栏开关显式开启）：
+      // 只有首包 col_meta 带计数时才追加，page>1 沿用两行；第三行小字由
+      // .dp-header-3l 样式负责。Fail 取 total_fail_count（含多项同时失败），
+      // 不再用 only_item_fail_count —— 「实际 fail 数量」才是用户要读的那个数。
       if (typeof meta.valid_count === 'number'
-          && typeof meta.only_item_fail_count === 'number') {
+          && typeof meta.total_fail_count === 'number') {
         const countLine =
-          `Valid ${meta.valid_count} · Only Fail ${meta.only_item_fail_count}`
+          `Valid ${meta.valid_count} · Fail ${meta.total_fail_count}`
         lines.push(countLine)
         tooltipParts.push(
-          `${countLine}（有效 = 到达且数值有限；Only Fail = 全部测试项中只有该项失败；测试顺序按文件列顺序）`)
+          `${countLine}（有效 = 到达且数值有限；Fail = 该测试项失败的芯片数（含同时多项失败）；测试顺序按文件列顺序）`)
         hasCounts = true
       }
     }
@@ -155,6 +156,30 @@ export function buildBrowserColumnDefs(opts: BuildBrowserColumnDefsOptions): any
 
 export function headerMenuCopyLabel(isSystemCol: boolean): string {
   return isSystemCol ? '复制列名' : '复制测试项名字'
+}
+
+/** ag-grid 当前排序/列过滤模型的最小结构；null（grid 未就绪）= 空模型。 */
+export interface BrowserGridApiLike {
+  getColumnState(): Array<{
+    colId: string
+    sort?: string | null
+    sortIndex?: number | null
+  }>
+  getFilterModel(): Record<string, unknown>
+}
+
+/** 导出透传后端用：看到的行 == 导出的行，排序按 sortIndex 还原。 */
+export function buildBrowserGridModels(
+  api: BrowserGridApiLike | null,
+): { sort_model: string; filter_model: string } {
+  if (!api) return { sort_model: '[]', filter_model: '{}' }
+  const cols = api.getColumnState().filter((c) => c.sort).sort(
+    (a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0),
+  )
+  return {
+    sort_model: JSON.stringify(cols.map((c) => ({ colId: c.colId, sort: c.sort }))),
+    filter_model: JSON.stringify(api.getFilterModel() ?? {}),
+  }
 }
 
 /**

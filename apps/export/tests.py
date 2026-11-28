@@ -203,6 +203,63 @@ class ToExcelLargeFileTests(TestCase):
                 )
 
 
+class StatsGroupCollapseTests(TestCase):
+    """统计行（5–10）的 Excel 分级显示：查看数据导出默认折叠，其余导出不折叠。"""
+
+    def _df_meta(self):
+        df = pd.DataFrame({'Serial_No': [1, 2, 3], 'V1': [1.0, 2.0, 3.0]})
+        metadata = {
+            'units': {'V1': 'V'}, 'mins': {'V1': '0'}, 'maxs': {'V1': '4'},
+            'format': 'CTA8290D',
+        }
+        return df, metadata
+
+    def _load_ws(self, **kwargs):
+        df, metadata = self._df_meta()
+        buf = export_to_xlsx_optimized(df, metadata, **kwargs)
+        return openpyxl.load_workbook(io.BytesIO(buf))['Data']
+
+    def test_stats_rows_visible_by_default(self):
+        ws = self._load_ws()
+        for row in range(5, 11):
+            self.assertFalse(ws.row_dimensions[row].hidden, f'第 {row} 行不应默认隐藏')
+            self.assertIn(ws.row_dimensions[row].outlineLevel, (0, None))
+
+    def test_collapse_stats_groups_and_hides_rows_5_to_10(self):
+        ws = self._load_ws(collapse_stats=True)
+        for row in range(5, 11):
+            self.assertTrue(ws.row_dimensions[row].hidden, f'第 {row} 行应默认折叠')
+            self.assertEqual(ws.row_dimensions[row].outlineLevel, 1)
+        self.assertFalse(ws.row_dimensions[11].hidden, '统计数据后的表头区不应被折叠')
+        self.assertEqual(ws.cell(5, 1).value, 'Min', '折叠后统计值仍应可读')
+
+    def test_run_export_excel_collapses_stats_rows(self):
+        """查看数据页的导出通路（run_export_excel）必须真的传 collapse_stats。"""
+        import shutil
+        import tempfile
+
+        from apps.jobs.runner import run_export_excel
+
+        tmpdir = tempfile.mkdtemp(prefix='export_collapse_')
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        src = os.path.join(tmpdir, 'tiny.csv')
+        with open(src, 'w', encoding='utf-8') as f:
+            f.write(
+                'CTA8280F\nDevice Name,TINY\nTestFileName,C:\\x\\prog.dll\n[Data]\n'
+                'Index_No,SW_Bin,VOLT,\nUnit,Unit,V,\nMin,Min,1.0,\nMax,Max,2.0,\n'
+                '1,1,1.5,\n2,1,1.8,\n3,5,9.9,\n'
+            )
+        out = os.path.join(tmpdir, 'out.xlsx')
+        run_export_excel({
+            'abs_path': src, 'fmt': 'CTA8280F', 'filters': {},
+            'hidden_columns': [], 'out_path': out, 'result_name': 'tiny.xlsx',
+        })
+        ws = openpyxl.load_workbook(out)['Data']
+        for row in range(5, 11):
+            self.assertTrue(ws.row_dimensions[row].hidden, f'第 {row} 行应默认折叠')
+            self.assertEqual(ws.row_dimensions[row].outlineLevel, 1)
+
+
 @unittest.skipUnless(
     os.path.exists(GAGE_S1_PATH),
     'SampleData/Gage 目录不存在（跳过）',
