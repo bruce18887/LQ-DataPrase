@@ -114,7 +114,8 @@ SPC 页签拥有独立状态，不写入现有单文件、多文件、晶圆或�
 设筛选后的行数为 `N`，分桶大小为 `B`：
 
 - 第 `k` 桶包含行区间 `[kB, min((k+1)B, N))`，`k` 从 0 开始。
-- 每桶记录 `row_start`、`row_end`、`total_n`。
+- 每桶记录 `row_start`、`row_end`、`total_n`、`is_tail`。
+- `row_start/row_end` 优先使用原始 DataFrame 的整数索引标签，便于筛选后回定位源文件；索引不是整数时回退为筛选后帧内的 0-based 位置。
 - 当 `N % B != 0` 时，最后一个桶标记 `is_tail=true`。
 - 每桶的 `valid_n` 是当前参数有限数值的数量。
 - 起止 Serial 用于定位；缺失 Serial 时返回 null，不影响计算。
