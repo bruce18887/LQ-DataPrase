@@ -261,6 +261,40 @@ describe('useTabFileParams 请求生命周期', () => {
     expect(ctx.loading.value).toBe(false)
   })
 
+  it('filter 取代在途文件请求时恢复 pending preset，并只消费一次', async () => {
+    const ctx = createCtx()
+    const filters = ref<TabFilterPayload>(FILTER_A)
+    mount(ctx, filters)
+    expect(histogramCalls).toHaveLength(1)
+    expect(ctx.selectedParam.value, '文件派发前捕获 P，随后清空当前选择').toBe('')
+
+    filters.value = FILTER_B
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(histogramCalls).toHaveLength(2)
+    expect(histogramCalls[0].signal?.aborted).toBe(true)
+
+    await respond(histogramCalls[1], 1, ['Q', 'P'])
+    expect(ctx.params.value).toEqual(['Q', 'P'])
+    expect(ctx.selectedParam.value, '当前选择为空时应恢复同文件 pending preset P').toBe('P')
+
+    filters.value = FILTER_C
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    await respond(histogramCalls[2], 1, ['Q'])
+    expect(ctx.params.value).toEqual(['Q'])
+    expect(ctx.selectedParam.value, 'preset 不在新列表时应正常回退首项').toBe('Q')
+
+    // 再让 P 回到列表但清空当前选择；已消费的 preset 不得再次覆盖首项。
+    ctx.selectedParam.value = ''
+    filters.value = FILTER_B
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    await respond(histogramCalls[3], 1, ['Q', 'P'])
+    expect(ctx.selectedParam.value, '成功恢复后 pending preset 应已清除').toBe('Q')
+    expect(ctx.loading.value).toBe(false)
+  })
+
   it.each(['pending', 'completed'] as const)(
     'B→A 回退且原 A %s 时不额外派发，原 A 仍可落地',
     async (state) => {
@@ -283,6 +317,38 @@ describe('useTabFileParams 请求生命周期', () => {
       expect(ctx.loading.value).toBe(false)
     },
   )
+
+  it('A 在途时挂 B 防抖，stale A 返回后的 B→A 回退会补发 A', async () => {
+    const ctx = createCtx()
+    const filters = ref<TabFilterPayload>(FILTER_A)
+    mount(ctx, filters)
+    expect(histogramCalls).toHaveLength(1)
+    expect(ctx.params.value).toEqual([])
+    expect(ctx.selectedParam.value).toBe('')
+    expect(ctx.loading.value).toBe(true)
+
+    filters.value = FILTER_B
+    await nextTick()
+    expect(histogramCalls).toHaveLength(1)
+    await respond(histogramCalls[0], 1, ['P', 'Q'])
+    expect(ctx.params.value, 'stale A 不得恢复仍在 B 口径的列表').toEqual([])
+    expect(ctx.selectedParam.value).toBe('')
+    expect(ctx.loading.value, 'B 的防抖刷新仍未到期').toBe(true)
+
+    filters.value = FILTER_A
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(histogramCalls, 'stale A 后回到 A 必须重新派发').toHaveLength(2)
+    expect(histogramCalls[1].payload).toMatchObject({
+      file_id: 1,
+      data_only_bin1: false,
+    })
+
+    await respond(histogramCalls[1], 1, ['P', 'Q'])
+    expect(ctx.params.value).toEqual(['P', 'Q'])
+    expect(ctx.selectedParam.value).toBe('P')
+    expect(ctx.loading.value).toBe(false)
+  })
 
   it('文件切换立即清 pending filter timer 与旧参数选择', async () => {
     const ctx = createCtx()

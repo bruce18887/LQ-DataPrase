@@ -57,9 +57,12 @@ export function useTabFileParams(opts: {
   // 序号隔离同一实例内的旧请求；disposed 再隔离共享 ctx 跨 scope 的旧实例。
   // loading 只跟随最新请求或尚未到期的 refresh，不再被历史在途请求拖住。
   let loadSeq = 0
+  // 只记录已成功应用的快照；派发后、成功写入前仍可由同 key 的 pending 请求去重。
   let lastLoadKey: string | null = null
   let controller: AbortController | null = null
   let currentRequest: { key: string; pending: boolean } | null = null
+  // 文件请求会先清空选择；筛选请求若取代它，仍需同文件的预设值来自愈。
+  let pendingPreset: { fileId: number; value: string } | null = null
 
   /** 一次读取当前文件与筛选口径；同一个快照同时用于派发和去重。 */
   function requestSnapshot() {
@@ -84,17 +87,19 @@ export function useTabFileParams(opts: {
     // 文件切换的清空会触发 selectedParam watcher，必须先捕获仪表板写入的预设值。
     const preset = ctx.selectedParam?.value || ''
     if (!fileId) {
+      pendingPreset = null
       lastLoadKey = key
       ctx.params.value = []
       if (ctx.selectedParam) ctx.selectedParam.value = ''
       ctx.loading.value = false
       return
     }
+    if (mode === 'file') pendingPreset = { fileId, value: preset }
 
     const myController = new AbortController()
     controller = myController
     currentRequest = { key, pending: true }
-    lastLoadKey = key
+    lastLoadKey = null
     ctx.loading.value = true
     if (mode === 'file') {
       // 换文件后旧参数可能不存在于新文件，留着它发请求会 400/500；参数列表也
@@ -119,10 +124,15 @@ export function useTabFileParams(opts: {
       ctx.params.value = Object.keys(results || {}).filter((p) => p && p.trim() !== '')
       if (ctx.selectedParam) {
         const selected = mode === 'file' ? preset : ctx.selectedParam.value
+        const remembered = pendingPreset?.fileId === fileId ? pendingPreset.value : ''
         ctx.selectedParam.value = selected && ctx.params.value.includes(selected)
           ? selected
-          : (ctx.params.value[0] ?? '')
+          : remembered && ctx.params.value.includes(remembered)
+            ? remembered
+            : (ctx.params.value[0] ?? '')
       }
+      if (pendingPreset?.fileId === fileId) pendingPreset = null
+      lastLoadKey = key
     } catch {
       // 错误 toast 由 axios 拦截器统一弹出；取消同样由拦截器静音。
     } finally {
@@ -145,9 +155,11 @@ export function useTabFileParams(opts: {
       return
     }
     // 文件 watcher 可能刚派发了当前口径；随后程序化清规则触发的 deep watch
-    // 不能再排一次相同请求。B→A 回退也走这里，不 abort/不推进原 A 的序号。
-    if (snapshot.key === lastLoadKey) {
-      ctx.loading.value = currentRequest?.key === snapshot.key && currentRequest.pending
+    // 不能再排一次相同请求。已成功应用或仍在途的同 key 请求都可去重；B→A
+    // 回退若没有可落地的原 A（已过期或从未派发），必须重新排请求。
+    const pendingSameKey = currentRequest?.key === snapshot.key && currentRequest.pending
+    if (snapshot.key === lastLoadKey || pendingSameKey) {
+      ctx.loading.value = pendingSameKey
       return
     }
     refreshTimer = setTimeout(() => {
@@ -191,6 +203,7 @@ export function useTabFileParams(opts: {
     controller?.abort()
     controller = null
     currentRequest = null
+    pendingPreset = null
   })
 
   return { loadParams, scheduleRefresh }
