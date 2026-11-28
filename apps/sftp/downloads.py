@@ -89,6 +89,8 @@ def safe_local_file_path(local_dir: str, rel_path: str):
     第一道按分段拒绝非法名；第二道用 ``realpath`` + ``commonpath`` 兜住
     符号链接等真实路径逃逸。Windows 跨盘时 ``commonpath`` 抛 ``ValueError``，
     与越界同判。
+
+    返回已解析的真实路径；调用方做前缀比较前须先 realpath。
     """
     parts = rel_path.split('/')
     if not parts or any(not is_safe_rel_name(part) for part in parts):
@@ -100,6 +102,10 @@ def safe_local_file_path(local_dir: str, rel_path: str):
     except ValueError:
         return None
     if os.path.normcase(common) != os.path.normcase(root):
+        return None
+    # 严格位于目录「内」：Windows 会把尾部点/空格折叠到 root 自身
+    # （``'...'``、``'.. '``），而 root 是目录不是文件路径。
+    if os.path.normcase(target) == os.path.normcase(root):
         return None
     return target
 

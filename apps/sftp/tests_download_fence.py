@@ -13,6 +13,7 @@ import stat
 import tempfile
 import unittest
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase, override_settings
 
@@ -27,6 +28,7 @@ class RemoteNameFenceTests(SimpleTestCase):
             '', '.', '..', '../evil.csv', 'a/../../evil.csv',
             '/etc/passwd', '\\evil.csv', 'C:evil.csv', 'C:\\evil.csv',
             'a\\b.csv', 'a/b.csv', '..\\evil.csv', 'sub/..\\evil.csv',
+            '//server/share/a.csv', '\\\\server\\share\\a.csv',
             'nul\x00byte.csv',
         ]
         for name in bad:
@@ -68,6 +70,14 @@ class SafeLocalPathTests(SimpleTestCase):
             self.skipTest('symlink unavailable')
         self.assertIsNone(dl.safe_local_file_path(self.root, 'link/evil.csv'))
 
+    def test_rejects_paths_that_resolve_to_the_root_itself(self):
+        if os.name != 'nt':
+            self.skipTest('Windows 才会把尾部点/空格折叠到目录自身')
+        # 严格位于目录「内」：命中目录本体也算非法（否则 open(root, 'wb')
+        # 会拿目录当文件路径）。
+        self.assertIsNone(dl.safe_local_file_path(self.root, '...'))
+        self.assertIsNone(dl.safe_local_file_path(self.root, '.. '))
+
 
 class DownloadDirFenceTests(TestCase):
     def setUp(self):
@@ -88,10 +98,13 @@ class DownloadDirFenceTests(TestCase):
         from apps.sftp.tests_download_dir import FakeSftp
         files = {
             '/r/ok.csv': b'a,b\n1,2\n',
+            # 合法嵌套样本：围栏不能把正常的子目录一起误伤
+            '/r/sub/nested.csv': b'a,b\n1,2\n',
             '/r/bad.csv': b'evil',
         }
         fl = self._fl([
             ('/r/ok.csv', 'ok.csv', files['/r/ok.csv']),
+            ('/r/sub/nested.csv', 'sub/nested.csv', files['/r/sub/nested.csv']),
             ('/r/bad.csv', '../evil.csv', files['/r/bad.csv']),
             ('/r/bad.csv', 'C:\\evil.csv', files['/r/bad.csv']),
             ('/r/bad.csv', 'a\\b.csv', files['/r/bad.csv']),
@@ -104,15 +117,26 @@ class DownloadDirFenceTests(TestCase):
         self.assertEqual(len(errors), 4)
         done = events[-1]
         self.assertEqual(done['event'], 'done')
-        self.assertEqual(done['file_count'], 1)
+        self.assertEqual(done['file_count'], 2)
         self.assertTrue(os.path.isfile(os.path.join(self.local_dir, 'ok.csv')))
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, 'evil.csv')))
-        self.assertFalse(os.path.exists(os.path.join(self.local_dir, 'sub')))
-        for root, _dirs, names in os.walk(self.local_dir):
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.local_dir, 'sub', 'nested.csv')))
+        # 旧实现里 '../evil.csv' 与 'sub/../../evil.csv' 的落点都是
+        # local_dir 的上一级（批次目录），必须按真实落点断言。
+        escape = os.path.realpath(
+            os.path.join(self.local_dir, '..', 'evil.csv'))
+        self.assertFalse(os.path.exists(escape), escape)
+        # walk 根提到 self.tmp：local_dir 之外的任何落盘都会被抓到。
+        # 唯一豁免是导入锁目录——``register_import_row`` 的正常基础设施写盘
+        # （``MEDIA_ROOT/.import-locks/<owner>/<digest>.lock``），不是下载产物。
+        real_local = os.path.realpath(self.local_dir) + os.sep
+        lock_root = os.path.join(
+            os.path.realpath(settings.MEDIA_ROOT), '.import-locks') + os.sep
+        for root, _dirs, names in os.walk(self.tmp):
             for name in names:
                 real = os.path.realpath(os.path.join(root, name))
                 self.assertTrue(
-                    real.startswith(os.path.realpath(self.local_dir) + os.sep),
+                    real.startswith(real_local) or real.startswith(lock_root),
                     real)
 
 
