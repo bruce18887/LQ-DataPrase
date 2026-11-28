@@ -45,6 +45,55 @@ class WaferMapPointsShapeTests(SimpleTestCase):
         self.assertEqual(out['stats']['total'], 3)
         self.assertEqual(out['stats']['fail_count'], 1)
 
+    def test_fail_first_last_follow_file_column_order(self):
+        df = pd.DataFrame({
+            'X_COORD': [0.0, 1.0, 2.0],
+            'Y_COORD': [0.0, 1.0, 2.0],
+            'Serial_No': ['A1', 'A2', 'A3'],
+            'SW_Bin': [5, 1, 5],
+            'Z_LAST': [-1.0, 1.0, 1.0],
+            'M_MID': [1.0, 1.0, 1.0],
+            'A_FIRST': [20.0, 1.0, 1.0],
+        })
+        meta = {
+            'format': 'CTA8290D', 'units': {},
+            'mins': {'Z_LAST': '0', 'M_MID': '0', 'A_FIRST': '0'},
+            'maxs': {'Z_LAST': '10', 'M_MID': '10', 'A_FIRST': '10'},
+        }
+        fail_cells = {0: ['SW_Bin', 'Z_LAST', 'A_FIRST'], 2: ['SW_Bin']}
+        out = compute_wafer_map_data(
+            df, meta, 'Z_LAST', 'result', 'X_COORD', 'Y_COORD', fail_cells=fail_cells)
+        p0, p1, p2 = out['points']
+
+        # 首/末按 df.columns 顺序（Z_LAST 在 A_FIRST 前），不是字典序。
+        self.assertEqual(p0['fail_first'],
+                         {'param': 'Z_LAST', 'value': -1.0, 'min': 0.0, 'max': 10.0})
+        self.assertEqual(p0['fail_last'],
+                         {'param': 'A_FIRST', 'value': 20.0, 'min': 0.0, 'max': 10.0})
+        self.assertNotIn('fail_first', p1)
+        self.assertNotIn('fail_last', p1)
+        # 该 die 只有 Bin 失败：不得编造首/末测试项。
+        self.assertTrue(p2.get('only_bin_fail'))
+        self.assertNotIn('fail_first', p2)
+        self.assertNotIn('fail_last', p2)
+
+    def test_fail_items_align_after_coordinate_dedupe(self):
+        df = pd.DataFrame({
+            'X_COORD': [0.0, 0.0, 1.0],
+            'Y_COORD': [0.0, 0.0, 1.0],
+            'Serial_No': ['old', 'new', 'P'],
+            'SW_Bin': [5, 5, 1],
+            'P1': [-5.0, 30.0, 1.0],
+        })
+        meta = {'format': 'CTA8290D', 'units': {},
+                'mins': {'P1': '0'}, 'maxs': {'P1': '10'}}
+        out = compute_wafer_map_data(
+            df, meta, 'P1', 'result', 'X_COORD', 'Y_COORD',
+            fail_cells={0: ['SW_Bin', 'P1'], 1: ['SW_Bin', 'P1']})
+        # 同坐标保留最新一行（索引 1），fail_first 必须取这一行的值。
+        self.assertEqual(out['points'][0]['serial'], 'new')
+        self.assertEqual(out['points'][0]['fail_first']['value'], 30.0)
+
     def test_color_by_site_adds_color_group(self):
         df = pd.DataFrame({'X_COORD': [0.0, 1.0], 'Y_COORD': [0.0, 1.0],
                            'Site': ['3', '4'], 'P1': [1.0, 2.0]})

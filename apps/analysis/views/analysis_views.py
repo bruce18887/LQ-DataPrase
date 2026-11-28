@@ -49,7 +49,7 @@ from .file_correlation_views import FileCorrelationActions
 from .param_actions import ParamStatActions
 from ._guards import guard_all_missing
 from ._helpers import (
-    clean_data,
+    clean_data, load_wafer_fail_cells,
     _filter_blank_params,
     _sanitize_numeric_params,
     _load_df_from_request,
@@ -333,8 +333,8 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
         if param and param not in df.columns:
             return error_response('param_not_found', f'参数 {param!r} 不在该文件中')
         color_by = get_param(request, 'color_by', 'result')
-
-        wm = compute_wafer_map_data(df, metadata, param, color_by, x_col, y_col)
+        fail_cells = load_wafer_fail_cells(datafile, request.user.pk, df, metadata)
+        wm = compute_wafer_map_data(df, metadata, param, color_by, x_col, y_col, fail_cells)
 
         # 参数值着色的归一口径由前端做（有真规格限按 LSL→USL、否则按数据范围），
         # 这里只下发原始规格限：'Min'/'Max' 占位等「无规格限」语义经

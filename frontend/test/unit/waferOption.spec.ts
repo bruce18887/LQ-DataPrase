@@ -6,6 +6,7 @@ import {
   dieLabelCfg,
   diePixelSize,
   dieSeriesPatch,
+  failItemTooltipLines,
   shouldPatchDieSeries,
   shouldShowBinLabels,
   zoomScaleFromWindow,
@@ -50,6 +51,56 @@ function build(overrides: Record<string, unknown> = {}) {
     ...overrides,
   } as any)
 }
+
+describe('failItemTooltipLines：首/末 fail 测试项', () => {
+  it('buildWaferOption 把 fail 明细带进系列数据（tooltip 的输入）', () => {
+    const first = { param: 'P1', value: -1, min: 0, max: 10 }
+    const last = { param: 'P9', value: 20, min: 0, max: 10 }
+    const res = build({
+      data: {
+        ...DATA,
+        points: [{ x: 0, y: 0, status: 'Fail', fail_first: first, fail_last: last }],
+      },
+    })
+    const failSeries = res.option.series.find((s: any) => s.name === 'Fail')
+    expect(failSeries.data[0]).toMatchObject({
+      fail_first: first, fail_last: last,
+    })
+  })
+
+  const first = { param: 'P1', value: -1.23456789, min: 0, max: 10 }
+
+  it('首末不同项各占一行，限值与测试值保留 6 位有效数字', () => {
+    const lines = failItemTooltipLines({
+      fail_first: first,
+      fail_last: { param: 'P3', value: 20, min: null, max: 10 },
+    })
+    expect(lines).toEqual([
+      '首个 Fail: P1 = -1.23457 (Min 0, Max 10)',
+      '末个 Fail: P3 = 20 (Min -, Max 10)',
+    ])
+  })
+
+  it('首末是同一项时只显示一行并标注首=末', () => {
+    expect(failItemTooltipLines({ fail_first: first, fail_last: { ...first } }))
+      .toEqual(['Fail 测试项（首=末）: P1 = -1.23457 (Min 0, Max 10)'])
+  })
+
+  it('仅 Bin 失败与无 fail 项的文案', () => {
+    expect(failItemTooltipLines({ only_bin_fail: true, status: 'Fail' }))
+      .toEqual(['仅 Bin 失败'])
+    expect(failItemTooltipLines({ status: 'Pass' })).toEqual(['无 fail 测试项'])
+  })
+
+  it('动态列名做 HTML 转义', () => {
+    const lines = failItemTooltipLines({
+      fail_first: { param: '<img src=x>', value: 1, min: 0, max: 2 },
+      fail_last: { param: '<img src=x>', value: 1, min: 0, max: 2 },
+    })
+    expect(lines[0]).toContain('&lt;img src=x&gt;')
+    expect(lines[0]).not.toContain('<img')
+  })
+})
 
 describe('晶圆图缩放与 Bin 标注口径', () => {
   it('die 基准尺寸按 die_size/span 换算，缺几何回 8px', () => {

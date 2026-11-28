@@ -13,7 +13,10 @@ import { expectChartRendered } from '../helpers/charts'
 
 const FILE_SUBSTR = 'BN281R3CYCAA'
 
-async function enterWafer(page: import('@playwright/test').Page) {
+async function enterWafer(
+  page: import('@playwright/test').Page,
+  onMap?: (body: any) => void,
+) {
   await gotoApp(page, '/analysis')
   await page.getByRole('tab', { name: /晶圆图/ }).click()
   await pickTabFile(page, 'wafer', FILE_SUBSTR)
@@ -24,7 +27,9 @@ async function enterWafer(page: import('@playwright/test').Page) {
     { timeout: 180_000 },
   )
   await loadBtn.click()
-  expect((await respPromise).status()).toBe(200)
+  const resp = await respPromise
+  expect(resp.status()).toBe(200)
+  if (onMap) onMap(await resp.json())
   const panel = page.getByRole('tabpanel', { name: /晶圆图/ })
   await expect(panel.locator('[data-wafer-stat-table]')).toBeVisible({ timeout: 30_000 })
   return panel
@@ -69,6 +74,35 @@ test.describe('@p1 晶圆图重设计形态', { tag: ['@p1', '@analysis'] }, () 
     const after = await readPass()
     expect(after.size).toBeGreaterThan(before.size)
     expect(after.size).toBeGreaterThanOrEqual(12)
+  })
+
+  test('悬停：显示该 die 的首/末 fail 测试项与限值', async ({ page }) => {
+    test.setTimeout(180_000)
+    let map: any = null
+    const panel = await enterWafer(page, (body) => { map = body })
+    const chart = panel.locator('div[_echarts_instance_]').first()
+    await expectChartRendered(chart, 0, 60_000)
+
+    const target = (map?.points ?? []).find(
+      (p: any) => p.fail_first && p.fail_last && p.fail_first.param !== p.fail_last.param,
+    )
+    expect(target, 'wafer 响应里没有首/末不同的 fail die（后端没接 fail 缓存？）').toBeTruthy()
+    expect(target.fail_first.min).not.toBeUndefined()
+    expect(target.fail_first.max).not.toBeUndefined()
+
+    const pixel = await chart.evaluate((el: any, t: any) => (
+      el.__echartsInstance__.convertToPixel({ seriesIndex: 0 }, [t.x, t.y])
+    ), target)
+    const box = await chart.boundingBox()
+    expect(box).not.toBeNull()
+    await page.mouse.move(box!.x + pixel[0], box!.y + pixel[1])
+
+    const tip = chart.getByText('首个 Fail').first()
+    await expect(tip).toBeVisible()
+    await expect(tip).toContainText(target.fail_first.param)
+    await expect(tip).toContainText('Min')
+    await expect(tip).toContainText('末个 Fail')
+    await expect(tip).toContainText(target.fail_last.param)
   })
 
   test('着色 4 档：result 双系列 → bin 多分组 → param 档选参数前回落注记', async ({ page }) => {

@@ -25,6 +25,43 @@ export const DIE_SIZE_CAP_PX = 64
 /** 旧实现按 600px 数据区高度把 die_size 折成像素（与 localHeight 无关）。 */
 const DIE_BASE_VIEW_PX = 600
 
+const HTML_ESCAPES: Record<string, string> = {
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}
+
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch])
+}
+
+/** tooltip 里的数值：缺省侧显示 '-'，其余 6 位有效数字（与排除 chip 同口径）。 */
+export function fmtTooltipNumber(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '-'
+  const n = Number(value)
+  return Number.isFinite(n) ? String(Number(n.toPrecision(6))) : '-'
+}
+
+function failDetailLine(label: string, item: any): string {
+  return `${label}: ${escapeHtml(item?.param)} = ${fmtTooltipNumber(item?.value)}`
+    + ` (Min ${fmtTooltipNumber(item?.min)}, Max ${fmtTooltipNumber(item?.max)})`
+}
+
+/**
+ * 悬停的 fail 测试项行（纯函数，T2 钉文案与转义）：
+ * 首/末不同各一行；同一项只一行；无测试项失败时区分「仅 Bin」与「无 fail」。
+ */
+export function failItemTooltipLines(point: any): string[] {
+  const first = point?.fail_first
+  const last = point?.fail_last
+  if (first && last && first.param === last.param) {
+    return [failDetailLine('Fail 测试项（首=末）', first)]
+  }
+  const lines: string[] = []
+  if (first) lines.push(failDetailLine('首个 Fail', first))
+  if (last) lines.push(failDetailLine('末个 Fail', last))
+  if (lines.length) return lines
+  return [point?.only_bin_fail ? '仅 Bin 失败' : '无 fail 测试项']
+}
+
 export interface WaferThemeColors {
   textColor: string
   tooltipBg: string
@@ -127,6 +164,10 @@ function toPt(p: any, normalized?: number) {
   return {
     value: [p.x, p.y, ...(normalized != null ? [normalized] : [])],
     serial: p.serial, bin: p.bin, site: p.site, status: p.status,
+    // 悬停首/末 fail 项：只在后端给字段时带出，避免给一万多个 Pass 点塞空键。
+    ...(p.fail_first ? { fail_first: p.fail_first } : {}),
+    ...(p.fail_last ? { fail_last: p.fail_last } : {}),
+    ...(p.only_bin_fail ? { only_bin_fail: true } : {}),
   }
 }
 
@@ -304,12 +345,13 @@ export function buildWaferOption(input: WaferOptionInput): WaferOptionResult {
     tooltip: {
       trigger: 'item',
       formatter: (p: any) => {
-        if (!p.value || !Array.isArray(p.value)) return p.name
+        if (!p.value || !Array.isArray(p.value)) return escapeHtml(p.name)
         const d = p.data
-        let h = `<b>${d.status || p.seriesName}</b><br/>X: ${p.value[0]} | Y: ${p.value[1]}<br/>`
-        if (d.serial != null) h += `Serial: ${d.serial}<br/>`
-        if (d.bin != null) h += `Bin: ${d.bin}<br/>`
-        if (d.site != null) h += `Site: ${d.site}<br/>`
+        let h = `<b>${escapeHtml(d.status || p.seriesName)}</b><br/>X: ${p.value[0]} | Y: ${p.value[1]}<br/>`
+        if (d.serial != null) h += `Serial: ${escapeHtml(d.serial)}<br/>`
+        if (d.bin != null) h += `Bin: ${escapeHtml(d.bin)}<br/>`
+        if (d.site != null) h += `Site: ${escapeHtml(d.site)}<br/>`
+        for (const line of failItemTooltipLines(d)) h += `${line}<br/>`
         return h
       },
       backgroundColor: colors.tooltipBg,

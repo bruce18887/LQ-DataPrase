@@ -10,7 +10,9 @@ from apps.analysis.services.statistics import (
     get_site_column,
     get_serial_column,
     get_bin_column,
+    get_columns_with_limits,
     get_1d_from,
+    resolve_spec_limits,
 )
 from apps.analysis.services.statistics.helpers import dedupe_by_coordinate
 
@@ -104,7 +106,48 @@ def _str_column(df, col, positions=None):
     return values.astype(str).tolist()
 
 
-def compute_wafer_map_data(df, metadata, param, color_by, x_col, y_col):
+def _fail_item_detail(df, metadata, param, idx):
+    """一个 fail 测试项的实测值与规格限；无有效值时 value=None（不隐藏行）。"""
+    raw = df.at[idx, param]
+    try:
+        value = float(raw)
+        if not math.isfinite(value):
+            value = None
+    except (TypeError, ValueError):
+        value = None
+    lower, upper = resolve_spec_limits(metadata, param)
+    return {'param': param, 'value': value, 'min': lower, 'max': upper}
+
+
+def _fail_item_index(df, metadata, fail_cells):
+    """按文件列顺序为每个 fail die 取首/末 fail 测试项。
+
+    只遍历 fail_cells 里的 die，不建全量布尔矩阵；Bin 列不算测试项。
+    有 Bin 失败但没有测试项失败的行只标 ``only_bin_fail``，不编造首/末。
+    """
+    if not fail_cells:
+        return {}
+    params = get_columns_with_limits(df, metadata)
+    pos = {p: i for i, p in enumerate(params)}
+    bin_col = get_bin_column(df, metadata)
+    out = {}
+    for idx, cols in fail_cells.items():
+        if idx not in df.index:
+            continue
+        items = [c for c in cols if c != bin_col and c in pos]
+        if not items:
+            out[idx] = {'only_bin_fail': True}
+            continue
+        items.sort(key=lambda c: pos[c])
+        out[idx] = {
+            'fail_first': _fail_item_detail(df, metadata, items[0], idx),
+            'fail_last': _fail_item_detail(df, metadata, items[-1], idx),
+        }
+    return out
+
+
+def compute_wafer_map_data(df, metadata, param, color_by, x_col, y_col,
+                           fail_cells=None):
     """Build wafer-map point list, wafer boundary circle, and die size.
 
     Returns a dict with ``points``, ``stats`` (from
@@ -115,9 +158,13 @@ def compute_wafer_map_data(df, metadata, param, color_by, x_col, y_col):
 
     CP 重测会为同一坐标留下多条记录：入口先按坐标取最新一次，points / stats /
     geometry 与标签取值全部基于去重后的 die，``dedupe`` 原样带回给调用方。
+
+    ``fail_cells`` 可选：给了才为 fail die 计算 ``fail_first`` / ``fail_last``
+    （含实测值与 Min/Max），供悬停提示使用；导出等不需要明细的调用方不传。
     """
     df, dedupe = dedupe_by_coordinate(df, x_col, y_col)
     fail_mask, wafer_stats = compute_wafer_fail_data(df, metadata, param)
+    fail_info = _fail_item_index(df, metadata, fail_cells)
     site_col = get_site_column(df)
     # get_serial_column 已内置 PART_ID 回退（STS8200 无 Serial 列）
     serial_col = get_serial_column(df)
@@ -155,6 +202,11 @@ def compute_wafer_map_data(df, metadata, param, color_by, x_col, y_col):
             v = param_vals[i]
             if math.isfinite(v):
                 point['value'] = float(v)
+        # valid_idx 是**位置**（数组切片用）；fail_info 的键是 DataFrame index。
+        # 去重后二者不再相等（索引可能是 1,2），必须用 df.index[i] 对齐。
+        label = df.index[i]
+        if label in fail_info:
+            point.update(fail_info[label])
         points.append(point)
 
     x_vals = xs[valid].tolist()

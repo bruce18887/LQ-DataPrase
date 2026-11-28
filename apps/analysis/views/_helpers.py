@@ -1,17 +1,21 @@
 """Shared helper functions for analysis views."""
 
+import logging
 import math
 import os
 from typing import Set
 
 import pandas as pd
 
+from apps.analysis.services.statistics import detect_fail_data
 from apps.common.keyed_lru import KeyedLRU
 from apps.common.params import get_param
 from apps.datafiles.lookup import owned_files_by_pk, valid_file_ids
 from apps.datafiles.models import DataFile
-from apps.datafiles.services import get_cached_parsed_file
+from apps.datafiles.services import get_cached_fail_data, get_cached_parsed_file
 from apps.datafiles.utils import resolve_file_path
+
+logger = logging.getLogger(__name__)
 
 # Low-CPK set cache for the fast path: evaluating every column (IQR + CPK)
 # is the dominant cost of the filter chain (~100-200 ms on a 10k-row file),
@@ -129,6 +133,23 @@ def parse_filter_flags(request):
         'only_low_cpk': get_bool_param(request, 'only_low_cpk'),
         'iqr_multiplier': get_param_float(request, 'iqr_multiplier', 1.5),
     }
+
+
+def load_wafer_fail_cells(datafile, owner_id, df, metadata):
+    """晶圆悬停的 fail 明细数据源：优先共享 fail 缓存，缓存不可用则现算。
+
+    fail 缓存要读 ``datafile.file_path`` / 盘上 mtime，视图壳测试里的桩 datafile
+    没有这些字段；这类情况与「缓存未命中」同义 —— 明细是增强项，不能让整张图 500。
+    """
+    try:
+        _idx, _cols, fail_cells, _borderline = get_cached_fail_data(
+            datafile.id, owner_id, datafile)
+    except Exception:  # noqa: BLE001 — 缓存/文件系统边界，失败即回落现算
+        logger.warning('wafer fail 缓存不可用，回落现算', exc_info=True)
+        fail_cells = None
+    if fail_cells is None:
+        _idx, _cols, fail_cells = detect_fail_data(df, metadata)
+    return fail_cells
 
 
 def parse_and_apply_exclusions(request, df, metadata=None):
