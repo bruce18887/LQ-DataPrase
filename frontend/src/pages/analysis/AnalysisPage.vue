@@ -23,6 +23,10 @@
       <el-tab-pane label="&#128279; 相关性对比" name="correlation-tools" lazy>
         <CorrelationToolsTab :files="files" :active="activeTab === 'correlation-tools'" />
       </el-tab-pane>
+      <!-- ========== SPC 页签 ========== -->
+      <el-tab-pane label="SPC" name="spc" lazy>
+        <SpcTab :files="files" />
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -31,7 +35,7 @@
 /**
  * 数据分析页装配层。
  *
- * 页面本身只负责两件事：拉一份文件列表给 4 个 tab，以及记住当前 tab。
+ * 页面本身只负责两件事：拉一份文件列表给 5 个 tab，以及记住当前 tab。
  * 文件选择 / 参数列表 / 数据筛选 / 异常值处理全部在 tab 内部各持一份
  * （`stores/analysisTabs.ts`），互不影响 —— 旧结构里页头那一份
  * `selectedFileId` 会让任一 tab 改选择时静默换掉其他 tab 的数据源。
@@ -43,6 +47,7 @@ import SingleParamTab from './components/SingleParamTab.vue'
 import WaferMapPanel from './components/WaferMapPanel.vue'
 import MultiFileTab from './components/MultiFileTab.vue'
 import CorrelationToolsTab from './components/CorrelationToolsTab.vue'
+import SpcTab from './components/spc/SpcTab.vue'
 
 const analysisStore = useAnalysisStore()
 

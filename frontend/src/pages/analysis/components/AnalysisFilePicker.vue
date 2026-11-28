@@ -44,13 +44,13 @@ import FileSelect from '../../../components/common/FileSelect.vue'
 import CircularProgress from '../../../components/common/CircularProgress.vue'
 import { rememberFile } from '../composables/fileMemory'
 
-type PickerScope = 'single' | 'wafer' | 'correlation' | 'multi'
+type PickerScope = 'single' | 'wafer' | 'correlation' | 'multi' | 'spc'
 
 const props = withDefaults(defineProps<{
   /** v-model：单选 number|null；多选 number[] */
   modelValue: number | number[] | null
   files: DataFile[]
-  /** 契约属性值：single | wafer | correlation | multi */
+  /** 契约属性值：single | wafer | correlation | multi | spc */
   scope: PickerScope
   multiple?: boolean
   label?: string
@@ -75,7 +75,7 @@ const emit = defineEmits<{
 }>()
 
 // el-select 的 change 只在用户交互时触发（程序化 v-model / 自动回退不触发），
-// 因此这里落盘的就是「用户上一次选择」，按 scope 分键，四个 tab 互不影响。
+// 因此这里落盘的就是「用户上一次选择」，按 scope 分键，五个 tab 互不影响。
 function onChange(val: number | number[] | null) {
   rememberFile(props.scope, val)
   emit('change', val)
