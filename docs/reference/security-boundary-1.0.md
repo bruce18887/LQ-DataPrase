@@ -23,7 +23,7 @@
 
 - 登录使用 JWT（access 30 分钟、refresh 轮换并黑名单旧 token）；登录限流由 `LQDP_LOGIN_THROTTLE_RATE` 控制。
 - 服务器形态使用 `DJANGO_ALLOWED_HOSTS` 具体主机名；禁止 `*`（除非显式 `LQDP_ALLOW_WILDCARD_HOSTS=1`）。
-- 1.0 推荐拓扑为 nginx TLS 反代到 `127.0.0.1:8000`；证书与私钥责任见服务器 runbook。
+- 1.0 推荐拓扑为 nginx TLS 反代到 `127.0.0.1:8000`；当前 TLS 终止步骤见 `docs/reference/deployment-tls-termination-runbook-2026-11-11.md`；1.0 的证书 / 私钥责任人与联系人随 OPS-01 服务器 runbook 交付。
 - 桌面档 Electron 只连本机或用户显式配置的远端地址；不内置公网服务。
 
 ## 4. 数据与备份
