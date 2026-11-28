@@ -377,13 +377,20 @@ def main(argv=None):
                     help='--heavy upload 的本地大文件；缺省用 Data/SampleData 的 BIG_REL')
     args = ap.parse_args(argv)
 
+    if args.seed_only and not args.tokens_out:
+        # 参数错误要在任何网络/DB 动作之前报：放到 seed() 之后就成了「先建 20 个用户再退出」，
+        # 而 --tokens-out 是 --seed-only 的唯一产物，缺了它这次 seed 纯属白跑。
+        sys.exit('--seed-only 需要 --tokens-out')
+
     probe_health(args.base)
     if args.seed_only:
         pairs = seed(args.base, args.users, True)
-        if not args.tokens_out:
-            sys.exit('--seed-only 需要 --tokens-out')
         with open(args.tokens_out, 'w', encoding='utf-8') as f:
             json.dump(pairs, f)
+        # help 里写了「权限 600」，就必须真设成 600：perf token 是全权限用户凭据，
+        # umask 宽松时默认会落到 644。Windows 上这句近似 no-op（可接受），
+        # POSIX 上失败要真报错，因此不包 try/except。
+        os.chmod(args.tokens_out, 0o600)
         print(f'tokens -> {args.tokens_out}', flush=True)
         return 0
 
