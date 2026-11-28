@@ -14,11 +14,13 @@
 | 数据管理 | `/data` | `/api/v1/files/`、`/batch-dirs/`、`/combinations/` | `apps/datafiles/tests*`、`frontend/e2e/data/` | 纳入（7 个页签） |
 | 分析 | `/analysis` | `/api/v1/analysis/`、`/statistics/` | `apps/analysis/tests*`、`test/backend/test_duplicate_coordinates.py`、`frontend/e2e/analysis/` | 纳入（4 个 tab，CP 重测统一 die 口径） |
 | SFTP | `/sftp`、`/sftp/search` | `/api/v1/sftp/` | `apps/sftp/tests*`、`test/backend/test_sftp_*`、`frontend/e2e/sftp/` | 纳入（目录下载路径围栏） |
-| 权重 | `/weight` | `/api/v1/weight/` | `apps/weight/tests*`、`frontend/e2e/weight/` | 纳入 |
-| 设置 | `/settings` | `/api/v1/user-settings/`、`/system/` | `apps/accounts/tests*`、`apps/common/tests*`、`frontend/e2e/settings/` | 纳入 |
-| 管理 | `/admin/*` | `/api/v1/auth/users/`、`/admin/files/`、`/audit/` | `apps/accounts/tests*`、`frontend/e2e/admin/` | 纳入 |
+| 权重 | `/weight` | `/api/v1/weight/` | `test/backend/test_weight_api.py`、`frontend/e2e/weight/` | 纳入 |
+| 设置 | `/settings` | `/api/v1/auth/settings/`、`/system/` | `apps/accounts/tests*`、`apps/common/tests*`、`frontend/e2e/settings/` | 纳入 |
+| 管理 | `/admin/*` | `/api/v1/auth/users/`、`/admin/files/`、`/api/v1/auth/audit-events/` | `apps/accounts/tests*`、`frontend/e2e/admin/` | 纳入 |
 | 后台作业 / 导出 | 无独立路由（页面内 chip/dialog） | `/api/v1/jobs/` | `apps/jobs/tests*`、`frontend/e2e/exports/` | 纳入（队列上限与超时语义见运维批次） |
 | 产品介绍书 | `/intro/` | Django intro 挂载 | `scripts/intro/check.mjs`、`frontend/e2e/theme/intro-*.spec.ts` | 纳入 |
+
+逐 feature id 的清单由 `docs/intro` 的 FeatureMatrix（`features/*.ts`）自动生成；本台账按产品域映射路由/API/测试，发布状态由 `releaseScope.spec.ts` 的「无 dev 功能卡 + 全章节覆盖」钉住。
 
 ## 2. 介绍书章节覆盖
 
@@ -50,7 +52,7 @@
 
 - 普通用户 SFTP 目标 allowlist / DNS 重绑定防护（安全姿态为允许任意主机，见安全边界文档）
 - 代码签名与自动更新（内网手动分发，产物提供 SHA-256）
-- 手机 / 平板形态（最小视口见介绍书 FAQ）
+- 手机 / 平板形态（最小视口见 01-overview）
 - gunicorn/多进程服务器方案（1.0 采用单进程 systemd + nginx TLS）
 
 ## 5. 已知限制
@@ -58,3 +60,4 @@
 - Linux 服务器单进程；过载时靠准入信号量返回 503，不横向扩容。
 - SFTP 取回文件不自动回收；磁盘水位与保留期按运维手册执行。
 - 作业超时只停止等待，不保证取消已在运行的 worker（语义见批次 C）。
+- 并发 DELETE + 上传时 `import_or_refresh_file` 的读后写事务可能撞 SQLite `SQLITE_BUSY_SNAPSHOT`（upload 500）；e2e 已用测试等待规避，产品未修；Batch A 四槽池为唯一判定轮，再现则升 P0（详见 `docs/reference/release-readiness-1.0.md` §4.16）。

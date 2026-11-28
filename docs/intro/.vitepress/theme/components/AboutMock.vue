@@ -6,9 +6,9 @@ import { toast } from '../useUi'
 const open = ref(true)
 const shell = ref<'Electron' | '浏览器'>('Electron')
 const platform = ref('Windows')
-const version = '0.9.0'
-const commit = 'c602573'
-const buildDate = '2026-11-23'
+const version = '1.0.0-rc.1'
+const commit = 'v' + version
+const buildDate = '2026-11-28'
 function close() {
   open.value = false
   toast('关于对话框已关闭（演示）')

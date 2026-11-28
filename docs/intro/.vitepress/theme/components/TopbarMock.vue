@@ -11,7 +11,7 @@ const pages = [
 const pageIndex = ref(0)
 const theme = ref<'浅色' | '夜间'>('浅色')
 const menuOpen = ref(false)
-const version = '0.9.0'
+const version = '1.0.0-rc.1'
 const current = computed(() => pages[pageIndex.value])
 
 function command(action: string) {
