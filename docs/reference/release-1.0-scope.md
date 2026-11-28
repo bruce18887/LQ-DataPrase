@@ -61,3 +61,4 @@
 - SFTP 取回文件不自动回收；磁盘水位与保留期按运维手册执行。
 - 作业超时只停止等待，不保证取消已在运行的 worker（语义见批次 C）。
 - 并发 DELETE + 上传时 `import_or_refresh_file` 的读后写事务可能撞 SQLite `SQLITE_BUSY_SNAPSHOT`（upload 500）；e2e 已用测试等待规避，产品未修；Batch A 四槽池为唯一判定轮，再现则升 P0（详见 `docs/reference/release-readiness-1.0.md` §4.16）。
+- 安全边界（SFTP 任意主机、落盘围栏、TLS、备份）见 `docs/reference/security-boundary-1.0.md`。

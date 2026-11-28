@@ -202,7 +202,7 @@ async function exportPng() {
 
 <template>
   <div class="intro-note" style="border-left-color:var(--vp-c-border);background:var(--vp-c-bg);padding:16px">
-    <div style="margin-bottom:10px"><b>演示专属控制</b> · 以下控件用于讲解机制，不与平台控件一一对应；排除规则为开发中预览，平台图表导出 PNG。</div>
+    <div style="margin-bottom:10px"><b>演示专属控制</b> · 以下控件用于讲解机制，不与平台控件一一对应；排除规则已纳入 1.0（此处为可操作复刻），平台图表导出 PNG。</div>
     <div class="demo-controls">
       <label>分箱数 <input type="range" min="8" max="60" v-model.number="c.bins"><span>{{ c.bins }}</span></label>
       <label>样本量 <input type="range" min="200" max="1200" step="40" v-model.number="c.n"><span>{{ c.n }}</span></label>
@@ -243,7 +243,7 @@ async function exportPng() {
       <button class="m-btn" style="margin-left:10px;padding:2px 10px" @click="brush = null">清除选择</button>
     </div>
     <div v-if="!exhausted" class="intro-note" style="margin-bottom:0">
-      {{ c.clip ? `已按 ${c.mult}×IQR 裁剪：围栏 [${stats.loF.toFixed(2)}, ${stats.hiF.toFixed(2)}]，剔除 ${stats.removed} 个离群点。对比开关前后的 CPK——这用于讲解平台「异常值处理」口径。` : '未裁剪：离群点把 STD 拉大、CPK 压低。勾选「IQR 裁剪」看剔除后的变化；在图上拖框可框选子集（默认阈值 A≥1.67 / B≥1.33 / C≥1.0），框选后右键「排除选中数据」可按选区剔除样本（开发中演示）。' }}
+      {{ c.clip ? `已按 ${c.mult}×IQR 裁剪：围栏 [${stats.loF.toFixed(2)}, ${stats.hiF.toFixed(2)}]，剔除 ${stats.removed} 个离群点。对比开关前后的 CPK——这用于讲解平台「异常值处理」口径。` : '未裁剪：离群点把 STD 拉大、CPK 压低。勾选「IQR 裁剪」看剔除后的变化；在图上拖框可框选子集（默认阈值 A≥1.67 / B≥1.33 / C≥1.0），框选后右键「排除选中数据」可按选区剔除样本（演示复刻；平台分析页已发布同一套排除规则）。' }}
     </div>
   </div>
 </template>

@@ -54,7 +54,7 @@ export const viewData: Feat[] = [
   { id: 'data.view.quality', t: '质量概览条', d: '展示 Total、Pass、Fail、Yield 与质量告警标签；告警只是只读提示，不可点击下钻。概览请求失败时静默隐藏，不阻塞表格。', how: '先读概览条，再在表格中筛选异常行。' },
   { id: 'data.view.export', t: 'Excel / CSV 导出', d: 'Excel 走后台作业并显示排队或进度，CSV 同步下载；导出透传当前 Pass/Fail、Site、排序与列筛选模型，遵循当前显示口径。', how: '设置好筛选后导出；Excel 等待作业完成再下载。' },
   { id: 'data.view.states-permissions', t: '空态、错误与权限', d: '未选文件提示去文件列表选择；筛选无结果显示「没有匹配的数据」。文件被删除返回 404 时只清空对应标签。浏览与导出需登录，文件按当前用户隔离。', how: '空表先检查文件与筛选；404 时重新选文件。' },
-  { id: 'data.view.dev.three-row-header', t: '表头统计开关', d: '「表头统计」控制三行表头的显示；Valid 为该列有效读数，Fail 为该测试项失败芯片数（含同时多项失败）。', how: '需要首屏排查无效值和失败规模时开启；它只改变表头，不改变表格数据。', since: '0.9.0' },
+  { id: 'data.view.dev.three-row-header', t: '表头统计开关', d: '「表头统计」控制三行表头的显示；Valid 为该列有效读数，Fail 为该测试项失败的芯片数（含同时多项失败）。', how: '需要首屏排查无效值和失败分布时开启；它只改变表头，不改变表格数据。', since: '0.9.0' },
 ]
 
 export const exportTool: Feat[] = [
