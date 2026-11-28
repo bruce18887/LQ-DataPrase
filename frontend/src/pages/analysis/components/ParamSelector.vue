@@ -13,6 +13,7 @@
       :popper-class="popperClass"
       @change="onParamChange"
       @visible-change="onVisibleChange"
+      @contextmenu="onCopySelected"
     >
       <!-- 高亮片段**在这里**算，不是在 computed 里：`el-select-v2` 的 #default 是逐条
            渲染器，虚拟窗口每帧只渲染十来行（2026-11-13 实测 1723 项的文件上 DOM 里 11 行，
@@ -20,7 +21,10 @@
            给每个匹配项预建 segments 数组，那是性能批 d1146dd 治掉的东西（原注释：1,702 项
            的文件上每次击键建 1,702 份），全量渲染后放回来就是原样回退。 -->
       <template #default="{ item }">
-        <div class="param-option">
+        <div
+          class="param-option"
+          @contextmenu="copyOptionName($event, String(item.label), '参数名')"
+        >
           <span class="param-name">
             <!-- 分段算的是 **label**：EP 自己的兜底渲染的也是 `getLabel(item)`
                  （`select-v2/src/select-dropdown.mjs:110`）。今天 label===String(value)，
@@ -59,6 +63,7 @@
 import { computed, ref } from 'vue'
 
 import { buildSelectView, highlightSegments } from '../../../utils/selectOptions'
+import { copyOptionName } from '../../../utils/clipboard'
 
 const props = withDefaults(defineProps<{
   params: string[]
@@ -111,6 +116,11 @@ function onVisibleChange(visible: boolean) {
 
 function onParamChange(val: string) {
   emit('update:selectedParam', val)
+}
+
+/** 右键已选中的输入框：复制完整参数名。 */
+function onCopySelected(event: MouseEvent) {
+  if (props.selectedParam) void copyOptionName(event, props.selectedParam, '参数名')
 }
 
 /** ◀上一个/下一个▶：推进逻辑只有这一份（父组件曾经还有一份同逻辑副本，

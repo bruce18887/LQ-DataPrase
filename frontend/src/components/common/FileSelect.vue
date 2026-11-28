@@ -22,9 +22,13 @@
     @change="onChange"
     @visible-change="onVisibleChange"
     @clear="onClear"
+    @contextmenu="onCopySelected"
   >
     <template #default="{ item }">
-      <div class="dp-file-option">
+      <div
+        class="dp-file-option"
+        @contextmenu="copyOptionName($event, item.file.filename ?? '', '文件名')"
+      >
         <span class="dp-file-option__name">
           <template v-for="(seg, i) in segmentsFor(item.file.filename ?? '')" :key="i">
             <mark v-if="seg.mark">{{ seg.text }}</mark>
@@ -53,6 +57,7 @@ import {
   normalizeQuery,
 } from './fileSelectModel'
 import { highlightSegments } from '../../utils/selectOptions'
+import { copyOptionName } from '../../utils/clipboard'
 
 type FileSelectSize = 'large' | 'default' | 'small' | ''
 
@@ -152,6 +157,15 @@ function onChange(val: number | number[] | null) {
 }
 function onClear() {
   emit('clear')
+}
+
+/** 右键已选中的输入框：复制完整文件名（下拉选项由 option 自己的 contextmenu 处理）。 */
+function onCopySelected(event: MouseEvent) {
+  const selected = props.modelValue
+  const names = Array.isArray(selected)
+    ? selected.map((id) => props.files.find((f) => f.id === id)?.filename).filter(Boolean).join(', ')
+    : props.files.find((f) => f.id === selected)?.filename ?? ''
+  if (names) void copyOptionName(event, names, '文件名')
 }
 </script>
 

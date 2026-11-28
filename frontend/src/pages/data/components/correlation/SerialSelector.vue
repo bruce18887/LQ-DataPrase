@@ -19,7 +19,7 @@
       :filter-method="filterMethod"
       @update:model-value="$emit('update:modelValue', clamp($event))"
       @keydown.capture="onSelectKeydown"
-      @visible-change="onVisibleChange"
+      @visible-change="onVisibleChangeWithCopy"
     >
       <template #empty>
         <div class="empty-hint">无匹配序列</div>
@@ -41,6 +41,7 @@
 
 <script setup lang="ts">
 import { useSelectFilter } from '../../composables/useSelectFilter'
+import { usePopperOptionCopy } from '../../composables/usePopperOptionCopy'
 
 /**
  * 对比序列选择器：交互与查看数据「搜索测试项」输入框（TestColumnSelector）
@@ -97,6 +98,12 @@ const { selectRef, kw, matches, selectOptions, filterMethod,
   })
 
 void selectRef // 绑模板 ref="selectRef"（noUnusedLocals 需要显式消费一次，同 Site3DChart）
+
+const optionCopy = usePopperOptionCopy('dp-serial-popper', '序列号')
+function onVisibleChangeWithCopy(visible: boolean) {
+  onVisibleChange(visible)
+  optionCopy.sync(visible)
+}
 
 /** 超限裁剪：保留前 N（配合 multiple-limit 双保险） */
 function clamp(sel: number[]): number[] {

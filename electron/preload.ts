@@ -57,6 +57,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setZoomFactor: (factor: number): Promise<void> =>
     ipcRenderer.invoke('set-zoom-factor', factor),
 
+  // ---- Clipboard ------------------------------------------------------------
+  copyText: (text: string): Promise<boolean> => ipcRenderer.invoke('copy-text', text),
+
+  copyImageToClipboard: (dataUrl: string): Promise<boolean> =>
+    ipcRenderer.invoke('copy-image', dataUrl),
+
   // ---- App metadata --------------------------------------------------------
   getAppVersion: (): Promise<string> => ipcRenderer.invoke('get-app-version'),
 

@@ -15,7 +15,7 @@
       :filter-method="filterMethod"
       @update:model-value="$emit('update:modelValue', $event)"
       @keydown.capture="onSelectKeydown"
-      @visible-change="onVisibleChange"
+      @visible-change="onVisibleChangeWithCopy"
     >
       <template #empty>
         <div class="empty-hint">无匹配测试列</div>
@@ -41,6 +41,7 @@
 
 <script setup lang="ts">
 import { useSelectFilter } from '../../composables/useSelectFilter'
+import { usePopperOptionCopy } from '../../composables/usePopperOptionCopy'
 
 /**
  * 显示测试列选择器：复用导出工具「选择参数」的交互模式——
@@ -89,6 +90,12 @@ const { selectRef, kw, matches, selectOptions, filterMethod,
   })
 
 void selectRef // 绑模板 ref="selectRef"（noUnusedLocals 要显式消费一次，同 SerialSelector）
+
+const optionCopy = usePopperOptionCopy('dp-col-popper', '列名')
+function onVisibleChangeWithCopy(visible: boolean) {
+  onVisibleChange(visible)
+  optionCopy.sync(visible)
+}
 </script>
 
 <style scoped>

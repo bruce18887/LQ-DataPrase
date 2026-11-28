@@ -28,7 +28,7 @@
         :filter-method="filterMethod"
         @update:model-value="$emit('update:modelValue', $event)"
         @keydown.capture="onSelectKeydown"
-        @visible-change="onVisibleChange"
+        @visible-change="onVisibleChangeWithCopy"
       >
         <template #footer>
           <div v-if="kw && matches.length > 0" class="match-hint">匹配 {{ matches.length }} 项，按 Enter 全选</div>
@@ -42,6 +42,7 @@
 
 <script setup lang="ts">
 import { useSelectFilter } from '../../composables/useSelectFilter'
+import { usePopperOptionCopy } from '../../composables/usePopperOptionCopy'
 
 interface Props {
   params: string[]
@@ -76,6 +77,12 @@ const { selectRef, kw, matches, selectOptions, filterMethod,
   })
 
 void selectRef // 绑模板 ref="selectRef"（noUnusedLocals 要显式消费一次，同 SerialSelector）
+
+const optionCopy = usePopperOptionCopy('dp-export-param-popper', '参数名')
+function onVisibleChangeWithCopy(visible: boolean) {
+  onVisibleChange(visible)
+  optionCopy.sync(visible)
+}
 </script>
 
 <style scoped>

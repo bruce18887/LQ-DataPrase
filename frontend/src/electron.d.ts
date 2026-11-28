@@ -46,6 +46,12 @@ export interface ElectronAPI {
   /** Open a native save-file dialog. Returns the chosen path or null. */
   saveFileDialog(defaultName?: string): Promise<string | null>
 
+  /** 写系统剪贴板（文本）。file:// 下 navigator.clipboard 不可用，走原生桥。 */
+  copyText(text: string): Promise<boolean>
+
+  /** 写系统剪贴板（PNG data URL）；仅接受 data:image/png;base64, 前缀。 */
+  copyImageToClipboard(dataUrl: string): Promise<boolean>
+
   /** Returns the Electron app version from package.json. */
   getAppVersion(): Promise<string>
 

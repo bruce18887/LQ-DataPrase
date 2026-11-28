@@ -11,6 +11,8 @@
  * 风格统一：所有分析图表共用同一套视觉 token）。
  */
 
+import { copyChartImage } from './chart-clipboard'
+
 /** 非零柱最小渲染高度（Y 轴百分比单位的 0.5% ≈ 450px 图表上的 2.25px） */
 export const MIN_BAR_HEIGHT_PCT = 0.5
 
@@ -142,6 +144,13 @@ export function buildChartToolbox(opts: ChartToolboxOptions): Record<string, unk
   const toolbox: Record<string, unknown> = {
     feature: {
       saveAsImage: { name: opts.name, title: '保存图片', pixelRatio: 2 },
+      // ECharts 6 的 feature.onclick 绑定为 (ecModel, api, iconName)，api 就是图表实例。
+      copyImage: {
+        show: true,
+        title: '复制图片',
+        icon: 'path://M15 1H5a2 2 0 0 0-2 2v11h2V3h10V1zm4 4H9a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H9V7h10v14z',
+        onclick: (_ecModel: unknown, api: any) => { void copyChartImage(api) },
+      },
       ...(opts.extra ?? {}),
     },
   }

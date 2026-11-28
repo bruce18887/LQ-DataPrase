@@ -24,6 +24,7 @@
         :class="{ on: selected.includes(p) }"
         :title="p"
         @click="toggle(p)"
+        @contextmenu="copyOptionName($event, p, '参数名')"
       >{{ p }}</button>
       <div v-if="visibleParams.length === 0" class="chips-empty">无匹配参数</div>
     </div>
@@ -32,6 +33,8 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+
+import { copyOptionName } from '../../../utils/clipboard'
 
 const props = defineProps<{
   /** 全量候选参数（本 tab 文件的带 Limit 参数列表） */

@@ -5,7 +5,7 @@
  * corresponding Electron main-process API (dialog, app, etc.).
  */
 
-import { ipcMain, dialog, app, BrowserWindow } from 'electron'
+import { ipcMain, dialog, app, BrowserWindow, clipboard, nativeImage } from 'electron'
 
 /** 主进程注入的「连哪个后端」桥：读当前状态 / 保存新选择。 */
 export interface ClientConfigBridge {
@@ -38,6 +38,23 @@ export function registerIpcHandlers(
     if (!win) return
     const clamped = Math.min(Math.max(factor, 0.5), 2)
     win.webContents.setZoomFactor(clamped)
+  })
+
+  // ---- Clipboard ------------------------------------------------------------
+  ipcMain.handle('copy-text', (_event, text: unknown) => {
+    if (typeof text !== 'string' || !text) return false
+    clipboard.writeText(text)
+    return true
+  })
+
+  ipcMain.handle('copy-image', (_event, dataUrl: unknown) => {
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) {
+      return false
+    }
+    const image = nativeImage.createFromDataURL(dataUrl)
+    if (image.isEmpty()) return false
+    clipboard.writeImage(image)
+    return true
   })
 
   // ---- App metadata --------------------------------------------------------
