@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { generateReport, downloadBlob, extractFilename, warning, error } = vi.hoisted(() => ({
+const { generateReport, downloadBlob, extractFilename, warning, error, info } = vi.hoisted(() => ({
   generateReport: vi.fn(),
   downloadBlob: vi.fn(),
   extractFilename: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
+  info: vi.fn(),
 }))
 
 vi.mock('../../src/api/index', () => ({ default: {} }))
@@ -15,13 +16,14 @@ vi.mock('../../src/utils/download', () => ({
   extractFilenameFromContentDisposition: extractFilename,
 }))
 vi.mock('element-plus', () => ({
-  ElMessage: { warning, error, info: vi.fn() },
+  ElMessage: { warning, error, info },
 }))
 vi.mock('../../src/utils/error', () => ({
   formatError: () => '请求失败',
   parseBlobError: vi.fn(async () => '批次不存在'),
 }))
 
+import { parseBlobError } from '../../src/utils/error'
 import { useBatchExport } from '../../src/pages/dashboard/composables/useBatchExport'
 
 describe('useBatchExport.exportExcel', () => {
@@ -49,6 +51,8 @@ describe('useBatchExport.exportExcel', () => {
     expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'LOT-1.xlsx')
     expect(warning).not.toHaveBeenCalled()
     expect(error).not.toHaveBeenCalled()
+    // 真实下载通路之后不能再补一句「导出功能开发中」之类的 info 提示。
+    expect(info).not.toHaveBeenCalled()
   })
 
   it('没有 file_id 时只警告、不发请求', async () => {
@@ -74,5 +78,20 @@ describe('useBatchExport.exportExcel', () => {
 
     expect(error).toHaveBeenCalledWith('批次不存在')
     expect(downloadBlob).not.toHaveBeenCalled()
+  })
+
+  it('parseBlobError 返回 null 时回退 formatError', async () => {
+    // Blob 体不是 JSON / 信封里没有可读文案时 parseBlobError 返回 null，
+    // 此时必须落回 formatError，不能把错误吞成静默。
+    vi.mocked(parseBlobError).mockResolvedValueOnce(null)
+    generateReport.mockRejectedValue(new Error('400'))
+    const { exportExcel } = useBatchExport(() => ({
+      batch_name: 'LOT-1',
+      phases: [{ file_id: 11 }],
+    }))
+
+    await exportExcel()
+
+    expect(error).toHaveBeenCalledWith('请求失败')
   })
 })
