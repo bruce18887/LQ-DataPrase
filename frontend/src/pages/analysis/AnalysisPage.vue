@@ -1,6 +1,17 @@
 <template>
   <div>
-    <el-empty v-if="files.length === 0" description="请先在数据管理页面上传数据文件" />
+    <el-alert
+      v-if="filesError"
+      data-testid="analysis-files-error"
+      type="error"
+      :closable="false"
+      show-icon
+      :title="filesError"
+    >
+      <el-button data-testid="analysis-files-retry" size="small" @click="loadFiles">重试</el-button>
+    </el-alert>
+
+    <el-empty v-else-if="files.length === 0" description="请先在数据管理页面上传数据文件" />
 
     <!-- 每个 tab 各自选文件、各自筛数据：页头不再有全局文件选择 -->
     <el-tabs v-else v-model="activeTab" type="border-card">
@@ -38,6 +49,7 @@
  */
 import { ref, onActivated, watch } from 'vue'
 import { datafilesApi } from '../../api/datafiles'
+import { formatError } from '../../utils/error'
 import { useAnalysisStore } from '../../stores/analysis'
 import SingleParamTab from './components/SingleParamTab.vue'
 import WaferMapPanel from './components/WaferMapPanel.vue'
@@ -47,6 +59,7 @@ import CorrelationToolsTab from './components/CorrelationToolsTab.vue'
 const analysisStore = useAnalysisStore()
 
 const files = ref<any[]>([])
+const filesError = ref('')
 const activeTab = ref(analysisStore.activeTab)
 
 // 「进入即拉」只挂 onActivated（同 `DataManagement.vue` 的口径）：本页被
@@ -67,8 +80,11 @@ async function loadFiles() {
     // 避免 page_size=9999 的全量列表序列化开销。include_error 保持旧下拉的可见范围。
     const { data } = await datafilesApi.getOptions({ include_error: 1 })
     files.value = Array.isArray(data) ? data : data.results || []
-  } catch {
-    // silently fail
+    filesError.value = ''
+  } catch (e) {
+    // 全局拦截器会弹一次 toast；这里保留页面内错误态与重试入口，
+    // 让用户能区分「没有数据」和「请求失败」。
+    filesError.value = formatError(e, '文件列表加载失败，请重试')
   }
 }
 
