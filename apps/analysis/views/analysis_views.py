@@ -1,6 +1,7 @@
-"""单文件分析中带视图层过滤链的四个端点（histogram / wafer_map / multi_lot /
-correlation）。
+"""单文件分析中带视图层过滤链的三个端点（histogram / wafer_map / multi_lot）。
 
+带过滤链的第四个端点（``correlation``，单参数散点）在 ``correlation_scatter_views``
+里——它需要「先去重再筛选」的 die 口径，单独成文件才放得进 600 行上限。
 四个「解析 → 校验 → 调 service → 序列化」的薄壳动作（serial_distribution / cpk /
 qqplot / uph）在 ``param_actions`` 里，两文件序列相关性（file_correlation*）三端点
 在 ``file_correlation_views`` 里，均以 mixin 形式合入本 ViewSet（600 行上限）——
