@@ -17,6 +17,11 @@ import type {
   SpcCapabilityResponse,
   SpcImrResponse,
 } from '../../src/types'
+import type { ExclusionRule } from '../../src/pages/analysis/exclusionRules'
+
+const exclusions: ExclusionRule[] = [
+  { kind: 'serials', serials: [1, 'S003'], serial_col: 'Serial_No' },
+]
 
 function capabilityPoint(extra: Partial<SpcCapabilityPoint> = {}): SpcCapabilityPoint {
   return {
@@ -63,36 +68,77 @@ function capabilityResponse(points: SpcCapabilityPoint[]): SpcCapabilityResponse
   }
 }
 
+// Static snapshot from compute_imr on Serial_No=S001..S020 and
+// P=[10, 11] * 9 + [10, 15]. Kept literal so Vitest has no Python/Django dependency.
+const imrFixture: SpcImrResponse = {
+  file_id: 1,
+  filename: 'x.csv',
+  param: 'P',
+  excluded_row_count: 0,
+  bin1_only: false,
+  points: [
+    { row_index: 0, serial: 'S001', value: 10, beyond_i_limit: false },
+    { row_index: 1, serial: 'S002', value: 11, beyond_i_limit: false },
+    { row_index: 2, serial: 'S003', value: 10, beyond_i_limit: false },
+    { row_index: 3, serial: 'S004', value: 11, beyond_i_limit: false },
+    { row_index: 4, serial: 'S005', value: 10, beyond_i_limit: false },
+    { row_index: 5, serial: 'S006', value: 11, beyond_i_limit: false },
+    { row_index: 6, serial: 'S007', value: 10, beyond_i_limit: false },
+    { row_index: 7, serial: 'S008', value: 11, beyond_i_limit: false },
+    { row_index: 8, serial: 'S009', value: 10, beyond_i_limit: false },
+    { row_index: 9, serial: 'S010', value: 11, beyond_i_limit: false },
+    { row_index: 10, serial: 'S011', value: 10, beyond_i_limit: false },
+    { row_index: 11, serial: 'S012', value: 11, beyond_i_limit: false },
+    { row_index: 12, serial: 'S013', value: 10, beyond_i_limit: false },
+    { row_index: 13, serial: 'S014', value: 11, beyond_i_limit: false },
+    { row_index: 14, serial: 'S015', value: 10, beyond_i_limit: false },
+    { row_index: 15, serial: 'S016', value: 11, beyond_i_limit: false },
+    { row_index: 16, serial: 'S017', value: 10, beyond_i_limit: false },
+    { row_index: 17, serial: 'S018', value: 11, beyond_i_limit: false },
+    { row_index: 18, serial: 'S019', value: 10, beyond_i_limit: false },
+    { row_index: 19, serial: 'S020', value: 15, beyond_i_limit: true },
+  ],
+  moving_ranges: [
+    { row_index: 1, value: 1, beyond_mr_limit: false },
+    { row_index: 2, value: 1, beyond_mr_limit: false },
+    { row_index: 3, value: 1, beyond_mr_limit: false },
+    { row_index: 4, value: 1, beyond_mr_limit: false },
+    { row_index: 5, value: 1, beyond_mr_limit: false },
+    { row_index: 6, value: 1, beyond_mr_limit: false },
+    { row_index: 7, value: 1, beyond_mr_limit: false },
+    { row_index: 8, value: 1, beyond_mr_limit: false },
+    { row_index: 9, value: 1, beyond_mr_limit: false },
+    { row_index: 10, value: 1, beyond_mr_limit: false },
+    { row_index: 11, value: 1, beyond_mr_limit: false },
+    { row_index: 12, value: 1, beyond_mr_limit: false },
+    { row_index: 13, value: 1, beyond_mr_limit: false },
+    { row_index: 14, value: 1, beyond_mr_limit: false },
+    { row_index: 15, value: 1, beyond_mr_limit: false },
+    { row_index: 16, value: 1, beyond_mr_limit: false },
+    { row_index: 17, value: 1, beyond_mr_limit: false },
+    { row_index: 18, value: 1, beyond_mr_limit: false },
+    { row_index: 19, value: 5, beyond_mr_limit: true },
+  ],
+  limits: {
+    mr_bar: 1.2105263157894737,
+    i_cl: 10.7,
+    i_ucl: 13.919484882418812,
+    i_lcl: 7.480515117581186,
+    mr_cl: 1.2105263157894737,
+    mr_ucl: 3.9547894736842104,
+    mr_lcl: 0,
+    sigma_hat: 1.0731616274729379,
+  },
+  violations: [
+    { kind: 'I', row_index: 19, reason: 'above_ucl', value: 15 },
+    { kind: 'MR', row_index: 19, reason: 'above_ucl', value: 5 },
+  ],
+  insufficient_data: false,
+  sampling: { total_points: 20, returned_points: 20, downsampled: false },
+}
+
 function imrResponse(extra: Partial<SpcImrResponse> = {}): SpcImrResponse {
-  return {
-    file_id: 1,
-    filename: 'x.csv',
-    param: 'P',
-    excluded_row_count: 0,
-    bin1_only: false,
-    points: [
-      { row_index: 0, serial: 'S001', value: 10 },
-      { row_index: 2, serial: 'S003', value: 10.4, beyond_i_limit: true },
-    ],
-    moving_ranges: [
-      { row_index: 1, value: 0.2 },
-      { row_index: 2, value: 0.3, beyond_mr_limit: true },
-    ],
-    limits: {
-      i_cl: 10.1,
-      i_ucl: 10.5,
-      i_lcl: 9.7,
-      mr_bar: 0.25,
-      mr_cl: 0.25,
-      mr_ucl: 0.5,
-      mr_lcl: 0,
-      sigma_hat: 0.2,
-    },
-    violations: [{ kind: 'MR', row_index: 2, reason: 'MR > UCL', value: 0.3 }],
-    insufficient_data: false,
-    sampling: { total_points: 2, returned_points: 2, downsampled: false },
-    ...extra,
-  }
+  return { ...imrFixture, ...extra }
 }
 
 beforeEach(() => post.mockReset())
@@ -100,15 +146,19 @@ beforeEach(() => post.mockReset())
 describe('SPC request builders', () => {
   it('builds the exact capability request payload', () => {
     expect(buildSpcCapabilityRequest({
-      fileId: 7, param: 'P', bucketSize: 100, bin1Only: true, exclusions: [],
+      fileId: 7, param: 'P', bucketSize: 100, bin1Only: true, exclusions,
     })).toEqual({
-      file_id: 7, param: 'P', bucket_size: 100, bin1_only: true, exclusions: [],
+      file_id: 7, param: 'P', bucket_size: 100, bin1_only: true,
+      exclusions: [{ kind: 'serials', serials: [1, 'S003'], serial_col: 'Serial_No' }],
     })
   })
 
   it('builds the exact I-MR request payload without bucket size', () => {
-    expect(buildSpcImrRequest({ fileId: 7, param: 'P', bin1Only: false, exclusions: [] }))
-      .toEqual({ file_id: 7, param: 'P', bin1_only: false, exclusions: [] })
+    expect(buildSpcImrRequest({ fileId: 7, param: 'P', bin1Only: false, exclusions }))
+      .toEqual({
+        file_id: 7, param: 'P', bin1_only: false,
+        exclusions: [{ kind: 'serials', serials: [1, 'S003'], serial_col: 'Serial_No' }],
+      })
   })
 })
 
@@ -140,10 +190,11 @@ describe('SPC chart models', () => {
   it('maps I-MR categories, values, limits and violations', () => {
     const response = imrResponse()
     expect(imrChartModel(response)).toEqual({
-      iCategories: [1, 3],
-      iValues: [10, 10.4],
-      mrCategories: [2, 3],
-      mrValues: [0.2, 0.3],
+      iCategories: Array.from({ length: 20 }, (_, index) => index + 1),
+      iValues: [10, 11, 10, 11, 10, 11, 10, 11, 10, 11,
+        10, 11, 10, 11, 10, 11, 10, 11, 10, 15],
+      mrCategories: Array.from({ length: 19 }, (_, index) => index + 2),
+      mrValues: [...Array<number>(18).fill(1), 5],
       limits: response.limits,
       violations: response.violations,
     })
@@ -169,7 +220,7 @@ describe('SPC summaries', () => {
 describe('SPC analysis API', () => {
   it('posts capability payloads and forwards Axios config', () => {
     const payload = buildSpcCapabilityRequest({
-      fileId: 7, param: 'P', bucketSize: 100, bin1Only: true, exclusions: [],
+      fileId: 7, param: 'P', bucketSize: 100, bin1Only: true, exclusions,
     })
     const config: AxiosRequestConfig = { timeout: 1234 }
     const result = Promise.resolve({ data: capabilityResponse([]) })
@@ -180,7 +231,7 @@ describe('SPC analysis API', () => {
   })
 
   it('posts I-MR payloads and forwards Axios config', () => {
-    const payload = buildSpcImrRequest({ fileId: 7, param: 'P', bin1Only: false, exclusions: [] })
+    const payload = buildSpcImrRequest({ fileId: 7, param: 'P', bin1Only: false, exclusions })
     const config: AxiosRequestConfig = { timeout: 2345 }
     const result = Promise.resolve({ data: imrResponse() })
     post.mockReturnValue(result)
