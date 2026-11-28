@@ -29,7 +29,10 @@ function formatLogMessage(level: string, args: unknown[]): string {
   return `[${new Date().toISOString()}] [${level}] ${message}\n`
 }
 
-/** 超过 maxBytes 时把 main.log 滚到 .1，旧档顺移，最旧的一份删除。 */
+/**
+ * 超过 maxBytes 时把 main.log 滚到 .1，旧档顺移，最旧的一份删除。
+ * 判定发生在 append 之前，所以磁盘上界 ≈ maxBytes + 单条日志（本次写完才可能超标）。
+ */
 function rotate(file: string, maxBytes: number, keep: number): void {
   let size = 0
   try {
@@ -47,13 +50,15 @@ function rotate(file: string, maxBytes: number, keep: number): void {
     try {
       fs.renameSync(`${file}.${i}`, `${file}.${i + 1}`)
     } catch {
-      // 源档不存在
+      // 源档不存在，或目标档被占用（杀软/编辑器打开 → EPERM/EBUSY）：
+      // 跳过这一代顺移，下次轮转再试。
     }
   }
   try {
     fs.renameSync(file, `${file}.1`)
   } catch {
-    // 忍痛丢弃本轮轮转，下一次 append 继续写原文件
+    // 目标被占用（同上）或源已不在：被占用则本轮不轮转，继续写原文件，下次 append 再试。
+    // 不要在 catch 里 console.warn——warn 被 main.ts 包装回本 logger，会自我递归。
   }
 }
 
