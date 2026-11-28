@@ -157,15 +157,42 @@ function fakeImrTheme() {
   }
 }
 
+/** test_spc_imr.py 的 MR-only 场景：compute_imr(df, 'P', max_points=20) 精确响应快照。 */
 function downsampledImrFixture(): SpcImrResponse {
-  const fixture = imrFixture()
-  const mrViolation = fixture.violations.find((violation) => violation.kind === 'MR')!
-  const legacyViolation = fixture.violations.find((violation) => violation.kind === 'I' && violation.row_index === 17)!
   return {
-    ...fixture,
-    points: fixture.points.filter((point) => point.row_index !== mrViolation.row_index),
-    violations: [{ ...mrViolation, serial: 'MR-SERIAL-002' }, legacyViolation],
-    sampling: { ...fixture.sampling, returned_points: fixture.points.length - 1, downsampled: true },
+    file_id: 1, filename: 'x.csv', param: 'P', excluded_row_count: 0, bin1_only: false,
+    points: [
+      { row_index: 0, serial: 'S001', value: -1, beyond_i_limit: false }, { row_index: 5, serial: 'S006', value: 1, beyond_i_limit: false },
+      { row_index: 10, serial: 'S011', value: -1, beyond_i_limit: false }, { row_index: 15, serial: 'S016', value: 1, beyond_i_limit: false },
+      { row_index: 20, serial: 'S021', value: -1, beyond_i_limit: false }, { row_index: 26, serial: 'S027', value: -1, beyond_i_limit: false },
+      { row_index: 31, serial: 'S032', value: 1, beyond_i_limit: false }, { row_index: 36, serial: 'S037', value: -1, beyond_i_limit: false },
+      { row_index: 41, serial: 'S042', value: 1, beyond_i_limit: false }, { row_index: 46, serial: 'S047', value: -1, beyond_i_limit: false },
+      { row_index: 52, serial: 'S053', value: -1, beyond_i_limit: false }, { row_index: 57, serial: 'S058', value: 1, beyond_i_limit: false },
+      { row_index: 62, serial: 'S063', value: -1, beyond_i_limit: false }, { row_index: 67, serial: 'S068', value: 1, beyond_i_limit: false },
+      { row_index: 72, serial: 'S073', value: -1, beyond_i_limit: false }, { row_index: 78, serial: 'S079', value: -1, beyond_i_limit: false },
+      { row_index: 83, serial: 'S084', value: 1, beyond_i_limit: false }, { row_index: 88, serial: 'S089', value: -1, beyond_i_limit: false },
+      { row_index: 93, serial: 'S094', value: 1, beyond_i_limit: false }, { row_index: 99, serial: 'S100', value: 1, beyond_i_limit: false },
+    ],
+    moving_ranges: [
+      { row_index: 1, value: 2, beyond_mr_limit: false }, { row_index: 6, value: 2, beyond_mr_limit: false },
+      { row_index: 11, value: 2, beyond_mr_limit: false }, { row_index: 16, value: 2, beyond_mr_limit: false },
+      { row_index: 21, value: 2, beyond_mr_limit: false }, { row_index: 26, value: 2, beyond_mr_limit: false },
+      { row_index: 31, value: 2, beyond_mr_limit: false }, { row_index: 37, value: 2, beyond_mr_limit: false },
+      { row_index: 42, value: 2, beyond_mr_limit: false }, { row_index: 47, value: 2, beyond_mr_limit: false },
+      { row_index: 51, value: 7, beyond_mr_limit: true }, { row_index: 52, value: 2.5, beyond_mr_limit: false },
+      { row_index: 57, value: 2, beyond_mr_limit: false }, { row_index: 62, value: 2, beyond_mr_limit: false },
+      { row_index: 68, value: 2, beyond_mr_limit: false }, { row_index: 73, value: 2, beyond_mr_limit: false },
+      { row_index: 78, value: 2, beyond_mr_limit: false }, { row_index: 83, value: 2, beyond_mr_limit: false },
+      { row_index: 88, value: 2, beyond_mr_limit: false }, { row_index: 93, value: 2, beyond_mr_limit: false },
+      { row_index: 99, value: 2, beyond_mr_limit: false },
+    ],
+    limits: {
+      mr_bar: 2.0606060606060606, i_cl: 0, i_ucl: 5.48033526756931, i_lcl: -5.48033526756931,
+      mr_cl: 2.0606060606060606, mr_ucl: 6.731999999999999, mr_lcl: 0, sigma_hat: 1.8267784225231034,
+    },
+    violations: [{ kind: 'MR', row_index: 51, serial: 'S052', reason: 'above_ucl', value: 7 }],
+    insufficient_data: false,
+    sampling: { total_points: 100, returned_points: 20, downsampled: true },
   }
 }
 
@@ -407,6 +434,16 @@ describe('SPC 中性空态与纯投影行为', () => {
     expect(option.yAxis[1].max).toBeGreaterThan(Math.max(...mrValues, limits.mr_ucl))
   })
 
+  it('limits=null 时不画控制线，异常散点坐标仍完整保留', async () => {
+    const { buildImrChartOption } = await scriptExports('components/spc/ImrChart.vue')
+    const fixture = { ...imrFixture(), limits: null, insufficient_data: true }
+    const option = buildImrChartOption(fixture, fakeImrTheme())
+    expect(option.series[0]).not.toHaveProperty('markLine')
+    expect(option.series[1]).not.toHaveProperty('markLine')
+    expect(option.series[2].data).toEqual([[2, 10], [16, -8]])
+    expect(option.series[3].data).toEqual([[2, 10], [3, 10], [16, 8], [17, 8]])
+  })
+
   it('轴域无有限值时返回 null', async () => {
     const { calculateImrAxisBounds } = await scriptExports('components/spc/ImrChart.vue')
     expect(calculateImrAxisBounds([Number.NaN, Infinity, -Infinity], [])).toBeNull()
@@ -480,14 +517,23 @@ describe('SPC 中性空态与纯投影行为', () => {
     expect(formatDetailValue(0)).toBe('0')
   })
 
-  it('降采样 MR 明细优先 violation.serial，旧响应无 serial 时仍回退 points', async () => {
+  it('降采样 MR 明细使用当前行 Serial，point51 不在返回 points', async () => {
     const { imrDetailRows } = await import('../../src/pages/analysis/components/spc/spcPresentation')
     const fixture = downsampledImrFixture()
-    expect(fixture.points.map((point) => point.row_index)).not.toContain(fixture.violations[0].row_index)
+    expect(fixture.points.map((point) => point.row_index)).not.toContain(51)
     expect(imrDetailRows(fixture)).toEqual([
-      { kind: 'MR', row_number: 3, serial: 'MR-SERIAL-002', value: '10', reason: '高于 UCL' },
-      { kind: 'I', row_number: 18, serial: 'S018', value: '-8', reason: '低于 LCL' },
+      { kind: 'MR', row_number: 52, serial: 'S052', value: '7', reason: '高于 UCL' },
     ])
+  })
+
+  it('旧 I-MR 响应缺少 violation.serial 时回退到对应 point Serial', async () => {
+    const { imrDetailRows } = await import('../../src/pages/analysis/components/spc/spcPresentation')
+    const fixture = imrFixture()
+    const legacyViolation = fixture.violations.find((violation) => violation.kind === 'I' && violation.row_index === 17)!
+    delete legacyViolation.serial
+    expect(imrDetailRows(fixture)).toContainEqual({
+      kind: 'I', row_number: 18, serial: 'S018', value: '-8', reason: '低于 LCL',
+    })
   })
 })
 
