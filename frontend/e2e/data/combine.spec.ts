@@ -19,21 +19,21 @@ import { cleanupQuiet, deleteFilesByNameQuiet } from '../helpers/cleanup'
  * 因此测试以「删除批次」收尾即完成清理。
  */
 
-/** 等 prefix 对应的单文件全部注册完成（el-upload 逐文件并发，不能只等第一条 toast）。 */
-async function waitForUploadedFiles(page: Page, prefix: string, count: number): Promise<void> {
+/** 等本轮 ts 对应的单文件全部注册完成（el-upload 逐文件并发，不能只等第一条 toast）。 */
+async function waitForUploadedFiles(page: Page, prefix: string, ts: number, count: number): Promise<void> {
   const token = await page.evaluate(() => localStorage.getItem('access_token'))
   expect(token, '上传后应仍有登录 token').toBeTruthy()
   const headers = { Authorization: `Bearer ${token}` }
   await expect.poll(async () => {
     const resp = await page.request.get(
       `/api/v1/files/?page_size=9999&search=${encodeURIComponent(prefix)}`,
-      { headers, failOnStatusCode: false, timeout: 30_000 },
+      { headers, failOnStatusCode: false, timeout: 15_000 },
     )
-    if (!resp.ok()) return -1
+    if (!resp.ok()) throw new Error(`GET /api/v1/files/ failed: ${resp.status()}`)
     const body = await resp.json()
     const rows: Array<{ filename?: string }> = Array.isArray(body) ? body : (body.results ?? [])
-    return rows.filter((r) => (r.filename ?? '').startsWith(`e2e_${prefix}_`)).length
-  }, { timeout: 60_000, intervals: [250, 500, 1000] }).toBe(count)
+    return rows.filter((r) => (r.filename ?? '').startsWith(`e2e_${prefix}_${ts}_`)).length
+  }, { timeout: 45_000, intervals: [250, 500, 1000] }).toBe(count)
 }
 
 /** 上传 n 个唯一命名的单文件，返回临时文件路径列表 */
@@ -52,7 +52,7 @@ async function uploadSingles(page: Page, prefix: string, count: number): Promise
       await page.locator('button').filter({ hasText: '上传文件' }).click()
     }
     await uploadMultipleFiles(page, paths)
-    await waitForUploadedFiles(page, prefix, count)
+    await waitForUploadedFiles(page, prefix, ts, count)
     return paths
   } catch (error) {
     for (const p of paths) cleanupQuiet(p)
