@@ -77,6 +77,7 @@
 | QA-01 | P0 | 确认 | 测试池退化阈值未接入退出码 |
 | QA-02 | P1 | 确认 | 当前树缺最终全量测试证据，已知后端时序 flake 未清零 |
 | QA-03 | P1 | 确认 | Electron 只有模拟环境测试，缺真实安装包生命周期验收 |
+| QA-04 | P1 | 已签认残余 | 并发 DELETE + 上传时 `import_or_refresh_file` 的读后写事务可能撞 SQLite `SQLITE_BUSY_SNAPSHOT`（upload 500）；e2e 已用测试等待规避，产品未修；Batch A 四槽池为唯一判定轮，若再现则升 P0 |
 | OPS-01 | P1 | 确认 | Linux 正式部署形态与线上实际形态不一致，CI 不覆盖 Linux 服务器形态 |
 | OPS-02 | P1 | 确认 | 备份恢复、media 保留和不可逆迁移演练不足 |
 | OPS-03 | P1 | 确认 | 作业队列无界，超时不一定真正停止 RUNNING 作业 |
@@ -380,6 +381,17 @@
 - 发布产物提供 SHA-256 校验。
 - 明确手动升级频率、公告责任人和失败回退方式。
 - 若转公网分发，再评估代码签名和自动更新。
+
+### 4.16 QA-04：并发删除 + 上传的残余写竞争（已签认）
+
+- **证据**：2026-11-28 四槽池 `data/combine.spec.ts` 的 22 文件上传与 finally 的逐文件 DELETE 并发，
+  `/api/v1/upload/` 500 + `database is locked`；traceback `apps/datafiles/views/file_views.py:441`
+  → `apps/datafiles/views/import_coordinator.py:173`。
+- **根因**：`import_or_refresh_file` 在 WAL 下先读后写，另一连接提交后升级写锁得到
+  `SQLITE_BUSY_SNAPSHOT`，`busy_timeout` 不覆盖这一种。
+- **处置**：e2e 侧已改为等全部上传注册完成再断言/清理（`combine.spec.ts`）；
+  产品侧并发写竞争留作 1.0 已知限制（P1），后续修复必须带「并发 DELETE + 上传」的后端回归。
+- **升级条件**：Batch A 出口四槽全量若再出现 upload 500 / `database is locked`，升 P0 并在本批补产品修复。
 
 ## 5. 1.0 发布门禁建议
 
