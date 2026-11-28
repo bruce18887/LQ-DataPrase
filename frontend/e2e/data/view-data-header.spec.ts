@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { SEEDED_FILES } from '../fixtures/test-data'
 import { openViewTab } from '../helpers/viewTab'
+import { enableHeaderCounts } from '../helpers/headerCounts'
 
 /**
  * T3：查看数据表头的三行布局（真实渲染判据）。
@@ -34,6 +35,7 @@ async function scrollGridUntil(page: Page, probe: string) {
 
 async function readThreeLineHeader(page: Page) {
   await openViewTab(page, SEEDED_FILES.CTA8280F_FT)
+  await enableHeaderCounts(page)
   await expect(page.locator('.ag-row').first()).toBeVisible({ timeout: 30_000 })
   // 系统列在前，有规格+计数的测试列首屏在横向视口外（表头虚拟化），先滚到它渲染。
   // 固定列（Kelvin_VIN 是该种子文件第一个带限值的测试项）让几何断言与具体单元格绑定，
@@ -88,12 +90,11 @@ for (const theme of ['light', 'night'] as const) {
       const lines = text.split('\n')
       expect(lines.length, `表头应为三行，实际：${JSON.stringify(text)}`).toBe(3)
       expect(lines[1]).toMatch(/^\[.+, .+\]$/)
-      expect(lines[2]).toMatch(/^Valid \d+ · Only Fail \d+$/)
-      // 真实行盒：名称、规格各占一行；计数行（Valid 10000 · Only Fail 65）在 150px
-      // 列宽下（文本区实测 117px）折成两行 ⇒ 共 4 个行盒。三行文本必须完整渲染不裁切，
-      // 所以这里钉精确的 4 而不是放宽成 >=3（精确三行文本的 3 个行盒由
-      // view-data-header-counts.spec.ts 的短计数夹具承担）。
-      expect(geom.length, '真实行盒：名称/规格各一行 + 计数行折两行').toBe(4)
+      expect(lines[2]).toMatch(/^Valid \d+ · Fail \d+$/)
+      // 真实行盒：名称、规格、计数各占一行。2026-11-28 标签从
+      //「Only Fail」缩成「Fail」后，种子文件的计数行（Valid 10000 · Fail 65）
+      // 在 150px 列宽（文本区 117px）下不再折行 ⇒ 精确 3 个行盒。
+      expect(geom.length, '真实行盒：名称/规格/计数各一行').toBe(3)
       expect(styles.firstLineSize).toBeGreaterThan(styles.baseSize)
       expect(styles.firstLineColor, '首行与次行不能同色').not.toBe(styles.baseColor)
       expect(width, '默认列宽应为 150px（v35 无 defaultColWidth，不配会退回 200）').toBe(150)

@@ -7,6 +7,7 @@ import { uploadFile } from '../helpers/upload'
 import { cleanupQuiet, deleteFilesByNameQuiet } from '../helpers/cleanup'
 import { loginAs } from '../helpers/auth'
 import { openViewTab } from '../helpers/viewTab'
+import { enableHeaderCounts } from '../helpers/headerCounts'
 
 const PREFIX = 'e2e_hdr_count_'
 const CSV = [
@@ -73,15 +74,16 @@ test.describe('查看数据表头普查计数', { tag: ['@p2', '@data'] }, () =>
 
   test('A/B 表头显示固定全文件计数', async ({ page }) => {
     await openViewTab(page, filename)
+    await enableHeaderCounts(page)
     await expect(page.locator('.ag-row').first()).toBeVisible({ timeout: 30_000 })
     // A/B 在系统列右侧，先横向滚到表头虚拟窗口里
     await scrollHeaderUntil(page, '.ag-header-cell[col-id="B"]')
     const aHeader = page.locator('.ag-header-cell[col-id="A"]')
     const bHeader = page.locator('.ag-header-cell[col-id="B"]')
-    await expect(aHeader).toContainText('Valid 3 · Only Fail 1')
-    await expect(bHeader).toContainText('Valid 2 · Only Fail 1')
-    // 短计数（一位数）在 150px 内不折行 ⇒ 真实行盒恰好三行；种子文件的长计数会折行，
-    // 那条几何断言在 view-data-header.spec.ts 里（4 个行盒）。
+    await expect(aHeader).toContainText('Valid 3 · Fail 1')
+    await expect(bHeader).toContainText('Valid 2 · Fail 1')
+    // 短计数（一位数）在 150px 内不折行 ⇒ 真实行盒恰好三行；种子文件的长计数
+    // 同样三行的几何断言在 view-data-header.spec.ts 里。
     const boxes = await aHeader.locator('.ag-header-cell-text').evaluate((el) => {
       const node = el.firstChild as Text
       const s = node.textContent ?? ''
