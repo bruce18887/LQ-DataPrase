@@ -40,6 +40,7 @@ export type TabFilterPayload = {
 }
 
 const DEBOUNCE_MS = 250
+const EMPTY_FILTERS: TabFilterPayload = {}
 
 export function useTabFileParams(opts: {
   ctx: TabFileCtx
@@ -58,10 +59,18 @@ export function useTabFileParams(opts: {
   // （含过期分支）不得熄灭仍在途方的加载态。
   let loadSeq = 0
   let inflight = 0
+  let lastLoadKey: string | null = null
+
+  /** 一次读取当前文件与筛选口径；同一个快照同时用于派发和去重。 */
+  function requestSnapshot() {
+    const fileId = ctx.fileId.value
+    const filterPayload = filters ? filters() : EMPTY_FILTERS
+    return { fileId, filterPayload, key: `${fileId}:${JSON.stringify(filterPayload)}` }
+  }
 
   async function loadParams() {
     const mySeq = ++loadSeq
-    const fileId = ctx.fileId.value
+    const { fileId, filterPayload, key } = requestSnapshot()
     // 预设参数必须在清空前捕获：仪表板跳转会先把目标参数写进 store
     const preset = ctx.selectedParam?.value || ''
     if (!fileId) {
@@ -78,10 +87,11 @@ export function useTabFileParams(opts: {
     // 预设值已在上方记下，响应回来后按新列表重新选中
     if (ctx.selectedParam) ctx.selectedParam.value = ''
     inflight++
+    lastLoadKey = key
     try {
       const { data } = await api.post('/analysis/histogram/', {
         file_id: fileId,
-        ...(filters ? filters() : {}),
+        ...filterPayload,
       })
       // 过期响应守卫：换文件（file_id 变了）或同文件换了筛选口径（序号变了）
       // 的慢响应都不能用自己的列表覆盖当前选择
@@ -104,6 +114,10 @@ export function useTabFileParams(opts: {
   /** 开关变化 → 防抖重取列表（列表本身按开关收缩） */
   function scheduleRefresh() {
     if (refreshTimer) clearTimeout(refreshTimer)
+    refreshTimer = null
+    // 文件 watcher 可能刚派发了当前口径；随后程序化清规则触发的 deep watch
+    // 不能再排一次相同请求。用户真正改变筛选时 key 不同，仍按 250ms 防抖重取。
+    if (requestSnapshot().key === lastLoadKey) return
     refreshTimer = setTimeout(() => {
       refreshTimer = null
       loadParams()

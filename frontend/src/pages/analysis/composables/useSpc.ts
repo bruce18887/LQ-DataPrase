@@ -1,4 +1,4 @@
-import { computed, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, watch, type Ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { analysisApi } from '../../../api/analysis'
 import { useAsyncData } from '../../../composables/useAsyncData'
@@ -71,7 +71,13 @@ export function useSpc(files: Ref<DataFile[]>) {
     ))
   }
 
+  let disposed = false
+  onScopeDispose(() => {
+    disposed = true
+  })
+
   const dispatchReload = useCoalescedCall(async () => {
+    if (disposed) return
     await Promise.all([loadCapability(), loadImr()])
   }, 150)
 

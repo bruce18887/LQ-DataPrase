@@ -362,6 +362,22 @@ describe('useSpc 请求失效', () => {
     expect(capabilityCalls).toHaveLength(1)
     expect(imrCalls).toHaveLength(1)
   })
+
+  it('scope 销毁后不执行 trailing 窗口内的 reload', async () => {
+    const { spc } = await setup()
+
+    spc.reload()
+    const capabilityCount = capabilityCalls.length
+    const imrCount = imrCalls.length
+    expect(capabilityCount).toBe(1)
+    expect(imrCount).toBe(1)
+
+    scope.stop()
+    await vi.advanceTimersByTimeAsync(150)
+
+    expect(capabilityCalls).toHaveLength(capabilityCount)
+    expect(imrCalls).toHaveLength(imrCount)
+  })
 })
 
 describe('useSpc 文件级排除规则', () => {
@@ -382,8 +398,9 @@ describe('useSpc 文件级排除规则', () => {
     await nextTick()
     expect(spc.selectedParam.value, '新文件参数列表应恢复 P').toBe('P')
     expect(store.fileId).toBe(2)
-    await vi.advanceTimersByTimeAsync(150)
+    await vi.advanceTimersByTimeAsync(250)
 
+    expect(histogramCalls, '程序化清空排除规则不应重复派发相同筛选载荷').toHaveLength(2)
     expect(capabilityCalls).toHaveLength(2)
     expect(imrCalls).toHaveLength(2)
     expect(capabilityCalls[1].payload).toEqual({
