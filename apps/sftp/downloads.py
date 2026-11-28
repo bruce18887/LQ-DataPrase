@@ -17,6 +17,7 @@
 import json
 import logging
 import os
+import re
 import time
 from contextlib import contextmanager
 
@@ -57,6 +58,52 @@ def batch_download_dir(user, remote_path):
         user, os.path.basename(remote_path.rstrip('/')) or 'download')
 
 
+# 远端目录递归深度上限：异常/恶意结构不能让 collect_files 无限递归。
+MAX_REMOTE_DEPTH = 32
+
+_WINDOWS_DRIVE = re.compile(r'^[A-Za-z]:')
+
+
+def is_safe_rel_name(name: str) -> bool:
+    """单个远端路径分段是否可安全落盘。
+
+    拒绝 ``.``/``..``、空名、绝对路径、Windows 盘符、正/反斜杠与 NUL。
+    远端用 ``/`` 作分隔符，因此任何分段内的 ``/`` 或 ``\\`` 都是异常输入。
+    """
+    if not name or name in ('.', '..'):
+        return False
+    if '\x00' in name:
+        return False
+    if name.startswith('/') or name.startswith('\\'):
+        return False
+    if _WINDOWS_DRIVE.match(name):
+        return False
+    if '/' in name or '\\' in name:
+        return False
+    return True
+
+
+def safe_local_file_path(local_dir: str, rel_path: str):
+    """把不可信 ``rel_path`` 落到 ``local_dir`` 内；非法返回 ``None``。
+
+    第一道按分段拒绝非法名；第二道用 ``realpath`` + ``commonpath`` 兜住
+    符号链接等真实路径逃逸。Windows 跨盘时 ``commonpath`` 抛 ``ValueError``，
+    与越界同判。
+    """
+    parts = rel_path.split('/')
+    if not parts or any(not is_safe_rel_name(part) for part in parts):
+        return None
+    root = os.path.realpath(local_dir)
+    target = os.path.realpath(os.path.join(root, *parts))
+    try:
+        common = os.path.commonpath([root, target])
+    except ValueError:
+        return None
+    if os.path.normcase(common) != os.path.normcase(root):
+        return None
+    return target
+
+
 def collect_files(sftp, remote_dir, result, rel_prefix, only_data, depth=0):
     """递归收集远端文件（原地 append 到 `result`）。
 
@@ -71,6 +118,11 @@ def collect_files(sftp, remote_dir, result, rel_prefix, only_data, depth=0):
     from apps.datafiles.views import _is_summary_csv
 
     remote_dir = remote_dir.rstrip('/')
+    if depth > MAX_REMOTE_DEPTH:
+        logger.warning(
+            "SFTP listdir depth limit %s reached at %s",
+            MAX_REMOTE_DEPTH, remote_dir)
+        return
     try:
         attrs = sftp.listdir_attr(remote_dir)
     except Exception as e:
@@ -80,6 +132,11 @@ def collect_files(sftp, remote_dir, result, rel_prefix, only_data, depth=0):
     for attr in attrs:
         name = attr.filename
         if name.startswith('.'):
+            continue
+        if not is_safe_rel_name(name):
+            logger.warning(
+                "SFTP listing rejected unsafe name %r under %s",
+                name, remote_dir)
             continue
         remote_path = f"{remote_dir}/{name}"
         rel_path = f"{rel_prefix}{name}" if rel_prefix else name
@@ -328,8 +385,17 @@ def download_dir_events(sftp, user, file_list, local_dir, dir_name, timeout_sec)
     try:
         with channel_timeout(sftp, timeout_sec):
             for index, (remote_fp, rel_path, _size, _mtime) in enumerate(file_list):
-                rel_path_os = rel_path.replace('/', os.sep)
-                local_file_path = os.path.join(local_dir, rel_path_os)
+                local_file_path = safe_local_file_path(local_dir, rel_path)
+                if local_file_path is None:
+                    logger.warning(
+                        'SFTP download rejected unsafe rel_path %r under %s',
+                        rel_path, local_dir)
+                    yield {
+                        'event': 'error',
+                        'filename': os.path.basename(rel_path.replace('\\', '/')),
+                        'message': '目录条目包含非法路径，已拒绝',
+                    }
+                    continue
                 os.makedirs(os.path.dirname(local_file_path), exist_ok=True)
                 current_partial = local_file_path
                 pending = False
