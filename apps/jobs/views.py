@@ -28,7 +28,7 @@ from apps.datafiles.models import DataFile
 from apps.datafiles.utils import resolve_file_path
 from apps.jobs import executor
 from apps.jobs.models import TERMINAL_STATUSES, Job
-from apps.sftp.downloads import clamp_timeout as sftp_clamp_timeout
+from apps.sftp.downloads import batch_download_dir, clamp_timeout as sftp_clamp_timeout
 
 LIST_LIMIT = 50
 # 一次晶圆图导出的片数上限：每片 1–2 万格，100 片已是分钟级产物；再大就拆两本。
@@ -278,7 +278,12 @@ class JobSubmitView(APIView):
         if not file_list:
             return error_response('no_data', '该目录下没有可下载的数据 CSV')
 
-        dir_name = os.path.basename(str(remote_path).rstrip('/')) or 'download'
+        try:
+            # 与 SSE 端点同一份批次名规范化：remote_path 的末段不可信，
+            # '..' / 分隔符 / 控制字符必须在建 Job 行之前拒绝。
+            dir_name, _ = batch_download_dir(request.user, remote_path)
+        except ValueError as exc:
+            return error_response('validation_error', str(exc))
         job = Job.objects.create(
             owner=request.user, kind='sftp_download', status='pending',
             params={'path': remote_path, 'dir_name': dir_name,
