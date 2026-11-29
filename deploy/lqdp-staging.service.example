@@ -1,0 +1,20 @@
+[Unit]
+Description=LQ-DataPrase staging（8001，nginx 切流前验证）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lqdp
+Group=lqdp
+WorkingDirectory=/srv/lqdp-src
+EnvironmentFile=/etc/lqdp/server-staging.env
+ExecStart=/srv/lqdp-src/.venv/bin/python standalone.py --host 127.0.0.1 --port 8001
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -15,6 +15,8 @@
 | `lqdp-backup-media.timer` | `/etc/systemd/system/lqdp-backup-media.timer` |
 | `lqdp-prune-jobs.service` | `/etc/systemd/system/lqdp-prune-jobs.service` |
 | `lqdp-prune-jobs.timer` | `/etc/systemd/system/lqdp-prune-jobs.timer` |
+| `server-staging.env.example` | `/etc/lqdp/server-staging.env`（staging 可选） |
+| `lqdp-staging.service.example` | `/etc/systemd/system/lqdp-staging.service`（staging 可选，8001） |
 
 ## 安装
 
@@ -62,6 +64,69 @@ systemctl list-timers lqdp-prune-jobs.timer
 前端产物必须位于 `/srv/lqdp-src/frontend/dist`（与 `manage.py` 同树）。
 升级顺序固定为 `npm run build` → `systemctl restart lqdp`：只换磁盘文件会继续发旧 `index.html`，
 新 chunk 名对不上，浏览器整页空白且没有报错。
+
+## Staging 与切流
+
+> `lqdp.service` 的 `ExecStart` 固定绑 `127.0.0.1:8000`，由 nginx TLS 反代；不要再改成
+> `0.0.0.0`（那会把 API/admin/上传文件直接暴露到局域网）。D5 局域网性能未签认前，
+> 只做 staging，不要停旧进程切流。
+
+### 1. staging 数据副本
+
+```bash
+STAGING=/srv/lqdp-staging
+install -d -o lqdp -g lqdp -m 750 "$STAGING" "$STAGING/.mpl"
+
+# 用现有数据的 backup_db 快照，或停旧进程后再复制；WAL 下不要直接 cp db.sqlite3。
+cp <db-snapshot> "$STAGING/db.sqlite3"
+cp -a <old-data-root>/media "$STAGING/media"
+chown -R lqdp:lqdp "$STAGING"
+```
+
+### 2. staging 环境文件
+
+```bash
+install -o root -g lqdp -m 640 deploy/server-staging.env.example /etc/lqdp/server-staging.env
+$EDITOR /etc/lqdp/server-staging.env
+grep -n CHANGE_ME /etc/lqdp/server-staging.env   # 必须无输出
+```
+
+`server-staging.env` 必须与生产使用同一组 `SECRET_KEY` / `SFTP_CONFIG_KEY`，否则复制过来的
+库里的 JWT 与 SFTP 配置解不开。当前线上 `.env` 的 `SFTP_CONFIG_KEY=` 为空时，server 档会拒启：
+保留旧 token 要写入与 dev 档同一 KDF 的派生值（`PBKDF2(SECRET_KEY, b'dataphrase.sftp.config', 390000)`），
+否则在服务器上重新录入 SFTP；不要把空值当“未启用 SFTP”。
+
+### 3. 启动 staging（8001）
+
+```bash
+systemd-analyze verify deploy/lqdp-staging.service.example
+install -m 644 deploy/lqdp-staging.service.example /etc/systemd/system/lqdp-staging.service
+systemctl daemon-reload
+systemctl enable --now lqdp-staging
+systemctl is-active lqdp-staging
+curl -fsS http://127.0.0.1:8001/api/v1/health/
+```
+
+用浏览器经 SSH 隧道或临时 nginx vhost 验证：真实账号登录、顶栏 `v1.0.0-rc.1`、
+文件列表非空、`/analysis` 深链渲染、上传/分析/备份命令。此阶段生产仍由旧进程服务。
+
+### 4. 切流
+
+D5 签认后才执行；窗口内先留旧代码、旧数据、旧 nginx 配置与 DB/media 快照：
+
+```bash
+# 1) 停旧进程（或旧 service），生成最终一致快照
+# 2) 把最终快照复制到 /srv/lqdp，chown lqdp:lqdp
+# 3) 安装并启动生产 unit
+install -m 644 deploy/lqdp.service /etc/systemd/system/lqdp.service
+systemctl daemon-reload
+systemctl enable --now lqdp
+
+# 4) nginx 的 proxy_pass 改到 127.0.0.1:8000，nginx -t && systemctl reload nginx
+# 5) 按指南 §9.2 跑 14 项，再停 lqdp-staging
+```
+
+回滚：停 `lqdp`，恢复旧 nginx 配置与旧进程，按 `backup_db`/media 快照恢复旧数据；旧目录在观察期内不要删除。
 
 ## 不要做的事
 

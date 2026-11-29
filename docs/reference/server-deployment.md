@@ -259,6 +259,9 @@ tar -xzf /srv/lqdp-backup/media-<时间戳>.tar.gz -C /srv/lqdp
    **换档即解不开**。服务器档因此要求显式给定 `SFTP_CONFIG_KEY`、不给回落。
    后果：从桌面/dev 搬过来的 `sftp_sftpconfig` 行在新档下解不开 → **请在服务器上重新录入 SFTP 配置**
    （与"服务器从头开始"的既定口径一致）。若要保留旧 token，需要单独做一次 re-key（旧 key 解、新 key 存）。
+   ⚠ 2026-11-28 目标机预验：现有部署的 `.env` 中 `SFTP_CONFIG_KEY=` 为空，development 档靠
+   `SECRET_KEY` 的 PBKDF2 兜底；直接切 server 档会因 `_require` 拒绝启动。验证时只能用与 dev 档
+   同一 KDF 派生的 key 做迁移桥接，**生产仍应重录或做一次显式 re-key**；不要把空值当成“未启用 SFTP”。
 3. **单次 browse 一块最多 500 行**（与账号设置「默认每页行数」的上限同源）。直连接口要更多会被钳回 500。
    2026-10-23 起还要**再按列数钳一次**：单块**目标** ≤ 约 35.5 万个单元格（渲染进程内存预算，见
    `docs/reference/renderer-memory-baseline-2026-10-22.md` §6/§11），但 `blockCap.effectiveBlockSize`
@@ -550,6 +553,10 @@ ufw deny 8000/tcp
 
 ### 9.2 验收（全部在服务器本机执行）
 
+⚠ 2026-11-28 目标机预验发现当前生产实例仍是 v0.9.0 的 `tasks.dev_spa` + 手工
+`manage.py runserver`（`DJANGO_DEBUG=True`、`DJANGO_ALLOWED_HOSTS=*`），不是 §9.1 拓扑；
+不要拿它跑本表签字，必须先按 §9.1 安装或按 §9.4 切换档位。预验结论见 §9.6。
+
 ```bash
 systemctl is-active lqdp nginx
 curl -fsS http://127.0.0.1:8000/api/v1/health/
@@ -591,3 +598,43 @@ journalctl -u lqdp -n 50 --no-pager          # 应看到优雅关闭，不是 tr
 
 - 发布/回滚、备份恢复、SFTP 密钥、磁盘水位四类责任人写进交付值班表。
 - 告警命令与水位线见 `docs/reference/observability-1.0.md`。
+
+### 9.6 目标机实机预验（2026-11-28，非正式验收）
+
+在用户提供的部署服务器上，用隔离副本跑过一轮 RC1（`v1.0.0-rc.1`，`a8d95570`）；
+线上实例未重启、未写入。环境：Ubuntu 26.04.1、12 vCPU、14.9 GiB、NVMe 937 GiB、
+Python 3.13.17 / Django 6.0.9。结论只作上线前风险清单，**不替代 §9.1/§9.2 的 D3 验收，
+也不替代 D4/D5 签认**。
+
+**D3：10 通过 / 4 部分。** 服务、健康、登录/版本徽标、上传（20,438,765 B → ready，
+2,618 行 × 1,700 列）、分析（histogram/wafer/correlation 200，console 0 error）、SPA 深链、
+SIGKILL 自愈、SIGTERM 重启、`migrate --check`、v0.9.0→RC1 升级与快照回滚均实测通过。
+部分项：TLS 用临时自签 nginx（非正式证书链）；中文只在 matplotlib 字体层验证（未走导出作业）；
+SIGTERM 未打印优雅关闭 INFO 行（进程无 traceback、WAL 已关闭）；`backup_db`/`backup_media`
+命令通过，但目标机未安装备份 timer。
+
+**D4：隔离副本通过。** 副本含 single/batch/job 三类媒体；`backup_db` 532 KB、
+`backup_media` 454 MB（源 1.2 GB）→ 移走 DB/WAL/media 后恢复，三类路径可读，单/批次分析 200，
+作业产物下载 98,116,939 B。正向迁移 0006→0010 成功；反向 `migrate datafiles 0008` 虽返回成功，
+但删除 7 个批次组合、57 条文件归属变 NULL，**语义不可逆** ⇒ 回滚只走 DB 快照。
+`backup_db` 的 env 密钥警告是预期输出，`SECRET_KEY`/`SFTP_CONFIG_KEY` 必须与库快照分开归档。
+
+**D5：未通过。** 目标机隔离 e2e_slot、20 用户/6 轮/warmup 1（客户端经 Tailscale，不是局域网）：
+mixed browse 首页 P95 3,041 ms（门限 1,500 ms），settings 写入 27/120 失败
+（`database is locked`，整体请求约 4.5%）；heavy job 提交稳态 P95 1,080 ms（n=2）通过、作业总时长 12.75 s；
+heavy upload 275 MB 73.1 s；heavy export 提交 1.36 s。RSS 峰值 3.07 GB ≤4 GB、
+磁盘可用 96% ≥20%、重活劣化 ≤1.38× 均通过。`database is locked` 是服务端事实，与客户端网络无关；
+browse P95 还含 Tailscale 链路，正式 D5 需局域网客户端复测。**在该问题解决并复测前，D5 不能签认，
+GA 不应放行。**
+
+上线前必须处理的现状差距：
+
+1. 当前生产实例是 v0.9.0、`tasks.dev_spa` + 手工 `manage.py runserver`，`DJANGO_DEBUG=True`、
+   `DJANGO_ALLOWED_HOSTS=*`，不是 §9.1 的 systemd/`lqdp.service`，也没有备份 timer；
+   不能把现有实例直接当作 D3 已验收。正式 D3 必须按 §9.1 全新安装或按 §9.4 切换到 server 档，再跑 §9.2。
+2. 现有 `.env` 的 `SFTP_CONFIG_KEY` 为空（见 §5.2）；server 档会拒启，切换前必须先补 key/re-key。
+3. 20 并发写入（尤其账号设置 PUT）会触发 SQLite `database is locked`；这是 D5 的硬失败项，
+   先处理写竞争/降低并发写，再按 §9.2/§9.6 口径复测。
+
+预验的隔离与还原：所有隔离 unit、临时 nginx、数据副本与 token 均已删除；线上 PID、DB 哈希、
+media 数量/大小、nginx 配置哈希均与验证前一致，未发生线上重启或写入。

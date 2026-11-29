@@ -9,6 +9,7 @@ User=lqdp
 Group=lqdp
 WorkingDirectory=/srv/lqdp-src
 EnvironmentFile=/etc/lqdp/server.env
+# 1.0 拓扑：nginx TLS 反代到回环，后端不对局域网直接暴露。
 ExecStart=/srv/lqdp-src/.venv/bin/python standalone.py --host 127.0.0.1 --port 8000
 Restart=always
 RestartSec=5
