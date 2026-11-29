@@ -146,6 +146,13 @@ export function useTabFileParams(opts: {
       if (pendingPreset?.fileId === fileId) pendingPreset = null
       lastLoadKey = key
     } catch {
+      // 只有当前请求失败才清空旧候选；过期请求/已销毁 scope 不得清掉新列表。
+      // pendingPreset 保留，供同文件重试时继续自愈。
+      const current = requestSnapshot()
+      if (!disposed && mySeq === loadSeq && fileId === current.fileId && key === current.key) {
+        ctx.params.value = []
+        if (ctx.selectedParam) ctx.selectedParam.value = ''
+      }
       // 错误 toast 由 axios 拦截器统一弹出；取消同样由拦截器静音。
     } finally {
       if (!disposed && mySeq === loadSeq) {

@@ -1,6 +1,7 @@
 import os
 import sys
 import types
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings.unit')
@@ -10,13 +11,15 @@ django.setup()
 
 import numpy as np
 import pandas as pd
-from django.test import SimpleTestCase
+from django.contrib.auth import get_user_model
+from django.test import SimpleTestCase, TestCase
 from django.urls import resolve
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.analysis import test_support
 from apps.analysis.test_support import fake_datafile
 from apps.analysis.views import AnalysisViewSet
+from apps.datafiles.models import DataFile
 
 
 def _user():
@@ -125,6 +128,51 @@ class SpcApiTests(SimpleTestCase):
         self.assertEqual(response.status_code, 422, response.content)
         self.assertEqual(response.data['code'], 'insufficient_data')
 
+    def test_imr_one_to_nineteen_valid_values_remain_insufficient_data(self):
+        for count in (1, 19):
+            with self.subTest(count=count):
+                self.df['P'] = np.arange(250, dtype=float)
+                self.df.loc[count:, 'P'] = np.nan
+                response = self._post('spc_imr', {'file_id': 1, 'param': 'P'})
+                self.assertEqual(response.status_code, 422, response.content)
+                self.assertEqual(response.data['code'], 'insufficient_data')
+
+    def test_imr_no_valid_values_is_422(self):
+        self.df.drop(index=self.df.index[20:], inplace=True)
+        cases = {
+            'nan': np.full(20, np.nan),
+            'positive_inf': np.full(20, np.inf),
+            'negative_inf': np.full(20, -np.inf),
+            'non_numeric': ['bad'] * 20,
+            'mixed_invalid': [np.nan, np.inf, -np.inf, 'bad'] * 5,
+        }
+        for name, values in cases.items():
+            with self.subTest(values=name):
+                self.df['P'] = values
+                response = self._post('spc_imr', {'file_id': 1, 'param': 'P'})
+                self.assertEqual(response.status_code, 422, response.content)
+                self.assertEqual(response.data['code'], 'no_valid_values')
+
+    def test_exclusions_error_code_is_preserved(self):
+        for action in ('spc_capability', 'spc_imr'):
+            with self.subTest(action=action):
+                response = self._post(action, {
+                    'file_id': 1, 'param': 'P', 'exclusions': {'kind': 'serials'},
+                })
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertEqual(response.data['code'], 'invalid_exclusions')
+
+    def test_empty_exclusions_error_code_is_preserved(self):
+        for action in ('spc_capability', 'spc_imr'):
+            with self.subTest(action=action):
+                response = self._post(action, {
+                    'file_id': 1,
+                    'param': 'P',
+                    'exclusions': [{'kind': 'serials', 'serials': self.df['Serial_No'].tolist()}],
+                })
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertEqual(response.data['code'], 'empty_exclusions')
+
     def test_invalid_bucket_size_is_400(self):
         response = self._post('spc_capability', {'file_id': 1, 'param': 'P', 'bucket_size': 10})
         self.assertEqual(response.status_code, 400)
@@ -148,19 +196,25 @@ class SpcApiTests(SimpleTestCase):
                 self.assertEqual(response.status_code, 200, response.content)
                 self.assertEqual(response.data['meta']['bucket_size'], expected)
 
-    def test_param_is_required(self):
+    def test_missing_or_blank_param_is_validation_error(self):
+        payloads = (
+            {'file_id': 1},
+            {'file_id': 1, 'param': ''},
+            {'file_id': 1, 'param': '   '},
+        )
         for action in ('spc_capability', 'spc_imr'):
-            with self.subTest(action=action):
-                response = self._post(action, {'file_id': 1})
-                self.assertEqual(response.status_code, 400, response.content)
-                self.assertEqual(response.data['code'], 'param_required')
+            for payload in payloads:
+                with self.subTest(action=action, payload=payload):
+                    response = self._post(action, payload)
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertEqual(response.data['code'], 'validation_error')
 
-    def test_unknown_param_is_400(self):
+    def test_unknown_param_is_validation_error(self):
         for action in ('spc_capability', 'spc_imr'):
             with self.subTest(action=action):
                 response = self._post(action, {'file_id': 1, 'param': 'MISSING'})
                 self.assertEqual(response.status_code, 400, response.content)
-                self.assertEqual(response.data['code'], 'param_not_found')
+                self.assertEqual(response.data['code'], 'validation_error')
 
     def test_non_string_param_is_validation_error(self):
         for action in ('spc_capability', 'spc_imr'):
@@ -202,3 +256,89 @@ class SpcApiTests(SimpleTestCase):
         response = self._post('spc_capability', {'file_id': 1, 'param': 'P'})
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.data['code'], 'no_valid_values')
+
+
+class SpcOwnershipApiTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.owner = user_model.objects.create_user(username='spc-owner')
+        self.other = user_model.objects.create_user(username='spc-other')
+        self.datafile = DataFile.objects.create(
+            owner=self.owner,
+            filename='owned.csv',
+            file_path='unused-owned.csv',
+            file_size=0,
+            format_type='CTA8290D',
+        )
+        self.df = pd.DataFrame({
+            'Serial_No': [f'S{i}' for i in range(20)],
+            'SW_Bin': [1] * 20,
+            'P': np.linspace(9.8, 10.2, 20),
+        })
+        self.metadata = {'format': 'CTA8290D', 'mins': {'P': '9'}, 'maxs': {'P': '11'}}
+        cache_patch = patch(
+            'apps.analysis.views._helpers.get_cached_parsed_file',
+            return_value=(self.df, self.metadata, self.datafile.format_type),
+        )
+        self.cache = cache_patch.start()
+        self.addCleanup(cache_patch.stop)
+
+    def _post(self, action, payload, user):
+        request = APIRequestFactory().post('/api/v1/analysis/x/', payload, format='json')
+        force_authenticate(request, user=user)
+        response = AnalysisViewSet.as_view({'post': action})(request)
+        response.render()
+        return response
+
+    def test_owned_file_returns_200_and_cache_receives_owner_id(self):
+        for action in ('spc_capability', 'spc_imr'):
+            with self.subTest(action=action):
+                self.cache.reset_mock()
+                response = self._post(action, {'file_id': self.datafile.pk, 'param': 'P'}, self.owner)
+                self.assertEqual(response.status_code, 200, response.content)
+                self.cache.assert_called_once_with(
+                    self.datafile.pk, self.owner.pk, self.datafile,
+                )
+
+    def test_other_users_and_missing_files_return_404_without_reading_cache(self):
+        cases = {
+            'other_owner': self.datafile.pk,
+            'missing': self.datafile.pk + 1,
+        }
+        for name, file_id in cases.items():
+            user = self.other if name == 'other_owner' else self.owner
+            for action in ('spc_capability', 'spc_imr'):
+                with self.subTest(case=name, action=action):
+                    response = self._post(action, {'file_id': file_id, 'param': 'P'}, user)
+                    self.assertEqual(response.status_code, 404, response.content)
+                    self.assertEqual(response.data['code'], 'not_found')
+                    self.cache.assert_not_called()
+
+    def test_missing_or_invalid_file_id_is_validation_error_without_reading_cache(self):
+        payloads = (
+            {'param': 'P'},
+            {'file_id': 'bad', 'param': 'P'},
+            {'file_id': [], 'param': 'P'},
+        )
+        for payload in payloads:
+            for action in ('spc_capability', 'spc_imr'):
+                with self.subTest(action=action, payload=payload):
+                    response = self._post(action, payload, self.owner)
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertEqual(response.data['code'], 'validation_error')
+                    self.cache.assert_not_called()
+
+    def test_loader_missing_or_parse_failure_is_not_found(self):
+        for fmt in (None, self.datafile.format_type):
+            for action in ('spc_capability', 'spc_imr'):
+                with self.subTest(fmt=fmt, action=action):
+                    self.cache.reset_mock()
+                    self.cache.return_value = (None, None, fmt)
+                    response = self._post(
+                        action, {'file_id': self.datafile.pk, 'param': 'P'}, self.owner,
+                    )
+                    self.assertEqual(response.status_code, 404, response.content)
+                    self.assertEqual(response.data['code'], 'not_found')
+                    self.cache.assert_called_once_with(
+                        self.datafile.pk, self.owner.pk, self.datafile,
+                    )

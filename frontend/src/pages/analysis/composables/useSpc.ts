@@ -6,7 +6,7 @@ import { useCoalescedCall } from '../../../composables/useCoalescedCall'
 import { useSpcTabStore } from '../../../stores/analysisTabs'
 import type { DataFile, SpcCapabilityResponse, SpcImrResponse } from '../../../types'
 import { toRequestExclusions } from '../exclusionRules'
-import { buildSpcCapabilityRequest, buildSpcImrRequest } from '../spc/spcModel'
+import { buildSpcCapabilityRequest, buildSpcImrRequest, spcParamLimits } from '../spc/spcModel'
 import { useTabFileParams } from './useTabFileParams'
 
 export function useSpc(files: Ref<DataFile[]>) {
@@ -35,10 +35,10 @@ export function useSpc(files: Ref<DataFile[]>) {
   const capability = useAsyncData<SpcCapabilityResponse>({ silent: true })
   const imr = useAsyncData<SpcImrResponse>({ silent: true })
 
-  const paramLimits = computed(() => {
-    const meta = capability.data.value?.meta
-    return meta ? { min: meta.lsl, max: meta.usl } : null
-  })
+  const paramLimits = computed(() => spcParamLimits(
+    capability.data.value,
+    capability.errorCode.value,
+  ))
 
   async function loadCapability() {
     const selectedFileId = fileId.value

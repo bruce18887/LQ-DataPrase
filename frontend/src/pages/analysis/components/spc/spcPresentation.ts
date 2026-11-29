@@ -19,14 +19,13 @@ interface ImrTooltipParams {
 
 export function formatImrTooltip(
   params: ImrTooltipParams,
-  rowCategories: readonly number[],
   violationReasons: ReadonlyMap<string, string>,
   formatValue: (value: number) => string,
 ): string {
   const kind = params.seriesName?.startsWith('MR') ? 'MR' : 'I'
   const rawValue = params.value ?? params.data?.value
   const rowIndex = Array.isArray(rawValue) && rawValue[0] != null ? Number(rawValue[0]) : Number.NaN
-  const rowNumber = Number.isInteger(rowIndex) && rowIndex >= 0 ? rowCategories[rowIndex] : undefined
+  const rowNumber = Number.isInteger(rowIndex) && rowIndex >= 1 ? rowIndex : undefined
   const rawNumericValue = Array.isArray(rawValue) ? rawValue[1] : rawValue
   const numericValue = rawNumericValue == null || rawNumericValue === ''
     ? Number.NaN

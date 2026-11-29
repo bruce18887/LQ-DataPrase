@@ -353,19 +353,20 @@ describe('SPC 中性空态与纯投影行为', () => {
     expect(fixture.sampling).toEqual({ total_points: 20, returned_points: 20, downsampled: false })
   })
 
-  it('I-MR 两个轴共用原始 row_index+1 的排序去重并集，异常点保留', async () => {
+  it('I-MR 直接使用原始行号坐标，不建分类轴并保留全部异常', async () => {
     const { buildImrChartProjection } = await scriptExports('components/spc/ImrChart.vue')
     const projection = buildImrChartProjection(imrFixture())
-    expect(projection.categories).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21])
+    expect(Object.keys(projection)).toEqual(['iData', 'mrData', 'iViolationData', 'mrViolationData'])
     expect(projection.iData).toHaveLength(20)
-    expect(projection.iData[2]).toEqual([2, 10])
-    expect(projection.iData[16]).toEqual([16, -8])
+    expect(projection.iData[2]).toEqual([3, 10])
+    expect(projection.iData[16]).toEqual([18, -8])
     expect(projection.mrData).toEqual([
-      [1, 0], [2, 10], [3, 10], [4, 0], [5, 0], [6, 0], [7, 0], [8, 0], [9, 0],
-      [11, 0], [12, 0], [13, 0], [14, 0], [15, 0], [16, 8], [17, 8], [18, 0], [19, 0],
+      [2, 0], [3, 10], [4, 10], [5, 0], [6, 0], [7, 0], [8, 0], [9, 0], [10, 0],
+      [13, 0], [14, 0], [15, 0], [16, 0], [17, 0], [18, 8], [19, 8], [20, 0], [21, 0],
     ])
-    expect(projection.iViolationData).toEqual([[2, 10], [16, -8]])
-    expect(projection.mrViolationData).toEqual([[2, 10], [3, 10], [16, 8], [17, 8]])
+    expect(projection.iViolationData).toEqual([[3, 10], [18, -8]])
+    expect(projection.mrViolationData).toEqual([[3, 10], [4, 10], [18, 8], [19, 8]])
+    expect(buildImrChartProjection({ ...imrFixture(), violations: Array.from({ length: 1000 }, (_, i) => ({ kind: 'I', row_index: i * 1000, value: 10, reason: 'above_ucl' })) })).not.toHaveProperty('categories')
   })
 
   it('I-MR option 的稳定夹具保留三条控制线，恒定列按轴值合并并用品牌色', async () => {
@@ -373,7 +374,6 @@ describe('SPC 中性空态与纯投影行为', () => {
     const fixture = stableImrFixture()
     const limits = fixture.limits!
     const option = buildImrChartOption(fixture, fakeImrTheme())
-    const categories = Array.from({ length: 20 }, (_, index) => index + 1)
     const iValues = fixture.points.map((point) => point.value)
     const mrValues = fixture.moving_ranges.map((point) => point.value)
 
@@ -388,7 +388,7 @@ describe('SPC 中性空态与纯投影行为', () => {
     expect(option.series[1].markLine.silent).toBe(true)
     expect(option.series[0].markLine.label.position).toBe('insideEndTop')
     expect(option.series[1].markLine.label.position).toBe('insideEndTop')
-    expect(option.xAxis.map((axis: any) => axis.data)).toEqual([categories, categories])
+    expect(option.xAxis.map((axis: any) => [axis.type, axis.data, axis.name])).toEqual([['value', undefined, undefined], ['value', undefined, '原始行号']])
     expect(option.yAxis.map((axis: any) => axis.name)).toEqual(['单值', '移动极差'])
     expect(option.grid).toEqual([
       { borderColor: '#ccc', top: 48, height: '38%', left: 64, right: 28 },
@@ -427,8 +427,8 @@ describe('SPC 中性空态与纯投影行为', () => {
       { name: 'I 超限', type: 'scatter', xAxisIndex: 0, yAxisIndex: 0 },
       { name: 'MR 超限', type: 'scatter', xAxisIndex: 1, yAxisIndex: 1 },
     ])
-    expect(option.series[2].data).toEqual([[2, 10], [16, -8]])
-    expect(option.series[3].data).toEqual([[2, 10], [3, 10], [16, 8], [17, 8]])
+    expect(option.series[2].data).toEqual([[3, 10], [18, -8]])
+    expect(option.series[3].data).toEqual([[3, 10], [4, 10], [18, 8], [19, 8]])
     const iValues = [
       ...fixture.points.map((point) => point.value),
       ...fixture.violations.filter((violation) => violation.kind === 'I').map((violation) => violation.value),
@@ -450,8 +450,8 @@ describe('SPC 中性空态与纯投影行为', () => {
     const option = buildImrChartOption(fixture, fakeImrTheme())
     expect(option.series[0]).not.toHaveProperty('markLine')
     expect(option.series[1]).not.toHaveProperty('markLine')
-    expect(option.series[2].data).toEqual([[2, 10], [16, -8]])
-    expect(option.series[3].data).toEqual([[2, 10], [3, 10], [16, 8], [17, 8]])
+    expect(option.series[2].data).toEqual([[3, 10], [18, -8]])
+    expect(option.series[3].data).toEqual([[3, 10], [4, 10], [18, 8], [19, 8]])
   })
 
   it('轴域无有限值时返回 null', async () => {
@@ -477,18 +477,18 @@ describe('SPC 中性空态与纯投影行为', () => {
     expect(formatViolationReason('低于 LCL')).toBe('低于 LCL')
   })
 
-  it('I-MR option tooltip 委托 formatter，坐标数组显示中文方向且标量控制限不是 N/A', async () => {
+  it('I-MR option tooltip 委托 formatter，原始坐标显示中文方向且标量控制限不是 N/A', async () => {
     const { buildImrChartOption } = await scriptExports('components/spc/ImrChart.vue')
     const fixture = imrFixture()
     const formatter = buildImrChartOption(fixture, fakeImrTheme()).tooltip.formatter
-    const above = formatter({ seriesName: 'I 超限', value: [2, 10] })
+    const above = formatter({ seriesName: 'I 超限', value: [3, 10] })
     expect(above).toContain('行号: 3')
     expect(above).toContain('数值: axis(10)')
     expect(above).toContain('越限方向: 高于 UCL')
-    const below = formatter({ seriesName: 'I 超限', value: [16, -8] })
+    const below = formatter({ seriesName: 'I 超限', value: [18, -8] })
     expect(below).toContain('行号: 18')
     expect(below).toContain('越限方向: 低于 LCL')
-    const mr = formatter({ seriesName: 'MR 超限', value: [2, 10] })
+    const mr = formatter({ seriesName: 'MR 超限', value: [3, 10] })
     expect(mr).toContain('<strong>MR</strong>')
     expect(mr).toContain('越限方向: 高于 UCL')
 
@@ -552,7 +552,7 @@ describe('SPC 图表与明细静态契约', () => {
     expect(chart).toContain("from '../../spc/spcModel'")
     expect(chart).toContain('capabilityChartModel(response)')
     expect(chart).toContain('现行总体 σ 口径（ddof=0）')
-    for (const token of ['useChart', 'useEChartsTheme', 'getBaseOption', 'buildChartToolbox', 'formatAxisValue', 'chartFontSize', 'fontFamily']) {
+    for (const token of ['useChart', 'useEChartsTheme', 'getBaseOption', 'buildSpcChartToolbox', 'formatAxisValue', 'chartFontSize', 'fontFamily']) {
       expect(chart).toContain(token)
     }
     expect(chart).toContain('animation: false')
@@ -566,7 +566,7 @@ describe('SPC 图表与明细静态契约', () => {
     expect(chart).toContain('...base.tooltip')
     expect(chart).toContain('...base.xAxis')
     expect(chart).toContain('...base.yAxis')
-    expect(chart).toContain('buildChartToolbox(')
+    for (const spcChart of [chart, source('components/spc/ImrChart.vue')]) expect(spcChart).toContain('buildSpcChartToolbox')
     expect(chart).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
   })
 

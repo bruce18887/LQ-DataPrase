@@ -197,21 +197,29 @@ function syntheticImr(
   }
 }
 
-async function expectPngDownload(download: Download): Promise<void> {
+async function expectPngDownload(
+  download: Download,
+  chartBox: { width: number; height: number },
+): Promise<void> {
   expect(await download.failure(), 'PNG 下载不得失败').toBeNull()
   const path = await download.path()
   expect(path, 'PNG 下载路径不得为空').toBeTruthy()
   const info = await stat(path!)
   expect(info.isFile(), 'PNG 下载应指向真实文件').toBe(true)
-  expect(info.size, 'PNG 文件应大于 8 字节').toBeGreaterThan(8)
+  expect(info.size, 'PNG 文件应大于 24 字节').toBeGreaterThan(24)
   const bytes = await readFile(path!)
-  expect(bytes.subarray(0, 8).toString('hex'), 'PNG 头 8 字节魔数应完整').toBe('89504e470d0a1a0a')
   expect(download.suggestedFilename()).toMatch(/\.png$/i)
+  expect(bytes.subarray(0, 8).toString('hex'), 'PNG 头 8 字节魔数应完整').toBe('89504e470d0a1a0a')
+  const width = bytes.readUInt32BE(16)
+  const height = bytes.readUInt32BE(20)
+  console.info(`[SPC PNG] ${download.suggestedFilename()} ${width}×${height}; chart ${chartBox.width}×${chartBox.height}`)
+  expect(Math.abs(width - Math.ceil(chartBox.width * 2)), 'PNG IHDR 宽应为 chart bbox 的 2×').toBeLessThanOrEqual(1)
+  expect(Math.abs(height - Math.ceil(chartBox.height * 2)), 'PNG IHDR 高应为 chart bbox 的 2×').toBeLessThanOrEqual(1)
 }
 
-async function exportCapabilityPng(page: Page): Promise<void> {
+async function exportChartPng(page: Page, selector = CAPABILITY_CHART): Promise<void> {
   // Canvas toolbox 没有 DOM 图标；从 ECharts view 按真实 title 找保存图片图标中心。
-  const chart = page.locator(CAPABILITY_CHART)
+  const chart = page.locator(selector)
   const saveIcon = await chart.evaluate((element: any) => {
     const instance = element.__echartsInstance__
     const toolbox = Array.isArray(instance?.getOption?.().toolbox)
@@ -229,19 +237,36 @@ async function exportCapabilityPng(page: Page): Promise<void> {
     return { x, y }
   })
   expect(saveIcon, '能力图实例应配置并可定位真实保存图片图标').not.toBeNull()
+  await chart.evaluate((element: any) => {
+    const instance = element.__echartsInstance__
+    const calls: Array<{ method: string; options: Record<string, unknown> }> = []
+    for (const method of ['renderToCanvas', 'getDataURL']) {
+      const original = instance[method].bind(instance)
+      instance[method] = (options: Record<string, unknown>) => {
+        calls.push({ method, options })
+        return original(options)
+      }
+    }
+    element.__spcPngRenderCalls = calls
+  })
   const chartBox = await chart.boundingBox()
   expect(chartBox).not.toBeNull()
   const downloadPromise = page.waitForEvent('download')
   await page.mouse.click(chartBox!.x + saveIcon!.x, chartBox!.y + saveIcon!.y)
   const download = await downloadPromise
-  await expectPngDownload(download)
+  await expectPngDownload(download, chartBox!)
+  const renderCalls = await chart.evaluate((element: any) => element.__spcPngRenderCalls)
+  expect(renderCalls[0], '导出应先通过支持排除组件的 ECharts 入口').toMatchObject({
+    method: 'getDataURL',
+    options: { excludeComponents: ['toolbox'] },
+  })
 }
 
 test.describe('@p1 SPC 页签', { tag: ['@p1', '@analysis'] }, () => {
   test('真实后端主流程：能力趋势、I-MR、分桶重算与 PNG 导出', async ({ page }) => {
     test.slow()
-    // ECharts 6 的 SaveAsImage 在 SVG painter 下强制导出 .svg；PNG 走 Canvas 通路。
-    await isolateChartSettings(page, 'canvas')
+    // 默认 SVG painter 也必须通过自定义导出通路得到 2× PNG，不能靠切换 Canvas 绕过。
+    await isolateChartSettings(page, 'svg')
     await gotoApp(page, '/analysis')
     await expect(page.getByRole('tab', { name: 'SPC', exact: true })).toBeVisible()
     const { capability, imr } = await loadSpcFile(page)
@@ -259,6 +284,9 @@ test.describe('@p1 SPC 页签', { tag: ['@p1', '@analysis'] }, () => {
 
     await expectChartRendered(page.locator(CAPABILITY_CHART))
     await expectChartRendered(page.locator(IMR_CHART))
+    await expect(page.locator(CAPABILITY_CHART).locator('svg')).toBeVisible()
+    expect(await page.locator(CAPABILITY_CHART).evaluate((element: any) =>
+      element.__echartsInstance__.getZr().painter.getType())).toBe('svg')
     await expect(page.locator(CAPABILITY_CHART).locator('..'))
       .toContainText('现行总体 σ 口径（ddof=0）')
 
@@ -277,7 +305,42 @@ test.describe('@p1 SPC 页签', { tag: ['@p1', '@analysis'] }, () => {
       .toBe(recalculated.summary.total_rows % recalculated.meta.bucket_size !== 0)
     await expectChartRendered(page.locator(CAPABILITY_CHART))
 
-    await exportCapabilityPng(page)
+    await exportChartPng(page)
+  })
+
+  test('Canvas 渲染器的 I-MR 导出 2× PNG', async ({ page }) => {
+    test.slow()
+    await isolateChartSettings(page, 'canvas')
+    await gotoApp(page, '/analysis')
+    await loadSpcFile(page)
+    const chart = page.locator(IMR_CHART)
+    await expectChartRendered(chart)
+    await expect(chart.locator('canvas')).toBeVisible()
+    expect(await chart.evaluate((element: any) =>
+      element.__echartsInstance__.getZr().painter.getType())).toBe('canvas')
+    await exportChartPng(page, IMR_CHART)
+  })
+
+  test('no_valid_spec 422 显示规格空态并禁用 Min/Max 排除', async ({ page }) => {
+    await page.route('**/analysis/spc/capability/', async (route) => {
+      await route.fulfill({
+        status: 422,
+        contentType: 'application/json',
+        body: JSON.stringify({ code: 'no_valid_spec', message: '当前参数缺少有效双边规格限' }),
+      })
+    })
+    await isolateChartSettings(page, 'svg')
+    await gotoApp(page, '/analysis')
+    await enterSpcTab(page)
+    const spc = page.locator(SPC_TAB)
+    await expect(spc.getByText('当前参数缺少有效双边规格限', { exact: true })).toBeVisible()
+    await spc.getByTestId('exclusion-rules-trigger').click()
+    const panel = page.locator('[data-exclusion-panel]:visible')
+    await expect(panel.getByText('该测试项没有有效 Min/Max', { exact: true })).toBeVisible()
+    await expect(panel.getByText('限值加载中…', { exact: true })).toHaveCount(0)
+    await expect(panel.getByTestId('exclusion-fail-below')).toBeDisabled()
+    await expect(panel.getByTestId('exclusion-fail-above')).toBeDisabled()
+    await expect(panel.getByTestId('exclusion-fail-any')).toBeDisabled()
   })
 
   test('跨 tab 文件与参数双向隔离，SPC 图表请求使用自己的 file_id/param', async ({ page }) => {

@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import warnings
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -104,16 +105,20 @@ class ImrTests(SimpleTestCase):
             [i for i in range(1, 21) if i not in (5, 6)],
         )
 
-    def test_duplicate_index_preserves_internal_i_and_mr_outliers(self):
+    def test_duplicate_index_preserves_all_outliers_in_violations_when_downsampled(self):
         values = np.ones(100, dtype=float)
         values[50] = 100.0
         df = pd.DataFrame({'P': values}, index=[7] * 100)
         result = compute_imr(df, 'P', max_points=20, min_points=2)
-        self.assertIn(100.0, [p['value'] for p in result['points']])
-        self.assertEqual([p['value'] for p in result['moving_ranges']].count(99.0), 2)
+        self.assertLessEqual(len(result['points']), 20)
+        self.assertLessEqual(len(result['moving_ranges']), 20)
+        self.assertEqual(result['points'][0]['row_index'], 0)
+        self.assertEqual(result['points'][-1]['row_index'], 99)
+        self.assertEqual(result['moving_ranges'][0]['row_index'], 1)
+        self.assertEqual(result['moving_ranges'][-1]['row_index'], 99)
         self.assertEqual(
-            [v['kind'] for v in result['violations']],
-            ['I', 'MR', 'MR'],
+            [(v['kind'], v['row_index'], v['value']) for v in result['violations']],
+            [('I', 50, 100.0), ('MR', 50, 99.0), ('MR', 51, 99.0)],
         )
 
     def test_non_integer_index_falls_back_to_zero_based_positions(self):
@@ -151,8 +156,81 @@ class ImrTests(SimpleTestCase):
         values[-1] = 100.0
         result = compute_imr(pd.DataFrame({'P': values}), 'P', max_points=20, min_points=2)
         self.assertTrue(result['sampling']['downsampled'])
+        self.assertLessEqual(len(result['points']), 20)
+        self.assertLessEqual(len(result['moving_ranges']), 20)
+        self.assertEqual(result['sampling']['returned_points'], len(result['points']))
+        self.assertEqual(result['points'][0]['row_index'], 0)
+        self.assertEqual(result['points'][-1]['row_index'], 99)
         self.assertTrue(any(p['value'] == 100.0 for p in result['points']))
-        self.assertTrue(result['violations'])
+        self.assertEqual([v['kind'] for v in result['violations']], ['I', 'MR'])
+
+    def test_dense_anomalies_stay_in_violations_not_in_downsampled_lines(self):
+        values = np.ones(1000, dtype=float)
+        values[::10] = 100.0
+        started = time.perf_counter()
+        result = compute_imr(pd.DataFrame({'P': values}), 'P', max_points=20, min_points=2)
+        elapsed = time.perf_counter() - started
+        i_rows = list(range(0, 1000, 10))
+        mr_rows = [1] + [row for spike in range(10, 1000, 10) for row in (spike, spike + 1)]
+        print(
+            'IMR_DENSE '
+            f'input=1000 max_points=20 points={len(result["points"])} '
+            f'moving_ranges={len(result["moving_ranges"])} '
+            f'returned={result["sampling"]["returned_points"]} '
+            f'violations={len(result["violations"])} '
+            f'I={sum(v["kind"] == "I" for v in result["violations"])} '
+            f'MR={sum(v["kind"] == "MR" for v in result["violations"])} '
+            f'elapsed={elapsed:.6f}s'
+        )
+        self.assertLessEqual(len(result['points']), 20)
+        self.assertLessEqual(len(result['moving_ranges']), 20)
+        self.assertLessEqual(result['sampling']['returned_points'], 20)
+        self.assertEqual(result['sampling']['returned_points'], len(result['points']))
+        self.assertEqual(result['points'][0]['row_index'], 0)
+        self.assertEqual(result['points'][-1]['row_index'], 999)
+        self.assertEqual(result['moving_ranges'][0]['row_index'], 1)
+        self.assertEqual(result['moving_ranges'][-1]['row_index'], 999)
+        self.assertEqual(
+            [v['row_index'] for v in result['violations'] if v['kind'] == 'I'], i_rows,
+        )
+        self.assertEqual(
+            [v['row_index'] for v in result['violations'] if v['kind'] == 'MR'], mr_rows,
+        )
+
+    def test_downsampling_does_not_change_limits_or_violations(self):
+        values = np.ones(100, dtype=float)
+        values[50] = 100.0
+        df = pd.DataFrame({'P': values})
+        full = compute_imr(df, 'P', max_points=100, min_points=2)
+        sampled = compute_imr(df, 'P', max_points=20, min_points=2)
+        self.assertEqual(sampled['limits'], full['limits'])
+        self.assertEqual(sampled['violations'], full['violations'])
+
+    def test_large_input_keeps_bounded_lines_and_complete_violations(self):
+        values = np.ones(100_000, dtype=float)
+        values[::100] = 100.0
+        started = time.perf_counter()
+        result = compute_imr(pd.DataFrame({'P': values}), 'P', max_points=20, min_points=2)
+        elapsed = time.perf_counter() - started
+        i_count = sum(v['kind'] == 'I' for v in result['violations'])
+        mr_count = sum(v['kind'] == 'MR' for v in result['violations'])
+        print(
+            'IMR_SCALE '
+            f'input=100000 max_points=20 points={len(result["points"])} '
+            f'moving_ranges={len(result["moving_ranges"])} '
+            f'returned={result["sampling"]["returned_points"]} '
+            f'violations={len(result["violations"])} I={i_count} MR={mr_count} '
+            f'elapsed={elapsed:.6f}s'
+        )
+        self.assertLessEqual(len(result['points']), 20)
+        self.assertLessEqual(len(result['moving_ranges']), 20)
+        self.assertLessEqual(result['sampling']['returned_points'], 20)
+        self.assertEqual(result['points'][0]['row_index'], 0)
+        self.assertEqual(result['points'][-1]['row_index'], 99_999)
+        self.assertEqual(result['moving_ranges'][0]['row_index'], 1)
+        self.assertEqual(result['moving_ranges'][-1]['row_index'], 99_999)
+        self.assertEqual(i_count, 1000)
+        self.assertEqual(mr_count, 1999)
 
     def test_mr_violation_keeps_serial_when_current_i_point_is_downsampled(self):
         values = np.tile([-1.0, 1.0], 50)

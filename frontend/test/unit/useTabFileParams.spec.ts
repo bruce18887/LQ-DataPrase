@@ -20,12 +20,14 @@ vi.mock('../../src/api', () => ({ default: { post: apiMocks.post } }))
 interface Deferred<T> {
   promise: Promise<T>
   resolve: (value: T) => void
+  reject: (reason: unknown) => void
 }
 
 function deferred<T>(): Deferred<T> {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((res) => { resolve = res })
-  return { promise, resolve }
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
 }
 
 interface HistogramResponse {
@@ -427,6 +429,35 @@ describe('useTabFileParams 请求生命周期', () => {
     await respond(histogramCalls[2], 1, ['Q', 'R'])
     expect(ctx.params.value).toEqual(['Q', 'R'])
     expect(ctx.selectedParam.value).toBe('Q')
+    expect(ctx.loading.value).toBe(false)
+  })
+
+  it('当前筛选失败清旧候选，过期失败不清新列表', async () => {
+    const ctx = createCtx()
+    const filters = ref<TabFilterPayload>(FILTER_A)
+    mount(ctx, filters)
+    await respond(histogramCalls[0], 1, ['P', 'OLD'])
+
+    filters.value = FILTER_B
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    histogramCalls[1].pending.reject(new Error('current filter failed'))
+    await settle()
+    expect(ctx.params.value).toEqual([])
+    expect(ctx.selectedParam.value).toBe('')
+    expect(ctx.loading.value).toBe(false)
+
+    filters.value = FILTER_C
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    filters.value = FILTER_A
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    await respond(histogramCalls[3], 1, ['P', 'NEW'])
+    histogramCalls[2].pending.reject(new Error('stale filter failed'))
+    await settle()
+    expect(ctx.params.value).toEqual(['P', 'NEW'])
+    expect(ctx.selectedParam.value).toBe('P')
     expect(ctx.loading.value).toBe(false)
   })
 

@@ -60,6 +60,15 @@ export function imrChartModel(response: SpcImrResponse) {
   }
 }
 
+export function spcParamLimits(
+  data: SpcCapabilityResponse | null,
+  errorCode: string | null | undefined,
+): { min: number | null; max: number | null } | null {
+  if (errorCode === 'no_valid_spec') return { min: null, max: null }
+  const meta = data?.meta
+  return meta ? { min: meta.lsl, max: meta.usl } : null
+}
+
 export function pointSummary(point: SpcCapabilityPoint): string {
   return `第 ${point.bucket_index + 1} 桶 · ${point.valid_n}/${point.total_n} 有效 · Cpk ${point.cpk ?? 'N/A'}`
 }

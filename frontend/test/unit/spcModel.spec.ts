@@ -11,6 +11,7 @@ import {
   capabilityChartModel,
   imrChartModel,
   pointSummary,
+  spcParamLimits,
 } from '../../src/pages/analysis/spc/spcModel'
 import type {
   SpcCapabilityPoint,
@@ -202,6 +203,20 @@ describe('SPC chart models', () => {
 
   it('preserves absent I-MR limits', () => {
     expect(imrChartModel(imrResponse({ limits: null, insufficient_data: true })).limits).toBeNull()
+  })
+})
+
+describe('SPC parameter limits', () => {
+  it('无有效规格时返回已加载的空限值，而不是未加载', () => {
+    expect(spcParamLimits(null, 'no_valid_spec')).toEqual({ min: null, max: null })
+  })
+
+  it('能力响应加载后使用 meta 的双边规格限', () => {
+    expect(spcParamLimits(capabilityResponse([]), null)).toEqual({ min: 9, max: 11 })
+  })
+
+  it('能力响应尚未加载且无错误时保持未加载', () => {
+    expect(spcParamLimits(null, null)).toBeNull()
   })
 })
 

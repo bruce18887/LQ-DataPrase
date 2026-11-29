@@ -4,8 +4,6 @@ import pandas as pd
 from apps.analysis.services.statistics.downsample import MAX_POINTS, uniform_indices
 from apps.analysis.services.statistics.helpers import get_serial_column
 
-from .rules import three_sigma_violation
-
 
 def _row_numbers(df: pd.DataFrame) -> list[int]:
     if df.index.is_unique and all(
@@ -38,47 +36,34 @@ def _sampling(total_points: int, returned_points: int) -> dict:
 def compute_imr(df: pd.DataFrame, param: str, max_points: int = MAX_POINTS, min_points: int = 20) -> dict:
     serial_col = get_serial_column(df)
     numeric = pd.to_numeric(df[param], errors='coerce').astype(float)
-    valid_positions = np.flatnonzero(np.isfinite(numeric.to_numpy()))
-    valid = numeric.iloc[valid_positions]
+    values = numeric.to_numpy(dtype=float, copy=False)
+    finite_mask = np.isfinite(values)
+    valid_positions = np.flatnonzero(finite_mask)
+    valid_values = values[valid_positions]
     result = {
         'points': [],
         'moving_ranges': [],
         'limits': None,
         'violations': [],
-        'insufficient_data': len(valid) < min_points,
-        'sampling': _sampling(len(valid), 0),
+        'insufficient_data': len(valid_values) < min_points or len(valid_values) == 0,
+        'sampling': _sampling(len(valid_values), 0),
     }
     if result['insufficient_data']:
         return result
 
-    row_numbers = _row_numbers(df)
-    points = []
-    for source_pos, value in zip(valid_positions, valid):
-        points.append({
-            'row_index': row_numbers[source_pos],
-            'serial': _serial_at(df, serial_col, int(source_pos)),
-            'value': float(value),
-        })
-
-    moving_ranges = []
-    mr_source_positions = []
+    # MR 只连接源帧中相邻的有效行；过滤后的索引 gap 不参与断点判断，
+    # 而 NaN/±inf/非数值行仍会断开 MR。全量统计与异常判定均先于采样。
+    adjacent_valid = finite_mask[:-1] & finite_mask[1:]
+    mr_source_positions = np.flatnonzero(adjacent_valid) + 1
     with np.errstate(over='ignore', invalid='ignore'):
-        for pos in range(1, len(numeric)):
-            prev_val = numeric.iloc[pos - 1]
-            curr_val = numeric.iloc[pos]
-            if np.isfinite(prev_val) and np.isfinite(curr_val):
-                moving_ranges.append({
-                    'row_index': row_numbers[pos],
-                    'value': abs(float(curr_val - prev_val)),
-                })
-                mr_source_positions.append(pos)
-
-        if not moving_ranges:
+        moving_range_values = np.abs(
+            values[mr_source_positions] - values[mr_source_positions - 1]
+        )
+        if len(moving_range_values) == 0:
             result['insufficient_data'] = True
             return result
-
-        mean = float(valid.mean())
-        mr_bar = float(np.mean([p['value'] for p in moving_ranges]))
+        mean = float(np.mean(valid_values))
+        mr_bar = float(np.mean(moving_range_values))
         sigma_hat = mr_bar / 1.128
         limits = {
             'mr_bar': mr_bar,
@@ -95,41 +80,57 @@ def compute_imr(df: pd.DataFrame, param: str, max_points: int = MAX_POINTS, min_
         return result
     result['limits'] = limits
 
+    i_above = valid_values > limits['i_ucl']
+    i_below = valid_values < limits['i_lcl']
+    i_violation_mask = i_above | i_below
+    mr_above = moving_range_values > limits['mr_ucl']
+    mr_below = moving_range_values < limits['mr_lcl']
+    mr_violation_mask = mr_above | mr_below
+    row_numbers = _row_numbers(df)
     violations = []
-    for point in points:
-        reason = three_sigma_violation(point['value'], limits['i_lcl'], limits['i_ucl'])
-        point['beyond_i_limit'] = reason is not None
-        if reason:
-            violations.append({
-                'kind': 'I', 'row_index': point['row_index'], 'serial': point['serial'],
-                'reason': reason, 'value': point['value'],
-            })
-    for source_pos, point in zip(mr_source_positions, moving_ranges):
-        reason = three_sigma_violation(point['value'], limits['mr_lcl'], limits['mr_ucl'])
-        point['beyond_mr_limit'] = reason is not None
-        if reason:
-            violations.append({
-                'kind': 'MR', 'row_index': point['row_index'],
-                'serial': _serial_at(df, serial_col, source_pos),
-                'reason': reason, 'value': point['value'],
-            })
+    for valid_pos in np.flatnonzero(i_violation_mask):
+        source_pos = int(valid_positions[valid_pos])
+        violations.append({
+            'kind': 'I',
+            'row_index': row_numbers[source_pos],
+            'serial': _serial_at(df, serial_col, source_pos),
+            'reason': 'above_ucl' if i_above[valid_pos] else 'below_lcl',
+            'value': float(valid_values[valid_pos]),
+        })
+    for mr_pos in np.flatnonzero(mr_violation_mask):
+        source_pos = int(mr_source_positions[mr_pos])
+        violations.append({
+            'kind': 'MR',
+            'row_index': row_numbers[source_pos],
+            'serial': _serial_at(df, serial_col, source_pos),
+            'reason': 'above_ucl' if mr_above[mr_pos] else 'below_lcl',
+            'value': float(moving_range_values[mr_pos]),
+        })
 
-    keep = set(uniform_indices(len(points), max_points).tolist())
-    keep.update(i for i, point in enumerate(points) if point['beyond_i_limit'])
-    keep.add(0)
-    keep.add(len(points) - 1)
-    kept_points = [points[i] for i in sorted(keep)]
-
-    mr_keep = set(uniform_indices(len(moving_ranges), max_points).tolist())
-    mr_keep.update(i for i, p in enumerate(moving_ranges) if p['beyond_mr_limit'])
-    mr_keep.add(0)
-    mr_keep.add(len(moving_ranges) - 1)
-    kept_mr = [moving_ranges[i] for i in sorted(mr_keep)]
+    # uniform_indices 对正数上限严格返回 <= max_points 个升序去重索引，
+    # 并在下采样时包含首尾。异常只完整进入 violations，不再放大折线响应。
+    points = []
+    for valid_pos in uniform_indices(len(valid_values), max_points):
+        source_pos = int(valid_positions[valid_pos])
+        points.append({
+            'row_index': row_numbers[source_pos],
+            'serial': _serial_at(df, serial_col, source_pos),
+            'value': float(valid_values[valid_pos]),
+            'beyond_i_limit': bool(i_violation_mask[valid_pos]),
+        })
+    moving_ranges = []
+    for mr_pos in uniform_indices(len(moving_range_values), max_points):
+        source_pos = int(mr_source_positions[mr_pos])
+        moving_ranges.append({
+            'row_index': row_numbers[source_pos],
+            'value': float(moving_range_values[mr_pos]),
+            'beyond_mr_limit': bool(mr_violation_mask[mr_pos]),
+        })
 
     result.update(
-        points=kept_points,
-        moving_ranges=kept_mr,
+        points=points,
+        moving_ranges=moving_ranges,
         violations=violations,
-        sampling=_sampling(len(points), len(kept_points)),
+        sampling=_sampling(len(valid_values), len(points)),
     )
     return result

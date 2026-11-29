@@ -15,22 +15,30 @@ from ._helpers import (
 )
 
 
+_LOAD_ERROR_MAP = {
+    'file_not_found': ('not_found', 404),
+    'file_not_found_or_parse_failed': ('not_found', 404),
+    'file_id_required': ('validation_error', 400),
+    'file_id_invalid': ('validation_error', 400),
+}
+
+
 class SpcActions:
     def _load_spc_frame(self, request):
         df, datafile, metadata, err = _load_df_from_request(request)
         if err:
-            return None, None, None, None, None, error_response(err)
+            code, status = _LOAD_ERROR_MAP.get(err, (err, 400))
+            return None, None, None, None, None, error_response(code, status=status)
         df, excluded_count, _rules, excl_err = parse_and_apply_exclusions(request, df, metadata)
         if excl_err is not None:
             return None, None, None, None, None, excl_err
         param = get_param(request, 'param')
-        if param is None or (isinstance(param, str) and not param):
-            return None, None, None, None, None, error_response('param_required')
-        if not isinstance(param, str):
+        if not isinstance(param, str) or not param.strip():
             return None, None, None, None, None, error_response(
                 'validation_error', 'param 必须是非空字符串')
         if param not in df.columns:
-            return None, None, None, None, None, error_response('param_not_found')
+            return None, None, None, None, None, error_response(
+                'validation_error', 'param 必须对应文件中的列')
         bin1_only = get_bool_param(request, 'bin1_only')
         if bin1_only:
             df = filter_bin1_rows(df, metadata)
@@ -76,6 +84,8 @@ class SpcActions:
         payload = build_imr_payload(df, datafile, param)
         payload['excluded_row_count'] = filter_meta['excluded_row_count']
         payload['bin1_only'] = filter_meta['bin1_only']
+        if payload['sampling']['total_points'] == 0:
+            return error_response('no_valid_values', '当前参数没有有限数值', status=422)
         if payload['insufficient_data']:
             return error_response('insufficient_data', '有效单值不足 20 个，无法计算稳定控制限', status=422)
         return Response(clean_data(payload))

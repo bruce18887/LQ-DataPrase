@@ -12,17 +12,9 @@
 import type { SpcImrResponse } from '../../../../types'
 
 export function buildImrChartProjection(response: SpcImrResponse) {
-  const rows = [...new Set([
-    ...response.points.map((point) => point.row_index),
-    ...response.moving_ranges.map((point) => point.row_index),
-    ...response.violations.map((violation) => violation.row_index),
-  ])].sort((a, b) => a - b)
-  const categories = rows.map((rowIndex) => rowIndex + 1)
-  const indexByRow = new Map(rows.map((rowIndex, index) => [rowIndex, index]))
-  const coord = (rowIndex: number, value: number): [number, number] => [indexByRow.get(rowIndex)!, value]
+  const coord = (rowIndex: number, value: number): [number, number] => [rowIndex + 1, value]
 
   return {
-    categories,
     iData: response.points.map((point) => coord(point.row_index, point.value)),
     mrData: response.moving_ranges.map((point) => coord(point.row_index, point.value)),
     iViolationData: response.violations
@@ -62,7 +54,6 @@ interface ImrChartTheme {
   formatAxisValue: (value: number) => string
   formatImrTooltip: (
     params: any,
-    rowCategories: readonly number[],
     violationReasons: ReadonlyMap<string, string>,
     formatValue: (value: number) => string,
   ) => string
@@ -92,7 +83,12 @@ function buildImrControlLines(
 export function buildImrChartOption(response: SpcImrResponse, theme: ImrChartTheme) {
   const { colors, base, fontFamily, micro, dense, toolbox, formatAxisValue, formatImrTooltip } = theme
   const projection = buildImrChartProjection(response)
-  const rowCategories = projection.categories
+  const xBounds = calculateImrAxisBounds([
+    ...projection.iData,
+    ...projection.mrData,
+    ...projection.iViolationData,
+    ...projection.mrViolationData,
+  ].map((point) => point[0]), [])
   const limits = response.limits
   const iBounds = calculateImrAxisBounds(
     [...projection.iData, ...projection.iViolationData].map((point) => point[1]),
@@ -133,7 +129,7 @@ export function buildImrChartOption(response: SpcImrResponse, theme: ImrChartThe
       ...base.tooltip,
       trigger: 'item',
       textStyle: { ...base.tooltip.textStyle, fontFamily, fontSize: dense },
-      formatter: (params: any) => formatImrTooltip(params, rowCategories, violationReasons, formatAxisValue),
+      formatter: (params: any) => formatImrTooltip(params, violationReasons, formatAxisValue),
     },
     toolbox: toolbox({ name: `${response.param}_SPC_IMR`, right: 8, top: 4 }),
     grid: [
@@ -142,11 +138,13 @@ export function buildImrChartOption(response: SpcImrResponse, theme: ImrChartThe
     ],
     xAxis: [
       {
-        ...base.xAxis, type: 'category', gridIndex: 0, data: rowCategories,
+        ...base.xAxis, type: 'value', gridIndex: 0,
+        ...(xBounds ? { min: xBounds.min, max: xBounds.max } : {}),
         axisLabel: { ...base.xAxis.axisLabel, show: false, fontFamily, fontSize: micro },
       },
       {
-        ...base.xAxis, type: 'category', gridIndex: 1, data: rowCategories,
+        ...base.xAxis, type: 'value', gridIndex: 1,
+        ...(xBounds ? { min: xBounds.min, max: xBounds.max } : {}),
         name: '原始行号', nameLocation: 'middle', nameGap: 28,
         axisLabel: { ...base.xAxis.axisLabel, fontFamily, fontSize: micro },
         nameTextStyle: { ...base.xAxis.nameTextStyle, fontFamily, fontSize: dense },
@@ -200,7 +198,8 @@ export function buildImrChartOption(response: SpcImrResponse, theme: ImrChartThe
 import { chartFontSize, fontFamily } from '../../../../theme/typography'
 import { useChart } from '../../../../composables/useChart'
 import { useEChartsTheme } from '../../../../utils/echarts-theme'
-import { buildChartToolbox, formatAxisValue } from '../../../../utils/chart-bar'
+import { formatAxisValue } from '../../../../utils/chart-bar'
+import { buildSpcChartToolbox } from '../../../../utils/chart-png'
 import { formatImrTooltip } from './spcPresentation'
 
 const props = defineProps<{ response: SpcImrResponse }>()
@@ -213,7 +212,7 @@ function buildOption() {
     fontFamily: fontFamily.sans,
     micro: chartFontSize.micro,
     dense: chartFontSize.dense,
-    toolbox: buildChartToolbox,
+    toolbox: buildSpcChartToolbox,
     formatAxisValue,
     formatImrTooltip,
   })

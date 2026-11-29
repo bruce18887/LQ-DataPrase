@@ -44,7 +44,8 @@ import { chartFontSize, fontFamily } from '../../../../theme/typography'
 import type { SpcCapabilityResponse } from '../../../../types'
 import { useChart } from '../../../../composables/useChart'
 import { useEChartsTheme } from '../../../../utils/echarts-theme'
-import { buildChartToolbox, formatAxisValue } from '../../../../utils/chart-bar'
+import { formatAxisValue } from '../../../../utils/chart-bar'
+import { buildSpcChartToolbox } from '../../../../utils/chart-png'
 import { capabilityChartModel } from '../../spc/spcModel'
 
 const props = defineProps<{ response: SpcCapabilityResponse }>()
@@ -95,7 +96,7 @@ function buildOption() {
         return point ? capabilityTooltipHtml(point) : ''
       },
     },
-    toolbox: buildChartToolbox({ name: `${response.meta.param}_SPC能力趋势`, right: 8, top: 8 }),
+    toolbox: buildSpcChartToolbox({ name: `${response.meta.param}_SPC能力趋势`, right: 8, top: 8 }),
     grid: { ...base.grid, top: 56, left: 64, right: 28, bottom: 52 },
     xAxis: {
       ...base.xAxis,
