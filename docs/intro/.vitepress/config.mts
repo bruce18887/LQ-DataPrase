@@ -45,7 +45,7 @@ export default defineConfig({
         items: [
           { text: '03 仪表板', link: '/guide/03-dashboard' },
           { text: '04 数据管理 · 七页签', link: '/guide/04-data' },
-          { text: '05 数据分析 · 五视角', link: '/guide/05-analysis' },
+          { text: '05 数据分析 · 六视角', link: '/guide/05-analysis' },
           { text: '06 SFTP 浏览器与搜索', link: '/guide/06-sftp' },
           { text: '07 权重画图', link: '/guide/07-weight' },
           { text: '08 系统设置与双主题', link: '/guide/08-settings' },

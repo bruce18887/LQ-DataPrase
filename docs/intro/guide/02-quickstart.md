@@ -97,6 +97,7 @@ import ConnectMock from '../.vitepress/theme/components/ConnectMock.vue'
 1. 「数据分析 → 单文件分析」选参数：直方图 + KDE + 规格限 + CPK 分级一屏给出。
 2. 在直方图上**按住左键拖框**可框选子集，右键「新建子集直方图」看局部统计（[§5](./05-analysis) 演示可试）。
 3. CP 文件切「晶圆图」看失效空间分布；多批对比切「多文件分析」；找联动关系切「相关性对比」。
+4. 单文件过程能力/波动观察切「SPC」，选文件与参数后看 Cp/Cpk 趋势和 I-MR。
 
 ## 第 6 步 · 导出与分享 {#step-export}
 

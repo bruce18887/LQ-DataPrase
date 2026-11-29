@@ -19,7 +19,7 @@ export const SHOTS: Record<string, Shot> = {
   analysis: {
     src: '/assets/07-analysis.png', w: 2000, h: 1127, cap: '图 5-1 · 单文件分析 · RCONT_01（CPK 0.7945，D 级）',
     hs: [
-      { x: 21, y: 10.2, t: '五个分析 tab', d: '单文件分析 / 晶圆图 / 3D Site 对比 / 多文件分析 / 相关性对比；每个 tab 独立选文件、独立筛数据。' },
+      { x: 21, y: 10.2, t: '五个分析 tab', d: '单文件分析 / 晶圆图 / 多文件分析 / 相关性对比 / SPC；07-analysis.png 是旧版四页签截图，当前版本已新增 SPC，3D 仍是单文件图表坞视角。各页签独立保存文件与分析上下文，筛选互不串改。' },
       { x: 77.5, y: 16.3, t: '参数选择器', d: '搜索或 ↑↓ 切换参数；「上一个 / 下一个」按钮顺序巡检全部测试项。' },
       { x: 75, y: 20.7, t: '图表坞开关', d: '直方图 / 序列分布 / QQ 图 / 箱线图 / 3D 柱状图可同屏共存；拖 ⠿ 手柄拼格、改宽改高，双击复原。' },
       { x: 25.5, y: 26.7, t: '异常值处理', d: '裁剪范围（IQR）或不处理；敏感度严格 1.5×IQR / 宽松 3.0×IQR。右侧五个过滤：忽略无 Limit / 无测试值 / 仅 Bin1 / 仅 Fail / 仅低 CPK。' },
@@ -43,6 +43,7 @@ export const SHOTS: Record<string, Shot> = {
   site3d: { src: '/assets/08-site3d.png', w: 2000, h: 1127, cap: '图 5-3 · 3D Site 对比 · Site × bin 柱阵', hs: [] },
   multifile: { src: '/assets/10-multifile.png', w: 2000, h: 1127, cap: '图 5-4 · 多文件分析 · 四批叠加（直方图 + 箱线图）', hs: [] },
   corr: { src: '/assets/11-correlation.png', w: 2000, h: 1127, cap: '图 5-5 · 相关性对比 · 参数矩阵', hs: [] },
+  spc: { src: '/assets/30-spc.png', w: 2000, h: 1127, cap: '图 5-6 · SPC · Cp/Cpk 趋势与 I-MR', hs: [] },
   weight: {
     src: '/assets/14-weight.png', w: 2560, h: 1202, cap: '图 7-1 · 权重画图 · weight_demo.txt（6 测试项 · 24 系列 · Code 0–15）',
     hs: [

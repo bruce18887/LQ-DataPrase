@@ -24,7 +24,7 @@ features:
     link: /guide/04-data
   - icon: 📈
     title: 数据分析
-    details: 五图坞 / 框选子集 / 晶圆图 / 3D / 多文件 / 相关性
+    details: 五图坞 / 框选子集 / 晶圆图 / 3D / 多文件 / 相关性 / SPC
     link: /guide/05-analysis
   - icon: ☁️
     title: SFTP
@@ -50,14 +50,14 @@ features:
 
 <div class="home-metrics">
   <div class="home-metric"><b>7</b><span>主功能页</span><small>仪表板到系统管理</small></div>
-  <div class="home-metric"><b>514</b><span>已发布功能</span><small>逐页逐 tab 可检索</small></div>
+  <div class="home-metric"><b>519</b><span>已发布功能</span><small>逐页逐 tab 可检索</small></div>
   <div class="home-metric"><b>0</b><span>外部依赖服务</span><small>内置后端与本地数据库</small></div>
 </div>
 
 <div class="home-path">
   <a href="/guide/02-quickstart"><span>01</span><b>快速上手</b><small>安装、连接、登录与第一次分析</small></a>
   <a href="/guide/04-data"><span>02</span><b>管理数据</b><small>上传、批次、查看与文件对比</small></a>
-  <a href="/guide/05-analysis"><span>03</span><b>深入分析</b><small>分布、晶圆、3D、多文件与相关性</small></a>
+  <a href="/guide/05-analysis"><span>03</span><b>深入分析</b><small>分布、晶圆、3D、多文件、相关性与 SPC</small></a>
   <a href="/guide/04-data#导出工具"><span>04</span><b>导出报告</b><small>Excel、PPT、HTML 与签核表</small></a>
 </div>
 

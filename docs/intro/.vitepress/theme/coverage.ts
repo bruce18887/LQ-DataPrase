@@ -5,7 +5,7 @@ export const COVERAGE: Record<string, string[]> = {
   'guide/02-quickstart': ['login', 'connect'],
   'guide/03-dashboard': ['dashSingle', 'dashBatch'],
   'guide/04-data': ['fileList', 'batchData', 'viewData', 'exportTool', 'compare', 'gage', 'buyoff'],
-  'guide/05-analysis': ['analysisSingle', 'wafer', 'site3d', 'multifile', 'corr'],
+  'guide/05-analysis': ['analysisSingle', 'wafer', 'site3d', 'multifile', 'corr', 'spc'],
   'guide/06-sftp': ['sftpBrowse', 'sftpSearch'],
   'guide/07-weight': ['weight'],
   'guide/08-settings': ['settings'],

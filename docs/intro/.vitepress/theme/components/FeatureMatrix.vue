@@ -34,6 +34,7 @@ const keyLabels: Record<string, string> = {
   site3d: '3D Site 对比',
   multifile: '多文件分析',
   corr: '相关性对比',
+  spc: 'SPC 分析',
   sftpBrowse: '浏览与下载',
   sftpSearch: '搜索',
   weight: '权重画图',
