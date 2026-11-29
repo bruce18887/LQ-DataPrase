@@ -11,6 +11,16 @@ test.describe('@theme 介绍书宽屏布局', { tag: ['@p2', '@theme'] }, () => 
     await expect(page.locator('.chapter-nav a')).toHaveCount(7)
   })
 
+  test('@p2 子章节导航随点击高亮当前章节', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/intro/guide/03-dashboard', { waitUntil: 'load' })
+    const items = page.locator('.chapter-nav a')
+    await expect(items.first()).toHaveAttribute('aria-current', 'true')
+    await items.nth(1).click()
+    await expect(items.nth(1)).toHaveAttribute('aria-current', 'true')
+    await expect(items.first()).not.toHaveAttribute('aria-current', 'true')
+  })
+
   for (const path of ['03-dashboard', '05-analysis', '06-sftp', '07-weight', '08-settings', '09-admin']) {
     test(`@p2 功能页统一页头：${path}`, async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 900 })

@@ -10,7 +10,7 @@ export const SHOTS: Record<string, Shot> = {
     hs: [
       { x: 50, y: 39.35, t: '产品登录入口', d: '网页端使用隔离环境公开测试账号登录。', featureIds: ['auth.login.fields-visibility'] },
       { x: 50.59, y: 60.38, t: '记住我', d: '勾选后保存用户名并延长会话有效期。', featureIds: ['auth.login.remember-me'], since: '0.9.0' },
-      { x: 52, y: 65.88, t: '登录', d: '提交前校验必填项，失败时按错误类型提示。', featureIds: ['auth.login.validation-errors', 'auth.login.audit-session'], since: '0.9.0' },
+      { x: 52, y: 65.88, t: '登录', d: '提交前校验必填项，失败时按错误类型提示。', featureIds: ['auth.login.validation-errors', 'auth.login.audit-session'] },
     ],
   },
   dash: {
@@ -18,8 +18,9 @@ export const SHOTS: Record<string, Shot> = {
     hs: [
       { x: 90.85, y: 2.44, t: '版本更新铃铛', d: '顶栏铃铛展示当前版本更新速览与完整版本历程入口。', featureIds: ['global.topbar.version-bell', 'global.topbar.release-notes'], since: '0.9.0' },
       { x: 87.87, y: 2.44, t: '版本徽标', d: '显示当前网页端版本号，点击打开关于对话框。', featureIds: ['global.topbar.version-bell'] },
-      { x: 94.3, y: 30.62, t: 'Total Fail / Only Fail', d: '测试项总览 12 列同时展示总失败与仅该项失败。', featureIds: ['dashboard.single.only-fail-top10', 'dashboard.single.overview.record-count', 'dashboard.single.test.columns', 'dashboard.single.test.col-fail', 'dashboard.single.test.cap-hint'], since: '0.9.0' },
-      { x: 56, y: 77.89, t: 'Top 10 Only Fail', d: '榜单按 Only Fail 口径聚合，可点击进入分析。', featureIds: ['dashboard.single.only-fail-top10'], since: '0.9.0' },
+      { x: 94.3, y: 97.26, t: 'Total Fail / Only Fail', d: '测试项总览 12 列同时展示总失败与仅该项失败；榜单在总览表下方沿用同一口径。', featureIds: ['dashboard.single.only-fail-top10', 'dashboard.single.overview.record-count', 'dashboard.single.test.columns', 'dashboard.single.test.col-fail', 'dashboard.single.test.cap-hint'], since: '0.9.0' },
+      { x: 17.41, y: 88.94, t: '12 列测试项总览', d: '参数、统计、规格、CPK 与双失败口径集中在一张可排序表中。', featureIds: ['dashboard.single.test-overview', 'dashboard.single.test.columns'], since: '0.9.0' },
+      { x: 22.4, y: 15.35, t: '单文件选择器', d: '切换文件后整页指标与图表同步重算。', featureIds: ['dashboard.single.file-select.control'] },
     ],
   },
   dashBatch: {
@@ -66,11 +67,11 @@ export const SHOTS: Record<string, Shot> = {
     ],
   },
   compare: {
-    src: '/assets/08-data-compare.png', w: 2000, h: 1127, cap: '图 3-5 · 数据管理 · 文件对比测试值结果',
+    src: '/assets/08-data-compare.png', w: 2000, h: 1127, cap: '图 3-5 · 数据管理 · 文件对比 Limit 结果',
     hs: [
       { x: 56, y: 22.05, t: '对比条件', d: '选择两份文件、误差阈值与 Limit Diff 规则。', featureIds: ['data.compare.threshold'] },
       { x: 56, y: 39.88, t: '公共序列摘要', d: '汇总公共序列与对比结果数量。', featureIds: ['data.compare.summary'] },
-      { x: 56, y: 70.4, t: '测试值对比表', d: '逐参数、逐序列展示 A/B 数值与判定。', featureIds: ['data.compare.value-columns'] },
+      { x: 56, y: 70.4, t: 'Limit 对比表', d: '逐参数展示双方 LSL / USL、双侧 Diff 与判定。', featureIds: ['data.compare.limit-columns'] },
       { x: 72.95, y: 25.35, t: '序列号选择', d: '默认取前 10 颗公共序列，可搜索调整。', featureIds: ['data.compare.serials'] },
     ],
   },
@@ -95,7 +96,7 @@ export const SHOTS: Record<string, Shot> = {
     hs: [
       { x: 63.85, y: 39.52, t: '排除数据规则', d: '支持序列号、值域与限值 Fail 规则，仅影响当前分析。', featureIds: ['analysis.single.exclude-rules'], since: '0.9.0' },
       { x: 24.27, y: 83.58, t: 'SITE 仅此项 Fail', d: '在原 Site 表下追加仅该项失败的统计口径。', featureIds: ['analysis.single.site-only-fail'], since: '0.9.0' },
-      { x: 66.57, y: 61.09, t: '图表坞', d: '直方图、序列、QQ、箱线图与 3D 图可拼格共存。', featureIds: ['analysis.single.dock', 'analysis.single.png-export'], since: '0.9.0' },
+      { x: 66.57, y: 61.09, t: '图表坞', d: '直方图、序列、QQ、箱线图与 3D 图可拼格共存。', featureIds: ['analysis.single.dock', 'analysis.single.png-export'] },
       { x: 54.05, y: 13.13, t: '参数选择器', d: '搜索或顺序切换全部测试项。', featureIds: ['analysis.single.param-search'] },
     ],
   },
@@ -172,49 +173,49 @@ export const SHOTS: Record<string, Shot> = {
   settingsDisplay: {
     src: '/assets/20-settings-display.png', w: 2000, h: 1127, cap: '图 7-1 · 系统设置 · 显示设置',
     hs: [
-      { x: 12, y: 30, t: '设置分组', d: '左侧按显示、表格、阈值、模板、SFTP 与连接分组。', featureIds: ['settings.common.dirty-save'] },
-      { x: 59.39, y: 11.89, t: '当前设置面板', d: '展示当前分组的可配置项与说明。', featureIds: ['settings.display.renderer-dpi', 'settings.display.layout-memory'] },
-      { x: 56, y: 35.31, t: '保存与恢复', d: '仅保存有改动的字段，恢复默认需再次保存。', featureIds: ['settings.common.dirty-save'] },
+      { x: 16.39, y: 8.25, t: '设置分组', d: '左侧按显示、表格、阈值、模板、SFTP 与连接分组。', featureIds: ['settings.navigation'] },
+      { x: 59.39, y: 18.9, t: '当前设置面板', d: '展示当前分组的可配置项与说明。', featureIds: ['settings.display.renderer-dpi', 'settings.display.layout-memory'] },
+      { x: 16.18, y: 35.31, t: '保存与恢复', d: '仅保存有改动的字段，恢复默认需再次保存。', featureIds: ['settings.common.dirty-save'] },
     ],
   },
   settingsTable: {
     src: '/assets/21-settings-table.png', w: 2000, h: 1127, cap: '图 7-2 · 系统设置 · 表格设置',
     hs: [
-      { x: 12, y: 30, t: '设置分组', d: '左侧按显示、表格、阈值、模板、SFTP 与连接分组。', featureIds: ['settings.common.dirty-save'] },
-      { x: 55, y: 30, t: '表格设置面板', d: '配置默认每页行数、文件名换行与默认隐藏列。', featureIds: ['settings.table.wrap-page-size', 'settings.table.hidden-columns'] },
-      { x: 30, y: 30, t: '默认每页行数', d: '控制服务端单次取数行数，宽表建议 500 行以内。', featureIds: ['settings.table.wrap-page-size'] },
+      { x: 16.39, y: 11.8, t: '设置分组', d: '左侧按显示、表格、阈值、模板、SFTP 与连接分组。', featureIds: ['settings.navigation'] },
+      { x: 59.39, y: 90.17, t: '表格设置面板', d: '配置默认每页行数、文件名换行与默认隐藏列。', featureIds: ['settings.table.wrap-page-size', 'settings.table.hidden-columns'] },
+      { x: 25.23, y: 14.11, t: '默认每页行数', d: '控制服务端单次取数行数，宽表建议 500 行以内。', featureIds: ['settings.table.wrap-page-size'] },
     ],
   },
   settingsCpk: {
     src: '/assets/22-settings-cpk.png', w: 2000, h: 1127, cap: '图 7-3 · 系统设置 · CPK 阈值',
     hs: [
-      { x: 12, y: 30, t: '设置分组', d: '左侧按显示、表格、阈值、模板、SFTP 与连接分组。', featureIds: ['settings.common.dirty-save'] },
-      { x: 59.39, y: 14.11, t: '当前设置面板', d: '展示当前分组的可配置项与说明。', featureIds: ['settings.cpk.thresholds'] },
-      { x: 56, y: 35.31, t: '保存与恢复', d: '仅保存有改动的字段，恢复默认需再次保存。', featureIds: ['settings.common.dirty-save'] },
+      { x: 16.39, y: 15.35, t: '设置分组', d: '左侧按显示、表格、阈值、模板、SFTP 与连接分组。', featureIds: ['settings.navigation'] },
+      { x: 59.39, y: 18.9, t: '当前设置面板', d: '展示当前分组的可配置项与说明。', featureIds: ['settings.cpk.thresholds'] },
+      { x: 16.18, y: 35.31, t: '保存与恢复', d: '仅保存有改动的字段，恢复默认需再次保存。', featureIds: ['settings.common.dirty-save'] },
     ],
   },
   settingsTemplates: {
     src: '/assets/23-settings-templates.png', w: 2000, h: 1127, cap: '图 7-4 · 系统设置 · 导出模板（DEMO_* 合成预览）',
     hs: [
-      { x: 12, y: 30, t: '设置分组', d: '左侧按显示、表格、阈值、模板、SFTP 与连接分组。', featureIds: ['settings.common.dirty-save'] },
-      { x: 40.28, y: 21.21, t: '导出模板面板', d: '配置同步导出超时与各类导出文件名模板。', featureIds: ['settings.export.timeout', 'settings.export.templates'] },
+      { x: 16.39, y: 18.9, t: '设置分组', d: '左侧按显示、表格、阈值、模板、SFTP 与连接分组。', featureIds: ['settings.navigation'] },
+      { x: 59.39, y: 58.21, t: '导出模板面板', d: '配置同步导出超时与各类导出文件名模板。', featureIds: ['settings.export.timeout', 'settings.export.templates'] },
       { x: 34.51, y: 42.24, t: '合成文件名预览', d: '预览仅使用 DEMO_* 模板，不展示真实料号。', featureIds: ['settings.export.templates'] },
     ],
   },
   settingsSftp: {
     src: '/assets/24-settings-sftp.png', w: 2000, h: 1127, cap: '图 7-5 · 系统设置 · SFTP 下载超时',
     hs: [
-      { x: 12, y: 30, t: '设置分组', d: '左侧按显示、表格、阈值、模板、SFTP 与连接分组。', featureIds: ['settings.common.dirty-save'] },
-      { x: 40.28, y: 18.37, t: '当前设置面板', d: '展示当前分组的可配置项与说明。', featureIds: ['settings.sftp.timeout'] },
-      { x: 56, y: 35.31, t: '保存与恢复', d: '仅保存有改动的字段，恢复默认需再次保存。', featureIds: ['settings.common.dirty-save'] },
+      { x: 16.39, y: 22.45, t: '设置分组', d: '左侧按显示、表格、阈值、模板、SFTP 与连接分组。', featureIds: ['settings.navigation'] },
+      { x: 59.39, y: 18.9, t: '当前设置面板', d: '展示当前分组的可配置项与说明。', featureIds: ['settings.sftp.timeout'] },
+      { x: 16.18, y: 35.31, t: '保存与恢复', d: '仅保存有改动的字段，恢复默认需再次保存。', featureIds: ['settings.common.dirty-save'] },
     ],
   },
   settingsConnection: {
     src: '/assets/25-settings-connection.png', w: 2000, h: 1127, cap: '图 7-6 · 系统设置 · 连接方式',
     hs: [
-      { x: 12, y: 30, t: '设置分组', d: '左侧按显示、表格、阈值、模板、SFTP 与连接分组。', featureIds: ['settings.common.dirty-save'] },
-      { x: 59.39, y: 11.34, t: '当前设置面板', d: '展示当前分组的可配置项与说明。', featureIds: ['settings.connection.readonly-jump'] },
-      { x: 56, y: 35.31, t: '保存与恢复', d: '仅保存有改动的字段，恢复默认需再次保存。', featureIds: ['settings.common.dirty-save'] },
+      { x: 16.39, y: 26, t: '设置分组', d: '左侧按显示、表格、阈值、模板、SFTP 与连接分组。', featureIds: ['settings.navigation'] },
+      { x: 59.39, y: 18.9, t: '当前设置面板', d: '展示当前分组的可配置项与说明。', featureIds: ['settings.connection.readonly-jump'] },
+      { x: 16.18, y: 35.31, t: '保存与恢复', d: '仅保存有改动的字段，恢复默认需再次保存。', featureIds: ['settings.common.dirty-save'] },
     ],
   },
   adminUsers: {
@@ -247,8 +248,9 @@ export const SHOTS: Record<string, Shot> = {
     src: '/assets/29-night.png', w: 2000, h: 1127, cap: '图 9-1 · 仪表板 · 夜间模式（DEMO_FT_LOTD.csv）',
     hs: [
       { x: 84.78, y: 2.26, t: '主题切换', d: '一键切换浅色与夜间主题。', featureIds: ['global.topbar.theme'] },
-      { x: 56, y: 51.61, t: '夜间 12 列总览', d: '同一布局使用夜间语义色，Total Fail 与 Only Fail 对照保持一致。', featureIds: ['dashboard.single.only-fail-top10'], since: '0.9.0' },
-      { x: 56, y: 77.89, t: 'Top 10 Only Fail', d: '榜单按 Only Fail 口径聚合，可点击进入分析。', featureIds: ['dashboard.single.only-fail-top10'], since: '0.9.0' },
+      { x: 56, y: 19.95, t: '夜间总览带', d: '同一布局使用夜间语义色，Pass、Fail、Yield 与 UPH 保持可辨。', featureIds: ['dashboard.single.overview-strip', 'dashboard.single.overview.pass-fail'] },
+      { x: 17.41, y: 88.94, t: '12 列测试项总览', d: '夜间模式保留完整的参数统计、CPK 与失败口径。', featureIds: ['dashboard.single.test-overview', 'dashboard.single.test.columns'], since: '0.9.0' },
+      { x: 94.3, y: 97.26, t: 'Total Fail / Only Fail', d: '夜间模式下 Total Fail 与 Only Fail 对照保持一致。', featureIds: ['dashboard.single.only-fail-top10', 'dashboard.single.test.col-fail'], since: '0.9.0' },
     ],
   },
 }

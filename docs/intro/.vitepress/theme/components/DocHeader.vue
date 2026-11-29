@@ -28,8 +28,8 @@ withDefaults(
 <style scoped>
 .doc-header {
   position: relative;
-  margin: 0 0 20px;
-  padding: 0 0 22px;
+  margin: 0 0 24px;
+  padding: 0 0 24px;
   border-bottom: 1px solid var(--vp-c-border);
 }
 .doc-header::after {
@@ -37,8 +37,8 @@ withDefaults(
   position: absolute;
   left: 0;
   bottom: -1px;
-  width: 88px;
-  height: 2px;
+  width: 72px;
+  height: 3px;
   border-radius: 2px;
   background: var(--doc-accent);
 }
@@ -46,32 +46,33 @@ withDefaults(
   display: flex;
   align-items: center;
   gap: 9px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
   color: var(--doc-accent);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
 }
 .doc-kicker span {
-  width: 22px;
-  height: 1px;
+  width: 24px;
+  height: 2px;
+  border-radius: 2px;
   background: currentColor;
 }
 .doc-header h1 {
   margin: 0;
   color: var(--vp-c-text-1);
-  font-size: clamp(28px, 3vw, 40px);
-  font-weight: 800;
-  letter-spacing: -0.025em;
-  line-height: 1.2;
+  font-size: clamp(36px, 3.4vw, 48px);
+  font-weight: 850;
+  letter-spacing: -0.035em;
+  line-height: 1.14;
 }
 .doc-summary {
-  max-width: 820px;
-  margin: 12px 0 0;
+  max-width: 780px;
+  margin: 14px 0 0;
   color: var(--vp-c-text-2);
-  font-size: 15px;
-  line-height: 1.8;
+  font-size: 16px;
+  line-height: 1.85;
 }
 .doc-meta {
   display: flex;

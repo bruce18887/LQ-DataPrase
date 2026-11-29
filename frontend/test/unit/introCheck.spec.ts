@@ -80,4 +80,57 @@ describe('介绍书维护检查', () => {
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('没有截图标注')
   })
+
+  it('字段乱序且多行组件标签仍能正确解析', () => {
+    const { root, write } = fixture()
+    write('docs/intro/.vitepress/theme/data.ts', `export const SHOTS = {
+  demo: {
+    hs: [{ d: '说明', y: 50, featureIds: ['feature.one'], t: '入口', x: 50 }],
+    h: 100,
+    src: "/assets/shot.png",
+    w: 200,
+  },
+}
+`)
+    write('docs/intro/guide/02-quickstart.md', `<ShotFigure
+  k = 'demo'
+/>
+https://125.69.67.169:18124
+`)
+    const result = run(root)
+    expect(result.status, result.stderr).toBe(0)
+  })
+
+  it('since 写在 id 前时也不能漏掉新功能标注检查', () => {
+    const { root, write } = fixture()
+    write('docs/intro/.vitepress/theme/features/demo.ts', "export const demo = [{ since: '0.9.0', id: 'feature.one', t: '能力', d: '说明', how: '使用' }]\n")
+    write('docs/intro/.vitepress/theme/data.ts', "export const SHOTS = { demo: { src: '/assets/shot.png', w: 200, h: 100, hs: [{ x: 50, y: 50, t: '入口', d: '说明' }] } }\n")
+    const result = run(root)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('没有截图标注')
+  })
+
+  it('重复截图 key 被明确拒绝', () => {
+    const { root, write } = fixture()
+    write('docs/intro/.vitepress/theme/data.ts', "export const SHOTS = { demo: { src: '/assets/shot.png', w: 200, h: 100, hs: [{ x: 50, y: 50, t: '入口', d: '说明', featureIds: ['feature.one'] }] }, demo: { src: '/assets/shot.png', w: 200, h: 100, hs: [{ x: 50, y: 50, t: '入口', d: '说明', featureIds: ['feature.one'] }] } }\n")
+    const result = run(root)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('重复')
+  })
+
+  it('非有限坐标不会被正则静默忽略', () => {
+    const { root, write } = fixture()
+    write('docs/intro/.vitepress/theme/data.ts', "export const SHOTS = { demo: { src: '/assets/shot.png', w: 200, h: 100, hs: [{ x: Number.NaN, y: 50, t: '入口', d: '说明', featureIds: ['feature.one'] }] } }\n")
+    const result = run(root)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('坐标')
+  })
+
+  it('截图标注引用未知功能 ID 时拒绝', () => {
+    const { root, write } = fixture()
+    write('docs/intro/.vitepress/theme/data.ts', "export const SHOTS = { demo: { src: '/assets/shot.png', w: 200, h: 100, hs: [{ x: 50, y: 50, t: '入口', d: '说明', featureIds: ['feature.missing'] }] } }\n")
+    const result = run(root)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('不存在的功能 ID')
+  })
 })

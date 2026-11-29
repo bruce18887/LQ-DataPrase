@@ -38,7 +38,7 @@ markdown 章节（`index.md` + `guide/01…12`）写散文，`.vitepress/theme/d
 ## 3. 内容模型
 
 - 13 章：封面 / 概览 / 快速上手 / 仪表板 / 数据管理七页签 / 数据分析五视角 / SFTP / 权重 / 设置 / 用户与审计 / FAQ / 版本历程 / 术语表。
-- **功能组摘要**（25 个 `.feat .fc`）：每个功能组一张摘要卡，显示全局编号、能力总数、三个高频入口和新增数量；完整 537 条能力记录（536 项当前能力 + 1 项开发中）放在原生 `details` 中，默认折叠但保留 DOM 锚点，矩阵链接会自动展开并定位。
+- **功能组摘要**（25 个 `.feat .fc`）：每个功能组一张摘要卡，显示全局编号、能力总数、三个高频入口和新增数量；完整 538 条能力记录（537 项当前能力 + 1 项开发中）放在原生 `details` 中，默认折叠但保留 DOM 锚点，矩阵链接会自动展开并定位。
 - **网页端实拍**（29 张）：登录、仪表板、数据管理七页签、分析五视角、SFTP 浏览/搜索、权重图表/明细、设置六页、双主题、用户/审计/跨用户文件。`img` 必须 `width/height` 属性 + CSS `height:auto` 锁纵横比；存储路径不截图，避免本机路径泄露。
 - **旧复刻组件**：不再作为真实界面证据；章节只保留四个明确标注的机制演示。旧 Mock 源码暂留但不参与章节内容。
 - **热点标注**：编号圆点 + 气泡 + 图下清单；坐标为百分比，随图等比缩放。Hotspot 通过 `featureIds` 关联功能目录，`since` 驱动 NEW 徽标。每张图至少一个标注，所有新增能力至少有一处标注。
@@ -80,11 +80,11 @@ markdown 章节（`index.md` + `guide/01…12`）写散文，`.vitepress/theme/d
 5. 浏览器走读改动章节（桌面 + 420px，`npm run intro:dev` 或 preview），控制台零报错后提交。
 
 **截图复现配方**（合成数据演示环境，scratch 脚本在 `tasks/intro-demo/`，gitignored；角色如下，丢失时按此重建）：
-- `make_demo_data.py`：生成 DEMO_FT_LOTA–D / DEMO_CP_WAFER01 等合成 CSV；
-- `seed_via_api.py` / `replace_files.py` / `patch_paths.py`：经 API 播种账号与文件、替换媒体、改存储路径到 slot；
+- `make_demo_data.py`：从 `test/fixtures/gage` 生成 DEMO_FT_LOTA–D / DEMO_CP_WAFER01 等合成 CSV，不读取 `Data/`；
+- `patch_paths.py`：清洗 TestFile、Program、Tester_Name、Device_Name 与旧夹具派生名；`seed_via_api.py` 经本地 API 播种账号与文件；
 - `sftp_server.py`：演示 SFTP（18222，合成目录树与 ShadowReg2 语料）；
-- 起服务：后端 `LQDP_E2E_SLOT_DIR=<repo>/tasks/intro-demo/slot DJANGO_SETTINGS_MODULE=config.settings.e2e_slot PYTHONUTF8=1 .venv/Scripts/python.exe manage.py runserver 127.0.0.1:18231 --noreload`；前端 `E2E_PORT=18231 E2E_FRONTEND_PORT=18232 npm run dev`；
-- 截图：chrome-devtools MCP，视口 2000×1127（图表页）/2560×1202（宽页），仅存 Temp 中转目录再 `mv` 进 assets；**严禁**真实数据入镜。
+- 起服务：使用全新 `tasks/intro-demo/slot-capture-*`，后端 `LQDP_E2E_SLOT_DIR=<全新 slot> DJANGO_SETTINGS_MODULE=config.settings.e2e_slot PYTHONUTF8=1 .venv/Scripts/python.exe manage.py runserver 127.0.0.1:18231 --noreload`；前端 `E2E_PORT=18231 E2E_FRONTEND_PORT=18232 npm run build && npm run preview`；
+- 截图：独立 Playwright context，视口统一 **2000×1127**，从真实 DOM `boundingBox` 生成百分比热点；不运行默认 Playwright `globalSetup`（它会读取 `Data/SampleData`）；**严禁**真实数据、凭据或私有路径入镜。
 - 演进选项（未实施）：把上述配方脚本提升入库 `scripts/intro/`；内容数据化（JSON content block + 渲染器）降低编辑成本；不建议组件化进主应用（破坏离线单文件分发且增 bundle）。
 
 ## 8. 已知限制
