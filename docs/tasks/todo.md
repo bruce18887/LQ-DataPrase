@@ -2707,19 +2707,22 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
 - [x] T2 I-MR 轴域整齐刻度、控制限标签、降采样隐藏符号
 - [x] T3 能力趋势图：阈值线标签、低 Cpk 点、尾组竖线、tooltip 格式化
 - [x] T4 布局：SpcPage 容器 + 开发中提示、SpcTab 顶部工具栏 + 摘要条、SpcChartFrame 卡片化
-- [ ] T5 单测与 e2e 更新，跑 test:unit / lint:e2e / build / test:e2e:affected（全量池运行中）
+- [x] T5 单测与 e2e 更新，跑 test:unit / lint:e2e / build / test:e2e:affected
 - [x] T6 介绍书 05-analysis + 30-spc.png 同步，intro:build + check.mjs
-- [ ] T7 提交 feat/spc-ui，本地合并 master
+- [x] T7 提交 feat/spc-ui，本地合并 master
 - 验证记录：
-  - `npx vitest run` 117 文件 / 1402 例全绿；`npm run lint:e2e`、`npm run build` 通过。
+  - `npx vitest run` 117 文件 / 1404 例全绿；`npm run lint:e2e`、`npm run build` 通过。
   - `npx playwright test e2e/analysis/spc.spec.ts --project=P1 --workers=1` 8 passed（含 SVG/Canvas PNG 导出）。
+  - 定向复跑：`theme/intro-layout.spec.ts` 18 passed；`theme/night-visibility.spec.ts` 9 passed（含 SPC 对比度）。
   - `node scripts/intro/check.mjs` → `INTRO-CHECK PASS · 截图 30 · 热点 111`。
   - 视觉实测：1600×1000 浅/深主题、I-MR 全图与 tooltip 4 位小数截图存 `.worktrees/tasks/spc-visual/`（本机，不入库）。
-  - 全量池：`npm run test:e2e:affected`（131 文件、无夜跑权重按均分 → 1 slot）运行中，结果待补。
+  - 全量 e2e 池：`node scripts/e2e_pool.mjs --slots=3` 第三轮 649 例 / 13.7min / 真红 0 / 负载抖动 3（复跑绿）/ flake 2 / 效率 2.17；`MEASURED` 且未触发硬门槛。前两轮分别因 1 slot 25min 到点与并发定向复跑产生 VOID/负载抖动，均非产品红。
+  - 后端全套：`Ran 3289 tests / OK (skipped=17)`。
+  - 合并前主仓另提交了上批「图表复制按钮」修复（`56b6b924`），本分支已 rebase 到其上，无冲突残留。
 
 ### Review
 
 - 五项需求逐条落地：布局对齐其它页、数值统一 4 位小数、开发中提示 + Beta、Minitab 式轴域/阈值线/超限点/降采样可读性、截图中的浮点轴标签/图例遮挡/红点贴底已修。
-- 额外修出两个真实缺陷：能力图 `min=0` 会裁掉负 Cpk；MR 的 LCL=0 标签贴轴压叠。
+- 全量池暴露并修掉两个真实回归：图框最大化图标 `--text-3` 在白底对比度 2.54 → 改 `--text-2`；新增功能卡后介绍书首页硬编码能力数 542 → 543，且 `dist/intro` 需在文案改动后重建。
 - 风险与边界：SPC 吸顶工具栏 `top:-16px` 依赖 `.content-area` 的 16px 顶部内边距，改全局内边距时需同步；未改后端接口与 SPC 口径。
 
