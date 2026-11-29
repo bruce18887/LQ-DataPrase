@@ -46,11 +46,15 @@ async function readSpcPair(page: Page, fileId: number) {
   }
 }
 
-async function enterSpcTab(page: Page): Promise<void> {
-  // SPC 是 lazy pane：必须先声明 scope，再点击，首个 histogram 快路径才进 SPC 桶。
+async function gotoSpc(page: Page): Promise<void> {
+  // 首个 histogram 快路径必须记进 SPC scope：先声明，再导航。
   setActiveAnalysisTab(page, 'spc')
-  await page.getByRole('tab', { name: 'SPC', exact: true }).click()
+  await gotoApp(page, '/spc')
   await expect(page.locator(SPC_TAB)).toBeVisible({ timeout: 20_000 })
+}
+
+async function clickSidebar(page: Page, label: '数据分析' | 'SPC 分析'): Promise<void> {
+  await page.locator('aside.sidebar').getByRole('link', { name: label, exact: true }).click()
 }
 
 async function findFileId(page: Page, filename: string): Promise<number> {
@@ -72,10 +76,9 @@ async function findFileId(page: Page, filename: string): Promise<number> {
 
 async function loadSpcFile(page: Page, filename = RECOMMENDED.analysis) {
   const fileId = await findFileId(page, filename)
-  // 两个等待都在点击 lazy tab / pickTabFile 之前注册，并按目标 file_id 过滤，
-  // 避免把 SPC 挂载时 fallback 文件的首次响应当成目标文件响应。
+  // 两个等待都在选文件之前注册，并按目标 file_id 过滤，
+  // 避免把 SPC 页面挂载时 fallback 文件的首次响应当成目标文件响应。
   const pending = readSpcPair(page, fileId)
-  await enterSpcTab(page)
   await pickTabFile(page, 'spc', filename)
   await expect(filePicker(page, 'spc')).toContainText(filename.slice(0, 12), { timeout: 20_000 })
   const params = await listParams(page, 'spc')
@@ -87,6 +90,12 @@ async function currentParam(page: Page): Promise<string> {
   return (await page.locator('.el-tab-pane:visible .param-selector .el-select').innerText()).trim()
 }
 
+function paramSelector(page: Page, scope: 'single' | 'spc') {
+  return scope === 'spc'
+    ? page.locator(`${SPC_TAB} .param-selector .el-select`)
+    : page.locator('.el-tab-pane:visible .param-selector .el-select')
+}
+
 async function expectFileAndParam(
   page: Page,
   scope: 'single' | 'spc',
@@ -94,7 +103,7 @@ async function expectFileAndParam(
   param: string,
 ): Promise<void> {
   await expect(filePicker(page, scope)).toContainText(filename.slice(0, 12))
-  await expect(page.locator('.el-tab-pane:visible .param-selector .el-select')).toContainText(param)
+  await expect(paramSelector(page, scope)).toContainText(param)
 }
 
 async function expectCurrentSpcCharts(page: Page): Promise<void> {
@@ -262,13 +271,12 @@ async function exportChartPng(page: Page, selector = CAPABILITY_CHART): Promise<
   })
 }
 
-test.describe('@p1 SPC 页签', { tag: ['@p1', '@analysis'] }, () => {
+test.describe('@p1 SPC 独立页面', { tag: ['@p1', '@analysis'] }, () => {
   test('真实后端主流程：能力趋势、I-MR、分桶重算与 PNG 导出', async ({ page }) => {
     test.slow()
     // 默认 SVG painter 也必须通过自定义导出通路得到 2× PNG，不能靠切换 Canvas 绕过。
     await isolateChartSettings(page, 'svg')
-    await gotoApp(page, '/analysis')
-    await expect(page.getByRole('tab', { name: 'SPC', exact: true })).toBeVisible()
+    await gotoSpc(page)
     const { capability, imr } = await loadSpcFile(page)
 
     expect(capability.points.length, '能力趋势应有多个分桶').toBeGreaterThan(1)
@@ -311,7 +319,7 @@ test.describe('@p1 SPC 页签', { tag: ['@p1', '@analysis'] }, () => {
   test('Canvas 渲染器的 I-MR 导出 2× PNG', async ({ page }) => {
     test.slow()
     await isolateChartSettings(page, 'canvas')
-    await gotoApp(page, '/analysis')
+    await gotoSpc(page)
     await loadSpcFile(page)
     const chart = page.locator(IMR_CHART)
     await expectChartRendered(chart)
@@ -330,8 +338,7 @@ test.describe('@p1 SPC 页签', { tag: ['@p1', '@analysis'] }, () => {
       })
     })
     await isolateChartSettings(page, 'svg')
-    await gotoApp(page, '/analysis')
-    await enterSpcTab(page)
+    await gotoSpc(page)
     const spc = page.locator(SPC_TAB)
     await expect(spc.getByText('当前参数缺少有效双边规格限', { exact: true })).toBeVisible()
     await spc.getByTestId('exclusion-rules-trigger').click()
@@ -343,28 +350,10 @@ test.describe('@p1 SPC 页签', { tag: ['@p1', '@analysis'] }, () => {
     await expect(panel.getByTestId('exclusion-fail-any')).toBeDisabled()
   })
 
-  test('跨 tab 文件与参数双向隔离，SPC 图表请求使用自己的 file_id/param', async ({ page }) => {
+  test('跨页面文件与参数双向隔离，SPC 图表请求使用自己的 file_id/param', async ({ page }) => {
     test.slow()
     await isolateChartSettings(page, 'svg')
-    await gotoApp(page, '/analysis')
-    await selectAnalysisFile(page, SEEDED_FILES.ETS88_FT)
-    await waitLoadingGone(page.locator(SINGLE_PANE))
-    const singleParams = await listParams(page, 'single')
-    expect(singleParams.length).toBeGreaterThan(0)
-    const beforeSingleParam = await currentParam(page)
-    const singleParam = singleParams.find((name) => name !== beforeSingleParam) ?? beforeSingleParam
-    if (singleParam !== beforeSingleParam) {
-      const compute = page.waitForResponse((response) =>
-        response.url().includes('/analysis/histogram/') &&
-        response.request().method() === 'POST' &&
-        (response.request().postDataJSON()?.params ?? []).includes(singleParam),
-      )
-      await selectParam(page, singleParam)
-      await compute
-    }
-    await waitLoadingGone(page.locator(SINGLE_PANE))
-    await expectFileAndParam(page, 'single', SEEDED_FILES.ETS88_FT, singleParam)
-
+    await gotoSpc(page)
     const {
       fileId,
       params: spcParams,
@@ -380,8 +369,6 @@ test.describe('@p1 SPC 页签', { tag: ['@p1', '@analysis'] }, () => {
       : spcParams.find((name) => name !== beforeSpcParam) ?? beforeSpcParam
     let capabilityResponse = initialCapabilityResponse
     let imrResponse = initialImrResponse
-    // 选当前参数不会发请求；只有列表有备选且确需换参数时才注册等待。
-    // 单参数文件直接复用首加载响应，验证其真实 file_id/param，不空等 30s。
     if (spcParams.length > 1 && spcParam !== beforeSpcParam) {
       const capabilityWithParam = spcResponse(page, 'capability', fileId)
       const imrWithParam = spcResponse(page, 'imr', fileId)
@@ -401,12 +388,36 @@ test.describe('@p1 SPC 页签', { tag: ['@p1', '@analysis'] }, () => {
     await expectFileAndParam(page, 'spc', RECOMMENDED.analysis, spcParam)
 
     setActiveAnalysisTab(page, 'single')
-    await page.getByRole('tab', { name: /单文件分析/ }).click()
+    await clickSidebar(page, '数据分析')
+    await expect(page).toHaveURL(/\/analysis$/)
+    await selectAnalysisFile(page, SEEDED_FILES.ETS88_FT)
+    await waitLoadingGone(page.locator(SINGLE_PANE))
+    const singleParams = await listParams(page, 'single')
+    expect(singleParams.length).toBeGreaterThan(0)
+    const beforeSingleParam = await currentParam(page)
+    const singleParam = singleParams.find((name) => name !== beforeSingleParam) ?? beforeSingleParam
+    if (singleParam !== beforeSingleParam) {
+      const compute = page.waitForResponse((response) =>
+        response.url().includes('/analysis/histogram/') &&
+        response.request().method() === 'POST' &&
+        (response.request().postDataJSON()?.params ?? []).includes(singleParam),
+      )
+      await selectParam(page, singleParam)
+      await compute
+    }
+    await waitLoadingGone(page.locator(SINGLE_PANE))
     await expectFileAndParam(page, 'single', SEEDED_FILES.ETS88_FT, singleParam)
 
-    await enterSpcTab(page)
+    setActiveAnalysisTab(page, 'spc')
+    await clickSidebar(page, 'SPC 分析')
+    await expect(page).toHaveURL(/\/spc$/)
     await expectFileAndParam(page, 'spc', RECOMMENDED.analysis, spcParam)
     await expectCurrentSpcCharts(page)
+
+    setActiveAnalysisTab(page, 'single')
+    await clickSidebar(page, '数据分析')
+    await expect(page).toHaveURL(/\/analysis$/)
+    await expectFileAndParam(page, 'single', SEEDED_FILES.ETS88_FT, singleParam)
   })
 
   test('稳定过程：合成 I-MR 响应的控制线标签与轴像素真实落在 chart/grid 内', async ({ page }) => {
@@ -424,7 +435,7 @@ test.describe('@p1 SPC 页签', { tag: ['@p1', '@analysis'] }, () => {
       })
     })
     await isolateChartSettings(page, 'svg')
-    await gotoApp(page, '/analysis')
+    await gotoSpc(page)
     const { imr } = await loadSpcFile(page)
     expect(imr.points).toHaveLength(20)
     expect(imr.violations).toEqual([])
@@ -456,7 +467,7 @@ test.describe('@p1 SPC 页签', { tag: ['@p1', '@analysis'] }, () => {
       })
     })
     await isolateChartSettings(page, 'svg')
-    await gotoApp(page, '/analysis')
+    await gotoSpc(page)
     const { imr } = await loadSpcFile(page)
     expect(imr.points).toHaveLength(20)
     expect(imr.moving_ranges.every((range) => range.value === 0)).toBe(true)

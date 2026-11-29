@@ -74,6 +74,7 @@ import {
   Odometer,
   Folder,
   TrendCharts,
+  DataLine,
   Setting,
   Connection,
   DataAnalysis,
@@ -99,6 +100,7 @@ const menuItems = [
   { path: '/dashboard', label: '仪表板', icon: Odometer, requiresAdmin: false, groupStart: true, groupLabel: '数据操作' },
   { path: '/data', label: '数据管理', icon: Folder, requiresAdmin: false },
   { path: '/analysis', label: '数据分析', icon: TrendCharts, requiresAdmin: false },
+  { path: '/spc', label: 'SPC 分析', icon: DataLine, requiresAdmin: false },
   { path: '/sftp', label: 'SFTP 浏览器', icon: Connection, requiresAdmin: false },
   { path: '/weight', label: '权重画图', icon: DataAnalysis, requiresAdmin: false },
   // 系统管理

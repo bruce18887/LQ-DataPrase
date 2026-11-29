@@ -1,0 +1,39 @@
+<template>
+  <div data-testid="spc-page">
+    <el-alert
+      v-if="filesError"
+      data-testid="spc-files-error"
+      type="error"
+      :closable="false"
+      show-icon
+      :title="filesError"
+    >
+      <el-button data-testid="spc-files-retry" size="small" @click="loadFiles">重试</el-button>
+    </el-alert>
+
+    <el-empty v-else-if="files.length === 0" description="请先在数据管理页面上传数据文件" />
+    <SpcTab v-else :files="files" />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { onActivated, ref } from 'vue'
+import { datafilesApi } from '../../api/datafiles'
+import { formatError } from '../../utils/error'
+import SpcTab from '../analysis/components/spc/SpcTab.vue'
+
+const files = ref<any[]>([])
+const filesError = ref('')
+
+onActivated(loadFiles)
+
+async function loadFiles() {
+  try {
+    const { data } = await datafilesApi.getOptions({ include_error: 1 })
+    files.value = Array.isArray(data) ? data : data.results || []
+    filesError.value = ''
+  } catch (e) {
+    filesError.value = formatError(e, '文件列表加载失败，请重试')
+  }
+}
+</script>

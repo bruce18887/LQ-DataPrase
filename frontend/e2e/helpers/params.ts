@@ -85,9 +85,11 @@ export function filterControl(
   return page.locator(`.el-tab-pane:visible [data-filter="${name}"]`)
 }
 
-/** ParamSelector 的参数选择器；常驻 DOM 的多个 tab 实例只允许操作当前可见 pane。 */
-function paramSelect(page: Page) {
-  return page.locator('.el-tab-pane:visible .param-selector .el-select')
+/** ParamSelector 的参数选择器；SPC 已是独立页面，其余分析 tab 仍只允许操作当前可见 pane。 */
+function paramSelect(page: Page, scope: 'single' | 'spc' = 'single') {
+  return scope === 'spc'
+    ? page.locator('[data-testid="spc-tab"] .param-selector .el-select')
+    : page.locator('.el-tab-pane:visible .param-selector .el-select')
 }
 
 /**
@@ -120,7 +122,7 @@ export async function pickTabFile(
   if (labelSubstring) {
     await sel.locator('input').first().fill(labelSubstring)
   }
-  // 选项必须限定在**本 picker 自己的 popper** 里：五个 tab 的下拉面板都被
+  // 选项必须限定在**本 picker 自己的 popper** 里：各分析 tab 与 SPC 页面的下拉面板都被
   // teleport 到 body，隐藏 pane 的那一份仍会被全局 `:visible` 命中（它的
   // reference 尺寸为零 → popper 逐帧重定位→“element is not stable”，
   // 而且 `.first()` 会点到另一个 tab 的文件上）
@@ -246,7 +248,7 @@ export { pickBoundedKeyword } from './boundedKeywordCore'
  * 选中指定参数（利用 filterable 输入过滤后点击）
  */
 export async function selectParam(page: Page, name: string, scope: 'single' | 'spc' = 'single') {
-  const sel = paramSelect(page)
+  const sel = paramSelect(page, scope)
   await openElSelect(sel)
   // filterable：向内部 input 输入以过滤
   const input = sel.locator('input').first()

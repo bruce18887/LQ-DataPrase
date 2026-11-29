@@ -193,21 +193,19 @@ function downsampledImrFixture(): SpcImrResponse {
     sampling: { total_points: 100, returned_points: 20, downsampled: true },
   }
 }
-describe('SPC 页签与文件选择器接线', () => {
-  it('AnalysisPage 注册懒加载的第五个 SPC tab', () => {
+describe('SPC 页面与文件选择器接线', () => {
+  it('AnalysisPage 恢复四个分析 tab，SPC 不再是页签', () => {
     const page = source('AnalysisPage.vue')
-    expect(page.match(/<el-tab-pane\b/g)).toHaveLength(5)
-    expect(page).toContain("import SpcTab from './components/spc/SpcTab.vue'")
-    expect(page).toMatch(/<el-tab-pane label="SPC" name="spc" lazy>\s*<SpcTab :files="files" \/>\s*<\/el-tab-pane>/)
-    expect(page).toContain('5 个 tab')
+    expect(page.match(/<el-tab-pane\b/g)).toHaveLength(4)
+    expect(page).not.toContain('SpcTab')
+    expect(page).toContain('4 个 tab')
   })
 
-  it('AnalysisFilePicker 增加 spc scope，同时保留既有 data/popper 契约', () => {
+  it('AnalysisFilePicker 保留 spc scope，同时保留既有 data/popper 契约', () => {
     const picker = source('components/AnalysisFilePicker.vue')
     expect(picker).toMatch(/type PickerScope = [^\n]*'spc'/)
     expect(picker).toContain(':data-file-picker="scope"')
     expect(picker).toContain(':popper-class="popperClass"')
-    expect(picker).toContain('五个 tab')
   })
 
   it('SpcTab 使用 computed files、useSpc 原样 refs 与左 5/右 19 布局', () => {

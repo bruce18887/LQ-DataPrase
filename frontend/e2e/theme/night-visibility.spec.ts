@@ -338,10 +338,11 @@ test.describe('@theme 主题视觉回归', { tag: ['@p2', '@theme'] }, () => {
     test.setTimeout(180_000)
     await page.addInitScript(() => localStorage.setItem('theme', 'night'))
     await isolateChartSettings(page, 'svg')
-    await gotoApp(page, '/analysis')
+    setActiveAnalysisTab(page, 'spc')
+    await gotoApp(page, '/spc')
 
-    // SPC 是 lazy pane：先声明 scope，再点 tab；两个响应等待先于选文件注册。
-    // 先取目标 file_id，避免把挂载时 fallback 文件的首次响应当成目标文件响应。
+    // SPC 已是独立页面：两个响应等待先于选文件注册。
+    // 先取目标 file_id，避免把首屏 fallback 文件的首次响应当成目标文件响应。
     const token = await page.evaluate(() => localStorage.getItem('access_token'))
     expect(token, '已登录页面应持有 access_token').not.toBeNull()
     const optionsResponse = await page.request.get('/api/v1/files/options/?include_error=1', {
@@ -367,7 +368,6 @@ test.describe('@theme 主题视觉回归', { tag: ['@p2', '@theme'] }, () => {
       response.request().method() === 'POST' &&
       response.request().postDataJSON()?.file_id === targetFileId,
     )
-    await page.getByRole('tab', { name: 'SPC', exact: true }).click()
     await pickTabFile(page, 'spc', RECOMMENDED.analysis)
     const params = await listParams(page, 'spc')
     expect(params.length, 'SPC 参数全集应非空').toBeGreaterThan(0)

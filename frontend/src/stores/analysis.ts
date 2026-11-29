@@ -15,7 +15,7 @@ import {
  * `stores/analysisTabs.ts` 的各自子 store 里（2026-09-05）——页头那份
  * 全局 `selectedFileId` 会让任一 tab 的选择静默换掉其他 tab 的数据源。
  */
-export type AnalysisTabKey = 'single-param' | 'wafer' | 'multi-file' | 'correlation-tools' | 'spc'
+export type AnalysisTabKey = 'single-param' | 'wafer' | 'multi-file' | 'correlation-tools'
 
 export const useAnalysisStore = defineStore('analysis', () => {
   const activeTab = ref<AnalysisTabKey>('single-param')

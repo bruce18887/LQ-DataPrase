@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory, createWebHashHistory } from 'vue-router'
 import {
-  Connection, DataAnalysis, Folder, Odometer, Search, Setting, TrendCharts, User,
+  Connection, DataAnalysis, DataLine, Folder, Odometer, Search, Setting, TrendCharts, User,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 import { ensureChartRenderer } from '../utils/echarts-theme'
@@ -58,6 +58,12 @@ const routes = [
         name: 'Analysis',
         component: () => import('../pages/analysis/AnalysisPage.vue'),
         meta: { title: '数据分析', icon: TrendCharts, desc: '单文件 / 晶圆图 / 多文件 / 相关性对比' },
+      },
+      {
+        path: 'spc',
+        name: 'SpcAnalysis',
+        component: () => import('../pages/spc/SpcPage.vue'),
+        meta: { title: 'SPC 分析', icon: DataLine, desc: 'Cp/Cpk 能力趋势与 I-MR 控制图' },
       },
       {
         path: 'sftp',

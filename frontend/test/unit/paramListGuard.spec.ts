@@ -174,7 +174,7 @@ describe('parseFastRequest —— 快路径 = 不带 params 的那一发', () =>
 })
 
 describe('resolveScope —— tab 归属（复审 I-4）', () => {
-  it('scope 闭合集合包含 SPC，诊断与分桶不能漏掉第五个 tab', () => {
+  it('scope 闭合集合包含 SPC 独立页面，诊断与分桶不能漏掉它', () => {
     expect(PARAM_LIST_SCOPES).toEqual(['single', 'wafer', 'correlation', 'spc'])
   })
   it('不带筛选字段的快路径只可能是晶圆图 tab（WaferMapPanel 拉列表不传 filters）', () => {

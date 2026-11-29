@@ -140,11 +140,11 @@ export const SHOTS: Record<string, Shot> = {
   spc: {
     src: '/assets/30-spc.png', w: 2000, h: 1127, cap: '图 4-6 · SPC · Cp/Cpk 趋势与 I-MR',
     hs: [
-      { x: 20.15, y: 7.7, t: 'SPC 页签', d: '数据分析的第五个独立页签，状态与其它分析页签隔离。', featureIds: ['analysis.spc.scope'] },
+      { x: 7.5, y: 23, t: 'SPC 分析页面', d: '侧栏独立页面，位于数据分析下方，状态与其它分析页签隔离。', featureIds: ['analysis.spc.scope'] },
       { x: 12, y: 31, t: '文件、参数与分桶', d: '选择单文件与测试项，设置 20–1000 行的固定分桶大小。', featureIds: ['analysis.spc.capability'] },
       { x: 37.5, y: 22.2, t: 'Cp/Cpk 能力趋势', d: '按原始行序分桶展示 Cp/Cpk，叠加账号 B 阈值线和尾组标记。', featureIds: ['analysis.spc.capability'] },
-      { x: 12, y: 39.5, t: '筛选边界', d: '支持 Bin1 与排除规则；图表降采样不改变全量控制限。', featureIds: ['analysis.spc.filters'] },
-      { x: 37.5, y: 46.1, t: 'I-MR 控制图', d: '全量有效单值计算 I/MR 控制限，超 3σ 的点标红。', featureIds: ['analysis.spc.imr'] },
+      { x: 12, y: 32, t: '筛选边界', d: '支持 Bin1 与排除规则；图表降采样不改变全量控制限。', featureIds: ['analysis.spc.filters'] },
+      { x: 37.5, y: 50.5, t: 'I-MR 控制图', d: '全量有效单值计算 I/MR 控制限，超 3σ 的点标红。', featureIds: ['analysis.spc.imr'] },
     ],
   },
   sftp: {

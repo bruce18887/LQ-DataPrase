@@ -24,7 +24,7 @@ features:
     link: /guide/04-data
   - icon: 📈
     title: 数据分析
-    details: 五页签 / 六视角
+    details: 四页签 / 五视角
     link: /guide/05-analysis
   - icon: ☁️
     title: SFTP
@@ -49,7 +49,7 @@ features:
 ---
 
 <div class="home-metrics">
-  <div class="home-metric"><b>7</b><span>主功能页</span><small>仪表板到系统管理</small></div>
+  <div class="home-metric"><b>8</b><span>主功能页</span><small>仪表板到系统管理</small></div>
   <div class="home-metric"><b>542</b><span>可检索能力</span><small>逐页逐 tab 覆盖</small></div>
   <div class="home-metric"><b>0</b><span>外部依赖服务</span><small>内置后端与本地数据库</small></div>
 </div>
