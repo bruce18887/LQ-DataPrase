@@ -2497,9 +2497,9 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
 - [x] 3.2 下拉选项右键复制：`FileSelect`、`ParamSelector`、`MatrixParamPicker`、`ExportParamSelector`、
   `TestColumnSelector`、`SerialSelector` 的自定义 option 根节点挂 `contextmenu.prevent`，
   复制 label + toast；不得选中选项或关闭下拉。T3 至少覆盖文件/参数两处。
-- [x] 3.3 `buildChartToolbox` 增 `copyImage` feature，`onclick(ecModel, api)` 调用
-  `api.getDataURL({pixelRatio:2})` 后写剪贴板；成功/失败 toast。T2 钉 feature 构造与回调，
-  T3 点击后出现反馈（系统剪贴板内容跨平台不稳时标注人工验收）。
+- [x] 3.3 `buildChartToolbox` 增 `myCopyImage` feature（ECharts 自定义 feature 必须 `my` 前缀），
+  `onclick(ecModel, api)` 取图后写剪贴板；SVG 渲染器先栅格化为 2× PNG，成功/失败 toast。
+  T2 用真实 ECharts SSR 钉两个图标确实渲染，并覆盖 SVG→PNG；浏览器人工点击验证成功提示。
 - 验收：浏览器与 Electron 两种形态下，右键复制名称、图表复制 PNG 均可用。
 
 ## 批 4：管理员全部用户占用（#7）
@@ -2669,7 +2669,7 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
 
 # 任务：1.0 D5 临时跳过（2026-11-29）
 
-- 计划：`docs/superpowers/plans/2026-11-28-sqlite-lock-and-d3-cutover.md`（worktree `.worktrees/1.0-rc.1`）
+- 计划：`docs/superpowers/plans/2026-11-28-sqlite-lock-and-d3-cutover.md`
 - 状态：**D5 未签认，暂时跳过；D3 切流/GA 暂停**。本记录是决策记录，不是“D5 通过”。
 - 已完成：
   - SQLite 写锁修复：全部 SQLite 档使用 `transaction_mode=IMMEDIATE`，commit `d77757d0`；后端全套 `Ran 3121 / OK (skipped=17)`。
@@ -2687,8 +2687,8 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
   - 提供一台 `192.168.41.0/24` 内的客户端（物理机/桥接 VM，能跑 Python 即可），用 `perf_load20.py --tokens-json` 补正式 D5；
   - 或负责人书面批准 D5 例外，记录为“waived”而非“passed”，再单独决定是否允许 D3 切流。
 - 证据：
-  - `.worktrees/1.0-rc.1/.superpowers/sdd/2026-11-28-sqlite-lock-and-d3-cutover/task-3-report.md`
-  - `.worktrees/1.0-rc.1/tasks/release-1.0/rc.1/d5-diagnostic/`
+  - `.superpowers/sdd/2026-11-28-sqlite-lock-and-d3-cutover/task-3-report.md`
+  - `tasks/release-1.0/rc.1/d5-diagnostic/`
 - 生产核对：PID `3384589` 未重启；18000/8124 health 均 200；DB/WAL inode 与 mtime 未因诊断改变；隔离目录已删除。
 
 # 任务：1.0 RC 收口 · 批次 C（2026-11-28）

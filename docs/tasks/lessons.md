@@ -1285,3 +1285,11 @@
 - **事实**：本批三处都贴着闸——`DataBrowserAgGrid.vue` 加深链前已 600 行（抽 `useSerialGoto.ts` 140 行后 599）；`SingleParamTab.vue` 599 行（预设权威窗口放进既有 `useTabFileParams.ts`，只在 .vue 接线）；`browse_views.py` 加 locate 时 599 行（抽 `browse_locate.py` 31 行后 591）。
 - **规则**：先决定「哪块逻辑本就不属于这里」并整块外移到纯函数/组合式函数，再接新功能；不要把「刚好 600」当豁免，`test/unit/lineLimit.spec.ts` 按 `git ls-files` 逐文件数，多一行即红。
 - **回查**：commits `2abc4330`、`e7d95256`、`61e8fc51`；`frontend/test/unit/lineLimit.spec.ts`。
+
+## 2026-11-29 图表复制按钮：配置存在 ≠ ECharts 会渲染，SVG 取图也不等于 PNG
+
+- **现象**：`buildChartToolbox` 已有 `copyImage` 配置，单测也只断配置对象，实际两个图表仍只有下载图标。
+- **根因①**：ECharts 6 只把 `my` 前缀的 feature 当自定义功能；`copyImage` 被当内置功能查找，未注册就静默跳过。
+- **根因②**：全局 SVG 渲染器下 `getDataURL({pixelRatio:2})` 仍返回 SVG，`copyImageDataUrl` 只接 PNG，点击必然失败。
+- **规则**：自定义 toolbox feature 命名遵守 `my*`；测试必须让真实 ECharts 渲染并断图标列表，不能只断 option。复制 PNG 前按返回 MIME 分支，SVG 显式栅格化到 2× PNG。
+- **回查**：`frontend/src/utils/chart-bar.ts`、`frontend/src/utils/chart-clipboard.ts`、`frontend/test/unit/chartToolbox.spec.ts`、`frontend/test/unit/chartClipboard.spec.ts`。
