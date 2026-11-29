@@ -51,6 +51,9 @@ async function gotoSpc(page: Page): Promise<void> {
   setActiveAnalysisTab(page, 'spc')
   await gotoApp(page, '/spc')
   await expect(page.locator(SPC_TAB)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByTestId('spc-dev-notice')).toContainText('SPC 分析开发中')
+  await expect(page.getByTestId('spc-toolbar')).toBeVisible()
+  await expect(page.getByTestId('spc-beta-badge')).toHaveText('Beta')
 }
 
 async function clickSidebar(page: Page, label: '数据分析' | 'SPC 分析'): Promise<void> {
@@ -229,6 +232,14 @@ async function expectPngDownload(
 async function exportChartPng(page: Page, selector = CAPABILITY_CHART): Promise<void> {
   // Canvas toolbox 没有 DOM 图标；从 ECharts view 按真实 title 找保存图片图标中心。
   const chart = page.locator(selector)
+  // I-MR 是第二张图，720px 视口下图标可能落在可视区外；先滚到吸顶工具栏下方，
+  // 否则 page.mouse.click 点的是视口外坐标，下载事件永远等不到。
+  await chart.evaluate((element) => {
+    const area = element.closest('.content-area') as HTMLElement | null
+    if (!area) return
+    area.scrollTop += element.getBoundingClientRect().top - 200
+  })
+  await page.waitForTimeout(200)
   const saveIcon = await chart.evaluate((element: any) => {
     const instance = element.__echartsInstance__
     const toolbox = Array.isArray(instance?.getOption?.().toolbox)
@@ -295,8 +306,10 @@ test.describe('@p1 SPC 独立页面', { tag: ['@p1', '@analysis'] }, () => {
     await expect(page.locator(CAPABILITY_CHART).locator('svg')).toBeVisible()
     expect(await page.locator(CAPABILITY_CHART).evaluate((element: any) =>
       element.__echartsInstance__.getZr().painter.getType())).toBe('svg')
-    await expect(page.locator(CAPABILITY_CHART).locator('..'))
+    await expect(page.getByTestId('spc-capability-frame'))
       .toContainText('现行总体 σ 口径（ddof=0）')
+    await expect(page.getByTestId('spc-summary')).toContainText('Cpk 最低')
+    await expect(page.getByTestId('spc-summary')).toContainText('规格限')
 
     const capabilityNext = page.waitForResponse((response) => {
       if (!response.url().includes('/analysis/spc/capability/') || response.request().method() !== 'POST') return false
@@ -447,7 +460,7 @@ test.describe('@p1 SPC 独立页面', { tag: ['@p1', '@analysis'] }, () => {
     const chart = page.locator(IMR_CHART)
     await expectChartRendered(chart)
     await expect(chart.locator('svg')).toBeVisible()
-    await expectLimitLabelsInsideChart(chart, ['I UCL', 'I LCL', 'MR UCL', 'MR LCL'])
+    await expectLimitLabelsInsideChart(chart, ['I UCL', 'I LCL', 'MR UCL'])
     await expectAxisPixelsInsideGrid(chart, [
       { yAxisIndex: 0, value: limits.i_ucl },
       { yAxisIndex: 0, value: limits.i_lcl },

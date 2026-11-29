@@ -1,20 +1,7 @@
-import { readFileSync } from 'node:fs'
-import { ModuleKind, ScriptTarget, transpileModule } from 'typescript'
 import { describe, expect, it } from 'vitest'
 
 import type { SpcImrResponse } from '../../src/types'
-
-let moduleSeq = 0
-
-async function imrChartExports(): Promise<Record<string, (...args: any[]) => any>> {
-  const source = readFileSync(new URL('../../src/pages/analysis/components/spc/ImrChart.vue', import.meta.url), 'utf8')
-  const block = source.match(/<script lang="ts">([\s\S]*?)<\/script>/)
-  expect(block).not.toBeNull()
-  const js = transpileModule(block![1], {
-    compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2023 },
-  }).outputText
-  return import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}#${moduleSeq++}`)
-}
+import { buildImrChartOption } from '../../src/pages/analysis/spc/imrChartOption'
 
 function trailingInvalidFixture(): SpcImrResponse {
   const raw = [
@@ -61,7 +48,7 @@ function trailingInvalidFixture(): SpcImrResponse {
 
 function theme() {
   return {
-    colors: { errorColor: '#d00', brandColor: '#00d', seriesColors: ['#111', '#222'] },
+    colors: { errorColor: '#d00', brandColor: '#00d', backgroundColor: '#fff', seriesColors: ['#111', '#222'] },
     base: {
       legend: { textStyle: {} }, tooltip: { textStyle: {} }, grid: {},
       xAxis: { axisLabel: {}, nameTextStyle: {} },
@@ -72,13 +59,13 @@ function theme() {
       feature: { saveAsImage: { name } }, right, top,
     }),
     formatAxisValue: (value: number) => String(value),
+    formatTooltipValue: (value: number) => String(value),
     formatImrTooltip: () => '',
   }
 }
 
 describe('I-MR shared X domain', () => {
-  it('尾随无效行使 I/MR 行域不同，但两轴共享覆盖全部行坐标的 min/max', async () => {
-    const { buildImrChartOption } = await imrChartExports()
+  it('尾随无效行使 I/MR 行域不同，但两轴共享覆盖全部行坐标的 min/max', () => {
     const response = trailingInvalidFixture()
     expect(response.points.at(-1)?.row_index).toBe(20)
     expect(response.moving_ranges.at(-1)?.row_index).toBe(18)
@@ -95,8 +82,7 @@ describe('I-MR shared X domain', () => {
     expect(iAxis.max).toBeGreaterThanOrEqual(Math.max(...rowCoordinates))
   })
 
-  it('无数据时不设置 X 轴 min/max，保留中性行为', async () => {
-    const { buildImrChartOption } = await imrChartExports()
+  it('无数据时不设置 X 轴 min/max，保留中性行为', () => {
     const empty: SpcImrResponse = {
       ...trailingInvalidFixture(), points: [], moving_ranges: [], violations: [], limits: null,
       insufficient_data: true,

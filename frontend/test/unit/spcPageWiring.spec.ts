@@ -31,9 +31,14 @@ describe('SPC 独立页面接线', () => {
     expect(sidebar).toContain("label: 'SPC 分析'")
   })
 
-  it('SpcPage 自行加载文件并保留错误、空态与 SPC 工作区', () => {
+  it('SpcPage 用页面容器包住开发中提示、错误/空态与 SPC 工作区', () => {
     const page = source('pages/spc/SpcPage.vue')
+    expect(page).toContain('class="spc-page"')
     expect(page).toContain('data-testid="spc-page"')
+    expect(page).toContain('data-testid="spc-dev-notice"')
+    expect(page).toContain('SPC 分析开发中')
+    expect(page).toContain('界面与指标口径仍在调整')
+    expect(page).toContain('请勿用于正式放行判定')
     expect(page).toContain('datafilesApi.getOptions({ include_error: 1 })')
     expect(page).toContain('filesError')
     expect(page).toContain('请先在数据管理页面上传数据文件')

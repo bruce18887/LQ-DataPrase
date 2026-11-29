@@ -141,10 +141,12 @@ export const SHOTS: Record<string, Shot> = {
     src: '/assets/30-spc.png', w: 2000, h: 1127, cap: '图 4-6 · SPC · Cp/Cpk 趋势与 I-MR',
     hs: [
       { x: 7.5, y: 23, t: 'SPC 分析页面', d: '侧栏独立页面，位于数据分析下方，状态与其它分析页签隔离。', featureIds: ['analysis.spc.scope'] },
-      { x: 12, y: 31, t: '文件、参数与分桶', d: '选择单文件与测试项，设置 20–1000 行的固定分桶大小。', featureIds: ['analysis.spc.capability'] },
-      { x: 37.5, y: 22.2, t: 'Cp/Cpk 能力趋势', d: '按原始行序分桶展示 Cp/Cpk，叠加账号 B 阈值线和尾组标记。', featureIds: ['analysis.spc.capability'] },
-      { x: 12, y: 32, t: '筛选边界', d: '支持 Bin1 与排除规则；图表降采样不改变全量控制限。', featureIds: ['analysis.spc.filters'] },
-      { x: 37.5, y: 50.5, t: 'I-MR 控制图', d: '全量有效单值计算 I/MR 控制限，超 3σ 的点标红。', featureIds: ['analysis.spc.imr'] },
+      { x: 50, y: 12.5, t: '开发中提示', d: '页面整体标注「开发中」与 Beta，指标口径仍可能调整。', featureIds: ['analysis.spc.beta'] },
+      { x: 30, y: 19, t: '文件、参数与分桶', d: '顶部工具栏选择单文件与测试项，设置 20–1000 行固定分桶、Bin1 与排除规则。', featureIds: ['analysis.spc.capability'] },
+      { x: 65, y: 19, t: '筛选边界', d: '支持 Bin1 与排除规则；图表降采样不改变全量控制限。', featureIds: ['analysis.spc.filters'] },
+      { x: 50, y: 26, t: '摘要条', d: '汇总规格限、分桶、Cpk 最低/中位、低阈值桶与 I/MR 越限数。', featureIds: ['analysis.spc.capability'] },
+      { x: 55, y: 40, t: 'Cp/Cpk 能力趋势', d: '按原始行序分桶展示 Cp/Cpk，叠加 B 阈值线与低 Cpk 红点，尾组用竖线标记。', featureIds: ['analysis.spc.capability'] },
+      { x: 55, y: 72, t: 'I-MR 控制图', d: '全量有效单值计算 I/MR 控制限，超 3σ 的点标红。', featureIds: ['analysis.spc.imr'] },
     ],
   },
   sftp: {

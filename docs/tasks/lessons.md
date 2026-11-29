@@ -1293,3 +1293,11 @@
 - **根因②**：全局 SVG 渲染器下 `getDataURL({pixelRatio:2})` 仍返回 SVG，`copyImageDataUrl` 只接 PNG，点击必然失败。
 - **规则**：自定义 toolbox feature 命名遵守 `my*`；测试必须让真实 ECharts 渲染并断图标列表，不能只断 option。复制 PNG 前按返回 MIME 分支，SVG 显式栅格化到 2× PNG。
 - **回查**：`frontend/src/utils/chart-bar.ts`、`frontend/src/utils/chart-clipboard.ts`、`frontend/test/unit/chartToolbox.spec.ts`、`frontend/test/unit/chartClipboard.spec.ts`。
+## 2026-11-29 SPC 图表的静默裁切：min=0 裁负 Cpk、markLine 合并组标签、吸顶栏顶出 16px 留白
+
+- **现象**：能力趋势图设 `yAxis.min=0` 后，截图里 Cpk 最低 -0.2033 的分桶被裁到 0 以下看不见；MR 的 UCL/LCL 标签在轴底压叠；吸顶工具栏上方露出 16px 滚动内容。
+- **根因①**：Cpk 在均值越出规格时可为负，`min=0` 是「能力指数非负」的错误假设。**规则**：Y 轴下限取 `min(0, 数据最小值)` 并留 5% 余量；新增负 Cpk fixture 钉住（`spcCapabilityChart.spec.ts`）。
+- **根因②**：ECharts markLine 按值分组，CL 与 LCL 相等时合并成一个 group，按 `name==='CL'` 隐藏会漏掉合并组；LCL 恰好等于轴下限时标签贴边。**规则**：按 `suffixes` 是否含 UCL 判断低组，并在低组贴轴（`axisMin===LCL`）或与 UCL 相距 <8% 轴跨度时隐藏其标签；标签加 `tooltipBg` 底色（主题背景是 transparent，不能拿来当底色）。
+- **根因③**：`position: sticky; top:0` 吸在 content 盒顶，而 `.content-area` 有 16px 顶部内边距，滚动内容会从这条缝里露出来。**规则**：吸顶元素 `top:-16px` 抵消该内边距，或在容器上补同色遮条。
+- **伴随**：新增 60px 提示条 + 工具栏把第二张图推到 720px 视口以下，e2e 点 ECharts toolbox 的坐标会落到视口外；导出辅助必须先把目标图滚到吸顶栏下方再取 bbox/点击（`spc.spec.ts::exportChartPng`）。
+- **回查**：`frontend/src/pages/analysis/spc/capabilityChartOption.ts`、`imrChartOption.ts`、`components/spc/spc.css`、`e2e/analysis/spc.spec.ts`。
