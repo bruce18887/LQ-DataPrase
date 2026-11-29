@@ -2697,3 +2697,4 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
 - 完成：C1–C7（作业队列上限与超时语义、重启 pending/running 收敛、media 备份命令与调度、Electron 日志轮转、发布产物 SHA-256、Linux systemd+nginx 拓扑、CI server-linux job）。
 - C8：跑批次门禁与四槽全量池；通过后把本地 `v1.0.0-rc.1` tag 前移到批次 C 收口 SHA，证据写 `tasks/release-1.0/rc.1/`（本机 gitignored）。
 - 已知残余：见批次 C SDD 台账与 `docs/reference/release-1.0-scope.md`「已知限制」。
+
