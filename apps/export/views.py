@@ -1,8 +1,10 @@
 import io
 import logging
+import os
 import tempfile
 
 from django.http import FileResponse
+from django.shortcuts import get_object_or_404
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -10,6 +12,8 @@ import excelize
 
 from apps.common.errors import error_response
 from apps.common.file_loading import load_user_file, FileLoadError
+from apps.datafiles.models import DataFile
+from apps.datafiles.utils import resolve_file_path
 from apps.common.export_naming import base_export_context, render_export_filename
 from apps.analysis.services.statistics import filter_bin1_rows
 from .filters import apply_export_filters
@@ -102,6 +106,36 @@ class ExportViewSet(viewsets.GenericViewSet):
             except Exception:
                 logger.warning('临时 CSV 句柄关闭失败', exc_info=True)
             raise
+
+    # ── to_source ───────────────────────────────────────────────────
+
+    @action(detail=False, methods=['get'])
+    def to_source(self, request):
+        """原样下载上传时的源文件（字节级）。
+
+        与 ``to_csv`` 的分工：那条按 passfail/site/sort/filter_model 重算一份
+        规范 CSV；这条只服务「我要上传时那份文件」——原始列序、原始行、含表头
+        注释行，用于回溯/对账。因此**不加载 DataFrame**（不碰解析缓存），只做
+        所有者校验 → 磁盘定位 → 流式字节输出。
+
+        所有者口径与 ``load_user_file`` 一致（``owner=request.user``）：他人的
+        文件走 404 而非 403，不泄露「这个 id 存在」。
+        """
+        file_id = request.query_params.get('file_id')
+        if not file_id:
+            return error_response('file_id_required')
+        try:
+            file_id = int(file_id)
+        except (TypeError, ValueError):
+            return error_response('file_id_invalid')
+        datafile = get_object_or_404(DataFile, pk=file_id, owner=request.user)
+        abs_path = resolve_file_path(datafile.file_path)
+        if not abs_path or not os.path.exists(abs_path):
+            return error_response('file_not_found', '源文件不存在', 404)
+        # FileResponse 把文件句柄的 close 登记为 resource closer；中文文件名由它
+        # 按 RFC 5987 输出（手写 Content-Disposition 会在 latin-1 处炸，见 html_report）。
+        return FileResponse(open(abs_path, 'rb'), as_attachment=True,
+                            filename=datafile.filename, content_type='text/csv')
 
     # ── sigma_limit ─────────────────────────────────────────────────
 

@@ -156,7 +156,7 @@ function exportHtml() {
   }, 320)
 }
 function exportExcel() {
-  toast('导出 Excel：开发中（发布版不生成文件）', 'warn')
+  toast('导出 Excel：按批次真实文件生成并下载（演示）')
 }
 function pct(value: number) { return value.toFixed(2) }
 function rowYield(row: PhaseRow) { return row.rows ? row.pass / row.rows * 100 : 0 }
@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
       <button class="m-btn pri" :disabled="loading" @click="load">{{ loading ? '加载中…' : '加载批次报表' }}</button>
       <span class="grow"></span>
       <template v-if="loaded">
-        <button class="m-btn" :disabled="exporting" @click="exportExcel">导出 Excel（开发中）</button>
+        <button class="m-btn" :disabled="exporting" @click="exportExcel">导出 Excel</button>
         <button class="m-btn" :disabled="exporting" @click="exportHtml">{{ exporting ? '导出中…' : '导出 HTML' }}</button>
       </template>
     </div>
@@ -284,7 +284,7 @@ onBeforeUnmount(() => {
         </template>
         <div v-else class="inline-empty">该阶段无 Bin × Site 数据 / 无 UPH 数据</div>
       </details>
-      <div class="m-foot"><span>阶段为单选；QA 仅在全部 / FT 可见。</span><span>HTML 导出整批，Excel 发布版仍为开发中占位。</span></div>
+      <div class="m-foot"><span>阶段为单选；QA 仅在全部 / FT 可见。</span><span>HTML 与 Excel 均导出整批口径。</span></div>
     </template>
   </MockFrame>
 </template>

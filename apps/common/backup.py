@@ -1,8 +1,8 @@
 """SQLite 备份三件套：库快照 + ``secret.key`` + ``system_config.json``。
 
 形状由 2026-10-14 的部署结论决定（``docs/specs/2026-10-14-server-deployment-first-run-design.md``）：
-**只备库与两伴生文件，media 不备** —— 原始数据在另一台服务器上且自带备份，本服务器的
-``media/`` 定性为可重取的缓存。三条硬事实对应下面三个函数：
+**只备库与两伴生文件**；``media/`` 由 ``backup_media`` 单独打包（OPS-02，排除 ``temp/``），
+本模块不参与。三条硬事实对应下面三个函数：
 
 * :func:`vacuum_into` —— WAL 下未 checkpoint 的提交帧只在 ``-wal`` 侧文件里，复制主库
   文件会得到「连表都没有」的库。所以必须 ``VACUUM INTO``，且走 **Django 连接**：

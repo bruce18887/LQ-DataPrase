@@ -9,6 +9,17 @@
       <span class="detail-value mono">{{ row.row_count }} × {{ row.col_count }}</span>
     </div>
     <div class="detail-row">
+      <span class="detail-label">表头 Total</span>
+      <span class="detail-value mono">{{ row.declared_row_count ?? '—' }}</span>
+    </div>
+    <div class="detail-row">
+      <span class="detail-label">实际行数</span>
+      <span class="detail-value mono">
+        {{ row.row_count ?? '—' }}
+        <span v-if="row.row_count_mismatch" class="mismatch-hint">与表头 Total 不一致</span>
+      </span>
+    </div>
+    <div class="detail-row">
       <span class="detail-label">测试程序</span>
       <span class="detail-value">{{ row.program_name || '—' }}</span>
     </div>
@@ -76,6 +87,11 @@ const emit = defineEmits<{ 'remove-tag': [row: any, tag: string] }>()
   font-family: var(--font-mono);
   font-size: var(--p-fs-dense);
   color: var(--text-2);
+}
+/* 行数校验提示：走语义 warning token（dark/light 各带取值） */
+.mismatch-hint {
+  margin-left: 8px;
+  color: var(--warn);
 }
 .empty-text {
   color: var(--text-3);

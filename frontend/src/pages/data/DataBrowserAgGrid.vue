@@ -15,8 +15,8 @@
         </el-button>
         <!-- 导出改成作业后请求会立刻返回，进度条是用户唯一的「它还在跑」凭据 -->
         <JobProgressChip :percent="excelProgress" :active="exportingExcel" :queue-position="excelQueuePosition" />
-        <el-button :loading="exportingCsv" :disabled="!props.fileId" @click="exportCsv">
-          <el-icon><Document /></el-icon> 导出 CSV
+        <el-button :loading="exportingCsv" :disabled="!props.fileId" title="下载上传时的原始文件（含表头），不受当前筛选影响" @click="exportCsv">
+          <el-icon><Document /></el-icon> 导出原始CSV
         </el-button>
       </template>
     </ActiveFileBanner>
@@ -144,6 +144,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ElMessage } from 'element-plus'
 import { AgGridVue } from 'ag-grid-vue3'
 import { Refresh, Download, Document } from '@element-plus/icons-vue'
 import { datafilesApi } from '../../api/datafiles'
@@ -166,6 +167,10 @@ import { useGridHeight } from './composables/useGridHeight'
 import { useHeaderMenu } from './composables/useHeaderMenu'
 import { useIrmSizing } from './composables/useIrmSizing'
 import { useRowHighlight } from './composables/useRowHighlight'
+import { useBrowseMeta } from './composables/useBrowseMeta'
+import {
+  useSerialGoto, gotoQuery, paramColumnMissing, type GotoTarget,
+} from './composables/useSerialGoto'
 import { useDeferredPurgeOnDeactivate } from './components/browser/useDeferredPurge'
 import {
   buildBrowserAutoSizeStrategy,
@@ -174,7 +179,6 @@ import {
   buildBrowserGridModels,
   buildBrowserRowClassRules,
   resolveDisplayCols,
-  type BrowserColMeta,
 } from './components/browser/browserColumns'
 import { zipBrowserRows } from './components/browser/browserRows'
 
@@ -191,11 +195,14 @@ const props = defineProps<{
   /** 全量文件列表：col_count 与导出文件名反查用；横幅候选见下方 bannerFiles（已排除隐藏） */
   files: DataFile[]
   active?: boolean // v-show 下隐藏实例仍挂载 ⇒ 靠它决定要不要清块缓存（非激活标签释放）
+  /** 一次性深链定位目标（/data?…&serial&serialCol&param）：首包带定位参数，消费后 emit goto-consumed */
+  gotoTarget?: GotoTarget | null
 }>()
 const emit = defineEmits<{
   'update:fileId': [number | null]
   'file-missing': []
   'goto-files': []
+  'goto-consumed': []
 }>()
 const themeStore = useThemeStore()
 const filesStore = useFilesStore()
@@ -207,15 +214,8 @@ const siteFilter = ref('')
 const autosizeMode = ref('none')
 // 表头 Valid / Fail 计数默认关（宽表普查要扫全表）；切换时清列元信息再重载（applyMeta 首写胜出）。
 const showHeaderCounts = ref(false)
-// 固定列可多选（ag-grid 社区版原生支持多列 pinned:'left'）；顺序由 displayCols
-// 的列序决定，系统列本就前置，所以 Bin 与序列列天然挨在一起。
-const pinnedCols = ref<string[]>([])
-// 用户是否已经「表过态」：没表过态时由 applyMeta 灌默认值（Bin + 序列列），
-// 表过态（含主动清空）之后只按列是否还存在做裁剪，不回灌。
-const pinsReady = ref(false)
 // 显示测试列：选中集非空 = 表格仅显示这些测试列（系统列恒显）；空集 = 显示全部
 const selectedTestCols = ref<string[]>([])
-const loading = ref(false)
 // 导出的两个状态住在 useBrowserExport 里（Excel=作业、CSV=同步），这里不再各挂一个 ref
 const dataLoaded = ref(false)
 
@@ -229,23 +229,18 @@ onUnmounted(() => {
   // siteFilterTimer 也必须清：watcher 随组件作用域自动停止，但已排期的 setTimeout 仍会在卸载后触发 reload() → 对已销毁的 grid 发幽灵请求。
   if (siteFilterTimer) clearTimeout(siteFilterTimer)
   markGridDead() // grid 随组件一起销毁：此后任何 purge/滚动都不许再打到它（AG Grid #26）
+  serialGoto.cancel() // 在途定位轮询同上：卸载后不许再碰已销毁的 api（与上面两个筛选 timer 同一条规矩）
 })
 
 // 非激活就交出块缓存：v-show 的隐藏标签/隐藏 section 仍保持挂载（DataManagement.vue:43,57），千列文件的整叠驻留块常驻就是生产那次 oom 的体积；整页离开给 60s 宽限，快速来回不重拉
 useDeferredPurgeOnDeactivate(() => purgeCacheIfAlive()) // 整页离开走这条（MainLayout.vue:12 keep-alive）
 watch(() => props.active, (v) => { if (v === false) purgeCacheIfAlive() }) // 标签间切换走这条（立刻清）
 
-const allCols = ref<string[]>([])
-const colMeta = ref<Record<string, BrowserColMeta>>({})
-const numericColumns = ref<string[]>([])
-const siteOptions = ref<string[]>([])
-// Bin 列与序列列由后端 page==1 权威下发（bin_column / serial_column）。
-// binCol 必须单独存：右键菜单只对 Bin 列的 fail 单元格生效，不能再拿
-// 「谁是固定列」去反推它是 Bin 列 —— 固定列现在是多个了。
-const binCol = ref('')
-const serialCol = ref('')
-const rowCount = ref(0)
-const failRowCount = ref(0)
+// ── 文件级元信息（列/行数/Bin/序列/固定列）统一住 useBrowseMeta（600 行约束的整块搬迁） ──
+const {
+  loading, allCols, colMeta, numericColumns, siteOptions, binCol, serialCol,
+  rowCount, failRowCount, systemCols, pinnedCols, applyMeta, clearMeta,
+} = useBrowseMeta()
 
 // 请求竞态防护：快速切换筛选时丢弃过期响应（只丢弃 refs 更新，grid 本身有块版本号守卫）
 let loadSeq = 0
@@ -270,12 +265,6 @@ const {
   closeOtherMenu: () => closeBinMenu(),
 })
 
-// 系统列（记录级列）：恒显示且排在测试列之前，由后端按文件格式权威下发
-// （/browse/ page==1 的 system_columns，来源 apps.datafiles.parsers.SYSTEM_COLUMNS）。
-// 不用列名前缀启发式：测试项名可能与记录列同名前缀（Device_Fused_Flag1/2、
-// SITE_CHECK 是测试项，却以 device_/site_ 开头，2026-08-25 曾被误判前置）。
-const systemCols = ref<string[]>([])
-
 // 默认隐藏列（系统设置 → 表格设置）：命中列 hide=true，列仍存在，用户可通过
 // ag-grid 表头列菜单重新显示；与导出 Excel 的隐藏列共用同一份设置。
 // 每页行数顺带套进 IRM 块大小（见 applyBlockSize）。Task 6b：这两个值读 stores/userSettings
@@ -288,7 +277,7 @@ onMounted(async () => {
   // 隐藏列全部可见、块大小用默认 100。不套 gridAlive/withLiveGrid —— 这段只写组件
   // 自己的 ref，从不碰 grid api（那两个守卫是给 purge/滚动用的，见 useIrmSizing）。
   const hidden = s.raw?.default_hidden_columns
-  defaultHiddenCols.value = Array.isArray(hidden) ? hidden : []
+  defaultHiddenCols.value = (Array.isArray(hidden) ? hidden : []).filter((c) => c !== lastGotoParam) // 设置晚到不许把深链已解开的 param 列重新藏回去
   applyBlockSize(s.raw?.page_size)
 })
 
@@ -318,6 +307,52 @@ const {
   handleBodyContextMenu,
   goToFailCell,
 } = useBinCellMenu({ binCol, displayCols })
+
+// ── 深链定位（spec 2026-11-28 §6.3；滚动/轮询/flash 在 useSerialGoto） ──
+// pending 记住「这是给哪个文件的」：换文件后旧目标自然失效，不会把 A 的序列号拿去 B 里定位。
+const pendingGoto = ref<{ target: GotoTarget; fileId: number } | null>(null)
+let lastGotoParam = '' // 最近一次深链目标列：账号设置晚到会把它重新藏起来（见 onMounted）
+
+/** 目标参数列若被「选中测试列/默认隐藏列」挡住：补进选中集并解除隐藏，等下一 tick 列生成 */
+function ensureParamColumn(param: string) {
+  if (!param || !allCols.value.includes(param)) return
+  lastGotoParam = param
+  if (paramColumnMissing(param, displayCols.value)) {
+    selectedTestCols.value = [...selectedTestCols.value, param]
+  }
+  if (defaultHiddenCols.value.includes(param)) {
+    defaultHiddenCols.value = defaultHiddenCols.value.filter((c) => c !== param)
+  }
+}
+
+const serialGoto = useSerialGoto({
+  gridApi,
+  ensureParamColumn,
+  toast: (msg, level) => {
+    const o = { message: msg, customClass: 'view-data-goto-toast' }
+    if (level === 'success') ElMessage.success(o); else ElMessage.info(o)
+  },
+})
+
+// 深链定位的轮询由上面的 onUnmounted 统一 cancel；新目标在同一次 run 内部 cancel 旧代次。
+// 必须排在下面那条 fileId watcher **之前**：同一次 flush 里两个 prop 都变化时，
+// 先记 pending（带新 fileId）再让 fileId watcher 发 reload(false)，只发一次 page=1。
+//
+// `immediate` 是承重的：深链可能**新建**一个标签（空白页已被别的文件占用、标签数未满），
+// 该实例是带着 `gotoTarget` 一起挂载的，非 immediate 的 watcher 在挂载时一次都不跑 ⇒
+// pending 永远为空、首包不带定位参数、`goto-consumed` 也不发（query 留在 URL 上）。
+// 挂载时 loadSeq 必为 0（本实例还没发过请求），immediate 这一拍只记 pending、不触发重取。
+watch(
+  () => props.gotoTarget,
+  (t) => {
+    if (!t || !props.fileId) return
+    pendingGoto.value = { target: t, fileId: props.fileId }
+    // 标签复用了已加载过的同一文件 ⇒ 没有任何东西会重发 page=1；主动重取一次
+    // （loadSeq>0 = 本实例已经发过请求）；否则初始挂载的 getRows 自己会带上定位参数。
+    if (loadSeq > 0) reload()
+  },
+  { immediate: true },
+)
 
 const {
   blockSize, settingsPageSize, colCount, maxBlocks, withLiveGrid,
@@ -405,7 +440,8 @@ const autoSizeStrategy = computed(() => buildBrowserAutoSizeStrategy(autosizeMod
 watch(
   () => props.fileId,
   () => {
-    // 切换文件后 Site/PassFail/显示测试列/元信息属于旧文件，重置避免误导
+    // 切换文件后 Site/PassFail/显示测试列/元信息属于旧文件，重置避免误导；在途定位同理（不取消会在新文件同索引行 flash + 报旧序列号）
+    serialGoto.cancel()
     passfail.value = ''
     siteFilter.value = ''
     selectedTestCols.value = []
@@ -454,9 +490,7 @@ watch(showHeaderCounts, () => {
 })
 
 // 文件变更（删除等）后重新校验当前文件；若已被删除，后端 404 → 清空表格。
-watch(() => filesStore.filesVersion, () => {
-  if (props.fileId) reload()
-})
+watch(() => filesStore.filesVersion, () => { if (props.fileId) reload() })
 
 // 筛选/行数变化触发行重排 → 右键菜单索引失效，关闭
 watch([rowCount, siteFilter], () => {
@@ -469,18 +503,12 @@ function clearGrid() {
   closeBinMenu()
   closeHeaderMenu()
   clearRowHighlights()
-  allCols.value = []
-  colMeta.value = {}
-  numericColumns.value = []
-  siteOptions.value = []
-  systemCols.value = []
-  binCol.value = ''
-  serialCol.value = ''
-  pinnedCols.value = []
-  // 文件没了（被删）→ 下次拿到元信息要重新灌默认固定列
-  pinsReady.value = false
-  rowCount.value = 0
-  failRowCount.value = 0
+  clearMeta()
+  // 文件没了（404/清空）：在途定位目标不留给下一个文件；已挂深链也要交还，否则 query 会留着
+  if (pendingGoto.value) {
+    pendingGoto.value = null
+    emit('goto-consumed')
+  }
   dataLoaded.value = false
 }
 
@@ -493,22 +521,29 @@ const browseSource: IDatasource = {
       return
     }
     const seq = ++loadSeq
+    const page = Math.floor(params.startRow / blockSize.value) + 1
+    // 定位参数只挂首包且只挂本文件的 pending 目标（后端也只认 page==1）
+    const goto = page === 1 && pendingGoto.value?.fileId === props.fileId
+      ? pendingGoto.value.target : null
     try {
       const resp = await datafilesApi.browse({
         datafile_id: props.fileId,
-        page: Math.floor(params.startRow / blockSize.value) + 1,
+        page,
         page_size: blockSize.value,
         pass_filter: passfail.value,
         site_filter: siteFilter.value,
         sort_model: JSON.stringify(params.sortModel),
         filter_model: JSON.stringify(params.filterModel),
         include_counts: showHeaderCounts.value ? 1 : 0,
+        ...(goto ? gotoQuery(goto) : {}),
       })
       const d = resp.data
       // 新旧响应都喂 grid（IRM 有块版本号守卫丢弃过期块数据）；块数据 zip 成行对象
       params.successCallback(zipBrowserRows(d), d.total)
       if (seq !== loadSeq) return // 旧代响应只喂 grid，不更新 refs
       applyMeta(d)
+      dataLoaded.value = true
+      if (goto) consumeGoto(goto, d.locate_index)
     } catch (e: any) {
       params.failCallback() // 失败块不自动重试
       if (e?.response?.status === 404) {
@@ -523,48 +558,11 @@ const browseSource: IDatasource = {
 /** 身份随 (fileId, blockSize, maxBlocks) 更换 ⇒ 逼 ag-grid `setDatasource → resetCache` 重取 cacheParams 快照（为什么必须换身份：useIrmSizing.keyedDatasource） */
 const datasource = computed(() => keyedDatasource(browseSource))
 
-/** 首块（或代次最新块）响应的元信息落地；headers/col_meta/bin_column 每块都带，但内容不全等 */
-function applyMeta(d: any) {
-  // headers/col_meta 是**文件级**元信息：IRM 每滚一块都重传一份、引用不同的对象，
-  // 无条件赋值 ⇒ columnDefs computed 每块重算、ag-grid 重建整套列（真实文件列数达 1,728，
-  // 见 useIrmSizing.ts:7）。换文件时上面两处清理已置空，「空 = 还没落地」即精确的
-  // 「每文件只写一次」；首写胜出是刻意的 —— 普查计数只在 page1 的 col_meta 里，page>1 不带。
-  if (!allCols.value.length) {
-    allCols.value = d.headers ?? []
-    colMeta.value = d.col_meta ?? {}
-  }
-  rowCount.value = d.total ?? 0
-  failRowCount.value = d.fail_row_count ?? 0
-  dataLoaded.value = true
-  loading.value = false
-
-  // 站点选项与数值列仅 page==1 响应携带
-  if (d.site_options) {
-    siteOptions.value = [...d.site_options].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-  }
-  if (d.numeric_columns) numericColumns.value = d.numeric_columns
-  // 系统列（记录级列）仅 page==1 响应携带（page>1 不覆盖、不置空）
-  if (d.system_columns) systemCols.value = d.system_columns
-
-  const binColName = d.bin_column as string
-  binCol.value = typeof binColName === 'string' ? binColName : ''
-  const serial = d.serial_column as string | null
-  serialCol.value = typeof serial === 'string' ? serial : ''
-
-  const defaultPins = () => [binCol.value, serialCol.value].filter((c) => c && allCols.value.includes(c))
-  if (!pinsReady.value) {
-    // 首次拿到列元信息：默认钉住 Bin + 序列列（每种格式的序列列名不同，
-    // Serial_No / Serial # / PART_ID，由后端解析，前端不猜）
-    pinnedCols.value = defaultPins()
-    pinsReady.value = true
-  } else {
-    const kept = pinnedCols.value.filter((c) => allCols.value.includes(c))
-    // 只有「列真的从数据里消失了」（换文件）才回落到默认。用户主动清空过
-    // （kept 为空但没发生消失）不回灌，否则下一次换筛选就把他的清空撤销了。
-    if (kept.length !== pinnedCols.value.length) {
-      pinnedCols.value = kept.length ? kept : defaultPins()
-    }
-  }
+/** 首包带回了 locate_index：先交还标记（清 query），再把滚动/闪高亮交给 useSerialGoto */
+function consumeGoto(target: GotoTarget, locateIndex: number | null | undefined) {
+  pendingGoto.value = null
+  emit('goto-consumed')
+  serialGoto.run(target, locateIndex)
 }
 
 /** 重新加载：回顶部 +（除换文件外）清 IRM 全部块（purge 本身不重置滚动位置）。
@@ -572,6 +570,7 @@ function applyMeta(d: any) {
  *  再 purge 就是对首块多打一次 `/browse/`（那条重复的 page=1 就是这么来的）。 */
 function reload(purgeBlocks = true) {
   if (!props.fileId) return
+  serialGoto.cancel() // 表格要按新筛选重建：旧定位的轮询作废（否则会对已经不该定位的行 flash + 报旧序列号）
   closeBinMenu()
   closeHeaderMenu()
   clearRowHighlights() // 行序/筛选已变，旧的显示行索引不再指向原行

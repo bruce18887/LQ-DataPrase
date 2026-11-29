@@ -57,6 +57,23 @@ class ServerBusy(APIException):
                          code=code)
 
 
+class PasswordChangeRequired(APIException):
+    """强制改密门（spec 2026-11-28 §3.3）。403 而不是 401：token 本身合法，
+    只是这个账号在改密前不许用业务端点 —— 401 会把前端推进「重新登录」分支。"""
+
+    status_code = 403
+    default_code = 'password_change_required'
+    default_detail = '请先修改密码后继续使用'
+
+
+class AccountExpired(APIException):
+    """账号有效期已过（spec 2026-11-28 §3.3）。同 403：凭据有效但账号被停用。"""
+
+    status_code = 403
+    default_code = 'account_expired'
+    default_detail = '账号已过期，请联系管理员延长有效期'
+
+
 # (异常类型, code) -> 中文消息
 _KNOWN_EXCEPTIONS = (
     (NotFound, 'not_found', '资源不存在'),
@@ -68,6 +85,10 @@ _KNOWN_EXCEPTIONS = (
     (MethodNotAllowed, 'method_not_allowed', '请求方法不允许'),
     (UnsafeUsernameError, 'unsafe_username', '账号名无法用作数据目录名'),
     (ServerBusy, 'server_busy', '服务器繁忙，请稍后重试'),
+    # 这两条必须登记：未登记时 `_extract_message` 会按状态码退化成 `forbidden`，
+    # 而前端就是靠 code 区分「去强制改密页」和「清会话回登录页」。
+    (PasswordChangeRequired, 'password_change_required', '请先修改密码后继续使用'),
+    (AccountExpired, 'account_expired', '账号已过期，请联系管理员延长有效期'),
 )
 
 

@@ -148,7 +148,7 @@ describe('抽取器自证与反向探针', () => {
   })
 
   it('两份表等价本身能被「表里删掉一个家族」杀掉：抹掉 edit 后必须报缺', () => {
-    const shrunk = SRC.replace('/^e2e_(user|toggle|edit|reset)_/', '/^e2e_(user|toggle|reset)_/')
+    const shrunk = SRC.replace('/^e2e_(user|toggle|edit|reset|action)_/', '/^e2e_(user|toggle|reset|action)_/')
     expect(shrunk).not.toBe(SRC)
     expect(drift(generatedFamilies(shrunk), residueFamilies(shrunk)).onlyGenerated).toEqual(['edit'])
   })
@@ -158,7 +158,7 @@ describe('抽取器自证与反向探针', () => {
     expect(renamed, '探针没改动源码，等于什么都没测').not.toBe(SRC)
     expect(generatedFamilies(renamed), '抽取判据焊在变量名上了').toEqual(GEN())
 
-    const reordered = SRC.replace('e2e_(user|toggle|edit|reset)_', 'e2e_(reset|edit|toggle|user)_')
+    const reordered = SRC.replace('e2e_(user|toggle|edit|reset|action)_', 'e2e_(action|reset|edit|toggle|user)_')
     expect(reordered, '探针没改动源码，等于什么都没测').not.toBe(SRC)
     expect(residueFamilies(reordered), '残留表判据焊在分支顺序上了').toEqual(RES())
   })
@@ -183,7 +183,7 @@ describe('第二份表（audit.spec.ts）：等式在各自文件内闭合', () 
     expect(RES().has('audit'), '把 audit 族塞进 admin.spec.ts 的表：那边根本没有对应的建号用例，跨文件的兜底也不存在').toBe(false)
     expect([...generatedFamilies(AUDIT_SRC)].sort()).toEqual(['audit'])
     expect([...residueFamilies(AUDIT_SRC)].sort()).toEqual(['audit'])
-    expect([...RES()].sort()).toEqual(['edit', 'reset', 'toggle', 'user'])
+    expect([...RES()].sort()).toEqual(['action', 'edit', 'reset', 'toggle', 'user'])
   })
 
   it('抽取器自证（audit 侧）：合成副本里加一个家族要被 drift 点名；把表抹掉、形状改坏都要抛', () => {

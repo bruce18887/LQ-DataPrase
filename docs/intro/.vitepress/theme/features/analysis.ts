@@ -1,9 +1,9 @@
 import type { Feat } from './types'
 
-/** 已发布口径以 c602573 为基线；dev 卡只保留既有下一版预览。 */
+/** 当前网页端口径；批次 Excel 已发布，dev 标记清零。 */
 export const analysisSingle: Feat[] = [
   { id: 'analysis.single.scope', t: '职责与入口', d: '数据分析默认页签，围绕一个文件、一个当前测试项组合直方图、序列分布、QQ 图、箱线图与 3D 柱阵。', how: '从左侧导航进入「数据分析」，默认打开「单文件分析」。' },
-  { id: 'analysis.single.tab-state', t: '五个页签独立持状态', d: '单文件、晶圆、多文件、相关性、SPC 各自保存文件选择与分析上下文；切换页签不会串改其它页签的数据源或筛选口径。', how: '可分别在不同页签选文件，返回时仍保留各自上下文。' },
+  { id: 'analysis.single.tab-state', t: '五个页签独立持状态', d: '单文件、晶圆、多文件、相关性、SPC 各自持有文件选择、参数列表和筛选；切换页签不会串改其它页签的数据源。', how: '可分别在不同页签选文件，返回时仍保留各自上下文。' },
   { id: 'analysis.single.file-select', t: '文件选择控件', d: '单选当前用户可选文件；候选带程序、格式、行数、大小和上传时间，加载时选择器旁显示常驻加载圈。', how: '打开文件下拉，核对元数据后选择目标文件。' },
   { id: 'analysis.single.file-search', t: '文件搜索、计数与无匹配', d: '按文件名、程序名和批次名做不区分大小写的包含匹配，命中片段高亮；底部显示匹配数或总数，无结果显示「无匹配文件」。', how: '输入独特文件名片段，按匹配数确认范围；关闭下拉会清空搜索词。' },
   { id: 'analysis.single.file-lifecycle', t: '文件选择生命周期', d: '首次进入自动选最新文件；切换文件先清旧参数和结果，再拉新参数列表。原文件被删除或无权访问时回退最新文件，旧响应不能覆盖新选择。', how: '切文件后等参数列表重新出现，再读图表；不要沿用上一个文件的参数名。' },
@@ -51,7 +51,7 @@ export const analysisSingle: Feat[] = [
   { id: 'analysis.single.qq-stats', t: 'QQ 图统计表', d: '显示样本量、R²、slope、intercept 与正态性；常数列导致退化时显示 N/A。', how: '结合 R² 和正态性判断，不把 N/A 当零。' },
   { id: 'analysis.single.box-stats', t: '箱线图统计表', d: '按当前分组显示 n、须端、Q1、中位数、Q3；分组无有效组时回退 overall。', how: '用表读精确五数，用图比较组间形态。' },
   { id: 'analysis.single.cpk-thresholds', t: 'CPK 分级与阈值联动', d: '默认 A≥1.67 / B≥1.33 / C≥1.0 / D<1.0，跟随系统设置自定义。', how: '改阈值后全平台分级与告警同步（§8 可试）。' },
-  { id: 'analysis.single.png-export', t: '图表导出 PNG', d: '直方图、序列分布和 QQ 图标题栏提供「保存图片」，按 2× pixelRatio 导出当前图的 PNG；不是 SVG。', how: '点图表工具箱保存图片；单文件箱线图和 3D 柱阵没有该导出按钮。' },
+  { id: 'analysis.single.png-export', t: '图表导出与复制图片', d: '直方图、序列分布和 QQ 图标题栏提供「保存图片」与「复制图片」，按 2× pixelRatio 生成 PNG；不是 SVG。', how: '归档点保存图片；粘贴到报告或聊天时点复制图片。', since: '0.9.0' },
   { id: 'analysis.single.state-no-files', t: '无文件空态', d: '分析页文件列表为空时显示「请先在数据管理页面上传数据文件」，五个页签不渲染。', how: '先去数据管理上传或导入文件，再返回分析页。' },
   { id: 'analysis.single.state-no-param', t: '无参数 / 加载等待', d: '参数列表加载期间旧参数先清空，依赖参数的图等待新列表；过滤后没有候选时选择器为空，图表区不绘制新结果。', how: '等待列表加载；仍为空时取消筛选或换文件。' },
   { id: 'analysis.single.state-no-chart', t: '未选择图表空态', d: '取消全部图表且没有子集面板时显示「未选择任何图表，请勾选上方图表显示」。', how: '重新勾选至少一张图；有子集时子集仍可显示。' },
@@ -60,8 +60,8 @@ export const analysisSingle: Feat[] = [
   { id: 'analysis.single.state-qq', t: 'QQ 空态与错误', d: '加载中显示计算占位；无结果显示「暂无QQ图数据」，无有效数值显示「该参数无有效数值数据」，失败显示错误文案。', how: '按占位文案区分等待、空数据和失败；切换参数触发重算。' },
   { id: 'analysis.single.state-box', t: '箱线图空态与错误', d: '未选参数、无有效组或请求失败都在图卡内显示对应占位文案；加载时显示骨架屏。', how: '先选参数；失败时换参数或文件重算。' },
   { id: 'analysis.single.boundaries', t: '单文件能力边界', d: '3D 只是本页签图表坞的一张图；多文件、相关性与 SPC 各有独立页签。框选只作用于分析结果，不修改源文件。', how: '需要多文件对比、参数相关性或过程能力时切到对应页签。' },
-  { id: 'analysis.single.exclude-rules', t: '排除数据规则', d: '数据筛选区的「排除数据 (N)」面板：批量序列号 + 当前参数范围（闭区间），规则取并集；只影响当前文件的分析计算，不改源文件。', how: '直方图拖框后右键「排除选中数据」，或在面板里手动加规则（复刻可试）。', dev: true },
-  { id: 'analysis.single.site-only-fail', t: 'SITE 仅此项 Fail', d: 'SITE 统计卡右上角齿轮里的开关：原表不变，在其下方追加一张只统计「到达该测试项且只有该项失败」芯片的表；直方图 N 与统计卡不变，开启 Bin1 时禁用。', how: '怀疑某 Site 的失败主要由别的测试项造成时打开它。', dev: true },
+  { id: 'analysis.single.exclude-rules', t: '排除数据规则', d: '数据筛选区的「排除数据 (N)」面板：批量序列号 + 当前参数范围（闭区间），规则取并集；只影响当前文件的分析计算，不改源文件。', how: '直方图拖框后右键「排除选中数据」，或在面板里手动加规则（机制演示可试）。', since: '0.9.0' },
+  { id: 'analysis.single.site-only-fail', t: 'SITE 仅此项 Fail', d: 'SITE 统计卡右上角齿轮里的开关：原表不变，在其下方追加一张只统计「到达该测试项且只有该项失败」芯片的表；直方图 N 与统计卡不变，开启 Bin1 时禁用。', how: '怀疑某 Site 的失败主要由别的测试项造成时打开它。', since: '0.9.0' },
 ]
 
 export const wafer: Feat[] = [
@@ -93,12 +93,13 @@ export const wafer: Feat[] = [
   { id: 'analysis.wafer.state-wafer-error', t: '晶圆加载失败', d: '晶圆请求失败在图上方显示只读错误条；切换文件会清旧错误，重新点加载可再次请求。', how: '读错误原因，修正文件或参数后点「加载晶圆图」。' },
   { id: 'analysis.wafer.state-zonal-error', t: '分区失败与重试', d: '分区良率是独立请求，失败时显示「分区良率加载失败」和重试按钮；晶圆图本身可继续显示。', how: '点分区横幅重试；不要重载整片才能补分区表。' },
   { id: 'analysis.wafer.state-no-geometry', t: '无有效坐标几何', d: '坐标列存在但全部非有限时没有圆心、半径和 die 尺寸；统计表显示「-」，分区表为空，不伪造零良率。', how: '检查原始坐标是否可转为有限数值。' },
-  { id: 'analysis.wafer.excel-boundary', t: 'Excel 与作业进度边界', d: '发布版晶圆页签只有 PNG 图片导出，没有 Summary Excel、多选晶圆或作业进度；Excel 作业进度属于数据管理的查看数据 / 导出工具。', how: '需要 Excel 时去数据管理对应导出入口，不要在晶圆页 等待不存在的作业。' },
+  { id: 'analysis.wafer.excel-boundary', t: 'PNG 与 Summary Excel', d: '晶圆页同时支持当前视图 PNG 与多片 Summary Excel；Excel 含汇总行和每片 X/Y 网格，不需要转到数据管理。', how: '单图留档点保存图片；多片汇总点「导出 Excel」并勾选晶圆。', since: '0.9.0' },
   { id: 'analysis.wafer.drill-boundary', t: '无点击下钻', d: '晶圆 die 和环带没有点击下钻交互；工具条、缩放和结论条都是只读或视图操作。', how: '用 Site / Bin 着色与常驻表定位，不尝试点击环带打开明细。' },
-  { id: 'analysis.wafer.file-meta', t: '文件信息条', d: '图表上方常驻当前文件名、测试日期、测试总时间、程序名、Lot 与操作员；取文件头元数据，缺失项显示「—」。', how: '分析前先核对文件信息条，确认没有开错文件或看错批次。', dev: true },
-  { id: 'analysis.wafer.zoom-bin-label', t: '缩放跟随 + Bin 标注', d: '滚轮 / 拖拽缩放晶圆，die 方块同步放大；放大到可读尺寸后，方块中央直接显示 Bin 号。', how: '想看清局部失效 bin 时滚轮推近。', dev: true },
-  { id: 'analysis.wafer.summary-export', t: '导出 Summary Excel', d: '可多选晶圆导出一本工作簿：Summary 汇总一行一片 + 每片一张 X/Y 网格页（格内写 BIN 号并着色），对齐测试机 Summary 版式。', how: '工具条「导出 Excel」→ 勾选片数 → 开始导出，完成后自动下载。', dev: true },
-  { id: 'analysis.wafer.duplicate-coordinates', t: '重复坐标取最新一次', d: '同一 X/Y 坐标测了多次（CP 重测一般追加在文件尾部）时，只保留文件中最后一次测试，去重 N 条，Total 与良率都按 die 统计；没有重复坐标的文件不出现该注记。', how: '读良率前先看图下「已按坐标去重：N 条重测记录取最新一次（共 M die）」。', dev: true },
+  { id: 'analysis.wafer.file-meta', t: '文件信息条', d: '图表上方常驻当前文件名、测试日期、测试总时间、程序名、Lot 与操作员；取文件头元数据，缺失项显示「—」。', how: '分析前先核对文件信息条，确认没有开错文件或看错批次。', since: '0.9.0' },
+  { id: 'analysis.wafer.zoom-bin-label', t: '缩放跟随 + Bin 标注', d: '滚轮 / 拖拽缩放晶圆，die 方块同步放大；放大到可读尺寸后，方块中央直接显示 Bin 号。', how: '想看清局部失效 bin 时滚轮推近。', since: '0.9.0' },
+  { id: 'analysis.wafer.summary-export', t: '导出 Summary Excel', d: '可多选晶圆导出一本工作簿：Summary 汇总一行一片 + 每片一张 X/Y 网格页（格内写 BIN 号并着色），对齐测试机 Summary 版式。', how: '工具条「导出 Excel」→ 勾选片数 → 开始导出，完成后自动下载。', since: '0.9.0' },
+  { id: 'analysis.wafer.duplicate-coordinates', t: '重复坐标取最新一次', d: '同一 X/Y 坐标测了多次（CP 重测一般追加在文件尾部）时，只保留文件中最后一次测试，去重 N 条，Total 与良率都按 die 统计；没有重复坐标的文件不出现该注记。', how: '读良率前先看图下「已按坐标去重：N 条重测记录取最新一次（共 M die）」。', since: '0.9.0' },
+  { id: 'analysis.wafer.hover-fail-items', t: '悬停显示首末 Fail 测试项', d: '悬停任一 die 时，tooltip 除 Serial、Bin、Site 外还显示该点首个与末个 Fail 测试项，帮助区分独立失效与连带失效。', how: '把鼠标移到目标 die 上读 tooltip；坐标去重后悬停映射仍按原始行键对齐。', since: '0.9.0' },
 ]
 
 export const site3d: Feat[] = [
@@ -183,13 +184,13 @@ export const corr: Feat[] = [
   { id: 'analysis.corr.state-scatter-error', t: '散点失败重试', d: '相关性数据加载失败显示「相关性数据加载失败」和重试按钮，按当前 X / Y 与筛选重发。', how: '点重试；持续失败时检查参数是否为有效数值列。' },
   { id: 'analysis.corr.state-matrix-empty', t: '矩阵未计算空态', d: '尚无矩阵结果时显示「选择参数后点击左栏『计算相关性矩阵』按钮」。', how: '至少选两个 chips，再点计算。' },
   { id: 'analysis.corr.state-matrix-error', t: '矩阵失败状态', d: '矩阵请求失败由全局错误提示反馈，计算按钮 loading 结束；矩阵卡本身没有独立错误横幅。', how: '按提示检查文件、参数和方法，再点计算。' },
-  { id: 'analysis.corr.duplicate-coordinates', t: '重复坐标取最新一次', d: '散点与相关矩阵同样按坐标去重：同一 die 的多次重测只取文件中最后一次，去重 N 条，n 与 r 都按 die 计算，不被重测样本重复计数。', how: '散点卡底部「已按坐标去重」注记即本次 n / r 的口径说明。', dev: true },
+  { id: 'analysis.corr.duplicate-coordinates', t: '重复坐标取最新一次', d: '散点与相关矩阵同样按坐标去重：同一 die 的多次重测只取文件中最后一次，去重 N 条，n 与 r 都按 die 计算，不被重测样本重复计数。', how: '散点卡底部「已按坐标去重」注记即本次 n / r 的口径说明。', since: '0.9.0' },
 ]
 
 export const spc: Feat[] = [
   { id: 'analysis.spc.scope', t: '职责与入口', d: '数据分析第五个页签，提供单文件单参数的 Cp/Cpk 固定分桶趋势与 I-MR 控制图。', how: '进入数据分析，点击 SPC，选择文件与参数。' },
   { id: 'analysis.spc.capability', t: 'Cp/Cpk 能力趋势', d: '按过滤后保留行的原始相对顺序固定分桶，默认每 100 行一组，可调 20–1000 行；尾组保留并标记，复用现行总体 σ 口径。', how: '调整分桶大小，查看 Cp/Cpk 曲线与账号 B 阈值线。' },
   { id: 'analysis.spc.imr', t: 'I-MR 控制图', d: '展示单值与移动极差，使用当前筛选口径下的全量有效数据计算控制限；有效单值不足 20 个时不计算，超出 3σ 的点标红。', how: '查看 I 图与 MR 图中的异常点，并在明细表定位行号与 Serial。' },
-  { id: 'analysis.spc.filters', t: '筛选与降采样边界', d: '支持 Bin1 与排除规则；被筛掉的行不占能力分桶位置，桶内无效行仍占位并打断移动极差。图表可降采样，但控制限按当前筛选口径全量计算且保留异常点。', how: '需要过滤数据时使用 Bin1 或排除规则；读数时区分绘制降采样与统计样本量。' },
+  { id: 'analysis.spc.filters', t: '筛选与降采样边界', d: '支持 Bin1 与排除规则；被筛掉的行不占能力分桶位置，桶内无效行仍占位并打断移动极差。图表折线可降采样，但控制限按当前筛选口径全量计算，完整异常点保留在明细表。', how: '需要过滤数据时使用 Bin1 或排除规则；读数时区分绘制降采样与统计样本量。' },
   { id: 'analysis.spc.boundary', t: '第一版边界', d: '仅支持单文件、单参数、有效双边规格限；不启用 IQR 裁剪，不支持多文件连续监控、Xbar-R/Xbar-S 与消息报警。', how: '跨文件监控与控制图扩展留待后续版本。' },
 ]

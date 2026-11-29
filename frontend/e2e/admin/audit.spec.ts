@@ -108,7 +108,7 @@ test.describe('操作审计', { tag: ['@admin'] }, () => {
       const row = page
         .locator('.el-table tbody tr')
         .filter({ has: page.getByText(username, { exact: true }) })
-      await row.getByRole('button', { name: '重置密码', exact: true }).click()
+      await row.getByTestId('user-action-reset').click()
       const box = page.locator('.el-message-box')
       await box.locator('.el-message-box__input input').fill('e2e-audited-password')
       const [resetResp] = await Promise.all([

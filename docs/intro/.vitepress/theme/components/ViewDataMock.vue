@@ -151,7 +151,7 @@ function isFail(r: Record<string, unknown>, c: Col) { return c.key === 'bin' ? r
       </table>
     </div>
     <div class="m-foot"><button class="m-btn" @click="applyFilters">Apply</button><button class="m-btn" @click="resetFilters">Reset</button><span>共 {{ rows.length }} 条（Fail: {{ rows.length - pass }} 行）· 当前显示 {{ vis.length }} 行</span></div>
-    <div class="m-foot"><span>发布版为单逻辑表头 + 自动换行，无 Valid / Only Fail 第三行。</span><span>IBIAS_TRIM 默认隐藏，可在「显示测试列」中取消隐藏。</span></div>
+    <div class="m-foot"><span>发布版表头统计开启后显示 Valid N · Fail N 第三行；关闭后为两行紧凑表头。</span><span>IBIAS_TRIM 默认隐藏，可在「显示测试列」中取消隐藏。</span></div>
   </MockFrame>
 </template>
 

@@ -4,6 +4,7 @@ import {
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 import { ensureChartRenderer } from '../utils/echarts-theme'
+import { idleExpiredNow } from '../composables/useIdleLogout'
 
 // Electron loads the SPA via file:// protocol, where HTML5 pushState routing
 // does not work. Fall back to hash-based routing (#/dashboard) when the
@@ -24,6 +25,14 @@ const routes = [
     name: 'Connect',
     component: () => import('../pages/auth/ConnectPage.vue'),
     meta: { requiresAuth: false, title: '连接设置' },
+  },
+  {
+    // 强制改密页刻意在 MainLayout 之外（spec 2026-11-28 §3.8）：未完成改密的
+    // 会话只看得到这一页，侧栏/顶栏一个业务入口都不该出现在眼前。
+    path: '/force-password-change',
+    name: 'ForcePasswordChange',
+    component: () => import('../pages/auth/ForcePasswordChangePage.vue'),
+    meta: { requiresAuth: true, title: '修改密码' },
   },
   {
     path: '/',
@@ -187,6 +196,16 @@ router.beforeEach((_to, from) => {
 
 router.beforeEach(async (to, _from, next) => {
   const auth = useAuthStore()
+
+  // 空闲判定的**启动判定**：必须排在 fetchProfile 之前 —— 下面任何请求都会
+  // 经 axios 请求拦截器刷新活动时间，先拉 profile 就永远判不出「关掉 2 小时
+  // 再打开」。非记住我会话超限 = 直接清会话回登录页（理由带在 query 上）。
+  if (idleExpiredNow()) {
+    auth.clearSession()
+    next({ name: 'Login', query: { reason: 'idle' } })
+    return
+  }
+
   // After a hard refresh the token is rehydrated from localStorage but the
   // profile is not — re-fetch it once so the username/role (and admin menus)
   // render correctly instead of falling back to the "用户" placeholder.
@@ -198,10 +217,24 @@ router.beforeEach(async (to, _from, next) => {
       // requiresAuth check below, which redirects to /login.
     }
   }
+  const mustChangePassword = Boolean(auth.isLoggedIn && auth.user?.password_change_required)
   // 账号级 ECharts 渲染器必须在任何页面组件挂载前进模块缓存：图表初始化是同步的，
   // 错过这次就整页都用默认 'svg'（内部单飞，整页生命周期只发一次请求，失败静默回退）。
-  if (auth.isLoggedIn) {
+  // **强制改密会话跳过**：它走 /auth/settings/，会被后端 gate 403
+  // password_change_required —— 这次请求除了把用户往强制页再推一次，没有别的用途。
+  if (auth.isLoggedIn && !mustChangePassword) {
     await ensureChartRenderer()
+  }
+  if (mustChangePassword) {
+    // 未完成改密：除强制页外一律弹回。反过来「已不需要还停在强制页」也弹回首页，
+    // 否则改完密回退浏览历史会看到一个不该再出现的表单。
+    if (to.name === 'ForcePasswordChange') next()
+    else next({ name: 'ForcePasswordChange' })
+    return
+  }
+  if (to.name === 'ForcePasswordChange') {
+    next('/dashboard')
+    return
   }
   if (to.meta.requiresAuth && !auth.isLoggedIn) {
     next('/login')

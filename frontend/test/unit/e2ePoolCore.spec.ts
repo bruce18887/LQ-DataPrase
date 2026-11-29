@@ -6,7 +6,8 @@ import {
   SLOT_BACKEND_BASE, SLOT_FRONTEND_BASE, DEFAULT_SLOTS, MAX_SLOTS, SLOT_TARGET_MS,
   autoSlots, allocatePortBlock, partitionFiles, assertSafeRelPath, buildSlotManifest, slotEnv, mergeRunStats, parseArgs,
   normalizeTotalMs, SERIAL_REF_PER_SPEC_MS, classifySlotHealth, roundVerdict,
-  nextLivenessState, LIVENESS_MISSES, LIVENESS_TIMEOUT_MS, classifyReds, parsePassthrough,
+  nextLivenessState, LIVENESS_MISSES, LIVENESS_TIMEOUT_MS, classifyReds, parsePassthrough, poolGateOutcome,
+  poolExitCode,
 } from '../../e2e/helpers/pool-core.mjs'
 
 describe('classifyReds（红文件自动复跑判级）', () => {
@@ -336,5 +337,111 @@ describe('mergeRunStats', () => {
   it('空输入不炸（全 slot 都 INFRA 时）', () => {
     expect(mergeRunStats([]).efficiency).toBe(0)
     expect(mergeRunStats([]).specs).toBe(0)
+  })
+})
+
+describe('poolGateOutcome（池的退化闸口）', () => {
+  const rep = {
+    specs: 600, wallMs: 7 * 60_000, perSpecMs: 3_000,
+    efficiency: 3.0, stats: { unexpected: 0, flaky: 0 },
+  }
+
+  it('affected 的模块子集不判退化', () => {
+    expect(poolGateOutcome(rep, 4, { fullRun: false })).toEqual({
+      gated: false, hard: [], advisory: [], exitCode: 0,
+    })
+  })
+
+  it('全量档的硬门槛参与退出码', () => {
+    const out = poolGateOutcome({ ...rep, specs: 661 }, 4, { fullRun: true })
+    expect(out.gated).toBe(true)
+    expect(out.hard.map((b) => b.key)).toEqual(['specs'])
+    expect(out.exitCode).toBe(1)
+  })
+
+  it('只有趋势告警时退 0', () => {
+    const out = poolGateOutcome({ ...rep, perSpecMs: 4_600 }, 4, { fullRun: true })
+    expect(out.hard).toEqual([])
+    expect(out.advisory.map((b) => b.key)).toEqual(['perSpec'])
+    expect(out.exitCode).toBe(0)
+  })
+
+  it('崩池轮不判退化', () => {
+    const out = poolGateOutcome(
+      { ...rep, verdict: 'VOID (infra)' }, 4, { fullRun: true })
+    expect(out.hard).toEqual([])
+    expect(out.exitCode).toBe(0)
+  })
+
+  it('1/2 slot 的全量轮墙钟超阈只告警 —— 低并行度不是产品退化', () => {
+    const slow = { ...rep, wallMs: 40 * 60_000 }
+    for (const slots of [1, 2]) {
+      const out = poolGateOutcome(slow, slots, { fullRun: true })
+      expect(out.hard, `${slots} slot`).toEqual([])
+      expect(out.advisory.map((b) => b.key), `${slots} slot`).toContain('wall')
+      expect(out.exitCode).toBe(0)
+    }
+  })
+})
+
+describe('poolExitCode（池的退出码决策）', () => {
+  const gateOk = { exitCode: 0 } as const
+  const gateHard = { exitCode: 1 } as const
+  const recheckGreen = { confirmed: [], loadFlakes: ['a.spec.ts'], unresolved: [], countsBlock: false }
+
+  it('崩池轮退 3（重跑才是结论）', () => {
+    expect(poolExitCode({ verdict: 'VOID (infra)', gate: gateHard, codes: [1] })).toBe(3)
+  })
+
+  it('复跑判出真红 ⇒ 1（判级优先于硬门槛）', () => {
+    expect(poolExitCode({
+      verdict: 'MEASURED',
+      recheck: { ...recheckGreen, confirmed: ['a.spec.ts'], countsBlock: true },
+      gate: gateOk,
+    })).toBe(1)
+  })
+
+  it('C-1 回归：复跑只判出负载抖动、硬门槛红 ⇒ 1（不许被「抖动放行」遮蔽）', () => {
+    // 墙钟超阈 / flake 累计超阈 / 用例数超标都属于这档：红文件复跑转绿不等于整轮健康。
+    expect(poolExitCode({
+      verdict: 'MEASURED', recheck: recheckGreen, gate: gateHard,
+    })).toBe(1)
+  })
+
+  it('C-1 死码回归：6 个负载抖动 + 零真红 —— 复跑判绿，但 flake 硬门槛仍拦', () => {
+    // 旧实现 `if (recheck) return 0` 排在硬门槛之前，这条路径恒退 0（flake 硬门槛是死码）。
+    const rep = {
+      specs: 600, wallMs: 7 * 60_000, perSpecMs: 3_000, efficiency: 3.0,
+      stats: { unexpected: 6, flaky: 0 },
+      recheck: { confirmed: [], loadFlakes: ['1', '2', '3', '4', '5', '6'], unresolved: [], countsBlock: false },
+    }
+    const gate = poolGateOutcome(rep, 4, { fullRun: true })
+    expect(gate.hard.map((b) => b.key)).toEqual(['flakes'])
+    expect(poolExitCode({ verdict: 'MEASURED', recheck: rep.recheck, gate, codes: [1], unexpected: 6 })).toBe(1)
+  })
+
+  it('复跑只判出负载抖动、硬门槛干净 ⇒ 0', () => {
+    expect(poolExitCode({
+      verdict: 'MEASURED', recheck: recheckGreen, gate: gateOk, codes: [1], unexpected: 2,
+    })).toBe(0)
+  })
+
+  it('没有复跑判级时，硬门槛照拦', () => {
+    expect(poolExitCode({ verdict: 'MEASURED', recheck: null, gate: gateHard })).toBe(1)
+  })
+
+  it('没有复跑判级、硬门槛干净：任一 slot 非零退出 ⇒ 1', () => {
+    expect(poolExitCode({
+      verdict: 'MEASURED', recheck: null, gate: gateOk, codes: [0, 1], unexpected: 0,
+    })).toBe(1)
+  })
+
+  it('没有复跑判级、硬门槛干净：还剩 unexpected ⇒ 1；全干净 ⇒ 0', () => {
+    expect(poolExitCode({
+      verdict: 'MEASURED', recheck: null, gate: gateOk, codes: [0, 0], unexpected: 1,
+    })).toBe(1)
+    expect(poolExitCode({
+      verdict: 'MEASURED', recheck: null, gate: gateOk, codes: [0, 0], unexpected: 0,
+    })).toBe(0)
   })
 })

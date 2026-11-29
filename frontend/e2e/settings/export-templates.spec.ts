@@ -148,7 +148,7 @@ test.describe('@p2 导出文件名模板交互', { tag: ['@p2', '@settings'] }, 
       const row = page.locator('.el-table .el-table__row')
         .filter({ hasText: SEEDED_FILES.GAGE_S1.slice(0, 12) }).first()
       await expect(row).toBeVisible({ timeout: 30_000 })
-      await row.locator('button').filter({ hasText: '查看' }).click()
+      await row.getByTestId('file-action-view').click()
       await expect(page.locator('.tab-btn.active')).toContainText('查看数据')
       await expect(page.locator('.ag-root').first()).toBeVisible({ timeout: 30_000 })
 

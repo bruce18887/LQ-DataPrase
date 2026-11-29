@@ -92,6 +92,8 @@ class CombinationFileQueryTests(APITestCase):
             'id', 'owner', 'filename', 'file_size', 'format_type',
             'format_type_display', 'file_type', 'file_type_display',
             'batch_name', 'sub_batch', 'row_count', 'col_count', 'program_name',
+            # Task 7：表头 Total 与解析行数的校验位（列表行也要带，警告图标读它们）
+            'declared_row_count', 'row_count_mismatch',
             'product_code', 'source_mtime', 'tags', 'stage', 'data_date',
             'combination_id', 'combination_name', 'combination_kind',
             'batch_no', 'managed_tags',

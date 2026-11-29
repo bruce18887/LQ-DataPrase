@@ -16,6 +16,7 @@
       :menu="brush.menu"
       @create="brush.createAndClose"
       @exclude="excludeAndClose"
+      @view-data="viewDataAndClose"
       @clear="brush.clearSelection"
       @close="brush.closeMenu"
     />
@@ -63,6 +64,7 @@ const degradedText = computed(() => histogramDegradedHint(props.result?.degraded
 const emit = defineEmits<{
   'create-subset': [sel: ChartSelection]
   'exclude-selection': [sel: ChartSelection]
+  'view-data': [sel: ChartSelection]
 }>()
 
 /**
@@ -348,6 +350,14 @@ watch(() => props.selectedParam, () => brush.clearSelection())
  */
 function excludeAndClose() {
   brush.consumeSelection((sel) => emit('exclude-selection', sel))
+}
+
+/**
+ * 右键「查看数据」：同一次框选只能被消费一次，选区交给父层换算成 /data 深链
+ * （直方图没有序列号，父层要用同一份请求体回查 selection_serials —— 本组件不碰路由）。
+ */
+function viewDataAndClose() {
+  brush.consumeSelection((sel) => emit('view-data', sel))
 }
 void chartRef // bound to <div ref="chartRef"> in template
 </script>

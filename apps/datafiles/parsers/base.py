@@ -11,6 +11,26 @@ import re
 # 不能缩成「marker 之前的行」，marker 之前不足 80 行时窗口会变窄。
 HEADER_KEEP = 80
 
+# 表头声明总行数：CTA 的 [SUMMARY] 块是 ``Total,2525,100.00%,...``，
+# STS 是 ``Total: 14174``。只认行首的 ``Total`` + 逗号/冒号 + 数字——
+# ``Total Testing Time: ...``（STS 自己的头字段）不能被当成 Total，
+# 所以这里用行首锚定的正则而不是「行内包含 Total」。
+_TOTAL_LINE_RE = re.compile(r'^Total\s*[,:]\s*(\d+)')
+
+
+def extract_declared_total(lines, scan_limit: int = HEADER_KEEP) -> Optional[int]:
+    """返回表头声明的数据行数（``Total`` 行），没有则返回 None。
+
+    只扫前 ``scan_limit`` 个物理行：调用方交给我们的就是有界读取的头部
+    （``BaseAteCsvParser.parse`` 的 ``head`` 与 ``HEADER_KEEP`` 同源），
+    实测三种格式（CTA 的 [SUMMARY] / STS 的 Total:）都落在该窗口内。
+    """
+    for line in lines[:scan_limit]:
+        match = _TOTAL_LINE_RE.match(line.strip())
+        if match:
+            return int(match.group(1))
+    return None
+
 
 class BaseATEParser(ABC):
     format_type: str = ''
@@ -245,6 +265,9 @@ class BaseAteCsvParser(BaseATEParser):
             'maxs': dict(zip(columns, maxs)),
             'program_name': program_name,
             'file_path': file_path,
+            # 表头声明的数据行数（CTA 的 [SUMMARY] Total / STS 的 Total:）；
+            # 无该行的文件（含 ETS88，它不走本模板）保持 None。
+            'declared_total': extract_declared_total(head),
             **header_meta,
         }
         return df, metadata

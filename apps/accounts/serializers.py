@@ -1,3 +1,8 @@
+import base64
+from datetime import timedelta
+
+from django.conf import settings
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -5,6 +10,8 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from apps.common.constants import PAGE_SIZE_MAX, PAGE_SIZE_MIN
 from apps.common.export_naming import EXPORT_TEMPLATE_DEFAULTS, MAX_TEMPLATE_LENGTH
 from apps.common.usernames import is_safe_username
+from .avatar import JPEG_DATA_URL_PREFIX, resolve_avatar_file
+from .lifecycle import days_remaining, is_admin, password_gate_reason
 from .models import AuditEvent, User, UserSetting, DEFAULT_HIDDEN_COLUMNS
 from .password_policy import validate_password_or_raise
 from .tokens import REMEMBER_CLAIM, REMEMBER_REFRESH_LIFETIME, sync_outstanding_expiry
@@ -18,22 +25,101 @@ CHART_DPI_MAX = 600
 # 「默认每页行数」的上下界住在 apps.common.constants（唯一事实源），此处只引用。
 
 
-class UserSerializer(serializers.ModelSerializer):
+class ValidUntilValidationMixin:
+    """``valid_until`` 的唯一校验口径（创建与编辑两条写路共用）。
+
+    抽出来不是为了少写三行：编辑路径（``UserSerializer``）与创建路径
+    （``UserCreateSerializer``）一旦各写一份，就会出现「PUT 拒绝过去时间、
+    POST 照收」这种口径漂移 —— 创建即锁死的账号正是这样造出来的
+    （``days_remaining`` 立刻为 0，人却刚拿到初始口令）。
+    """
+
+    def validate_valid_until(self, value):
+        # null = 不限（管理员豁免或运维显式建的不限期账号）。已是过去的日期
+        # 存进去只会造出一个「创建即锁死」的账号，没人会想要这个结果。
+        if value is not None and value <= timezone.now():
+            raise serializers.ValidationError('有效期必须晚于当前时间')
+        return value
+
+
+class UserSerializer(ValidUntilValidationMixin, serializers.ModelSerializer):
     """Admin-facing representation.
 
     ``role`` / ``is_active`` stay writable here on purpose: this is the
     serializer ``UserManagementViewSet`` uses for its CRUD, and that ViewSet is
     gated by ``FeaturePermission('user_management')`` (administrators only).
     Self-service profile writes must use :class:`UserProfileSerializer`.
+
+    生命周期三字段是只读派生值（`SerializerMethodField`）：它们回答的是
+    「现在这门拦不拦得住这个账号」，不是可设置的属性。``GET /auth/profile/``
+    用的是 :class:`ProfileSerializer`（= 本类 + 只读 ``avatar``），强制改密页
+    与顶栏因此读得到自己的状态；本类本身**不带** ``avatar``，管理员列表不背
+    base64。
     """
+
+    password_change_required = serializers.SerializerMethodField()
+    password_change_reason = serializers.SerializerMethodField()
+    days_remaining = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             'id', 'username', 'email', 'display_name', 'role',
             'is_active', 'date_joined', 'last_login', 'lockout_until',
+            'valid_until', 'password_change_required', 'password_change_reason',
+            'days_remaining',
         ]
         read_only_fields = ['id', 'date_joined', 'last_login', 'lockout_until']
+
+    def get_password_change_required(self, obj):
+        return password_gate_reason(obj) is not None
+
+    def get_password_change_reason(self, obj):
+        return password_gate_reason(obj)
+
+    def get_days_remaining(self, obj):
+        return days_remaining(obj.valid_until)
+
+
+def avatar_data_url(user):
+    """头像的唯一读出口：``data:image/jpeg;base64,…``，没有就是 ``None``。
+
+    走「读文件 → base64」而不是把二进制存库：头像只有一张 256×256 的 JPEG
+    （约 25–40KB base64），自读 profile 时顺手带上最省事；同时**不开** media
+    静态路由，数据目录对外仍是黑的。
+
+    文件不在盘上（手工清了 media、换机迁移漏拷）返回 ``None`` 而不是抛：头像
+    是装饰性数据，读不到不该把整个 profile 打成 500。``avatar_path`` 越出
+    ``avatars/`` 目录（脏数据/手工改库）时也按缺失处理 —— 读路径不做目录穿越。
+    """
+    path = resolve_avatar_file(
+        settings.MEDIA_ROOT, getattr(user, 'avatar_path', '') or '')
+    if path is None:
+        return None
+    try:
+        with open(path, 'rb') as handle:
+            payload = handle.read()
+    except OSError:
+        return None
+    return JPEG_DATA_URL_PREFIX + base64.b64encode(payload).decode('ascii')
+
+
+class ProfileSerializer(UserSerializer):
+    """``GET /api/v1/auth/profile/`` 的读形 = :class:`UserSerializer` + 头像。
+
+    **不要**把 ``avatar`` 塞进 ``UserSerializer``：那个序列化器同时服务管理员
+    用户列表（``UserManagementViewSet``），每人 25–40KB 的 base64 会把列表响应
+    放大一个数量级。PUT 仍走 :class:`UserProfileSerializer`（不含 avatar 字段，
+    头像只能经 ``/auth/avatar/`` 换，避免用 profile 写路直改路径）。
+    """
+
+    avatar = serializers.SerializerMethodField()
+
+    class Meta(UserSerializer.Meta):
+        fields = UserSerializer.Meta.fields + ['avatar']
+
+    def get_avatar(self, obj):
+        return avatar_data_url(obj)
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
@@ -61,7 +147,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
         ]
 
 
-class UserCreateSerializer(serializers.ModelSerializer):
+class UserCreateSerializer(ValidUntilValidationMixin, serializers.ModelSerializer):
     password = serializers.CharField(
         write_only=True,
         min_length=8,
@@ -72,7 +158,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'id', 'username', 'email', 'display_name', 'role',
-            'password', 'is_active',
+            'password', 'is_active', 'valid_until',
         ]
         read_only_fields = ['id']
 
@@ -93,6 +179,21 @@ class UserCreateSerializer(serializers.ModelSerializer):
         password = validated_data.pop('password')
         user = User(**validated_data)
         user.set_password(password)
+        if is_admin(user):
+            # 管理员两个 gate 恒放行（lifecycle.is_admin 同口径），所以这两项默认值
+            # 对管理员一律不落：写进 +90 天就是一个**永不生效**的到期日 —— 列表上
+            # `days_remaining` 照常倒数到 0、到期也不拦，运维会以为期限生效了；
+            # `must_change_password=True` 同理会永不出现在强制改密页。
+            user.valid_until = None
+            user.must_change_password = False
+        else:
+            # 新建普通账号的两条默认（spec 2026-11-28 §3.5）：给 90 天有效期，并要求
+            # 首次登录改密 —— 管理员知道这串初始口令，不知道它的人不该能长期用下去。
+            # 两项都在**同一次** INSERT 里落库（先 save 再补第二次 save 会多一条 UPDATE）。
+            if user.valid_until is None:
+                user.valid_until = timezone.now() + timedelta(
+                    days=settings.ACCOUNT_DEFAULT_VALIDITY_DAYS)
+            user.must_change_password = True
         user.save()
         UserSetting.objects.create(user=user)
         return user

@@ -124,7 +124,7 @@ async function capturePage(page: Page, entry: typeof ROUTES[number]): Promise<{ 
     await search.fill('BPD60320_QA2')
     const row = page.locator('.el-table .el-table__row').filter({ hasText: 'BPD60320_QA2' }).first()
     await expect(row).toBeVisible({ timeout: 30_000 })
-    await row.locator('button').filter({ hasText: '查看' }).click()
+    await row.getByTestId('file-action-view').click()
     await expect(page.locator('.tab-btn.active')).toContainText('查看数据')
     await expect(page.locator('.ag-cell').first()).toBeVisible({ timeout: 30_000 })
   }

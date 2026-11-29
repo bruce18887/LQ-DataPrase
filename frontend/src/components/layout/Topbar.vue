@@ -21,21 +21,8 @@
       </div>
     </div>
 
-    <!-- 右侧：搜索、通知、主题切换、用户菜单 -->
+    <!-- 右侧：介绍书、主题切换、用户菜单 -->
     <div class="topbar-right">
-      <!-- 搜索框（开发中） -->
-      <div class="search-box">
-        <el-input
-          v-model="searchQuery"
-          placeholder="搜索（开发中）"
-          :prefix-icon="Search"
-          size="small"
-          disabled
-          autocomplete="off"
-          aria-label="搜索功能（开发中）"
-        />
-      </div>
-
       <!-- 产品介绍书：新标签页打开（Electron 形态为新窗口）。
            http 形态（dev/preview/服务器）走同源 /intro/；Electron file:// 下
            ES module 无法本地加载，改经后端 origin 的 Django intro 挂载。 -->
@@ -71,9 +58,15 @@
       <!-- 用户菜单 -->
       <el-dropdown trigger="click" @command="handleCommand" @visible-change="onDropdownVisibleChange">
         <button class="user-menu" aria-haspopup="true" :aria-expanded="dropdownVisible">
-          <div class="user-avatar">
-            <el-icon :size="18" aria-hidden="true"><User /></el-icon>
-          </div>
+          <!-- 头像显示的唯一实现：有图圆图、无图首字母（哈希稳定配色）。
+               它旁边就是用户名文本，所以对读屏是纯装饰。 -->
+          <UserAvatar
+            :src="authStore.user?.avatar"
+            :name="displayName"
+            :size="32"
+            decorative
+            data-testid="topbar-avatar"
+          />
           <div class="user-info">
             <span class="user-name">{{ displayName }}</span>
             <span class="user-role">{{ roleLabel(authStore.user?.role) }}</span>
@@ -110,9 +103,10 @@
 import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
-import { Search, User, ArrowDown, Setting, SwitchButton, Reading } from '@element-plus/icons-vue'
+import { User, ArrowDown, Setting, SwitchButton, Reading } from '@element-plus/icons-vue'
 import ThemeToggle from '../common/ThemeToggle.vue'
 import AccountDialog from './AccountDialog.vue'
+import UserAvatar from './UserAvatar.vue'
 import ReleaseNotesPopover from './ReleaseNotesPopover.vue'
 import { useAboutDialog } from '../../composables/useAboutDialog'
 import { APP_VERSION } from '../../utils/version'
@@ -125,7 +119,6 @@ const router = useRouter()
 const authStore = useAuthStore()
 const { open: openAbout } = useAboutDialog()
 
-const searchQuery = ref('')
 const dropdownVisible = ref(false)
 const accountDialogVisible = ref(false)
 
@@ -266,35 +259,6 @@ const handleCommand = (command: string) => {
   gap: 16px;
 }
 
-/* 搜索框 */
-.search-box {
-  width: 240px;
-}
-
-:deep(.el-input) {
-  --el-input-bg-color: var(--bg);
-  --el-input-border-color: var(--border-2);
-  --el-input-hover-border-color: var(--brand);
-  --el-input-focus-border-color: var(--brand);
-  --el-input-text-color: var(--text);
-  --el-input-placeholder-color: var(--text-2);
-}
-
-:deep(.el-input__wrapper) {
-  background-color: var(--bg);
-  border-radius: 8px;
-  box-shadow: none;
-  transition: background-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-:deep(.el-input__wrapper:hover) {
-  box-shadow: 0 0 0 1px var(--brand);
-}
-
-:deep(.el-input__wrapper.is-focus) {
-  box-shadow: 0 0 0 1px var(--brand), 0 0 8px rgba(37, 99, 235, 0.2);
-}
-
 /* 版本徽章 */
 .version-badge {
   padding: 3px 10px;
@@ -337,7 +301,7 @@ const handleCommand = (command: string) => {
 
 /* 介绍书入口比邻居醒目一档：同尺寸、只换主文本色。只提这一颗 —— 铃铛与它共用 `.icon-btn`
    （`--text-2`），两颗一起提亮就没有层级差，用户要的是「找得到」不是「最亮」；
-   头像那颗是 `--brand` 底上的反白，属另一族，与本条无关。
+   头像（UserAvatar）是深色底上的反白，属另一族，与本条无关。
    hover 不另写一条：共享的 `.icon-btn:hover` 特异性 (0,3,0) 已盖过本条 (0,2,0)，
    实测悬停即落 `--brand`（判据见 e2e/theme/intro-icon-contrast.spec.ts），再补一条是死代码。 */
 .icon-btn--intro {
@@ -366,17 +330,6 @@ const handleCommand = (command: string) => {
 .user-menu:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
-}
-
-.user-avatar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  background: var(--brand);
-  border-radius: 50%;
-  color: #fff;
 }
 
 .user-info {

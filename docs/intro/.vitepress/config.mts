@@ -84,7 +84,7 @@ export default defineConfig({
     lightModeSwitchTitle: '切换到浅色模式',
     darkModeSwitchTitle: '切换到夜间模式',
     footer: {
-      message: `基于 v${pkg.version} 演示环境 · 截图均为合成数据 · 编制 2026-11-27`,
+      message: `基于 v${pkg.version} 网页端实拍 · 数据均为合成 · 编制 2026-11-28`,
       copyright: 'LQ-DataPrase 产品介绍书 · 离线 serving 三形态分发',
     },
   },

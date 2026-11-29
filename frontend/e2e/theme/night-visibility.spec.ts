@@ -106,7 +106,7 @@ async function openViewTab(page: Page, filename: string) {
   await searchInput.fill(filename.slice(0, 15))
   const row = page.locator('.el-table .el-table__row').filter({ hasText: filename.slice(0, 12) }).first()
   await expect(row).toBeVisible({ timeout: 30_000 })
-  await row.locator('button').filter({ hasText: '查看' }).click()
+  await row.getByTestId('file-action-view').click()
   await expect(page.locator('.tab-btn.active')).toContainText('查看数据')
   await expect(page.locator('.ag-root').first()).toBeVisible({ timeout: 30_000 })
 }

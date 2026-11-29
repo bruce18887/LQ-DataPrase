@@ -35,6 +35,8 @@
 </template>
 
 <script setup lang="ts">
+import type { GotoTarget } from '../../composables/useSerialGoto'
+
 /** 一个标签页 = 一份独立的表格实例（各自的筛选、固定列、滚动位置） */
 export interface ViewFileTab {
   id: number
@@ -43,6 +45,8 @@ export interface ViewFileTab {
   label: string
   /** 首次被激活过才挂载表格实例：没看过的标签不该发请求 */
   everActive: boolean
+  /** 一次性深链定位目标（/data?…&serial&serialCol&param）：表格消费后由父级置 null */
+  goto?: GotoTarget | null
 }
 
 defineProps<{

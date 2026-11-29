@@ -4,8 +4,7 @@ from django.contrib.auth import authenticate
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from rest_framework import status, viewsets
-from rest_framework.decorators import action
+from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.generics import ListAPIView
 from rest_framework.pagination import PageNumberPagination
@@ -18,17 +17,16 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from apps.common.errors import error_response
 
 from . import audit
+from .lifecycle import account_gate_reason, password_gate_reason
 from .models import AuditEvent, User, UserSetting
 from .permissions import FeaturePermission
 from .serializers import (
-    AdminResetPasswordSerializer,
     AuditEventSerializer,
     LoginSerializer,
     PasswordChangeSerializer,
+    ProfileSerializer,
     TokenResponseSerializer,
-    UserCreateSerializer,
     UserProfileSerializer,
-    UserSerializer,
     UserSettingSerializer,
 )
 from .services import get_user_setting
@@ -56,6 +54,10 @@ LOGIN_ERROR_CODES = {
     'INVALID_CREDENTIALS': 'invalid_credentials',
     'ACCOUNT_DISABLED': 'account_disabled',
     'ACCOUNT_LOCKED': 'account_locked',
+    # spec 2026-11-28 §3.4：有效期已过的账号在发 token 前就被拒。码名与认证类
+    # （apps/accounts/authentication.py 的 AccountExpired）刻意同名 —— 前端对
+    # 「登录被拒」与「拿着旧 token 被拒」做同一处理（清会话回登录页）。
+    'ACCOUNT_EXPIRED': 'account_expired',
 }
 
 
@@ -189,6 +191,22 @@ class LoginView(APIView):
                 remaining_attempts=remaining,
             )
 
+        # 有效期门排在 authenticate() **之后**：密码错的人不该借这里探出
+        # 「这个账号存在且已过期」。也排在写 last_login **之前** —— 被拒的这次
+        # 尝试不该把「最后登录」刷成现在（用户管理页那一列会因此说谎）。
+        gate = account_gate_reason(user)
+        if gate is not None:
+            audit.record(request, 'login_failure', target=user,
+                         detail={'reason': 'account_expired'})
+            return _error(
+                LOGIN_ERROR_CODES['ACCOUNT_EXPIRED'],
+                '账号已过期，请联系管理员延长有效期',
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+        # 强制改密不拦登录：登录响应要带标记，前端据此直接进强制改密页；
+        # 真正拦业务请求的是认证类（那才是绕过不了的那道门）。
+        pwd_reason = password_gate_reason(user)
+
         # 成功登录统一落三件事：最后登录时刻、失败计数清零、锁定时间清空。
         # 这里不再做「只在确有东西要清时写」的条件判断 —— 「最后登录」是产品要求显示的
         # 字段（用户管理页一直在渲染它），而**本仓这条 JWT 登录通路从来没写过它**：本视图走
@@ -224,6 +242,14 @@ class LoginView(APIView):
         return Response({
             **response_data.data,
             'refresh': tokens['refresh'],
+            # 生命周期三字段走响应体而不进 TokenResponseSerializer：`valid_until`
+            # 按 `isoformat()` 原样交（UTC 的 `+00:00`），与同一响应里的
+            # `locked_until` 口径一致；而 DRF 的 DateTimeField 会按当前时区
+            # （Asia/Shanghai）重渲染成 `+08:00`。两者指同一时刻，前端要解析而不是
+            # 切字符串 —— profile 的 `valid_until` 正是走序列化器的那一种写法。
+            'password_change_required': pwd_reason is not None,
+            'password_change_reason': pwd_reason,
+            'valid_until': user.valid_until.isoformat() if user.valid_until else None,
         })
 
 
@@ -248,7 +274,9 @@ class UserProfileView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        serializer = UserSerializer(request.user)
+        # ProfileSerializer, not UserSerializer: 只有自读需要头像 data URL，
+        # 管理员用户列表仍用 UserSerializer（列表不背 base64，见序列化器注释）。
+        serializer = ProfileSerializer(request.user)
         return Response(serializer.data)
 
     def put(self, request):
@@ -323,9 +351,19 @@ class ChangePasswordView(APIView):
             data=request.data, context={'user': request.user}
         )
         serializer.is_valid(raise_exception=True)
+        # 新旧相同必须在写入前拒：否则 `set_password` 会把同一串再哈希一遍，
+        # `password_changed_at` 跟着刷新，「改了密码」这件事在库里成了假的。
+        # 放在序列化器**之后**是有意的：那一步已经把「旧密码不对 / 两次不一致 /
+        # 弱口令」报完，用户拿到的第一条错误始终是最该先修的那个。
+        if request.user.check_password(serializer.validated_data['new_password']):
+            return error_response('same_password', '新密码不能与当前密码相同')
         with transaction.atomic():
             request.user.set_password(serializer.validated_data['new_password'])
-            request.user.save(update_fields=['password'])
+            request.user.password_changed_at = timezone.now()
+            request.user.must_change_password = False
+            request.user.save(update_fields=[
+                'password', 'password_changed_at', 'must_change_password',
+            ])
             revoke_refresh_tokens(request.user)
         # 审计写在 atomic 块之后（不是里面）：生产上是 autocommit，record() 因此只发一条
         # INSERT；写进块里整条通路多一对 SAVEPOINT/RELEASE（本机实跑 5 条 vs 7 条）。
@@ -450,138 +488,3 @@ class AuditEventListView(ListAPIView):
         # `test_audit_api.py::PaginationTests` 里 —— 前者在本机抓不到删掉 `-id`，
         # 唯一抓得住它的是后者，理由写在那条用例的 docstring。
         return qs.order_by('-created_at', '-id')
-
-
-class UserManagementViewSet(viewsets.ModelViewSet):
-    # 无序集合不能分页：`User.Meta` 无 ordering、`.query.order_by` 空 ⇒ 两次 LIMIT 查询之间不保证同一
-    # 次序，页间可重复/漏行（还每次都命中 django/core/paginator.py 那条 UnorderedObjectListWarning），
-    # 而 kpi 统计与 admin.spec.ts 的 afterAll 都要走完全表。取 `id`＝今天 SQLite 的 rowid 序，可见顺序
-    # 不变、只把凑巧变成保证（同 `AuditEventListView` 的 `-id`）；判据 test_user_list_pagination.py
-    queryset = User.objects.all().order_by('id')
-    permission_classes = [IsAuthenticated, FeaturePermission]
-    required_feature = 'user_management'
-    # 审计 detail 的白名单（spec §5.3）：按构造排除其余一切，含任何口令字段。
-    AUDITABLE_FIELDS = ('username', 'email', 'display_name', 'role', 'is_active')
-
-    def get_serializer_class(self):
-        if self.action == 'create':
-            return UserCreateSerializer
-        return UserSerializer
-
-    def update(self, request, *args, **kwargs):
-        """
-        Force ``partial=True`` on PUT as well. DRF's default
-        ``ModelViewSet.update()`` hard-codes ``partial=False`` when
-        forwarding to ``get_serializer()``, so a plain
-        ``get_serializer`` override that sets ``partial=True`` by
-        default is silently ignored on PUT. The front-end
-        ``UserManagement.vue`` calls ``PUT /auth/users/<id>/ {is_active:
-        false}`` to disable a user — a *partial* update — and we
-        need the same lax semantics as ``UserProfileView.put()`` and
-        DRF's built-in PATCH handler.
-        """
-        kwargs['partial'] = True
-        return super().update(request, *args, **kwargs)
-
-    def perform_create(self, serializer):
-        instance = serializer.save()
-        audit.record(
-            self.request, 'user_created', actor=self.request.user, target=instance,
-            detail={'role': instance.role, 'is_active': instance.is_active},
-        )
-
-    def perform_update(self, serializer):
-        self._guard_lockout(
-            self.request, serializer.instance, serializer.validated_data
-        )
-        instance = serializer.save()
-        # 变更集 = 白名单 ∩ 本次 validated_data，values 因此就是「改完之后」的那几个值。
-        # 口径要说清：记的是「这次请求带了哪些字段」，不是「哪些字段的值真的变了」—— 重发
-        # 当前值也算 changed。这跟同一条路上另外两方对齐（守卫与 serializer 都只看请求带了
-        # 什么），审计若自己比 before/after 就成了另一条时间线。判据见
-        # test_user_updated_records_requested_fields_not_a_diff。
-        changed = {
-            key: value for key, value in serializer.validated_data.items()
-            if key in self.AUDITABLE_FIELDS
-        }
-        audit.record(
-            self.request, 'user_updated', actor=self.request.user, target=instance,
-            detail={'changed_fields': sorted(changed), 'values': changed},
-        )
-
-    def perform_destroy(self, instance):
-        # 删除没有 serializer，构造等价的「停用」变更集交给同一守卫。
-        self._guard_lockout(self.request, instance, {'is_active': False})
-        # 快照要在 delete 之前抓：行一没就只剩这份内存实例可读。Django 删完只把 pk 置
-        # None、其余属性留着，但那是实现细节，不押它 —— 先取到局部变量再动手。
-        username, role = instance.username, instance.role
-        instance.delete()
-        # 删除类事件一律用 target_username= 而不是 target=：理由见 apps/accounts/audit.py 的 `_live`。
-        audit.record(
-            self.request, 'user_deleted', actor=self.request.user,
-            target_username=username, detail={'role': role},
-        )
-
-    @staticmethod
-    def _guard_lockout(request, target, changes):
-        """拒绝会把请求者自己、或整个系统锁在门外的改动。
-
-        ``changes`` 是本次实际写入的字段（部分更新时只含请求体出现的键），
-        缺的键回落到目标当前值。管理员一旦被停用，登录端点会在
-        ``authenticate()`` 之前直接 403（``account_disabled``），SimpleJWT
-        也会立刻吊销其 token，事后只能直连数据库改回来 —— 所以这里必须拦。
-
-        规则二实际只拦「唯一管理员把*自己*降级掉角色」：请求者必然已是
-        启用的管理员（SimpleJWT 挡住停用者），目标非自己时请求者本人就在
-        ``exclude(pk=target)`` 里，该规则不可能成立。
-        """
-        role = changes.get('role', target.role)
-        is_active = changes.get('is_active', target.is_active)
-
-        if target.pk == request.user.pk and not is_active:
-            raise ValidationError('不能禁用或删除自己的账号')
-
-        loses_admin = (
-            target.role == 'administrator'
-            and target.is_active
-            and not (role == 'administrator' and is_active)
-        )
-        still_another = (
-            User.objects.filter(role='administrator', is_active=True)
-            .exclude(pk=target.pk)
-            .exists()
-        )
-        if loses_admin and not still_another:
-            raise ValidationError('系统必须保留至少一个启用的管理员')
-
-    @action(detail=True, methods=['post'])
-    def reset_password(self, request, pk=None):
-        user = self.get_object()
-        serializer = AdminResetPasswordSerializer(
-            data=request.data, context={'user': user}
-        )
-        serializer.is_valid(raise_exception=True)
-        with transaction.atomic():
-            user.set_password(serializer.validated_data['new_password'])
-            user.login_attempts = 0
-            user.lockout_until = None
-            user.save(
-                update_fields=['password', 'login_attempts', 'lockout_until']
-            )
-            revoke_refresh_tokens(user)
-        # lockout_cleared 恒真而不是条件：上面那段无条件把这两个字段清干净，
-        # 把它写成「仅在确有锁定时才 true」反而会让审计谎报。审计写在块外，同 ChangePasswordView。
-        audit.record(self.request, 'password_reset', actor=self.request.user,
-                     target=user, detail={'lockout_cleared': True})
-        return Response({'detail': '密码已重置，请告知用户登录后立即修改。'})
-
-    @action(detail=True, methods=['post'])
-    def unlock(self, request, pk=None):
-        user = self.get_object()
-        # update_fields 只写这两列：整行 save() 会把 password 等其余列一起 SET 回去，
-        # 而同批其余写路径（reset_password / ChangePasswordView）早已是这个口径。
-        user.login_attempts = 0
-        user.lockout_until = None
-        user.save(update_fields=['login_attempts', 'lockout_until'])
-        audit.record(request, 'account_unlocked', actor=request.user, target=user)
-        return Response({'detail': '账号已解锁。'})

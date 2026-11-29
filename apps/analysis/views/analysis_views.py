@@ -1,6 +1,7 @@
-"""单文件分析中带视图层过滤链的四个端点（histogram / wafer_map / multi_lot /
-correlation）。
+"""单文件分析中带视图层过滤链的三个端点（histogram / wafer_map / multi_lot）。
 
+带过滤链的第四个端点（``correlation``，单参数散点）在 ``correlation_scatter_views``
+里——它需要「先去重再筛选」的 die 口径，单独成文件才放得进 600 行上限。
 四个「解析 → 校验 → 调 service → 序列化」的薄壳动作（serial_distribution / cpk /
 qqplot / uph）在 ``param_actions`` 里，两文件序列相关性（file_correlation*）三端点
 在 ``file_correlation_views`` 里，均以 mixin 形式合入本 ViewSet（600 行上限）——
@@ -32,7 +33,6 @@ from apps.analysis.services.data_services import (
     compute_wafer_map_data,
     compute_multi_lot_distribution,
     compute_common_params,
-    compute_correlation_scatter,
 )
 from apps.analysis.services.data_services.exclusions import exclusions_cache_key
 from apps.datafiles.services import get_cached_parsed_file, get_cached_fail_data
@@ -46,15 +46,14 @@ from apps.analysis.services.data_services.subset_selection import (
 )
 
 from .file_correlation_views import FileCorrelationActions
+from .correlation_scatter_views import CorrelationScatterActions
 from .param_actions import ParamStatActions
 from ._guards import guard_all_missing
 from ._helpers import (
     clean_data, load_wafer_fail_cells,
     _filter_blank_params,
-    _sanitize_numeric_params,
     _load_df_from_request,
     get_bool_param,
-    get_cpk_b_threshold,
     parse_filter_flags,
     cached_low_cpk_items,
     parse_and_apply_exclusions,
@@ -66,7 +65,8 @@ _cached_low_cpk_items = cached_low_cpk_items
 
 
 class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
-                      ParamStatActions, viewsets.GenericViewSet):
+                      CorrelationScatterActions, ParamStatActions,
+                      viewsets.GenericViewSet):
     permission_classes = [IsAuthenticated]
 
     # 重活登记（`docs/superpowers/specs/2026-10-21-backend-memory-governance-design.md` §6.1）：
@@ -125,7 +125,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
             if only_low_cpk:
                 # df 是排除后的帧 ⇒ 排除规则必须进缓存键，否则与未排除/
                 # 另一组排除的请求互相串味（Task 1 的规范化键）。无规则时必须
-                # 折成空串：multi_lot/correlation 的默认键也是 ''，同一只未排除
+                # 折成空串：multi_lot 等原始帧端点的默认键也是 ''，同一只未排除
                 # 的文件共用一条缓存（'[]' 会把它拆成两条各算一遍）。
                 exclusions_key = (
                     exclusions_cache_key(exclusion_rules)
@@ -533,68 +533,5 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
             include_kde=include_kde,
             cpk_thresholds=cpk_thresholds,
         )
-
-        return Response(clean_data(result))
-
-    @action(detail=False, methods=['get', 'post'])
-    def correlation(self, request):
-        """Return raw data for two selected parameters, organized by Site for scatter plot."""
-        df, datafile, metadata, err = _load_df_from_request(request)
-        if err:
-            return error_response(err)
-
-        param_x = get_param(request, 'param_x')
-        param_y = get_param(request, 'param_y')
-        if not param_x or not param_y:
-            return error_response('param_x_and_param_y_required')
-
-        if param_x not in df.columns or param_y not in df.columns:
-            return error_response('param_not_found')
-
-        # 数据筛选（单文件口径，2026-08-20）：bin1 收窄行；其余开关对
-        # param_x/param_y 防御性重放——任一被筛掉（非 fail 项等）→ 400，
-        # 前端参数列表刷新后自愈。
-        flags = parse_filter_flags(request)
-        cpk_threshold = get_cpk_b_threshold(request.user)
-        iqr_multiplier = flags['iqr_multiplier']
-        fail_items = None
-        if flags['only_fail_test_item']:
-            fail_items = set(calculate_fail_test_item_statistics(
-                df, metadata, columns=[param_x, param_y]).keys())
-        low_cpk_items = None
-        if flags['only_low_cpk']:
-            # only_low_cpk 仍按原始行帧（矩阵已按 die）；对齐待 todo「散点低 CPK 口径」
-            low_cpk_items = _cached_low_cpk_items(
-                datafile, df, metadata,
-                cpk_threshold, iqr_multiplier, flags['data_only_bin1'])
-        if flags['data_only_bin1']:
-            df = filter_bin1_rows(df, metadata)
-        # 非数值列（str/bool/全 NaN）与兄弟端点（boxplot/correlation_matrix）同形
-        # 守卫 → 400 no_valid_params：此前服务层 `.astype(float)` 对 str 列直接
-        # ValueError → 500，同类入参一个 400 一个 500 的守卫不一致（R3①）。
-        # x==y 时 _sanitize 不去重，仍返回两元素，不会误伤同参数自相关。
-        if len(_sanitize_numeric_params(df, [param_x, param_y])) < 2:
-            return error_response(
-                'no_valid_params', '请求的参数不是有效数值列，请重新选择参数',
-                requested=[param_x, param_y])
-        keep = filter_test_items(
-            df, metadata, [param_x, param_y],
-            ignore_no_test_value=flags['ignore_no_test_value'],
-            only_fail_test_item=flags['only_fail_test_item'],
-            only_low_cpk=flags['only_low_cpk'],
-            cpk_threshold=cpk_threshold,
-            fail_items=fail_items,
-            iqr_multiplier=iqr_multiplier,
-            low_cpk_items=low_cpk_items,
-        )
-        if len(keep) < 2:
-            return error_response(
-                'no_valid_params',
-                '参数在当前数据筛选下无效（如非 Fail 测试项），请调整筛选或参数')
-
-        # iqr_multiplier 已在上方 flags 里读出（此前只喂给 low_cpk_items），
-        # 现在一并贯穿到散点两轴的异常值判定，与直方图同口径。
-        result = compute_correlation_scatter(
-            df, param_x, param_y, metadata, iqr_multiplier=iqr_multiplier)
 
         return Response(clean_data(result))

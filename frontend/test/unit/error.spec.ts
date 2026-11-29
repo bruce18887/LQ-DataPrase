@@ -26,6 +26,14 @@ describe('ERROR_CODE_MAP', () => {
   it('全排除空态码有中文映射', () => {
     expect(ERROR_CODE_MAP.empty_exclusions).toBe('排除后没有剩余数据，请调整或清除排除规则')
   })
+
+  it('作业配额码有中文映射（与 apps/jobs/views.py::_active_job_limit_error 同义）', () => {
+    // 后端原文带具体上限数字（`…已达上限（{per_user}）…`），映射表拿不到该数，
+    // 只保「已达上限 + 稍后重试」这层语义。裸显机器码才算回归。
+    expect(ERROR_CODE_MAP.job_quota_exceeded).toBe(
+      '当前账号排队/运行中的作业已达上限，请等待完成后再提交',
+    )
+  })
 })
 
 describe('formatError', () => {
@@ -60,6 +68,41 @@ describe('formatError', () => {
 
   it('data 为空对象时退回 err.message', () => {
     expect(formatError({ message: '上游挂了', response: { data: {} } })).toBe('上游挂了')
+  })
+})
+
+describe('formatError：arraybuffer 错误体（作业提交的 responseType）', () => {
+  // 作业提交/下载走 responseType:'arraybuffer'（api/jobs.ts），失败时 axios 把后端
+  // 那份 {code,message,detail} 原样留成 ArrayBuffer。不解包的话同步逻辑读不到任何键，
+  // 用户只看到英文 `Request failed with status code 429` —— 这条分支就是在钉这个洞。
+  const abResp = (body: string, message?: string) => ({
+    message,
+    response: { data: new TextEncoder().encode(body).buffer },
+  })
+  const QUOTA = '当前账号排队/运行中的作业已达上限，请等待完成后再提交'
+
+  it('解开 JSON 后取后端 message（429 配额拒绝不再裸显英文）', () => {
+    expect(
+      formatError(
+        abResp(
+          JSON.stringify({ code: 'job_quota_exceeded', message: QUOTA, detail: null }),
+          'Request failed with status code 429',
+        ),
+      ),
+    ).toBe(QUOTA)
+  })
+
+  it('只有 code 时查 ERROR_CODE_MAP（与 JSON 响应同一条回退链）', () => {
+    expect(
+      formatError(abResp(JSON.stringify({ code: 'server_busy' }), 'Request failed with status code 503')),
+    ).toBe(ERROR_CODE_MAP.server_busy)
+  })
+
+  it('不是 JSON（如 <html>502</html>）时退回 err.message / fallback，不抛', () => {
+    expect(formatError(abResp('<html>502</html>', 'Request failed with status code 502'))).toBe(
+      'Request failed with status code 502',
+    )
+    expect(formatError(abResp('<html>502</html>'), '自定义')).toBe('自定义')
   })
 })
 

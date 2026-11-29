@@ -26,6 +26,7 @@
         <FileListTab
           :active="activeTab === 'files'"
           @view-file="viewFile"
+          @analyze-file="analyzeFile"
           @row-click="onRowClick"
           @total-change="fileTotal = $event"
           @open-combination="openCombination"
@@ -71,8 +72,10 @@
             :file-id="t.fileId"
             :files="files"
             :active="activeTab === 'view' && t.id === activeViewTabId"
+            :goto-target="t.goto"
             @update:file-id="t.fileId = $event"
             @file-missing="onFileMissing(t)"
+            @goto-consumed="onGotoConsumed(t)"
             @goto-files="activeTab = 'files'"
           />
         </template>
@@ -113,10 +116,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, shallowRef, computed, onActivated, watch } from 'vue'
+import { ref, shallowRef, computed, onActivated, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import api from '../../api'
 import { useFilesStore } from '../../stores/files'
+import { useAnalysisStore } from '../../stores/analysis'
+import { useSingleTabStore } from '../../stores/analysisTabs'
 import ActiveFileBanner from './components/browser/ActiveFileBanner.vue'
 import ViewFileTabs, { type ViewFileTab } from './components/browser/ViewFileTabs.vue'
 import FileListTab from './components/FileListTab.vue'
@@ -148,6 +154,9 @@ const batchTotal = ref(0)
 const combinationToOpen = ref<number | null>(null)
 const activeTab = ref('files')
 const filesStore = useFilesStore()
+const router = useRouter()
+const route = useRoute()
+const analysisStore = useAnalysisStore()
 
 // ── 查看数据的多文件标签页 ──
 // 上限 4：每份表格实例是一个 ag-grid（IRM 驻留上限按列数动态：窄文件仍是 20 块，
@@ -305,6 +314,67 @@ function onRowClick(id: number, _filename?: string) {
   activeFileId.value = id
 }
 
+/**
+ * 深链消费：`/data?tab=view&fileId&serial&serialCol&param`（分析页「查看数据」写入，spec §6.3）。
+ *
+ * 只在**有可定位序列号**时才挂 goto：手改出来的 `?tab=view&fileId=…` 仍应只是「打开看」，
+ * 不该先弹一句「未能在该文件中找到所选芯片」。空白串/缺失序列号一律跳过定位部分。
+ *
+ * 幂等：已挂了 goto 的标签直接返回 —— 首次进入 mounted 与 activated 都会跑本函数，
+ * 不设这道闸就会换一个新对象身份再喂给表格，触发一次多余的 page=1 重取。
+ *
+ * 打不开也要把 query 消费掉，否则刷新/回退会一直重放这条深链：标签满 4 且无空白页时
+ * `viewFile` 已弹过「最多同时打开…」警告，这里补 `router.replace`（不消费就是警告一次、
+ * 之后每次导航再警告一次）。`fileId` 非正数（0/负数不是合法文件）直接不开标签。
+ */
+function readGotoQuery() {
+  if (route.query.tab !== 'view' || !route.query.fileId) return
+  const id = Number(route.query.fileId)
+  if (!Number.isFinite(id) || id <= 0) return
+  viewFile(id)
+  const serial = String(route.query.serial ?? '').trim()
+  if (!serial) return
+  const tab = viewTabs.value.find((t) => t.fileId === id)
+  if (!tab) {
+    if (Object.keys(route.query).length) router.replace({ query: {} })
+    return
+  }
+  if (tab.goto) return
+  tab.goto = {
+    serial,
+    serialCol: route.query.serialCol ? String(route.query.serialCol) : undefined,
+    param: String(route.query.param ?? ''),
+  }
+}
+
+/** 表格已消费 goto（定位完成或确认找不到）：清标记并丢掉 query，防止刷新/回退重复定位 */
+function onGotoConsumed(tab: ViewFileTab) {
+  tab.goto = null
+  if (Object.keys(route.query).length) router.replace({ query: {} })
+}
+
+/**
+ * 「分析」入口（2026-11-29）：把单文件 tab 的上下文写成这一行，再跳分析页。
+ *
+ * 只写「单文件分析」那一份 store —— 其他 tab 的文件选择与它无关（R5：跨上下文切换必须
+ * 在入口显式重置，所以 `selectedParam` 一并清空，否则会在新文件里留下上一个文件的参数名，
+ * 由 `useTabFileParams` 的「预设参数仍在列表里就保留」策略接住）。与仪表板
+ * `TestItemOverviewSection.goToAnalysis` 同一写法，只是这里没有目标参数。
+ *
+ * `presetFileId` 是「候选面尚未刷新」期间的权威标记：分析页被 keep-alive 缓存时，
+ * 它的 `files` 还是旧快照、不含刚上传的文件；写入 fileId 的那一拍
+ * `useTabFileParams` 的校验会判「不在列表」而回退成记忆/最新文件。带上这个标记，
+ * 校验只在 options 重拉完成后（列表换新）才恢复，见 composable 内注释。
+ */
+function analyzeFile(id: number) {
+  const singleTab = useSingleTabStore()
+  singleTab.presetFileId = id
+  singleTab.fileId = id
+  singleTab.selectedParam = ''
+  analysisStore.activeTab = 'single-param'
+  router.push('/analysis')
+}
+
 function onFileManagerSelect(fileId: number) {
   activeFileId.value = fileId
   activeTab.value = 'view'
@@ -319,6 +389,12 @@ function onFileMissing(tab: ViewFileTab) {
 
 // SFTP 导入等外部操作后自动刷新文件列表
 watch(() => filesStore.filesVersion, () => { loadFiles() })
+
+// 深链读 query：mounted 与 activated 都要挂。keep-alive 下**第二次**从分析页跳进来
+// 只触发 activated（页面实例是缓存的那个），只挂 onMounted 的话深链会静默失效。
+// 本函数不碰 loadFiles，所以不会重现下面那条「mounted + activated 双发 /files/」的问题。
+onMounted(readGotoQuery)
+onActivated(readGotoQuery)
 
 // 「进入即拉」只挂 onActivated —— 这里刻意**不写** onMounted，是承重的而不是漏的：
 // `MainLayout.vue:12` 用 `<keep-alive :max="10">` 包本页，首次进入 mounted 与 activated

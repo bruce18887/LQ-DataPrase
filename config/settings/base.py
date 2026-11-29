@@ -175,11 +175,18 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # ``busy_timeout`` is applied per-connection by ``apps/common/db_pragmas.py``
 # via the ``connection_created`` signal, so it is deliberately not duplicated
 # in OPTIONS here.
+
+# SQLite 的默认 BEGIN 是 deferred：同一事务先 SELECT、再 INSERT 时，
+# 其他写者已持锁会让这次「读事务升级写事务」直接 SQLITE_BUSY，
+# busy_timeout 不会覆盖这条升级路径。BEGIN IMMEDIATE 在事务开始先拿写锁，
+# 让并发写者按 busy_timeout 排队。所有 SQLite 档必须共用这一份值。
+SQLITE_OPTIONS = {'transaction_mode': 'IMMEDIATE'}
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME': BASE_DIR / 'db.sqlite3',
-        'OPTIONS': {},
+        'OPTIONS': dict(SQLITE_OPTIONS),
     }
 }
 
@@ -200,10 +207,19 @@ AUTH_PASSWORD_VALIDATORS = [
 
 AUTH_USER_MODEL = 'accounts.User'
 
+# 账号生命周期（spec 2026-11-28 §3.1/§3.2）：密码最长 180 天需更换；
+# 管理员创建账号时未填 valid_until 的默认有效期。判定纯函数在
+# apps/accounts/lifecycle.py，运行期读取这两个常量。
+ACCOUNT_PASSWORD_MAX_AGE_DAYS = 180
+ACCOUNT_DEFAULT_VALIDITY_DAYS = 90
+
 REST_FRAMEWORK = {
     'EXCEPTION_HANDLER': 'apps.common.exceptions.custom_exception_handler',
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        # 在 simplejwt 的 JWTAuthentication 上加了账号生命周期两道门
+        # （强制改密 / 有效期，spec 2026-11-28 §3.3）。换掉它是本批唯一
+        # 全局生效的改动：`force_authenticate` 绕过认证类，故既有用例不受影响。
+        'apps.accounts.authentication.LifecycleJWTAuthentication',
     ),
     # Fail-closed default. All 23 existing DRF views declare permission_classes
     # explicitly (LoginView uses AllowAny), so this changes no current behaviour
@@ -346,6 +362,13 @@ SFTP_SESSION_TTL = int(os.environ.get('SFTP_SESSION_TTL', '3600'))
 # Optional explicit Redis URL for the SFTP session cache. When unset, the
 # SFTP session cache falls back to REDIS_URL, then to Django's default cache.
 SFTP_SESSION_REDIS_URL = os.environ.get('SFTP_SESSION_REDIS_URL') or None
+
+# 作业队列上限（OPS-03）：超限在提交侧拒绝，不建 pending 行。
+# 单进程服务器默认 32 条在飞 / 单用户 8 条；按目标机内存与磁盘水位调整。
+JOBS_MAX_ACTIVE_TOTAL = max(
+    1, int(os.environ.get('LQDP_JOBS_MAX_ACTIVE_TOTAL', '32')))
+JOBS_MAX_ACTIVE_PER_USER = max(
+    1, int(os.environ.get('LQDP_JOBS_MAX_ACTIVE_PER_USER', '8')))
 
 # Project-wide Redis URL — the **only** shared-Redis consumer left is the SFTP
 # session cache (``apps/sftp/cache.py``), which probes it lazily and silently

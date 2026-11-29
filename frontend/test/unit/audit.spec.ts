@@ -35,6 +35,7 @@ const read = (rel: string) => readFileSync(new URL(rel, REPO_ROOT), 'utf8')
 
 const AUDIT_PY = 'apps/accounts/audit.py'
 const VIEWS_PY = 'apps/accounts/views.py'
+const VIEWS_USERS_PY = 'apps/accounts/views_users.py'
 const MODELS_PY = 'apps/accounts/models.py'
 
 /**
@@ -539,7 +540,7 @@ function detailKeysFrom(src: string, file: string): string[] {
 
 /** 异源判据：spec §6 那行「响应字段」。 */
 const SPEC_ROW_FIELDS = ['id', 'created_at', 'event', 'actor_username', 'target_username', 'ip_address', 'detail']
-/** 异源判据：2026-11-10 逐条枚举 14 个 audit.record 调用点（accounts/views.py 13 + common/views.py 1）后抄下来的 detail 键全集；`grep -rn --include='*.py' "audit\.record(" apps/` 的 15 条里，serializers.py:218 那条是 docstring 的散文不是调用点，别改回 15。 */
+/** 异源判据：2026-11-10 逐条枚举 15 个 audit.record 调用点（accounts/views.py 9 + accounts/views_users.py 5 + common/views.py 1）后抄下来的 detail 键全集；`grep -rn --include='*.py' "audit\.record(" apps/` 的 16 条里，serializers.py:284 那条是 docstring 的散文不是调用点，别改回 16。 */
 const SPEC_DETAIL_KEYS = ['reason', 'remaining_attempts', 'retry_after_minutes', 'locked_until', 'role',
   'is_active', 'changed_fields', 'values', 'lockout_cleared', 'before', 'after', 'restart_required']
 
@@ -572,6 +573,7 @@ describe('裸贴 JSON 的展开行：闸在写路径，判据也钉在写路径'
   const SECRET_RE = /pass|token|secret/i
   const allDetailKeys = () => [...new Set([
     ...detailKeysFrom(read(VIEWS_PY), VIEWS_PY),
+    ...detailKeysFrom(read(VIEWS_USERS_PY), VIEWS_USERS_PY),
     ...detailKeysFrom(read(COMMON_VIEWS_PY), COMMON_VIEWS_PY),
   ])]
 
@@ -580,7 +582,7 @@ describe('裸贴 JSON 的展开行：闸在写路径，判据也钉在写路径'
     expect(hit, `detail 键 ${hit.join('/')} 会被展开行原样贴出来：改的是写路径的键名/白名单，前端打码管不到那一格`).toEqual([])
   })
 
-  it('抽取器自证①：两份真实视图刮出的键全集就是逐条枚举过的那十二个', () => {
+  it('抽取器自证①：三份真实视图刮出的键全集就是逐条枚举过的那十二个', () => {
     expect(allDetailKeys().sort()).toEqual([...SPEC_DETAIL_KEYS].sort())
   })
 

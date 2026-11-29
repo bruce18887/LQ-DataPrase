@@ -3,6 +3,7 @@
 // 消费方有两个：scripts/e2e_pool.mjs（编排）与 frontend/e2e/helpers/slot.ts（harness 读清单）。
 // 判据见 docs/superpowers/specs/2026-10-14-e2e-slot-pool-parallel-design.md
 import path from 'node:path'
+import { gateBreaches, isVoided } from './nightly-gates.mjs'
 
 /**
  * slot 端口块。选 21001/22001 是**端口卫生**，不是「修好了掉线」——
@@ -270,4 +271,34 @@ export function mergeRunStats(reports) {
     efficiency: wallMs ? passMs / wallMs : 0,
     slots: reports.length,
   }
+}
+
+/**
+ * 池的退化闸口。只有全量轮（调用方没给文件表）才套退化阈值；
+ * affected 的模块子集用 specs/效率阈值会必然误报。
+ */
+export function poolGateOutcome(rep, slots, { fullRun }) {
+  if (!fullRun || isVoided(rep)) {
+    return { gated: !!fullRun, hard: [], advisory: [], exitCode: 0 }
+  }
+  const breaches = gateBreaches(rep, slots)
+  const hard = breaches.filter((b) => b.hard)
+  const advisory = breaches.filter((b) => !b.hard)
+  return { gated: true, hard, advisory, exitCode: hard.length ? 1 : 0 }
+}
+
+/**
+ * 池的退出码决策。抽成纯函数是为了能被 T2 钉住 —— 决策链原来只活在
+ * `scripts/e2e_pool.mjs` 的 IO 壳里，顺序把判据关掉（复跑绿遮蔽硬门槛）没人发现。
+ *
+ * 优先级：崩池(3) > 复跑判出真红(1) > 硬门槛(1) > 复跑只判出抖动(0) > 原始信号。
+ * 硬门槛排在「抖动放行」**之前**：红文件复跑转绿只能解释 unexpected 那部分，
+ * 解释不了墙钟 / 用例数 / flake 累计超标（`flakeTotal` 本来就含 `loadFlakes`）。
+ */
+export function poolExitCode({ verdict, recheck, gate, codes = [], unexpected = 0 }) {
+  if (verdict !== 'MEASURED') return 3
+  if (recheck?.countsBlock) return 1
+  if (gate?.exitCode) return 1
+  if (recheck) return 0
+  return codes.some((c) => c !== 0) ? 1 : (unexpected > 0 ? 1 : 0)
 }

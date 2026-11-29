@@ -101,8 +101,19 @@ test.describe('文件隐藏（软隐藏）', { tag: ['@p1', '@data'] }, () => {
       await expect(row).toHaveCount(1, { timeout: 15_000 })
 
       // 隐藏：行保留 + 徽标
-      await row.locator('button').filter({ hasText: '隐藏' }).click()
+      const hideBtn = row.getByTestId('file-action-hide')
+      await hideBtn.click()
       await expect(row).toContainText('已隐藏', { timeout: 10_000 })
+
+      // 隐藏态的**可判别**契约（2026-11-29 审查 Important #2）：同一颗按钮的可读名
+      // （与 tooltip 文案同源表达式）从「隐藏」变成「取消隐藏」，图标同步换 View。
+      // 文字按钮改图标后，原先由按钮文字隐含的这层状态语义没有别的地方钉住，
+      // 必须在这里显式断言。
+      await expect(hideBtn).toHaveAttribute('aria-label', '取消隐藏', { timeout: 10_000 })
+      // 隐藏行不能进分析候选面：分析钮禁用；禁用的 el-button 不派发 hover，
+      // 由外层承接 span 的原生 title 解释原因（按钮自身的 aria-label 不变）
+      await expect(row.getByTestId('file-action-analyze')).toBeDisabled()
+      await expect(row.getByTestId('file-action-analyze-wrap')).toHaveAttribute('title', '分析')
 
       // 隐藏状态筛选：未隐藏档看不到，已隐藏档能看到。选项按本下拉自己的 popper 取
       // （`popper-class="dp-hidden-filter-popper"`）。
@@ -143,15 +154,22 @@ test.describe('文件隐藏（软隐藏）', { tag: ['@p1', '@data'] }, () => {
       // （`include_hidden=1`），此时打开隐藏文件，「查看数据」标签页必须显示真实文件名。
       // 必须等这次重拉完成再断言 —— 隐藏前的旧快照里该文件仍是未隐藏，拿它做判据
       // 无论 `include_hidden` 在不在都绿（2026-11-22 lessons 第 7 条同形）。
-      await row2.locator('button').filter({ hasText: '查看' }).click()
+      await row2.getByTestId('file-action-view').click()
       await expect(page.locator('.tab-btn.active')).toContainText('查看数据')
       await expect(page.locator('.view-file-tabs')).toContainText(name)
       await page.locator('.tab-btn').filter({ hasText: '文件列表' }).click()
       // 切回列表后行仍处隐藏态，接着走取消隐藏
       await expect(row2).toContainText('已隐藏')
 
-      await row2.locator('button').filter({ hasText: '取消隐藏' }).click()
+      await row2.getByTestId('file-action-hide').click()
       await expect(row2).not.toContainText('已隐藏', { timeout: 10_000 })
+
+      // 取消隐藏后契约同样回位：可读名回到「隐藏」，分析钮恢复可用、承接层去掉 title
+      await expect(row2.getByTestId('file-action-hide')).toHaveAttribute('aria-label', '隐藏', {
+        timeout: 10_000,
+      })
+      await expect(row2.getByTestId('file-action-analyze')).toBeEnabled()
+      await expect(row2.getByTestId('file-action-analyze-wrap')).not.toHaveAttribute('title', /./)
 
       // 分析页下拉恢复
       await gotoApp(page, '/analysis')

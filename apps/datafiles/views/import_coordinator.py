@@ -125,6 +125,32 @@ def _refresh_in_transaction(row, combination, batch_no_override, tags, parsed):
                 existing.add(tag.lower())
         if merged != row.tags:
             updates['tags'] = normalize_tags(merged)
+    # 同路径重传/批次重导意味着磁盘内容已变：解析结果必须跟着刷新，否则
+    # 行数、列数与表头计数会一直停在首次导入值（旧实现只更新组合/批次号/标签，
+    # 且「没有其它变化就 return」的短路会把这些更新整段挡掉）。
+    # 只刷新计数三列：整份 parser metadata（units/mins/maxs，宽表上千列）不落库，
+    # 与创建路径 `_register_file` 的形状保持一致（它同样只把 metadata 写进解析缓存）。
+    #
+    # `format_type` 是**解析分派键**：读侧按 `datafile.format_type` 选 parser
+    # （`services` 的解析缓存包装 → `get_parser`），不刷新就会用旧格式的
+    # 列集合去解一份换了格式的文件。Unknown 的口径与创建路径对齐：不写 'Unknown'
+    # （那会让读侧 `get_parser` 抛），回落到旧值；但行必须标红 —— 解不开的内容
+    # 已经不该显示 ready。`program_name` 同理是内容属性，新解析拿不到就留旧值。
+    format_type = parsed[0]
+    refreshed = {
+        'format_type': format_type if format_type != 'Unknown' else row.format_type,
+        'status': 'ready' if format_type != 'Unknown' else 'error',
+        'program_name': parsed[5] or row.program_name,
+    }
+    df = parsed[1]
+    if df is not None:
+        refreshed.update({
+            'row_count': int(df.shape[0]),
+            'col_count': int(df.shape[1]),
+            'declared_row_count': (parsed[2] or {}).get('declared_total'),
+        })
+    if any(getattr(row, field) != value for field, value in refreshed.items()):
+        updates.update(refreshed)
     if not updates:
         return row
     updates['updated_at'] = timezone.now()

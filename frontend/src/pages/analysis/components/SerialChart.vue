@@ -13,7 +13,9 @@
     <ChartContextMenu
       :menu="brush.menu"
       mode="highlight"
+      :can-view-data="lastBrushed !== null"
       @open-subset="openSubsetFromHighlight"
+      @view-data="viewDataFromHighlight"
       @clear="onClearHighlight"
       @close="brush.closeMenu"
     />
@@ -22,7 +24,7 @@
 
 <script setup lang="ts">
 import { chartFontSize } from '../../../theme/typography'
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useChart } from '../../../composables/useChart'
 import { useEChartsTheme, getChartRenderer } from '../../../utils/echarts-theme'
 import { formatAxisValue, getSiteColors8, buildChartToolbox } from '../../../utils/chart-bar'
@@ -31,7 +33,7 @@ import { useChartBrushSelect } from '../composables/useChartBrushSelect'
 import { useSerialHighlight } from '../composables/useSerialHighlight'
 import { useSubsetPanels } from '../composables/useSubsetPanels'
 import { pickHighlightPoints } from '../composables/serialHighlight'
-import type { DataPoint } from '../composables/selectionGeometry'
+import type { ChartSelection, DataPoint } from '../composables/selectionGeometry'
 import OutlierHintBar from './OutlierHintBar.vue'
 import ChartContextMenu from './ChartContextMenu.vue'
 
@@ -51,6 +53,8 @@ const props = withDefaults(defineProps<{
   /** 框选子集（spec §5.3）：默认关，仅单参数 Serial 面板开启 */
   enableSelection?: boolean
 }>(), { splitBySite: false, symbolSize: 6, opacity: 0.85, rangeType: '', jitter: false, enableSelection: false })
+// 「查看数据」只把选区交给父层（useViewDataJump），路由动作不在图表组件里发生
+const emit = defineEmits<{ 'view-data': [sel: ChartSelection] }>()
 const { colors, isDark } = useEChartsTheme()
 
 // 会话级芯片高亮单例（Task 4）：rect 框选立即消费 → 按 serial 高亮，跨参数保持。
@@ -60,6 +64,11 @@ const subsetPanels = useSubsetPanels()
 // 各 lane 绘制点集（x=轴下标, y=绘制值含 jitter/锚定, serial=真实序列号）。
 // 只在 buildOption 里同步写出、只在框选 mouseup 时读——不 watch，避免渲染循环。
 const displayLanes = ref<{ points: DataPoint[] }[]>([])
+// 「查看数据」的唯一来源：最近一次矩形框选（mouseup 立即消费的那一份）。
+// highlight.serials 是 框选 ∪ 子集面板 的并集（子集面板需要这份并集），
+// 直接拿它跳转会把用户没框过的芯片带进深链；没有框选记录（仅高亮）时
+// 「查看数据」不显示。
+const lastBrushed = ref<ChartSelection | null>(null)
 
 // 大数据量（≥5000 点）启用 ECharts 官方 large 模式：每个系列只渲染 1 个
 // path 元素（类型化数组 + 单次绘制），SVG/canvas 渲染器下均生效，避免
@@ -380,8 +389,23 @@ const brush = reactive(useChartBrushSelect({
   // Task 4：mouseup 立即消费选区 → 高亮接管（浮层只闪一次）；无选区但有高亮也可右键
   immediate: true,
   canMenu: () => highlight.serials.value.length > 0,
-  onCreate: (sel) => { if (sel.kind === 'serials') highlight.set(sel) },
+  // 立即消费回调就是本组件的「框选落点」：记一份原始选区给「查看数据」，
+  // 高亮并集另由 useSerialHighlight 维护（子集面板仍需要并集）。
+  onCreate: (sel) => {
+    if (sel.kind !== 'serials') return
+    lastBrushed.value = sel
+    highlight.set(sel)
+  },
 }))
+// 框选记录必须仍在高亮集合里才有效：切文件（高亮清空）、「清除高亮」（可能只剩
+// 子集面板的芯片）、以及任何把框选芯片移出并集的变化都要作废，否则菜单会拿着
+// 旧文件的/已被清掉的框选去拼深链。判据是「每个框选芯片仍在并集中」。
+watch(() => highlight.serials.value, (list) => {
+  const rec = lastBrushed.value
+  if (!rec || rec.kind !== 'serials') return
+  const live = new Set(list)
+  if (!rec.serials.every((s) => live.has(s))) lastBrushed.value = null
+})
 // 切参数不清高亮（R5 显式例外）：选区已在 mouseup 消费为会话级 serial 集合，
 // 同一批芯片跨参数重画；切文件由 useSerialHighlight 内部 watch(fileId) 清。
 
@@ -392,16 +416,14 @@ function onClearHighlight() {
 }
 
 /**
- * A 案：菜单对「当前高亮集合」开子图，不是「刚刚框的那一下」。
+ * A 案：菜单对「当前高亮集合」开子图（并集语义保留——子集面板需要它）。
  * 面板并集贡献时 brush 的 serialCol 可能已被清空；优先沿用面板选区记录的列，
  * 再退回图表现行解析出的列，避免用自动探测的另一序列列静默圈错芯片。
+ * 「查看数据」不走这里（见 `viewDataFromHighlight`）。
  */
-function openSubsetFromHighlight() {
+function highlightSelection(): ChartSelection | null {
   const serials = highlight.serials.value
-  if (!serials.length) {
-    brush.closeMenu()
-    return
-  }
+  if (!serials.length) return null
   const panelCols = new Set<string>()
   for (const p of subsetPanels.panels.value) {
     if (p.selection.kind === 'serials' && p.selection.serial_col) {
@@ -409,12 +431,27 @@ function openSubsetFromHighlight() {
     }
   }
   const panelCol = panelCols.size === 1 ? [...panelCols][0] : undefined
-  subsetPanels.create({
+  return {
     kind: 'serials',
     serials: [...serials],
     serial_col: highlight.serialCol.value ?? panelCol ?? props.data?.serial_col,
-  })
+  }
+}
+
+function openSubsetFromHighlight() {
+  const sel = highlightSelection()
   brush.closeMenu()
+  if (sel) subsetPanels.create(sel)
+}
+
+/**
+ * 右键「查看数据」：只认最近一次矩形框选（`lastBrushed`），序列号已知 ⇒
+ * 父层直接换算深链，不发请求。**不得**退回 `highlightSelection()`：那是
+ * 框选 ∪ 子集面板的并集，会跳到用户没框过的芯片；没有框选记录时菜单项不显示。
+ */
+function viewDataFromHighlight() {
+  brush.closeMenu()
+  if (lastBrushed.value) emit('view-data', lastBrushed.value)
 }
 void chartRef // bound to <div ref="chartRef"> in template
 </script>

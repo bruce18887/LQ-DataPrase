@@ -11,6 +11,17 @@
         <h1 class="login-title">LQ-DataPrase</h1>
         <p class="login-subtitle">ATE 数据分析平台</p>
 
+        <!-- 会话结束原因：idle / expired / password_changed（spec 2026-11-28 §3.7-3.8） -->
+        <p
+          v-if="reasonNotice"
+          class="login-notice"
+          :class="`login-notice--${reasonNotice.kind}`"
+          data-testid="login-notice"
+          role="status"
+        >
+          {{ reasonNotice.text }}
+        </p>
+
         <!-- 登录表单 -->
         <el-form ref="formRef" :model="form" :rules="rules" label-width="80px" @submit.prevent="handleLogin">
           <el-form-item prop="username" label="用户名" required>
@@ -80,18 +91,47 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, reactive, computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElNotification, type FormInstance } from 'element-plus'
 import { useAuthStore } from '../../stores/auth'
 import AppLogo from '../../components/common/AppLogo.vue'
 import GridBackground from '../../components/common/GridBackground.vue'
 import { parseLoginError, type LoginFailureCategory } from '../../api/auth'
 import { greetingFor } from '../../utils/greeting'
+import { readIdleLimit } from '../../utils/idle'
 import { safeGetItem, safeRemoveItem, safeSetItem } from '../../utils/safeStorage'
 
+const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+
+/**
+ * 空闲上限换算成「分钟」写进提示：默认 60 分钟（`utils/idle.ts` 的 `IDLE_LIMIT_MS`），
+ * e2e 经覆盖键 `lqdpr_idle_limit_ms` 把它缩到秒级时不再谎报 60 分钟。
+ * 向上取整并兜底 1 分钟：不足一分钟的闸说「超过 0 分钟」只会让人困惑。
+ */
+function idleLimitMinutes(): number {
+  return Math.max(1, Math.ceil(readIdleLimit() / 60_000))
+}
+
+/**
+ * `?reason=` 三种会话结束原因 → 中文提示。
+ * 不清 query 是刻意的：刷新后同一句提示再出现一次，比「提示一闪而过、用户没看到」
+ * 更安全（这条提示解释的是「你为什么被踢出来」）。
+ */
+const reasonNotice = computed<{ text: string; kind: 'info' | 'warn' } | null>(() => {
+  switch (route.query.reason) {
+    case 'idle':
+      return { text: `登录已超过 ${idleLimitMinutes()} 分钟未操作，请重新登录`, kind: 'info' }
+    case 'expired':
+      return { text: '账号已过期，请联系管理员延长有效期', kind: 'warn' }
+    case 'password_changed':
+      return { text: '密码已修改，请使用新密码重新登录', kind: 'info' }
+    default:
+      return null
+  }
+})
 
 const formRef = ref<FormInstance>()
 // 不再预填真实凭据：渲染层打进安装包后可被反编译读出，等于把管理员
@@ -137,6 +177,11 @@ async function handleLogin() {
       safeSetItem(REMEMBERED_USERNAME_KEY, form.username)
     } else {
       safeRemoveItem(REMEMBERED_USERNAME_KEY)
+    }
+    // 首登/超期账号：直接进强制改密页，不先闪一下 dashboard（那里每个请求都会 403）。
+    if (auth.user?.password_change_required) {
+      await router.replace({ name: 'ForcePasswordChange' })
+      return
     }
     const name = auth.user?.display_name || auth.user?.username || form.username
     const greeting = greetingFor(new Date())
@@ -229,6 +274,28 @@ async function handleLogin() {
   margin: 0 0 40px;
   font-size: var(--p-fs-base);
   letter-spacing: 1px;
+}
+
+/* 会话结束原因（idle / expired / password_changed）：只在带 ?reason= 时出现 */
+.login-notice {
+  margin: -16px 0 24px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: var(--p-fs-small);
+  line-height: 1.6;
+  text-align: center;
+}
+
+.login-notice--info {
+  color: var(--info);
+  background: color-mix(in srgb, var(--info) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--info) 30%, transparent);
+}
+
+.login-notice--warn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
 }
 
 /* 表单样式覆盖 */
@@ -357,7 +424,8 @@ async function handleLogin() {
 }
 /* Disabled / locked */
 .error-msg--account_disabled,
-.error-msg--account_locked {
+.error-msg--account_locked,
+.error-msg--account_expired {
   color: var(--error-2);
   background: color-mix(in srgb, var(--error) 8%, transparent);
   border-color: color-mix(in srgb, var(--error) 40%, transparent);

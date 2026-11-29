@@ -31,6 +31,8 @@ export type LoginErrorCode =
   | 'invalid_credentials'
   | 'account_disabled'
   | 'account_locked'
+  /** 有效期已过（spec 2026-11-28 §3.4）：登录在发 token 前就被拒。 */
+  | 'account_expired'
 
 /** Error payload shape for the LoginView. */
 export interface LoginErrorPayload {
@@ -133,6 +135,8 @@ function translateLoginCode(code: LoginErrorCode, fallback: string): string {
       return fallback || '账号已被禁用，请联系管理员'
     case 'account_locked':
       return fallback || '登录失败次数过多，账号已被锁定'
+    case 'account_expired':
+      return fallback || '账号已过期，请联系管理员延长有效期'
   }
 }
 
@@ -170,12 +174,27 @@ export const authApi = {
   updateProfile(data: { display_name?: string; email?: string }) {
     return api.put('/auth/profile/', data)
   },
+  /**
+   * 上传头像（multipart `file`）→ `{avatar: 'data:image/jpeg;base64,…'}`。
+   * 不手写 Content-Type：浏览器/axios 会带 boundary，手写 multipart/form-data
+   * 少 boundary 时后端直接解不出文件（表现成 invalid_avatar）。
+   */
+  uploadAvatar(file: File) {
+    const form = new FormData()
+    form.append('file', file)
+    return api.post<{ avatar: string }>('/auth/avatar/', form)
+  },
+  /** 移除头像 → `{avatar: null}`（幂等：没有头像也返回 200）。 */
+  deleteAvatar() {
+    return api.delete<{ avatar: null }>('/auth/avatar/')
+  },
   changePassword(data: {
     old_password: string
     new_password: string
     confirm_password: string
-  }) {
-    return api.post('/auth/change-password/', data)
+  }, options?: { silent?: boolean }) {
+    // silent：强制改密页把失败直接写进页面内联提示，避免「toast + 内联」两份同一句话。
+    return api.post('/auth/change-password/', data, options)
   },
   getSettings() {
     return api.get('/auth/settings/')

@@ -1,5 +1,6 @@
 import api from './index'
 import type { DataFile, FileHeaderMeta } from '../types'
+import { UPLOAD_TIMEOUT_MS } from '../utils/uploadLimits'
 
 export interface BatchDirInfo {
   name: string
@@ -102,6 +103,10 @@ export interface BrowseParams {
   filter_model?: string
   /** 1 = 首包计算并下发 Valid / Fail 表头计数（宽表扫描，默认关闭） */
   include_counts?: number
+  /** 首包（page==1）序列定位：目标芯片序列号；空/缺省 = 不定位（后端只认 page==1） */
+  locate_serial?: string
+  /** 定位用的序列列名；缺省时后端回退到文件权威序列列 */
+  locate_serial_col?: string
 }
 
 export interface BrowseColMeta {
@@ -135,6 +140,10 @@ export interface BrowseResponse {
   numeric_columns?: string[]
   /** 仅 page==1：记录级列（系统列）——后端按格式权威下发，前端据此恒显示+前置 */
   system_columns?: string[]
+  /** 仅 page==1：`locate_serial` 在当前筛选/排序集内的绝对行号（0 基）；未命中/未请求 = null */
+  locate_index?: number | null
+  /** 仅 page==1：回显实际用于定位的序列列（缺列回退后的结果） */
+  locate_col?: string
 }
 
 /** 仅保留有值的查询参数 */
@@ -175,7 +184,7 @@ export const datafilesApi = {
     appendUploadOptions(formData, options)
     return api.post('/upload/', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 120_000,
+      timeout: UPLOAD_TIMEOUT_MS,
       onUploadProgress: (e) => {
         if (e.total && onProgress) onProgress(Math.round((e.loaded * 100) / e.total))
       },
@@ -191,7 +200,7 @@ export const datafilesApi = {
     appendUploadOptions(formData, options)
     return api.post('/upload/', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 120_000,
+      timeout: UPLOAD_TIMEOUT_MS,
       onUploadProgress: (e) => {
         if (e.total && onProgress) onProgress(Math.round((e.loaded * 100) / e.total))
       },

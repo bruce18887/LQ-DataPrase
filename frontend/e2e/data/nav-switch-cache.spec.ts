@@ -60,7 +60,7 @@ test.describe('路由切换保留查看数据块缓存', { tag: ['@p2', '@data']
     const row = page.locator('.el-table .el-table__row')
       .filter({ hasText: filename.slice(0, 12) }).first()
     await expect(row).toBeVisible({ timeout: 30_000 })
-    await row.locator('button').filter({ hasText: '查看' }).click()
+    await row.getByTestId('file-action-view').click()
     await expect(page.locator('.tab-btn.active')).toContainText('查看数据')
     await expect(page.locator('.ag-row').first()).toBeVisible({ timeout: 30_000 })
     await page.waitForTimeout(1_000) // 首块与 summary 落定

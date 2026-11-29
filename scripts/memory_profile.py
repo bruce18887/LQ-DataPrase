@@ -12,7 +12,7 @@
    无关。**刻意不用 `setdefault`**：外部环境里预置的 `DJANGO_SETTINGS_MODULE`
    若是 development，`setdefault` 会原样保留，闸门就形同虚设。
 2. `django.setup()` 前后把 `sys.argv` 临时换成离线命令 `check`。`JobsConfig.ready()`
-   在服务启动路径上会调 `mark_interrupted_jobs()`，把库里 `running` 的作业 UPDATE 成
+   在服务启动路径上会调 `mark_interrupted_jobs()`，把库里 `running`/`pending` 的作业 UPDATE 成
    `error`（见 `apps/jobs/apps.py`）；一个量内存的脚本跑一次就把用户的作业判死，代价
    远大于这次测量。`check` 在 `OFFLINE_COMMANDS` 里，`ready()` 会走「无僵尸可收」分支。
 

@@ -1237,3 +1237,51 @@
 - **根因②**：`valid_idx` 是 numpy 位置，`fail_cells` 的键是 df.index；`dedupe_by_coordinate` 后索引变成 1,2，按位置更新会把 fail 明细挂到邻居 die 上（points 的 serial 因走 iloc 仍是对的，掩盖了问题）。**规则**：位置切片与行键映射分两套变量，跨去重/过滤时用 `df.index[i]` 对齐，并配「重复坐标保留最新」用例。
 - **e2e 取数**：ECharts `getOption()` 不保留 data item 的自定义字段；本仓 wafer 图暴露了 `__echartsInstance__`，用捕获的 API 响应选目标点 + `convertToPixel` + `mouse.move` 断真实 tooltip，比读 option 更承重。
 - **600 行**：本批三处触线均以真实拆分收口（browser grid models、view helper、useHistogram 派生），不要加豁免。
+
+## 2026-11-29 全局认证门与 force_authenticate：gate 测试必须用真实 JWT
+
+- **现象**：`LifecycleJWTAuthentication` 挂上默认认证类后，`force_authenticate` 的用例全绿也证明不了门存在——它直接替换 `request.user`，整个认证类被跳过，403 永远不会出现。
+- **规则**：门控判据单开 `apps/accounts/tests_lifecycle_api.py`，用 `str(RefreshToken.for_user(u).access_token)` 发真实请求；既有 3000+ 用例仍依赖 `force_authenticate` 的绕过语义（R6 ①），两边各管一段，别为省事把门控用例改回 force。
+- **回查**：`apps/accounts/tests_lifecycle_api.py` 文件头注释；`progress.md` Rulings 第 2 条。
+
+## 2026-11-29 空闲门与 e2e 长套件：storageState 必须钉 remember + 活动时间
+
+- **现象**：客户端 60 分钟空闲门按 `localStorage` 的 remember 标记与最后活动时间判定；全量池一轮十几分钟、跨 spec 累计到点，会把整批会话踢回 `/login`，表现成「莫名其妙成片登录失败」。
+- **规则**：`frontend/e2e/fixtures/auth.setup.ts` 登录后写 `lqdpr_remember_session=1` 与 `lqdpr_last_activity_at=Date.now()`；验证空闲门本身的用例自建 context 清掉这两键，再用 `page.clock` 快进。
+- **回查**：`frontend/src/utils/idle.ts`（`REMEMBER_KEY` / `ACTIVITY_KEY`）、`e2e/auth/idle-timeout.spec.ts`。
+
+## 2026-11-29 keep-alive 页面的跨页预设：写 store 后再 push 会被旧 files 覆盖
+
+- **现象**：数据页点「分析」先写 `singleTab.fileId` 再 `router.push('/analysis')`；分析页被 keep-alive 缓存时，文件下拉还持有上一次的列表，挂载后的兜底逻辑用旧 `files[0]` 把预设覆盖掉（首次进入才碰巧对）。
+- **规则**：一次性预设必须带「候选面是否已刷新」的判据——`presetFileId` 标记 + 首包 `presetSnapshot` 引用，列表刷新到新一代（引用变化）之前以预设为准；只写目标值不够。
+- **回查**：`frontend/src/pages/analysis/composables/useTabFileParams.ts:121-149`、`stores/analysisTabs.ts:69`、`DataManagement.vue:364-371`（commit `2abc4330`）。
+
+## 2026-11-29 IRM 占位 RowNode：getDisplayedRowAtIndex 非空 ≠ 已渲染，flash 需 getRenderedNodes()
+
+- **根因**：ag-grid Infinite Row Model 在块到达前就按 `blockSize` 铺满占位 RowNode（`data=undefined`），所以 `getDisplayedRowAtIndex(i)` 非空只说明索引落在已建区间；`flashCells` 只作用于已渲染节点，在占位节点上调用静默无效；首包 `processServerResult` 还会重建节点，上一拍的引用可能已销毁。
+- **规则**：判「可 flash」用 `node.data != null && api.getRenderedNodes().includes(node)`，且每拍重新 `getDisplayedRowAtIndex`，不缓存旧引用；纯判据放 `isRowReadyForFlash`（T2 钉），真实滚动/flash 由 T3 闭环。
+- **回查**：`frontend/src/pages/data/composables/useSerialGoto.ts:56-63,122-124`（commit `61e8fc51`）。
+
+## 2026-11-29 新增 NOT NULL 列的历史迁移测试：default= 只在 ORM 生效，要 db_default
+
+- **现象**：`0015` 给 User 加两个 NOT NULL 列后，`test/backend/test_combination_migration.py`（退到 datafiles 0008 后加载的历史 `accounts.User`）INSERT 红在 `avatar_path` / `must_change_password` 无默认值——`default=` 只被当前 ORM 写入时使用，历史模型不认识新列、SQL 直接省略它们。
+- **规则**：存量表新增 NOT NULL 列时同时写 `db_default`（本次 `avatar_path=''`、`must_change_password=False`），并保留 `null=False` 语义；判据是「历史迁移状态建库 + INSERT 不显式带新列」。
+- **回查**：`apps/accounts/migrations/0015_*.py:50-68`（commit `b27bf804`）。
+
+## 2026-11-29 同路径重传不要写整份 parser metadata
+
+- **现象**：刷新同路径文件的计数时顺手把 metadata 整份写回：宽表 metadata（units/mins/maxs 逐列）上千键，列表/详情 payload 跟着膨胀，且它与新内容已经不一致。
+- **规则**：refresh 的 UPDATE 只写计数三列 `row_count` / `col_count` / `declared_row_count`，与创建路径「metadata 只进解析缓存」同形；判据用 `QuerySet.update` 探针断言 `metadata` 未被重写，再配一条「内容没变 → 不写库」的 no-op 用例。
+- **回查**：`apps/datafiles/views/import_coordinator.py:131-141`（commits `64760d44`、`b4afc996`）。
+
+## 2026-11-29 头像解码顺序：像素预算在 load 前、2MB 在 read 前
+
+- **根因**：只按字节上限拦不住解压炸弹——40–179MP 的图仍在 2MB 内，`Image.load()` 才分配像素缓冲区；反过来先 `read()` 再查长度，超限内容已经进内存。
+- **规则**：三道门按序——`UploadedFile.size` 声明先拒，`read()` 后长度复查只作兜底；`Image.open` 只读文件头，用 `img.size` 在 **load 之前**判 `MAX_AVATAR_PIXELS`；再 `verify()`（只查结构，截断 JPEG 能过）→ 重新打开 `load()` 才算真解码。
+- **回查**：`apps/accounts/avatar.py:1-13,70-96`（commit `646a69a1`）。
+
+## 2026-11-29 600 行红线下加功能：先外移等量代码再接线
+
+- **事实**：本批三处都贴着闸——`DataBrowserAgGrid.vue` 加深链前已 600 行（抽 `useSerialGoto.ts` 140 行后 599）；`SingleParamTab.vue` 599 行（预设权威窗口放进既有 `useTabFileParams.ts`，只在 .vue 接线）；`browse_views.py` 加 locate 时 599 行（抽 `browse_locate.py` 31 行后 591）。
+- **规则**：先决定「哪块逻辑本就不属于这里」并整块外移到纯函数/组合式函数，再接新功能；不要把「刚好 600」当豁免，`test/unit/lineLimit.spec.ts` 按 `git ls-files` 逐文件数，多一行即红。
+- **回查**：commits `2abc4330`、`e7d95256`、`61e8fc51`；`frontend/test/unit/lineLimit.spec.ts`。

@@ -65,10 +65,10 @@ test.describe('用户管理 / 权限', { tag: ['@admin'] }, () => {
   //  (a) 用户名在 `mine` 里 ⇒ 本 worker 自己建的，无条件回收。afterAll 是**每个 worker 各跑
   //      一次**（fullyParallel: true、workers = min(6, cpus/2)，playwright.config.ts:63,69），
   //      谁都不能替别人清场，所以每个人只认自己登记过的那几个名字。
-  //  (b) 用户名命中四个 e2e_ 前缀之一 **且** 建号已满 RESIDUE_MIN_AGE_MS（10 分钟）⇒ 上一轮
+  //  (b) 用户名命中五个 e2e_ 前缀之一 **且** 建号已满 RESIDUE_MIN_AGE_MS（10 分钟）⇒ 上一轮
   //      跑残的尸体（用例中途断言失败 → 末尾那句 UI 删除不执行，账号就一直跨轮留着，所以这道
   //      按前缀的兜底不能删）。前缀 ↔ 建号用例：e2e_user_ 新增并删除用户、e2e_toggle_ 禁用/
-  //      启用、e2e_edit_ 编辑弹窗、e2e_reset_ 重置密码。
+  //      启用、e2e_edit_ 编辑弹窗、e2e_reset_ 重置密码、e2e_action_ 操作列图标化。
   //      兜底只能落在这里，因为**没有任何东西在跑测前清用户账号**：
   //      e2e/global-setup.ts:43-52 的非 slot 分支只跑 migrate / seed_users /
   //      seed_test_data --refresh，slot 模式整段跳过（同文件 :38-42）；而 seed_test_data
@@ -113,7 +113,7 @@ test.describe('用户管理 / 权限', { tag: ['@admin'] }, () => {
         // 见本 describe 顶部规则 (b)(c)。`u.username` 不加 `?? ''`：上面那个行类型把它
         // 声明成非空 string，后端侧它是 NOT NULL 的 CharField，序列化器恒给出字符串。
         const residue =
-          /^e2e_(user|toggle|edit|reset)_/.test(u.username) &&
+          /^e2e_(user|toggle|edit|reset|action)_/.test(u.username) &&
           Date.now() - new Date(u.date_joined).getTime() > RESIDUE_MIN_AGE_MS
         if (mine.has(u.username) || residue) {
           await ctx.request.delete(`/api/v1/auth/users/${u.id}/`, { headers, failOnStatusCode: false })
@@ -161,7 +161,7 @@ test.describe('用户管理 / 权限', { tag: ['@admin'] }, () => {
    * 停用账号直接 403、SimpleJWT 立刻吊销 token，只能直连数据库恢复。
    * 前端把本行的「禁用」「删除」置灰（后端 _guard_lockout 是权威守卫）。
    */
-  test('@p1 管理员本行的「禁用」「删除」按钮置灰，不能操作自己', async ({ page }) => {
+  test('@p1 管理员本行：「禁用」「删除」置灰、不能操作自己，且「延期」不可用', async ({ page }) => {
     await loginAs(page, 'admin')
     await sidebarLink(page, '用户管理').click()
     await expect(page).toHaveURL(/\/admin\/users/)
@@ -176,13 +176,19 @@ test.describe('用户管理 / 权限', { tag: ['@admin'] }, () => {
       .filter({ has: page.getByText('admin', { exact: true }) })
     await expect(selfRow).toHaveCount(1)
 
-    await expect(selfRow.getByRole('button', { name: '禁用', exact: true })).toBeDisabled()
-    await expect(selfRow.getByRole('button', { name: '删除', exact: true })).toBeDisabled()
+    // 2026-11-29 操作列图标化：行内按钮已没有可见文字，一律按 data-testid 定位
+    // （可访问名仍由 aria-label 提供，但「图标化之后贴哪颗」这件事只有 testid 说得清）。
+    await expect(selfRow.getByTestId('user-action-toggle')).toBeDisabled()
+    await expect(selfRow.getByTestId('user-action-delete')).toBeDisabled()
+
+    // 「延期」对本行没有意义：管理员账号压根不受有效期限制（UserRowActions.vue 的
+    // `user.role === 'administrator'` 闸），点它只会开出一个改了也不生效的弹窗。
+    // 本行就是那道闸的活样本：seed_users.py 建 admin 时写死 role=administrator
+    // （并同步 is_staff/is_superuser），不是运行时碰巧落成管理员。
+    await expect(selfRow.getByTestId('user-action-extend')).toBeDisabled()
 
     // 防过度修复：「重置密码」不造成锁死，必须仍可点。
-    await expect(
-      selfRow.getByRole('button', { name: '重置密码', exact: true }),
-    ).toBeEnabled()
+    await expect(selfRow.getByTestId('user-action-reset')).toBeEnabled()
   })
 
   test('@p2 新增并删除用户：唯一用户 → 出现 → 删除（确认框）→ 消失', async ({ page }) => {
@@ -203,8 +209,8 @@ test.describe('用户管理 / 权限', { tag: ['@admin'] }, () => {
     const newRow = page.locator('.el-table tbody tr').filter({ hasText: uniqueName })
     await expect(newRow.getByText(uniqueName, { exact: true })).toBeVisible({ timeout: 15_000 })
 
-    // 删除：该行内「删除」按钮（type=danger）
-    await newRow.getByRole('button', { name: '删除', exact: true }).click()
+    // 删除：该行内删除图标（type=danger，data-testid 定位）
+    await newRow.getByTestId('user-action-delete').click()
 
     // 确认框 teleport 到 body：ElMessageBox.confirm(`确定删除用户 ${name}？`, '确认')
     // 未配置 zh locale 时默认确认按钮文本可能是 OK 而非「确定」，故点击主按钮更稳。
@@ -238,24 +244,27 @@ test.describe('用户管理 / 权限', { tag: ['@admin'] }, () => {
     const row = await createUser(page, uniqueName)
     await expect(row).toHaveCount(1)
 
-    // 1) 禁用：点该行的「禁用」按钮 → 后端 200 → 状态变 disabled
+    // 1) 禁用：点该行的禁用图标 → 后端 200 → 状态变 disabled
     // （状态列文案 = statusLabel 的原始值 disabled/locked/active，非中文映射）
-    const toggleBtn = row.getByRole('button', { name: '禁用', exact: true })
+    const toggleBtn = row.getByTestId('user-action-toggle')
     await expect(toggleBtn).toBeVisible()
+    // 图标没有文字：可访问名（aria-label）是「这颗现在表示什么」的唯一读数。
+    // 它在 禁用/启用 之间跟着状态翻，正是旧用例断「按钮文案」的那件事。
+    await expect(toggleBtn).toHaveAttribute('aria-label', '禁用')
     await toggleBtn.click()
     await expect(page.getByText('状态已更新')).toBeVisible({ timeout: 15_000 })
-    // 表格刷新后状态文案变 disabled，按钮文案变 启用
+    // 表格刷新后状态文案变 disabled，同一颗图标的可访问名变 启用
     await expect(row.getByText('disabled', { exact: true })).toBeVisible({ timeout: 15_000 })
-    await expect(row.getByRole('button', { name: '启用', exact: true })).toBeVisible()
+    await expect(row.getByTestId('user-action-toggle')).toHaveAttribute('aria-label', '启用')
 
-    // 2) 启用：点「启用」按钮 → 状态回到 active
-    await row.getByRole('button', { name: '启用', exact: true }).click()
+    // 2) 启用：点同一颗图标（此时已是「启用」语义）→ 状态回到 active
+    await row.getByTestId('user-action-toggle').click()
     await expect(page.getByText('状态已更新')).toBeVisible({ timeout: 15_000 })
     await expect(row.getByText('active', { exact: true })).toBeVisible({ timeout: 15_000 })
-    await expect(row.getByRole('button', { name: '禁用', exact: true })).toBeVisible()
+    await expect(row.getByTestId('user-action-toggle')).toHaveAttribute('aria-label', '禁用')
 
     // 清理：删除该用户
-    await row.getByRole('button', { name: '删除', exact: true }).click()
+    await row.getByTestId('user-action-delete').click()
     const dialog = page.locator('.el-message-box')
     await expect(dialog).toBeVisible()
     await dialog.locator('.el-message-box__btns .el-button--primary').click()
@@ -274,7 +283,7 @@ test.describe('用户管理 / 权限', { tag: ['@admin'] }, () => {
     const row = await createUser(page, username)
     await expect(row).toHaveCount(1)
 
-    await row.getByRole('button', { name: '编辑', exact: true }).click()
+    await row.getByTestId('user-action-edit').click()
     const dialog = page.locator('.user-form-dialog')
     await expect(dialog).toBeVisible()
 
@@ -330,12 +339,12 @@ test.describe('用户管理 / 权限', { tag: ['@admin'] }, () => {
 
     // 邮箱的回读走的是完整往返：列表数据来自 GET /auth/users/（UserSerializer 有 email），
     // openEdit 又从这一行预填 ⇒ PUT 少发 email 时这里必然是空串，而不是「页面自己记住了值」。
-    await row.getByRole('button', { name: '编辑', exact: true }).click()
+    await row.getByTestId('user-action-edit').click()
     await expect(dialog.locator('[data-testid="edit-email"] input')).toHaveValue(email)
     await dialog.getByRole('button', { name: '取消', exact: true }).click()
     await expect(dialog).toBeHidden()
 
-    await row.getByRole('button', { name: '删除', exact: true }).click()
+    await row.getByTestId('user-action-delete').click()
     const confirm = page.locator('.el-message-box')
     await confirm.locator('.el-message-box__btns .el-button--primary').click()
     await expect(page.getByText('已删除')).toBeVisible({ timeout: 15_000 })
@@ -371,7 +380,7 @@ test.describe('用户管理 / 权限', { tag: ['@admin'] }, () => {
         .filter({ has: page.getByText(username, { exact: true }) })
       await expect(row).toHaveCount(1)
 
-      await row.getByRole('button', { name: '重置密码', exact: true }).click()
+      await row.getByTestId('user-action-reset').click()
       const box = page.locator('.el-message-box')
       await expect(box).toBeVisible()
       const input = box.locator('.el-message-box__input input')
@@ -434,5 +443,84 @@ test.describe('用户管理 / 权限', { tag: ['@admin'] }, () => {
     // 角色列也从 emoji 换成 SVG 图标
     await expect(page.locator('.el-table .role-cell', { hasText: '管理员' }).first().locator('svg'))
       .toHaveCount(1)
+  })
+
+  /**
+   * 2026-11-29 操作列图标化（Task 10）。
+   *
+   * 判据四层：① 六颗 data-testid 都渲染；② aria-label 与 tooltip 同文案（抽编辑 / 延期 /
+   * 删除，并确认 tooltip 真的弹得出来）；③「延期」点下去仍能打开弹窗；④「解锁」点下去
+   * 真的解锁（toast + 刷新后图标消失、状态列回 active）。图标化最容易坏的不是配色，
+   * 而是「行内入口丢了 / 绑到别的行 / 只画不接」。
+   *
+   * 为什么先把这个临时账号锁一次：「解锁」是 v-if=isLocked(row)，种子账号全是 active，
+   * 不锁就只看得见五颗。锁定通路只有「连续 5 次错密码」（apps/accounts/views.py
+   * MAX_LOGIN_ATTEMPTS=5 → 423 + 15 分钟），故用 page.request 连发 5 发错密码：
+   * 不改库、不碰种子；登录端点 20/min 的 IP 限流装得下（本文件串行时每分钟登录数远低于它）。
+   */
+  test('@p1 操作列图标化：六颗图标按钮可见、可访问名齐备、延期与解锁可用', async ({ page }) => {
+    const username = `e2e_action_${Date.now()}`
+    mine.add(username)
+    await loginAs(page, 'admin')
+    await sidebarLink(page, '用户管理').click()
+    await expect(page).toHaveURL(/\/admin\/users/)
+
+    const row = await createUser(page, username)
+    await expect(row).toHaveCount(1)
+
+    // 锁一次：前 4 次 401，第 5 次触发锁定（423）。别的码说明前置没按预期成立。
+    for (let i = 0; i < 5; i += 1) {
+      const resp = await page.request.post('/api/v1/auth/login/', {
+        data: { username, password: 'e2e-wrong-password' },
+        failOnStatusCode: false,
+      })
+      expect([401, 423], `第 ${i + 1} 次错密码返回 ${resp.status()}`).toContain(resp.status())
+    }
+
+    // 表格不会自己重取，而 MainLayout 的 <keep-alive> 让「侧栏往返」也不重挂页面
+    // （2026-11-29 实测：往返回来仍是旧快照，行还是 active）⇒ 只能整页重载。
+    // 重载后守卫会用 token 补拉一次 profile（router/index.ts:209-219），管理员身份不丢。
+    await page.reload()
+    await expect(row.getByText('locked', { exact: true })).toBeVisible({ timeout: 15_000 })
+
+    for (const id of ['edit', 'toggle', 'reset', 'unlock', 'extend', 'delete']) {
+      await expect(row.getByTestId(`user-action-${id}`), `用户行少了 user-action-${id}`).toBeVisible()
+    }
+
+    // 纯图标 ⇒ 按钮自己没有可见文字，可访问名只能来自 aria-label；
+    // tooltip 与它同源（组件里同一份常量同时喂 content 与 aria-label）。
+    await expect(row.getByTestId('user-action-edit')).toHaveAttribute('aria-label', '编辑')
+    await expect(row.getByTestId('user-action-extend')).toHaveAttribute('aria-label', '延期')
+    await expect(row.getByTestId('user-action-delete')).toHaveAttribute('aria-label', '删除')
+    await expect(row.getByTestId('user-action-edit')).toHaveAccessibleName('编辑')
+
+    // tooltip 真的弹得出来（只抽一颗：六颗同构）
+    await row.getByTestId('user-action-extend').hover()
+    await expect(page.locator('.el-popper').filter({ hasText: '延期' })).toBeVisible()
+
+    // 图标化不许把「延期」这条行内入口弄丢：点它仍要开出 ExtendValidityDialog
+    await row.getByTestId('user-action-extend').click()
+    const extendDialog = page.locator('.extend-validity-dialog')
+    await expect(extendDialog).toBeVisible()
+    await extendDialog.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(extendDialog).toBeHidden()
+
+    // ④ 解锁：六颗里唯一「只在锁定行出现」的那颗，改造前后整个套件都只断过它可见。
+    // 点击必须真的打到 POST /auth/users/<id>/unlock/ —— toast 来自 unlockUser 的
+    // 「账户已解锁」（UserManagement.vue），随后 loadUsers() 把 lockout_until 刷成 null
+    // ⇒ 图标（v-if=locked）消失、状态列（statusLabel）从 locked 回到 active。
+    // 只断可见性会漏掉的坏法：@click 没绑上、handler 绑到别的行、或漏了 loadUsers()
+    // 导致「后端已解锁、页面还锁着」—— 三种都照样绿。
+    await row.getByTestId('user-action-unlock').click()
+    await expect(page.getByText('账户已解锁')).toBeVisible({ timeout: 15_000 })
+    await expect(row.getByTestId('user-action-unlock')).toHaveCount(0, { timeout: 15_000 })
+    await expect(row.getByText('active', { exact: true })).toBeVisible({ timeout: 15_000 })
+
+    // 清理：删除该用户（删除图标 type=danger）
+    await row.getByTestId('user-action-delete').click()
+    const confirm = page.locator('.el-message-box')
+    await expect(confirm).toBeVisible()
+    await confirm.locator('.el-message-box__btns .el-button--primary').click()
+    await expect(page.getByText('已删除')).toBeVisible({ timeout: 15_000 })
   })
 })

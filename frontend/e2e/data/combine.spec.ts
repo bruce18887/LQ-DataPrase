@@ -4,7 +4,7 @@ import os from 'node:os'
 import fs from 'node:fs'
 import { PRIMARY_SAMPLE_FILE } from '../fixtures/test-data'
 import { gotoApp } from '../helpers/nav'
-import { uploadMultipleFiles, expectUploadSuccess } from '../helpers/upload'
+import { uploadMultipleFiles } from '../helpers/upload'
 import { cleanupQuiet, deleteFilesByNameQuiet } from '../helpers/cleanup'
 
 /**
@@ -18,6 +18,23 @@ import { cleanupQuiet, deleteFilesByNameQuiet } from '../helpers/cleanup'
  * 注意：批次组合是物理移动（batch/<名称>/），删除批次 = 删除磁盘 + DB 记录，
  * 因此测试以「删除批次」收尾即完成清理。
  */
+
+/** 等本轮 ts 对应的单文件全部注册完成（el-upload 逐文件并发，不能只等第一条 toast）。 */
+async function waitForUploadedFiles(page: Page, prefix: string, ts: number, count: number): Promise<void> {
+  const token = await page.evaluate(() => localStorage.getItem('access_token'))
+  expect(token, '上传后应仍有登录 token').toBeTruthy()
+  const headers = { Authorization: `Bearer ${token}` }
+  await expect.poll(async () => {
+    const resp = await page.request.get(
+      `/api/v1/files/?page_size=9999&search=${encodeURIComponent(prefix)}`,
+      { headers, failOnStatusCode: false, timeout: 15_000 },
+    )
+    if (!resp.ok()) throw new Error(`GET /api/v1/files/ failed: ${resp.status()}`)
+    const body = await resp.json()
+    const rows: Array<{ filename?: string }> = Array.isArray(body) ? body : (body.results ?? [])
+    return rows.filter((r) => (r.filename ?? '').startsWith(`e2e_${prefix}_${ts}_`)).length
+  }, { timeout: 45_000, intervals: [250, 500, 1000] }).toBe(count)
+}
 
 /** 上传 n 个唯一命名的单文件，返回临时文件路径列表 */
 async function uploadSingles(page: Page, prefix: string, count: number): Promise<string[]> {
@@ -35,7 +52,7 @@ async function uploadSingles(page: Page, prefix: string, count: number): Promise
       await page.locator('button').filter({ hasText: '上传文件' }).click()
     }
     await uploadMultipleFiles(page, paths)
-    await expectUploadSuccess(page)
+    await waitForUploadedFiles(page, prefix, ts, count)
     return paths
   } catch (error) {
     for (const p of paths) cleanupQuiet(p)

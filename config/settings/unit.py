@@ -50,6 +50,7 @@ DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME': str(_unit / 'db.sqlite3'),
+        'OPTIONS': dict(SQLITE_OPTIONS),  # noqa: F405  (base 已导入)
     }
 }
 

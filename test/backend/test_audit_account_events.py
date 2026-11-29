@@ -61,7 +61,7 @@ from rest_framework.test import APIClient  # noqa: E402
 
 from apps.accounts.models import AuditEvent, User  # noqa: E402
 from apps.accounts.serializers import UserSerializer  # noqa: E402
-from apps.accounts.views import UserManagementViewSet  # noqa: E402
+from apps.accounts.views_users import UserManagementViewSet  # noqa: E402
 
 ADMIN_PW = 'x-admin-pass-123'
 TARGET_PW = 'x-target-pass-123'

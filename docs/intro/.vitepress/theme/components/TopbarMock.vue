@@ -11,7 +11,7 @@ const pages = [
 const pageIndex = ref(0)
 const theme = ref<'浅色' | '夜间'>('浅色')
 const menuOpen = ref(false)
-const version = '0.9.0'
+const version = '1.0.0-rc.1'
 const current = computed(() => pages[pageIndex.value])
 
 function command(action: string) {
@@ -34,7 +34,6 @@ function command(action: string) {
         <div><b>{{ current.title }}</b><small v-if="current.parent || current.desc"><span v-if="current.parent">{{ current.parent }}</span><span v-if="current.parent && current.desc"> › </span><span>{{ current.desc }}</span></small></div>
       </div>
       <div class="tools">
-        <input class="search" value="搜索（开发中）" disabled aria-label="全局搜索（开发中，已禁用）">
         <button class="icon-btn intro" title="产品介绍书（新标签页打开）" aria-label="打开产品介绍书" @click="toast('在新标签页打开介绍书（演示）')">书</button>
         <button class="icon-btn" :title="theme === '浅色' ? '切换到夜晚模式' : '切换到浅色模式'" @click="theme = theme === '浅色' ? '夜间' : '浅色'">{{ theme === '浅色' ? '月' : '日' }}</button>
         <button class="version" title="点击查看版本信息" @click="toast(`打开关于对话框 · v${version}（演示）`)">v{{ version }}</button>
@@ -50,7 +49,7 @@ function command(action: string) {
       </div>
     </div>
     <div class="state-row"><span class="tag info">当前主题：{{ theme }}</span><span class="m-label">页面名/面包屑来自 route.meta；「系统管理」不是路由，因此不可点击。</span></div>
-    <div class="m-foot">搜索框禁用；介绍书新标签页打开；版本徽标打开关于；铃铛计数为 0；账号菜单提供资料、设置与退出。本复刻不改变介绍书主题。</div>
+    <div class="m-foot">介绍书新标签页打开；版本徽标打开关于；铃铛计数为 0；账号菜单提供资料、设置与退出。本复刻不改变介绍书主题。</div>
   </MockFrame>
 </template>
 
@@ -62,7 +61,6 @@ function command(action: string) {
 .identity div { display: grid; gap: 2px; }
 .identity small { color: var(--vp-c-text-2); font-size: 11px; }
 .tools { display: flex; align-items: center; gap: 7px; }
-.search { width: 150px; padding: 6px 8px; border: 1px solid var(--vp-c-border); border-radius: 6px; background: var(--vp-c-bg); color: var(--vp-c-text-3); font-size: 11px; }
 .icon-btn, .version, .account { border: 1px solid var(--vp-c-border); border-radius: 7px; background: var(--vp-c-bg); color: var(--vp-c-text-1); cursor: pointer; }
 .icon-btn { width: 29px; height: 29px; }
 .icon-btn.intro { color: var(--vp-c-text-1); font-weight: 700; }
@@ -76,5 +74,5 @@ function command(action: string) {
 .account-menu button { display: block; width: 100%; padding: 7px 9px; border: 0; border-radius: 5px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .account-menu button:hover { background: var(--vp-c-bg-soft); }
 .state-row { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-top: 10px; }
-@media (max-width: 760px) { .topbar-demo { align-items: flex-start; flex-direction: column; } .tools { flex-wrap: wrap; } .search { width: 130px; } }
+@media (max-width: 760px) { .topbar-demo { align-items: flex-start; flex-direction: column; } .tools { flex-wrap: wrap; } }
 </style>

@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import api from '../../../api'
 import { batchApi } from '../../../api/batch'
 import { downloadBlob, extractFilenameFromContentDisposition } from '../../../utils/download'
+import { formatError, parseBlobError } from '../../../utils/error'
 import { getExportTimeoutMs } from '../../../utils/exportTimeout'
 
 /**
@@ -35,15 +36,27 @@ export function useBatchExport(getBatchData: () => any) {
     }
   }
 
-  /** Excel 导出（沿用既有占位实现，未变更行为）。 */
+  /** 批次良率 Excel：phases[*].file_id 是真实文件 ID，响应就是 xlsx 流。 */
   async function exportExcel() {
-    if (!getBatchData()) return
+    const data = getBatchData()
+    if (!data) return
+    const fileIds = (data.phases || [])
+      .map((p: any) => p.file_id)
+      .filter((id: any) => Number.isInteger(id))
+    if (!fileIds.length) {
+      ElMessage.warning('当前批次没有可导出的文件')
+      return
+    }
     exporting.value = true
     try {
-      await batchApi.generateReport(
-        (getBatchData().phases || []).map((_: any, i: number) => i)
-      )
-      ElMessage.info('导出功能开发中')
+      const resp = await batchApi.generateReport(fileIds, data.batch_name || '')
+      const fname = extractFilenameFromContentDisposition(
+        resp.headers?.['content-disposition'],
+      ) ?? `Batch_Report_${data.batch_name || 'batch'}.xlsx`
+      downloadBlob(resp.data as Blob, fname)
+    } catch (err) {
+      const msg = await parseBlobError(err)
+      ElMessage.error(msg ?? formatError(err))
     } finally {
       exporting.value = false
     }

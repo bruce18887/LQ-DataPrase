@@ -110,7 +110,7 @@ describe('判据 ②：三个调用点只做委托', () => {
       "import { roleLabel } from '../../utils/roleLabel'",
       "import {\n  roleLabel,\n} from '../../utils/roleLabel'",
     )
-    const renamed = topbar.replace(/\bsearchQuery\b/g, 'keywordBox')
+    const renamed = topbar.replace(/\bdropdownVisible\b/g, 'menuVisible')
     for (const [name, mutated] of [['import 拆行', split], ['无关局部变量改名', renamed]] as const) {
       expect(mutated, `探针「${name}」没改动源码，等于什么都没测`).not.toBe(topbar)
       expect(delegation(mutated), `探针「${name}」下委托判据变了（判据焊在版式上了）`).toEqual(delegation(topbar))

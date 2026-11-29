@@ -9,6 +9,8 @@ pin the three fixes:
 
   * ``UserManager.create_superuser`` forces role='administrator';
   * ``standalone._promote_superusers`` upgrades legacy superusers (self-heal);
+  * ``standalone._ensure_bootstrap_admin`` promotes a user whose name collides
+    with the bootstrap username instead of crashing on ``create_superuser``;
   * ``seed_users`` repairs mismatched role/flags/activation on existing users
     and never resets their passwords.
 
@@ -31,10 +33,14 @@ import django  # noqa: E402
 django.setup()
 
 from django.core.management import call_command  # noqa: E402
-from django.test import TestCase  # noqa: E402
+from django.test import TestCase, override_settings  # noqa: E402
 
 from apps.accounts.models import User, UserSetting  # noqa: E402
-from standalone import _promote_superusers  # noqa: E402
+from standalone import (  # noqa: E402
+    _DEFAULT_BOOTSTRAP_PASSWORD,
+    _ensure_bootstrap_admin,
+    _promote_superusers,
+)
 
 PASSWORD = 'x-pass-12345678'
 
@@ -94,6 +100,166 @@ class PromoteSuperusersTests(TestCase):
         normal.refresh_from_db()
         self.assertEqual(ok.role, 'administrator')
         self.assertEqual(normal.role, 'user')
+
+
+class EnsureBootstrapAdminTests(TestCase):
+    """启动期「确保存在一个管理员」不得与已存在的同名账号撞车。
+
+    ``views_users._revoke_superuser_on_demotion`` 会把最后一个管理员的
+    ``is_superuser`` 清掉；若该账号恰好叫 ``admin``，旧实现「没有 superuser 就
+    ``create_superuser('admin')``」会撞同名唯一约束，打包版直接起不来。判据按
+    产品口径走：有**启用管理员**就什么都不做；同名账号已存在就提升它且不动口令。
+    """
+
+    ENV = {
+        'LQDP_BOOTSTRAP_ADMIN_USER': 'admin',
+        'LQDP_BOOTSTRAP_ADMIN_PASSWORD': PASSWORD,
+    }
+
+    def test_creates_superuser_when_no_admin_and_username_free(self):
+        env = {
+            'LQDP_BOOTSTRAP_ADMIN_USER': 'fresh_admin',
+            'LQDP_BOOTSTRAP_ADMIN_PASSWORD': PASSWORD,
+        }
+        with mock.patch.dict(os.environ, env):
+            created = _ensure_bootstrap_admin('127.0.0.1')
+
+        self.assertEqual(created, 'fresh_admin')
+        user = User.objects.get(username='fresh_admin')
+        self.assertEqual(user.role, 'administrator')
+        self.assertTrue(user.is_superuser)
+        self.assertTrue(user.is_staff)
+        self.assertTrue(user.is_active)
+        self.assertTrue(user.check_password(PASSWORD))
+
+    def test_existing_administrator_short_circuits_username_collision(self):
+        """已有启用管理员（role='administrator'，非 superuser）时直接返回。
+
+        默认用户名 ``admin`` 被一个普通账号占用也只是旁观者：不建号、不提升、
+        不算 smash —— 旧实现这一形态本来也不建号（有 superuser 时不会进来），
+        新实现的判据必须同样以「管理员存在」为准，而不是先看用户名。
+        """
+        User.objects.create_user('ops_admin', 'ops@localhost', PASSWORD,
+                                 role='administrator')
+        bystander = User.objects.create_user(
+            'admin', 'admin@localhost', 'old-pass-9999')
+
+        with mock.patch.dict(os.environ, self.ENV):
+            created = _ensure_bootstrap_admin('127.0.0.1')
+
+        self.assertIsNone(created)
+        bystander.refresh_from_db()
+        self.assertEqual(bystander.role, 'user')
+        self.assertFalse(bystander.is_superuser)
+        self.assertFalse(bystander.is_staff)
+        self.assertTrue(bystander.check_password('old-pass-9999'))
+        self.assertEqual(User.objects.filter(username='admin').count(), 1)
+
+    def test_promotes_colliding_username_without_resetting_password(self):
+        """无启用管理员、默认用户名已被普通账号占用：提升而非撞名。
+
+        旧实现这里直接 ``create_superuser('admin')`` → IntegrityError，
+        打包版首次启动就死。口令是既有账号的，不得被环境变量里的占位口令覆盖；
+        否则「提升」等于给这个账号换了个已知口令的后门。
+        """
+        colliding = User.objects.create_user(
+            'admin', 'admin@localhost', 'old-pass-9999')
+
+        with mock.patch.dict(os.environ, self.ENV):
+            promoted = _ensure_bootstrap_admin('127.0.0.1')
+
+        self.assertEqual(promoted, 'admin')
+        colliding.refresh_from_db()
+        self.assertEqual(colliding.role, 'administrator')
+        self.assertTrue(colliding.is_superuser)
+        self.assertTrue(colliding.is_staff)
+        self.assertTrue(colliding.is_active)
+        self.assertTrue(colliding.check_password('old-pass-9999'))
+        self.assertFalse(colliding.check_password(PASSWORD))
+        self.assertEqual(User.objects.filter(username='admin').count(), 1)
+
+    def test_refuses_promoting_default_password_when_not_loopback(self):
+        """非回环绑定下，同名账号若还是内置默认口令，提升等于公开一个已知口令超管。
+
+        「建号」分支早有互锁：非回环 + 默认口令 → 拒绝启动。但「同名提升」分支
+        曾经绕过它——旧账号恰是用默认口令建的（这正是打包版首次启动的形态），
+        一经提升就变成网络可见、口令人人皆知的超管。
+        """
+        colliding = User.objects.create_user(
+            'admin', 'admin@localhost', _DEFAULT_BOOTSTRAP_PASSWORD)
+
+        with mock.patch.dict(os.environ, self.ENV):
+            with self.assertRaises(SystemExit) as caught:
+                _ensure_bootstrap_admin('0.0.0.0')
+
+        message = str(caught.exception)
+        self.assertIn('promote', message)
+        self.assertIn('0.0.0.0', message)
+        colliding.refresh_from_db()
+        self.assertEqual(colliding.role, 'user', '拒绝时不得留下半提升的账号')
+        self.assertFalse(colliding.is_superuser)
+        self.assertFalse(colliding.is_staff)
+        self.assertTrue(colliding.check_password(_DEFAULT_BOOTSTRAP_PASSWORD))
+
+    @override_settings(REQUIRE_BOOTSTRAP_ADMIN_PASSWORD=True)
+    def test_server_profile_refuses_default_password_on_loopback(self):
+        """server 档绑回环时也必须拒绝内置默认口令。
+
+        1.0 拓扑由 nginx 反代、后端只绑 127.0.0.1；只按 bind host 判断会让互锁
+        永不触发。``_requires_explicit_password`` 同时读
+        ``REQUIRE_BOOTSTRAP_ADMIN_PASSWORD``，本条钉住合并后的这条路径。
+        """
+        env = {
+            'LQDP_BOOTSTRAP_ADMIN_USER': 'admin',
+            'LQDP_BOOTSTRAP_ADMIN_PASSWORD': _DEFAULT_BOOTSTRAP_PASSWORD,
+        }
+        with mock.patch.dict(os.environ, env):
+            with self.assertRaises(SystemExit) as caught:
+                _ensure_bootstrap_admin('127.0.0.1')
+
+        message = str(caught.exception)
+        self.assertIn('127.0.0.1', message)
+        self.assertIn('real password', message)
+        self.assertFalse(User.objects.filter(username='admin').exists())
+
+    def test_promotes_colliding_username_with_custom_password_when_not_loopback(self):
+        """非回环 + 同名账号已改用真实口令：互锁不该误伤，提升照旧且不动其口令。"""
+        colliding = User.objects.create_user(
+            'admin', 'admin@localhost', 'old-pass-9999')
+
+        with mock.patch.dict(os.environ, self.ENV):
+            promoted = _ensure_bootstrap_admin('0.0.0.0')
+
+        self.assertEqual(promoted, 'admin')
+        colliding.refresh_from_db()
+        self.assertEqual(colliding.role, 'administrator')
+        self.assertTrue(colliding.is_superuser)
+        self.assertTrue(colliding.is_staff)
+        self.assertTrue(colliding.is_active)
+        self.assertTrue(colliding.check_password('old-pass-9999'))
+        self.assertFalse(colliding.check_password(_DEFAULT_BOOTSTRAP_PASSWORD))
+
+    def test_inactive_administrator_does_not_block_bootstrap(self):
+        """判据是**启用**管理员：被停用的 administrator 行不算数。
+
+        少了 ``is_active=True`` 这一半，锁死现场（账号全被停用）就再也回不来：
+        启动时看见一行 role='administrator' 便判定「已有管理员」，实际无人能登录。
+        """
+        dormant = User.objects.create_user(
+            'dormant_admin', 'd@localhost', PASSWORD, role='administrator')
+        User.objects.filter(pk=dormant.pk).update(is_active=False)
+
+        env = {
+            'LQDP_BOOTSTRAP_ADMIN_USER': 'fresh_admin',
+            'LQDP_BOOTSTRAP_ADMIN_PASSWORD': PASSWORD,
+        }
+        with mock.patch.dict(os.environ, env):
+            created = _ensure_bootstrap_admin('127.0.0.1')
+
+        self.assertEqual(created, 'fresh_admin')
+        self.assertTrue(User.objects.get(username='fresh_admin').is_superuser)
+        dormant.refresh_from_db()
+        self.assertFalse(dormant.is_active, '停用的旧管理员不该被顺手启用')
 
 
 class SeedUsersRepairTests(TestCase):

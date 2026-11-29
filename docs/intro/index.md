@@ -20,11 +20,11 @@ features:
     link: /guide/03-dashboard
   - icon: 🗂️
     title: 数据管理
-    details: 文件 / 批次 / 查看 / 导出 / 对比 / Gage / Buyoff 七页签
+    details: 文件 / 组合管理 / 查看 / 导出 / 对比 / Gage / Buyoff
     link: /guide/04-data
   - icon: 📈
     title: 数据分析
-    details: 五图坞 / 框选子集 / 晶圆图 / 3D / 多文件 / 相关性 / SPC
+    details: 五页签 / 六视角
     link: /guide/05-analysis
   - icon: ☁️
     title: SFTP
@@ -50,17 +50,15 @@ features:
 
 <div class="home-metrics">
   <div class="home-metric"><b>7</b><span>主功能页</span><small>仪表板到系统管理</small></div>
-  <div class="home-metric"><b>519</b><span>已发布功能</span><small>逐页逐 tab 可检索</small></div>
+  <div class="home-metric"><b>542</b><span>可检索能力</span><small>逐页逐 tab 覆盖</small></div>
   <div class="home-metric"><b>0</b><span>外部依赖服务</span><small>内置后端与本地数据库</small></div>
 </div>
 
 <div class="home-path">
   <a href="/guide/02-quickstart"><span>01</span><b>快速上手</b><small>安装、连接、登录与第一次分析</small></a>
-  <a href="/guide/04-data"><span>02</span><b>管理数据</b><small>上传、批次、查看与文件对比</small></a>
+  <a href="/guide/04-data"><span>02</span><b>管理数据</b><small>上传、组合、查看与文件对比</small></a>
   <a href="/guide/05-analysis"><span>03</span><b>深入分析</b><small>分布、晶圆、3D、多文件、相关性与 SPC</small></a>
   <a href="/guide/04-data#导出工具"><span>04</span><b>导出报告</b><small>Excel、PPT、HTML 与签核表</small></a>
 </div>
 
-<div class="intro-note">
-本书两种载体：<b>真实截图</b>（图表类页面，保留应用原貌，编号圆点可点击看标注、点击图片放大）与<b>复刻界面</b>（表格 / 表单类页面，按真实列名与口径重建，<b>可以直接操作</b>，徽标为「复刻 · 可操作」）。所有数据为合成演示数据，不含任何真实量产信息。右上角可切换本书浅色 / 夜间主题，顶栏搜索可全文检索。
-</div>
+<div class="intro-note">主要页面均为<b>网页端实拍</b>（合成数据），点击编号圆点可看功能标注、点击图片可放大；HistDemo / WaferDemo / CorrDemo / WeightDemo 是单独的<b>交互演示（合成数据）</b>，不是应用实拍。功能组摘要默认折叠，展开后可读完整能力清单。所有样例均不含真实量产信息。编制日期 2026-11-28。右上角可切换本书浅色 / 夜间主题，顶栏搜索可全文检索。</div>

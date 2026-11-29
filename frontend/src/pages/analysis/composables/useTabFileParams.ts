@@ -25,6 +25,11 @@ export interface TabFileCtx {
   loading: Ref<boolean>
   /** 晶圆图/相关性各自有参数选择，缺省则只维护列表 */
   selectedParam?: Ref<string>
+  /**
+   * 跨页预设（数据页「分析」写入）：候选列表刷新到包含它之前保持权威。
+   * 只有单文件 tab 需要 —— 它的入口是跨页的 数据管理 → 分析。
+   */
+  presetFileId?: Ref<number | null>
 }
 
 /** 拉列表时携带的筛选载荷（键名 = 后端字段） */
@@ -203,9 +208,42 @@ export function useTabFileParams(opts: {
   // 文件：优先跟随用户已选；失效或为空时先试本 tab 记忆的上次选择，记忆也失效才回退最新。
   // 同列表上的显式 null（reset/取消选择）必须保持为空；只有初始挂载或新列表引用到达才自动选。
   // 记忆只在用户交互时写（AnalysisFilePicker @change），此处的自动回退不落盘。
+  //
+  // 预设权威窗口（2026-11-29 审查 Important #1）：数据页点「分析」时先写 `presetFileId`
+  // 再写 `fileId`，紧接着 `router.push('/analysis')`。分析页被 `keep-alive` 缓存时，
+  // `onActivated` 才 `await loadFiles()`，写入这拍的 `files` 还是**旧快照**、必然不含
+  // 刚上传的文件 —— 直接走回退分支就会把用户点的文件静默换成记忆/最新文件。
+  // 因此：列表里仍没有该 id 时，先记下这一刻的快照（引用比较）；只要 files 还是同一份
+  // 快照就不动作，等刷新后的新列表再判：
+  //   · 新列表包含该 id → 预设完成使命，清标记，保留选择；
+  //   · 新列表仍不含 → 它确实不在候选面（被删/不可分析），清标记并走常规回退。
+  // 用户改选到别的 id 时预设同样作废。不用定时器：权威窗口以列表引用变化为界。
+  let presetSnapshot: DataFile[] | null = null
+  function releasePreset() {
+    presetSnapshot = null
+    if (ctx.presetFileId) ctx.presetFileId.value = null
+  }
+
   watch(
     [() => ctx.fileId.value, files],
     ([id, list], [oldId, oldList]) => {
+      const presetId = ctx.presetFileId?.value ?? null
+      if (id !== null && id === presetId) {
+        if (list.some((f) => f.id === id)) {
+          releasePreset()
+          return
+        }
+        if (presetSnapshot === null) {
+          presetSnapshot = list
+          return
+        }
+        if (presetSnapshot === list) return
+        // 列表已换成刷新后的新一份，仍不含预设 → 释放权威，落到下方常规回退
+        releasePreset()
+      } else if (presetId !== null) {
+        // 用户已改选/清空到别的文件，预设作废，避免它以后误拦同 id 的校验
+        releasePreset()
+      }
       if (!list.length) {
         if (id !== null) ctx.fileId.value = null
         return

@@ -17,6 +17,7 @@ import {
   downloadBlob,
   extractFilenameFromContentDisposition,
 } from '../utils/download'
+import { formatError } from '../utils/error'
 
 export interface RunJobOptions {
   /** 失败时不弹全局 toast（调用方自己给文案，沿用旧 axios `silent` 的语义）。 */
@@ -147,7 +148,11 @@ export function useJobExport() {
     } catch (err: any) {
       // 传输层错误：4xx/5xx 的全局 toast 由 axios 拦截器负责（silent 时它也不弹），
       // 这里只保证不卡住按钮态，并把原因交回调用方。
-      return fail('download-failed', err?.message ?? '导出失败')
+      // 文案必须走 formatError：提交那一发带 responseType:'arraybuffer'，后端那句
+      // {code,message,detail} 留在 error.response.data 里；只读 err.message 会把它吞成
+      // 英文 `Request failed with status code 429`（拦截器与这里各说一种话）。
+      // 取文件那一发是 blob（formatError 读不进去），仍回退 err.message，与改动前一致。
+      return fail('download-failed', formatError(err, '导出失败'))
     } finally {
       exporting.value = false
       phase.value = 'idle'
