@@ -29,6 +29,7 @@ export const SHOTS: Record<string, Shot> = {
       { x: 27.15, y: 15.35, t: '批次选择', d: '选择合成批次并加载阶段汇总、趋势与明细。', featureIds: ['dashboard.batch.batch-select'] },
       { x: 56, y: 24.51, t: '阶段汇总', d: '总览条、树形表与良率趋势同卡展示。', featureIds: ['dashboard.batch.summary.kpi'] },
       { x: 56, y: 89.49, t: '阶段明细表', d: '逐文件核对程序、Lot、时间、Handler 与测试数量。', featureIds: ['dashboard.batch.detail.section'] },
+      { x: 87.1, y: 14.8, t: '导出 Excel', d: '按批次内真实文件逐个生成阶段良率 xlsx，文件名与批次范围由后端模板渲染。', featureIds: ['dashboard.batch.excel'], since: '1.0.0-rc.1' },
     ],
   },
   files: {

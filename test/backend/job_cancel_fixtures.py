@@ -40,8 +40,8 @@ PAYLOAD_FIELDS = {'id', 'kind', 'status', 'progress', 'error',
 
 
 def timeout_text(seconds):
-    """看门狗判死那句人话的口径（与 `_timed_out`/旧实现同形状，别在这里改写它）。"""
-    return f'超时 {seconds // 60} 分钟，已中止'
+    """看门狗判死那句人话的口径（与 `_timed_out` 同形状，别在这里改写它）。"""
+    return f'超时 {seconds // 60} 分钟，已停止等待（后台计算可能继续）'
 
 
 def dropped_text():

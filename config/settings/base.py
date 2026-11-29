@@ -175,11 +175,18 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # ``busy_timeout`` is applied per-connection by ``apps/common/db_pragmas.py``
 # via the ``connection_created`` signal, so it is deliberately not duplicated
 # in OPTIONS here.
+
+# SQLite 的默认 BEGIN 是 deferred：同一事务先 SELECT、再 INSERT 时，
+# 其他写者已持锁会让这次「读事务升级写事务」直接 SQLITE_BUSY，
+# busy_timeout 不会覆盖这条升级路径。BEGIN IMMEDIATE 在事务开始先拿写锁，
+# 让并发写者按 busy_timeout 排队。所有 SQLite 档必须共用这一份值。
+SQLITE_OPTIONS = {'transaction_mode': 'IMMEDIATE'}
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME': BASE_DIR / 'db.sqlite3',
-        'OPTIONS': {},
+        'OPTIONS': dict(SQLITE_OPTIONS),
     }
 }
 
@@ -355,6 +362,13 @@ SFTP_SESSION_TTL = int(os.environ.get('SFTP_SESSION_TTL', '3600'))
 # Optional explicit Redis URL for the SFTP session cache. When unset, the
 # SFTP session cache falls back to REDIS_URL, then to Django's default cache.
 SFTP_SESSION_REDIS_URL = os.environ.get('SFTP_SESSION_REDIS_URL') or None
+
+# 作业队列上限（OPS-03）：超限在提交侧拒绝，不建 pending 行。
+# 单进程服务器默认 32 条在飞 / 单用户 8 条；按目标机内存与磁盘水位调整。
+JOBS_MAX_ACTIVE_TOTAL = max(
+    1, int(os.environ.get('LQDP_JOBS_MAX_ACTIVE_TOTAL', '32')))
+JOBS_MAX_ACTIVE_PER_USER = max(
+    1, int(os.environ.get('LQDP_JOBS_MAX_ACTIVE_PER_USER', '8')))
 
 # Project-wide Redis URL — the **only** shared-Redis consumer left is the SFTP
 # session cache (``apps/sftp/cache.py``), which probes it lazily and silently

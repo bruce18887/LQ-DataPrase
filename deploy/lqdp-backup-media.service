@@ -1,0 +1,10 @@
+[Unit]
+Description=LQ-DataPrase media 备份（一次性）
+
+[Service]
+Type=oneshot
+User=lqdp
+Group=lqdp
+WorkingDirectory=/srv/lqdp-src
+EnvironmentFile=/etc/lqdp/server.env
+ExecStart=/srv/lqdp-src/.venv/bin/python manage.py backup_media --dest /srv/lqdp-backup --keep 7

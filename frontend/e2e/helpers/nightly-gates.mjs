@@ -5,11 +5,14 @@
 // 阈值改这里，不留口头约定。
 
 export const THRESHOLDS = {
-  // 目标 10min 级 + 2min 余量；同时充当挂死探测（单 slot 有 --timeout-min 兜底）。
-  wallMs: 12 * 60_000,
+  // 2026-11-28 四槽实测 12.3min（612 例、无权重按文件数均分，最重桶 199 例），留 22% 余量。
+  // 挂死探测另有一道：单 slot `--timeout-min` 默认 25min 树杀，这里只做目标闸门。
+  wallMs: 15 * 60_000,
   // 实测 N=4 干净轮 3.01~3.10s/例，留 ~45% 余量给争用波动；几轮夜间数据出来后再收紧。
   perSpecMs: 4_500,
-  specs: 450,             // 业务用例数上限（2026-10-15 实测 384；注意口径已剔除 setup）
+  // 2026-11-28 `npx playwright test --list` 实测 614 例（其中 2 条 setup，业务 612）。
+  // 旧 450 是 2026-10-15 的 384 例基线；按当前规模重标并留 ~8% 余量。
+  specs: 660,
   flakes: 5,              // = Playwright flaky + 复跑判为负载抖动的文件数
   efficiencyFloorFactor: 0.7,   // Σ通过时长/墙钟 ≥ 0.7×N，否则「并行在空转」
 }
@@ -55,27 +58,56 @@ export function hasRetries(rep) {
   return (rep?.stats?.flaky ?? 0) > 0 || (rep?.recheck?.redFiles?.length ?? 0) > 0
 }
 
-/** @param {number} slots 本轮实际并行度（N），效率下限按它算 */
-export function evaluateGates(rep, slots) {
+/**
+ * 墙钟硬判的最低并行度。全量单槽 ≈35min、两槽 ≈18min 都是**合法**跑法
+ * （`--slots=1` 用于同桶顺序污染复现，`--slots=2` 是自证命令，无权重时 `autoSlots` 也退回 1），
+ * 拿 4 slot 预算去硬判它们就是把并行度误读成产品退化。
+ */
+export const WALL_HARD_MIN_SLOTS = 4
+
+/**
+ * 退化判据的完整形状。`hard=true` 参与退出码；`hard=false` 只进结论账本
+ * （趋势告警：单价与并行效率受争用/负载影响，单轮不足以判产品退化；
+ * 墙钟在 slot 数不足时同样只是目标提示，见 `WALL_HARD_MIN_SLOTS`）。
+ * @param {number} [slots=1] 本轮实际并行度（N），效率下限与墙钟硬判门槛都按它算
+ */
+export function gateBreaches(rep, slots = 1) {
   if (isVoided(rep)) return []
-  const b = []
+  const out = []
   if (rep.wallMs > THRESHOLDS.wallMs) {
-    b.push(`墙钟 ${(rep.wallMs / 60000).toFixed(1)}min > ${THRESHOLDS.wallMs / 60000}min（目标闸门兼挂死探测）`)
+    const wallHard = slots >= WALL_HARD_MIN_SLOTS
+    out.push({ key: 'wall', hard: wallHard,
+      message: `墙钟 ${(rep.wallMs / 60000).toFixed(1)}min > ${THRESHOLDS.wallMs / 60000}min`
+        + `（目标闸门兼挂死探测；≥4 slot 硬判${wallHard ? '' : `，本轮 ${slots} slot 只告警`}）` })
   }
   if (rep.perSpecMs > THRESHOLDS.perSpecMs) {
-    b.push(`单价 ${(rep.perSpecMs / 1000).toFixed(2)}s/例 > ${THRESHOLDS.perSpecMs / 1000}s/例`)
+    out.push({ key: 'perSpec', hard: false,
+      message: `单价 ${(rep.perSpecMs / 1000).toFixed(2)}s/例 > ${THRESHOLDS.perSpecMs / 1000}s/例` })
   }
-  if (rep.specs > THRESHOLDS.specs) b.push(`用例数 ${rep.specs} > ${THRESHOLDS.specs}`)
+  if (rep.specs > THRESHOLDS.specs) {
+    out.push({ key: 'specs', hard: true,
+      message: `用例数 ${rep.specs} > ${THRESHOLDS.specs}` })
+  }
   const flakes = flakeTotal(rep)
-  if (flakes > THRESHOLDS.flakes) b.push(`flake ${flakes} > ${THRESHOLDS.flakes}`)
+  if (flakes > THRESHOLDS.flakes) {
+    out.push({ key: 'flakes', hard: true,
+      message: `flake ${flakes} > ${THRESHOLDS.flakes}` })
+  }
   const floor = THRESHOLDS.efficiencyFloorFactor * slots
   // 效率字段缺失 = 这轮不是并行产物（旧的串行 results.json），缺字段不等于违规
   if (rep.efficiency != null && !hasRetries(rep) && rep.efficiency < floor) {
-    b.push(`效率 ${rep.efficiency.toFixed(2)} < ${floor.toFixed(1)}（0.7×${slots} slot）—— 并行在空转，查拖尾或争用`)
+    out.push({ key: 'efficiency', hard: false,
+      message: `效率 ${rep.efficiency.toFixed(2)} < ${floor.toFixed(1)}（0.7×${slots} slot）—— 并行在空转，查拖尾或争用` })
   }
   const red = blockingReds(rep)
   if (red.count > 0) {
-    b.push(`真红 ${red.confirmed}${red.unresolved ? ` + 悬而未决 ${red.unresolved}` : ''}（负载抖动已判级不计入）`)
+    out.push({ key: 'red', hard: true,
+      message: `真红 ${red.confirmed}${red.unresolved ? ` + 悬而未决 ${red.unresolved}` : ''}（负载抖动已判级不计入）` })
   }
-  return b
+  return out
+}
+
+/** 兼容既有调用：只要人话消息。 */
+export function evaluateGates(rep, slots) {
+  return gateBreaches(rep, slots).map((b) => b.message)
 }

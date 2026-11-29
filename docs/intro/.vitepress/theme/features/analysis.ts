@@ -1,6 +1,6 @@
 import type { Feat } from './types'
 
-/** 当前网页端口径；只有批次 Excel 之类的明确占位保留 dev 标记。 */
+/** 当前网页端口径；批次 Excel 已发布，dev 标记清零。 */
 export const analysisSingle: Feat[] = [
   { id: 'analysis.single.scope', t: '职责与入口', d: '数据分析默认页签，围绕一个文件、一个当前测试项组合直方图、序列分布、QQ 图、箱线图与 3D 柱阵。', how: '从左侧导航进入「数据分析」，默认打开「单文件分析」。' },
   { id: 'analysis.single.tab-state', t: '四个页签独立持状态', d: '单文件、晶圆、多文件、相关性各自持有文件选择、参数列表和筛选；切换页签不会串改其它页签的数据源。', how: '可分别在不同页签选文件，返回时仍保留各自上下文。' },

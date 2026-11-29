@@ -8,7 +8,7 @@
 
 * `cancel_queued` ⇒ `cancelled` / 空 error
   —— 由 `test_job_cancel.py::CancelRunningJobTests` 钉；
-* 看门狗 `_timed_out` ⇒ 「超时 N 分钟，已中止」
+* 看门狗 `_timed_out` ⇒ 「超时 N 分钟，已停止等待（后台计算可能继续）」
   —— 由 `test_job_cancel.py::TimeoutClockOriginTests` 与本文件的日志那条钉；
 * 崩池丢弃 `_reap_discarded` ⇒ 「进程池已重建，作业被丢弃，请重试」—— 本文件钉。
 

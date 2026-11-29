@@ -173,6 +173,7 @@ def compute_batch_yield_data(user, batch_name, *, for_html_report=False):
 
         phases.append({
             'filename': df_obj.filename,
+            'file_id': df_obj.id,
             'phase': phase_type,
             'stage': stage_of(phase_type),
             'wafer_id': wafer_id,

@@ -1,8 +1,9 @@
 """`apps.jobs` 的 AppConfig。
 
-进程重启（打包版被杀、部署重启、崩溃自恢复）后，`running` 的作业没有任何东西会再来改它
-—— 前端会永远轮询一个已经死掉的作业。启动时统一判成 `error`，让重试按钮出现。
-`pending` 不判死：它还没被领取，照常可执行。
+进程重启（打包版被杀、部署重启、崩溃自恢复）后，`running` 与 `pending` 的作业
+都没有任何东西会再来改它——前端会永远轮询一个已经死掉的作业。启动时统一判成
+`error`，让重试按钮出现。单进程部署里，启动那一刻本进程不可能持有任何 pending，
+所以「启动时仍 pending」只可能是上一个进程留下的孤儿。
 
 为什么不在 `ready()` 里直接查库：Django 会对「app 初始化期访问数据库」发
 `RuntimeWarning`，而且 `makemigrations` / `test` 这些离线命令根本没有僵尸要收。
@@ -21,7 +22,7 @@ from django.apps import AppConfig
 OFFLINE_COMMANDS = frozenset({
     'check', 'test', 'migrate', 'makemigrations', 'showmigrations', 'shell',
     'dbshell', 'collectstatic', 'createadmin', 'dumpdata', 'loaddata',
-    'backup_db', 'prune_jobs',
+    'backup_db', 'backup_media', 'prune_jobs',
     'seed_test_data', 'seed_users',
     'backfill_product_code', 'consolidate_uploads',
     'migrate_user_paths', 'fix_moved_project_paths',
@@ -29,7 +30,7 @@ OFFLINE_COMMANDS = frozenset({
 
 
 def mark_interrupted_jobs():
-    """把所有 `running` 作业标为 `error`，返回受影响行数。
+    """把所有 `running`/`pending` 作业标为 `error`，返回受影响行数之和。
 
     刻意做成模块级函数（不内联进 `ready()`）：测试直接调它，不需要重启进程。
     """
@@ -40,9 +41,13 @@ def mark_interrupted_jobs():
 
     try:
         # 首次启动（还没 migrate）时表不存在 —— 那不是错误，是还没建库。
-        return Job.objects.filter(status='running').update(
-            status='error', error='进程重启，作业中断，请重试',
-            finished_at=timezone.now())
+        now = timezone.now()
+        running = Job.objects.filter(status='running').update(
+            status='error', error='进程重启，作业中断，请重试', finished_at=now)
+        pending = Job.objects.filter(status='pending').update(
+            status='error', error='进程重启，排队作业未执行，请重试',
+            finished_at=now)
+        return running + pending
     except (OperationalError, ProgrammingError):
         return 0
 

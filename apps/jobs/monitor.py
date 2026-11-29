@@ -68,14 +68,17 @@ def _timed_out(job_id: int, future, timeout: int, in_flight) -> None:
     三句之间的**先后不承重**（同一变异批实测：把 `future.cancel()` 挪到写行之前、或把
     摘条目挪到最后一句，两个文件 23 条判据全绿）—— 因为回填见 `future.cancelled()` 就
     收手（`executor._write_back`），且下面这句 UPDATE 带 `status='running'` 守卫。仍保持
-    现在这个顺序只是取向：让「超时 N 分钟，已中止」先落库，不把正确性押在那道收手上。
+    现在这个顺序只是取向：让「超时 N 分钟，已停止等待」先落库，不把正确性押在那道收手上。
     **别把它写成守卫** —— 上一版注释那句「两处顺序都是承重的…别调换」是过度声称，
     2026-10-29 评审抓的正是它。
     """
     in_flight.pop(job_id, None)
-    logger.warning('job %s timed out after %s s, killed as error', job_id, timeout)
+    logger.warning(
+        'job %s timed out after %s s; waiting stopped, computation may continue',
+        job_id, timeout)
     Job.objects.filter(pk=job_id, status='running').update(
-        status='error', error=f'超时 {timeout // 60} 分钟，已中止',
+        status='error',
+        error=f'超时 {timeout // 60} 分钟，已停止等待（后台计算可能继续）',
         finished_at=timezone.now())
     future.cancel()
 

@@ -10,6 +10,7 @@
 
 import os
 
+from django.conf import settings
 from django.db.models import Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
@@ -28,7 +29,7 @@ from apps.datafiles.models import DataFile
 from apps.datafiles.utils import resolve_file_path
 from apps.jobs import executor
 from apps.jobs.models import TERMINAL_STATUSES, Job
-from apps.sftp.downloads import clamp_timeout as sftp_clamp_timeout
+from apps.sftp.downloads import batch_download_dir, clamp_timeout as sftp_clamp_timeout
 
 LIST_LIMIT = 50
 # 一次晶圆图导出的片数上限：每片 1–2 万格，100 片已是分钟级产物；再大就拆两本。
@@ -41,6 +42,32 @@ KIND_EXPORT_TYPE = {
     'export_batch_charts': ('batch_charts', 'xlsx'),
     'export_html_report': ('html_report', 'html'),
 }
+
+
+ACTIVE_JOB_STATUSES = ('pending', 'running')
+
+
+def _active_job_limit_error(user):
+    """提交前的队列准入：单用户上限 → 429，全局上限 → 503。
+
+    在**建 Job 行之前**判定：超限请求不该留下没人会领取的 pending 行。
+    这是**软上限**：count 与 create 之间没有事务锁，并发提交的窗口内可能短暂
+    超出上限，下一次提交即收敛；要做硬上限需事务级计数（`select_for_update`
+    或单独计数表），代价与收益不成比例（桌面形态单进程单用户）。
+    """
+    per_user = settings.JOBS_MAX_ACTIVE_PER_USER
+    mine = Job.objects.filter(
+        owner=user, status__in=ACTIVE_JOB_STATUSES).count()
+    if mine >= per_user:
+        return error_response(
+            'job_quota_exceeded',
+            f'当前账号排队/运行中的作业已达上限（{per_user}），请等待完成后再提交',
+            429)
+    total_limit = settings.JOBS_MAX_ACTIVE_TOTAL
+    total = Job.objects.filter(status__in=ACTIVE_JOB_STATUSES).count()
+    if total >= total_limit:
+        return error_response('server_busy', '服务器作业队列已满，请稍后重试', 503)
+    return None
 
 
 def _timeout_seconds(job: Job):
@@ -67,7 +94,7 @@ def _queue_position(job: Job) -> int:
         Q(created_at=job.created_at) & Q(pk__lt=job.pk))
     return Job.objects.filter(
         ahead, owner_id=job.owner_id,
-        status__in=('pending', 'running')).count()
+        status__in=ACTIVE_JOB_STATUSES).count()
 
 
 def _job_payload(job: Job, *, with_queue: bool = False) -> dict:
@@ -200,6 +227,9 @@ class JobSubmitView(APIView):
             file_specs.append({'file_id': df.id, 'abs_path': abs_path,
                                'fmt': df.format_type, 'filename': df.filename})
 
+        limit_error = _active_job_limit_error(request.user)
+        if limit_error is not None:
+            return limit_error
         stamp = timezone.localtime(timezone.now()).strftime('%Y%m%d_%H%M%S')
         result_name = f'Wafer_Map_{stamp}.xlsx'
         job = Job.objects.create(
@@ -240,6 +270,9 @@ class JobSubmitView(APIView):
             else:
                 params.pop('groups', None)
                 params.pop('max_items_per_sheet', None)
+        limit_error = _active_job_limit_error(request.user)
+        if limit_error is not None:
+            return limit_error
         prefs = _flatten_prefs(request.user, params, datafile, kind)
         job = Job.objects.create(owner=request.user, kind=kind,
                                  status='pending', params=params)
@@ -255,6 +288,10 @@ class JobSubmitView(APIView):
         remote_path = request.data.get('path')
         if not remote_path:
             return error_response('param_required', '缺少 path 参数')
+
+        limit_error = _active_job_limit_error(request.user)
+        if limit_error is not None:
+            return limit_error
 
         timeout_sec = request.data.get('timeout')
         if timeout_sec is None:
@@ -278,7 +315,12 @@ class JobSubmitView(APIView):
         if not file_list:
             return error_response('no_data', '该目录下没有可下载的数据 CSV')
 
-        dir_name = os.path.basename(str(remote_path).rstrip('/')) or 'download'
+        try:
+            # 与 SSE 端点同一份批次名规范化：remote_path 的末段不可信，
+            # '..' / 分隔符 / 控制字符必须在建 Job 行之前拒绝。
+            dir_name, _ = batch_download_dir(request.user, remote_path)
+        except ValueError as exc:
+            return error_response('validation_error', str(exc))
         job = Job.objects.create(
             owner=request.user, kind='sftp_download', status='pending',
             params={'path': remote_path, 'dir_name': dir_name,
@@ -298,6 +340,14 @@ class JobSubmitView(APIView):
             # 刚刚死掉」。少这一条，一次崩池会让此后每次提交都 500（2026-10-21 e2e
             # 现场实测），而进程活着 ⇒ systemd 的 Restart=always 也救不回来。
             return self._sync_fallback(job, task)
+        except Exception:
+            # 派发抛了非 PoolBroken 的异常：行已经建出来了（调用方先落 pending 再
+            # 派发），留一个永远没人领的 pending 会永久占用用户的队列配额，而
+            # `prune_jobs` 只收终态行 —— 先结算成 error 再上抛，交给统一 500 信封。
+            Job.objects.filter(pk=job.pk, status='pending').update(
+                status='error', error='作业派发失败，请重试',
+                finished_at=timezone.now())
+            raise
         job.refresh_from_db()
         # 202 就是**首份轮询 payload**：提交方拿号即能显示「前面还有几条」与「最多等多久」，
         # 不必等第一次轮询。`job_id` 额外保留一个 —— 前端 `classifySubmit` 只认这个键，

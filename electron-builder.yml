@@ -86,7 +86,7 @@ nsis:
   # 使 useZip 失效——必须显式关闭才能让 zip 直解压生效。
   differentialPackage: false
   # Custom hooks: ask during uninstall whether to delete user data
-  # (db.sqlite3, uploaded data files, logs) stored in %APPDATA%\LQ-DataPrase.
+  # (db.sqlite3, uploaded data files, logs) stored in %APPDATA%\lq-dataprase.
   # Source lives in scripts/installer.nsh (build/ is gitignored).
   include: scripts/installer.nsh
 

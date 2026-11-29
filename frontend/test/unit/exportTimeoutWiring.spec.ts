@@ -43,8 +43,13 @@ describe('超时设置接到请求 config', () => {
   beforeEach(() => post.mockClear())
 
   it('批报表 generate_report 带 export_timeout（而不是走 30s 默认值）', async () => {
-    await batchApi.generateReport([1, 2])
+    await batchApi.generateReport([1, 2], 'LOT-1')
     expect(lastConfig()).toMatchObject({ responseType: 'blob', timeout: 123_456 })
+    // body 也要钉：漏掉 batch_name 时自定义模板 {batch_name} 会渲染为空，而这条
+    // 请求体没有别的承重层（T2 里 batchApi 被整个 mock 掉、T3 只看扩展名）。
+    expect((post.mock.calls.at(-1) as unknown[])[1]).toEqual({
+      file_ids: [1, 2], batch_name: 'LOT-1',
+    })
   })
 
   it('Buyoff 表单生成带同一份超时', async () => {

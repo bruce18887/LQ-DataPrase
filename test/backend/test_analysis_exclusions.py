@@ -355,7 +355,7 @@ class EndpointExclusionWiringTests(SimpleTestCase):
         """无排除规则 ⇒ 低 CPK 缓存键必须是空串。
 
         空规则若折成 ``exclusions_cache_key([])``（即 ``'[]'``），同一只文件在
-        multi_lot / correlation（默认 ``''``）与 histogram 各算一遍、各存一条 ——
+        multi_lot 等原始帧端点（默认 ``''``）与 histogram 各算一遍、各存一条 ——
         「未排除」只有一种含义，键也必须只有一种写法。
         """
         base = {'file_id': 1, 'only_low_cpk': True}

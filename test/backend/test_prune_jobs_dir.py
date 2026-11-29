@@ -212,8 +212,8 @@ class PruneLoopGuardTests(PruneDirCaseMixin, TestCase):
         落终态的每一处都在**同一条** UPDATE/save 里连 `finished_at` 一起写：`executor.py` 的
         `_write_back`（done / error 两条）、`_timed_out`、`cancel_queued`、`_reap_discarded`，
         `sftp_job.py` 的三条 update，`views.py` 的同步回落与取消。`apps/jobs/apps.py::
-        mark_interrupted_jobs` 与此无关 —— 它只筛 `status='running'`、且时间写在同一条 UPDATE
-        里（`apps.py:43-45`），**不回填**「已有终态、没终局时间」的行。所以那种行今天只可能
+        mark_interrupted_jobs` 与此无关 —— 它只筛 `status='running'`/`'pending'`、且时间写在同一条 UPDATE
+        里（`apps.py:44-50`），**不回填**「已有终态、没终局时间」的行。所以那种行今天只可能
         来自手改库，或将来新增一个忘记写时间的终态写点；本条断言的就是那种行出现时护栏**留下
         它与它的目录**、而不是崩掉整轮。
         """

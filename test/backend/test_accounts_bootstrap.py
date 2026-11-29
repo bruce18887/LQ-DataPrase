@@ -33,7 +33,7 @@ import django  # noqa: E402
 django.setup()
 
 from django.core.management import call_command  # noqa: E402
-from django.test import TestCase  # noqa: E402
+from django.test import TestCase, override_settings  # noqa: E402
 
 from apps.accounts.models import User, UserSetting  # noqa: E402
 from standalone import (  # noqa: E402
@@ -200,6 +200,27 @@ class EnsureBootstrapAdminTests(TestCase):
         self.assertFalse(colliding.is_superuser)
         self.assertFalse(colliding.is_staff)
         self.assertTrue(colliding.check_password(_DEFAULT_BOOTSTRAP_PASSWORD))
+
+    @override_settings(REQUIRE_BOOTSTRAP_ADMIN_PASSWORD=True)
+    def test_server_profile_refuses_default_password_on_loopback(self):
+        """server 档绑回环时也必须拒绝内置默认口令。
+
+        1.0 拓扑由 nginx 反代、后端只绑 127.0.0.1；只按 bind host 判断会让互锁
+        永不触发。``_requires_explicit_password`` 同时读
+        ``REQUIRE_BOOTSTRAP_ADMIN_PASSWORD``，本条钉住合并后的这条路径。
+        """
+        env = {
+            'LQDP_BOOTSTRAP_ADMIN_USER': 'admin',
+            'LQDP_BOOTSTRAP_ADMIN_PASSWORD': _DEFAULT_BOOTSTRAP_PASSWORD,
+        }
+        with mock.patch.dict(os.environ, env):
+            with self.assertRaises(SystemExit) as caught:
+                _ensure_bootstrap_admin('127.0.0.1')
+
+        message = str(caught.exception)
+        self.assertIn('127.0.0.1', message)
+        self.assertIn('real password', message)
+        self.assertFalse(User.objects.filter(username='admin').exists())
 
     def test_promotes_colliding_username_with_custom_password_when_not_loopback(self):
         """非回环 + 同名账号已改用真实口令：互锁不该误伤，提升照旧且不动其口令。"""
