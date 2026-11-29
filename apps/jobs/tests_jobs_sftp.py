@@ -12,6 +12,7 @@
 
 import os
 import shutil
+import stat
 import tempfile
 import unittest
 from unittest import mock
@@ -292,6 +293,27 @@ class SftpSubmitApiTests(TestCase):
             resp = self._post({'path': '/data/BAT01'})
         self.assertEqual(resp.status_code, 400, resp.content)
         self.assertEqual(resp.json()['code'], 'no_data')
+
+    def test_unsafe_directory_name_is_rejected_at_submit(self):
+        from apps.jobs import executor
+
+        class OneFileSftp(JobFakeSftp):
+            def listdir_attr(self, path):
+                attr = mock.Mock()
+                attr.filename = 'a.csv'
+                attr.st_mode = stat.S_IFREG | 0o644
+                attr.st_size = 1
+                attr.st_mtime = 0
+                return [attr]
+
+        with mock.patch('apps.jobs.sftp_job._open_temp_sftp',
+                        return_value=OneFileSftp({})), \
+                mock.patch.object(executor, 'executor_available', lambda: True), \
+                mock.patch.object(executor, 'submit', lambda job, task: None):
+            resp = self._post({'path': '/data/..'})
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertEqual(resp.json()['code'], 'validation_error')
+        self.assertEqual(Job.objects.filter(kind='sftp_download').count(), 0)
 
     def test_download_on_a_directory_result_is_409(self):
         """批量下载的产物已经注册进用户库，不是一个可再下载的单文件。

@@ -367,12 +367,43 @@ def main(argv=None):
     ap.add_argument('--warmup', type=int, default=1,
                     help='每用户先跑几轮不计账（缓存冷会污染 P95 比值）；0=关掉')
     ap.add_argument('--out', default='', help='本轮结果写 JSON（给 --compare 用）')
+    ap.add_argument('--tokens-json', default='',
+                    help='独立客户端：读取服务器 seed 出的 [[token,file_id],...]，不建用户/不连库')
+    ap.add_argument('--seed-only', action='store_true',
+                    help='只在服务器侧建 perf 用户/DataFile，写 --tokens-out 后退出')
+    ap.add_argument('--tokens-out', default='',
+                    help='--seed-only 时写 tokens JSON（权限 600）')
+    ap.add_argument('--upload-file', default='',
+                    help='--heavy upload 的本地大文件；缺省用 Data/SampleData 的 BIG_REL')
     args = ap.parse_args(argv)
 
+    if args.seed_only and not args.tokens_out:
+        # 参数错误要在任何网络/DB 动作之前报：放到 seed() 之后就成了「先建 20 个用户再退出」，
+        # 而 --tokens-out 是 --seed-only 的唯一产物，缺了它这次 seed 纯属白跑。
+        sys.exit('--seed-only 需要 --tokens-out')
+
     probe_health(args.base)
-    pairs = seed(args.base, args.users, True)
-    if args.heavy == 'upload' and not os.path.exists(os.path.join(ROOT, BIG_REL)):
-        sys.exit('--heavy upload 需要基线大文件，但它不在仓库里（样例数据不入库）')
+    if args.seed_only:
+        pairs = seed(args.base, args.users, True)
+        with open(args.tokens_out, 'w', encoding='utf-8') as f:
+            json.dump(pairs, f)
+        # help 里写了「权限 600」，就必须真设成 600：perf token 是全权限用户凭据，
+        # umask 宽松时默认会落到 644。Windows 上这句近似 no-op（可接受），
+        # POSIX 上失败要真报错，因此不包 try/except。
+        os.chmod(args.tokens_out, 0o600)
+        print(f'tokens -> {args.tokens_out}', flush=True)
+        return 0
+
+    if args.tokens_json:
+        with open(args.tokens_json, encoding='utf-8') as f:
+            rows = json.load(f)
+        pairs = [(row[0], row[1]) for row in rows]
+    else:
+        pairs = seed(args.base, args.users, True)
+
+    upload_path = args.upload_file or os.path.join(ROOT, BIG_REL)
+    if args.heavy == 'upload' and not os.path.exists(upload_path):
+        sys.exit('--heavy upload 需要基线大文件（--upload-file 或 Data/SampleData）')
 
     clients = [Client(args.base, tk) for tk, _fid in pairs]
 
@@ -408,7 +439,7 @@ def main(argv=None):
     if args.heavy == 'upload':
         heavy_thread = threading.Thread(
             target=_delayed, args=(1.0, heavy_upload,
-                                   (args.base, pairs[0][0], os.path.join(ROOT, BIG_REL))),
+                                   (args.base, pairs[0][0], upload_path)),
             daemon=True)
     elif args.heavy == 'export':
         if not pairs[0][1]:

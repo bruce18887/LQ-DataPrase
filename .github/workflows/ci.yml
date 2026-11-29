@@ -47,6 +47,40 @@ jobs:
       - name: Full backend suite
         run: python manage.py test --verbosity=1
 
+  server-linux:
+    name: 服务器形态（Linux）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.server
+      LQDP_SERVER_BASE_DIR: ${{ github.workspace }}/.ci-server-data
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+      SECRET_KEY: ci-server-secret-key-0123456789abcdef0123456789abcdef
+      # 32 字节全零的 Fernet key：仅 CI 用，绝不是生产密钥。
+      SFTP_CONFIG_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+      LQDP_BOOTSTRAP_ADMIN_PASSWORD: ci-bootstrap-only-0123456789
+      MPLCONFIGDIR: ${{ github.workspace }}/.ci-mpl
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements/base.txt
+
+      - name: Install pinned deps
+        run: pip install -r requirements/base.txt
+
+      - name: Prepare server dirs
+        run: mkdir -p "$LQDP_SERVER_BASE_DIR" "$MPLCONFIGDIR"
+
+      - name: Django server check
+        run: python manage.py check
+
+      - name: Server-shape tests
+        run: python manage.py test test.backend.test_server_settings_profile test.backend.test_backup_db --verbosity=1
+
   frontend:
     name: 前端类型检查 + 构建 + 单测 + e2e 静态体检
     runs-on: ubuntu-latest

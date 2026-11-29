@@ -32,6 +32,7 @@ import {
   writeClientConfig,
 } from './client-config'
 import type { ClientConfig } from './client-config'
+import { createFileLogger } from './log-file'
 
 // ---------------------------------------------------------------------------
 // 「连哪个后端」的运行时状态
@@ -57,46 +58,18 @@ let startupRoute: string | null = null
 // userData directory. This is essential for diagnosing "cannot connect to
 // backend" reports from end users.
 //
-// We intentionally do NOT initialize the log file until app.whenReady()
-// because some Electron versions crash if file I/O happens before the
-// app module has finished its internal initialization.
+// The logger defers every file operation until the first log line is written:
+// some Electron versions crash if file I/O happens before the app module has
+// finished its internal initialization, and importing this module must not
+// touch disk.
 
-let LOG_FILE = ''
+const logDir = () => path.join(app.getPath('userData'), 'logs')
 
-function formatLogMessage(level: string, args: unknown[]): string {
-  const message = args
-    .map((a) => {
-      if (a instanceof Error) {
-        return `${a.message}\n${a.stack ?? ''}`
-      }
-      if (typeof a === 'object' && a !== null) {
-        try {
-          return JSON.stringify(a)
-        } catch {
-          return String(a)
-        }
-      }
-      return String(a)
-    })
-    .join(' ')
-  return `[${new Date().toISOString()}] [${level}] ${message}\n`
+function logFilePath(): string {
+  return path.join(logDir(), 'main.log')
 }
 
-function initLogger(): void {
-  if (LOG_FILE) return
-  const logDir = path.join(app.getPath('userData'), 'logs')
-  fs.mkdirSync(logDir, { recursive: true })
-  LOG_FILE = path.join(logDir, 'main.log')
-}
-
-function logToFile(level: string, args: unknown[]): void {
-  try {
-    if (!LOG_FILE) initLogger()
-    fs.appendFileSync(LOG_FILE, formatLogMessage(level, args))
-  } catch {
-    // Logging must never crash the app.
-  }
-}
+const logToFile = createFileLogger({ logDir })
 
 const originalLog = console.log
 const originalError = console.error
@@ -299,7 +272,7 @@ async function createWindow(): Promise<BrowserWindow> {
           attemptedUrl,
           reason,
           hints: loadFailureHints({ isDev, attemptedUrl }),
-          logPath: LOG_FILE,
+          logPath: logFilePath(),
         }),
       )
       .catch((err) => {
@@ -436,7 +409,7 @@ function showBackendErrorDialog(err: unknown): void {
   const detail = err instanceof Error ? err.message : String(err)
   dialog.showErrorBox(
     'LQ-DataPrase 启动失败',
-    `无法启动本地服务进程，请查看日志文件排查问题。\n\n日志路径：${LOG_FILE}\n\n错误详情：${detail}`
+    `无法启动本地服务进程，请查看日志文件排查问题。\n\n日志路径：${logFilePath()}\n\n错误详情：${detail}`
   )
 }
 

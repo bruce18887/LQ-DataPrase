@@ -70,7 +70,6 @@ export const account: Feat[] = [
 
 export const topbar: Feat[] = [
   { id: 'global.topbar.identity-breadcrumb', t: '页面身份与面包屑', d: '职责与入口：登录后所有主页面顶部。页名、图标与说明来自 route.meta；副行可含上级面包屑与说明，只有真实路由的上级才是链接。', how: '看左侧确认当前页面；SFTP 搜索可点上级回浏览器，管理页的「系统管理」只是分组、不可点。' },
-  { id: 'global.topbar.disabled-search', t: '禁用搜索', d: '顶栏搜索框显示「搜索（开发中）」且为禁用状态，已发布版本不提供全局搜索行为。', how: '不要依赖此框查找文件或功能；文件搜索请到对应页面。' },
   { id: 'global.topbar.intro', t: '产品介绍书入口', d: '书本按钮在新标签页打开介绍书；HTTP 形态使用当前后端同源 /intro/，Electron file:// 形态经后端 origin 打开。', how: '点顶栏书本按钮；浏览器若拦截新标签页，请允许本站弹出窗口。' },
   { id: 'global.topbar.theme', t: '浅色 / 夜间主题', d: '主题按钮在 light 与 night 间切换，选择保存到本机 localStorage；图表、表格、浮层与介绍书使用同一套双主题语义变量。', how: '点太阳/月亮按钮切换；夜晚不是反色滤镜，语义色仍保持 Pass/Fail 可辨。' },
   { id: 'global.topbar.version-bell', t: '版本徽章与铃铛', d: '版本徽标显示当前版本号，点击打开关于对话框；铃铛用于打开发布更新速览，不承担作业通知。', how: '点版本查看构建信息；点铃铛阅读本版更新并跳转完整版本历程。' },

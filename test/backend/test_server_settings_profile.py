@@ -220,6 +220,55 @@ class BootstrapInterlockTests(unittest.TestCase):
         "print('BOOTSTRAPPED')\n"
     )
 
+    # 服务器档的互锁按**档位**判，不按 bind host：1.0 拓扑把后端固定在回环（指南 §9），
+    # 只按 host 判的话互锁永远不会触发（C6-F2）。探针只调 ``_bootstrap('127.0.0.1')``，
+    # 不实际监听端口。
+    SERVER_PROBE = (
+        'import django, sys\n'
+        'django.setup()\n'
+        'from django.conf import settings as s\n'
+        'print("DBPATH", s.DATABASES["default"]["NAME"])\n'
+        'import standalone\n'
+        'try:\n'
+        "    standalone._bootstrap('127.0.0.1')\n"
+        "except SystemExit as exc:\n"
+        "    print('REFUSED', exc)\n"
+        "    sys.exit(0)\n"
+        "print('BOOTSTRAPPED')\n"
+    )
+
+    def _run_server(self, **extra):
+        """在临时 ``LQDP_SERVER_BASE_DIR`` 里跑服务器档的 ``_bootstrap``。
+
+        与 ``_run`` 同样自证库落在临时目录内：互锁只在「库里还没有 superuser」
+        时触发，读错库会让红/绿随本机真实账号数漂移。
+        """
+        base_dir = tempfile.mkdtemp(prefix='lqdp_interlock_server_')
+        env = base_env(LQDP_SERVER_BASE_DIR=base_dir, **extra)
+        code, out = run_python(self.SERVER_PROBE, env=env)
+        for line in out.splitlines():
+            if line.startswith('DBPATH '):
+                resolved = line.split(' ', 1)[1].strip()
+                self.assertTrue(
+                    os.path.realpath(resolved).lower()
+                    .startswith(os.path.realpath(base_dir).lower()),
+                    f'探针跑到了临时目录之外的库上：{resolved} —— 会污染真实数据目录')
+        return code, out
+
+    def test_server_profile_refuses_default_password_even_on_loopback(self):
+        """回环在 1.0 拓扑里经 nginx 对局域网可达 ⇒ 默认口令必须拒。"""
+        code, out = self._run_server()
+        self.assertEqual(code, 0, f'服务器档互锁未触发：\n{out}')
+        self.assertIn('REFUSED', out)
+        self.assertIn('LQDP_BOOTSTRAP_ADMIN_PASSWORD', out)
+
+    def test_server_profile_bootstraps_when_password_is_set(self):
+        code, out = self._run_server(
+            LQDP_BOOTSTRAP_ADMIN_PASSWORD='a-real-password-for-this-install')
+        self.assertEqual(code, 0, f'设了口令就该放行：\n{out}')
+        self.assertIn('BOOTSTRAPPED', out)
+        self.assertNotIn('REFUSED', out)
+
     def _run(self, **extra):
         """在**独立数据目录**里跑 ``_bootstrap``，并自证读的就是那份库。
 

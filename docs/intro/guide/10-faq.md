@@ -28,7 +28,7 @@
 
 <details class="faq"><summary>排队、超时或停止等待，是不是把作业取消了？</summary><div class="faq-a">都不是「用户取消」。排队表示作业还没执行；503 表示重活准入拒绝，不会生成排队作业；前端等到上限后停止轮询，只是本页不再等，后端作业仍会继续。后端看门狗最终超时会把作业标为错误终态，但语义仍是「超时失败」，不是 `cancelled`；显式取消是另一条接口，导出页目前不提供取消按钮。</div></details>
 
-<details class="faq"><summary>【开发中】批次良率能导出 Excel 吗？</summary><div class="faq-a">当前网页端的批次 Excel 按钮仍是开发中占位，点击只会提示「导出功能开发中」，不会下载文件。需要当前可用留档时请使用整批 HTML；单文件查看数据的 Excel 导出已可用。</div></details>
+<details class="faq"><summary>批次良率能导出 Excel 吗？</summary><div class="faq-a">加载批次报表后点「导出 Excel」，按批次内真实文件生成 xlsx 并下载；失败会显示后端原因。需要整批 HTML 留档时仍可用「导出 HTML」。</div></details>
 
 <details class="faq"><summary>文件对比的规则 C 到底怎么判？</summary><div class="faq-a">规则 C 是双侧容差：LSL 与 USL 各自相对文件 1 的变化百分比都必须 ≤ 变化容差（默认 30%）。规则 A 要求 Limit Diff 为 0；规则 B 要求文件 2 的 Limit 不更紧。测试值判定另按误差阈值（默认 3%）计超差单元。</div></details>
 

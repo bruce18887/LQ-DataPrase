@@ -5,12 +5,12 @@ import { APP_VERSION } from '../../utils/version'
 defineProps<{ detailsUrl: string }>()
 
 const updates = [
-  '3D Site 对比柱阵',
-  '直方图框选子集面板并入 dock',
-  '测试项归类批量导出与 PPT 进度',
-  '作业排队、超时与过载准入',
-  'KDE 内存降级提示',
-  '管理员跨用户只读文件页',
+  '文件软隐藏与组合管理',
+  '分析排除规则与 Only Fail 双口径',
+  'CP 重试坐标去重统一 die 口径',
+  '晶圆图信息条与悬停首末 Fail',
+  '批次良率 Excel 真实导出',
+  'SFTP 目录下载路径围栏',
 ]
 </script>
 
@@ -38,7 +38,7 @@ const updates = [
       <header class="release-notes__header">
         <div>
           <h3>v{{ APP_VERSION }} 更新速览</h3>
-          <p>2026-11-23 发布</p>
+          <p>2026-11-28 发布</p>
         </div>
         <span class="release-notes__badge">当前版本</span>
       </header>

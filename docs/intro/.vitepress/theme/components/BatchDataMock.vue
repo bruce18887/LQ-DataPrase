@@ -171,7 +171,7 @@ function notify(action: string) {
       <p class="boundary-note">已导入明细最多 500 条；当前样例未截断。统计大小 / 行数只覆盖已加载明细。所有操作仅限当前用户。</p>
     </section>
     <details class="dev-preview">
-      <summary>开发中预览 · 两类组合与主从布局（不属于 发布版）</summary>
+      <summary>两类组合与主从布局（发布版）</summary>
       <div class="combo-workspace">
       <section class="combo-card combo-list">
         <header class="combo-card-head">

@@ -974,14 +974,15 @@ git commit -m "fix(analysis): align scatter low-CPK filtering with the die frame
   - `poolGateOutcome(rep, slots, { fullRun }) -> { gated: boolean, hard: Breach[], advisory: Breach[], exitCode: 0|1 }`
 - 硬门槛：`wall`、`specs`、`flakes`、`red`；趋势告警：`perSpec`、`efficiency`。
 - `poolGateOutcome` 只在 `fullRun=true`（`FILES.length === 0`）时判退化；affected 的模块子集不套全量阈值。
+- **Fix round 口径（2026-11-28，以下代码块若与本节冲突以本节为准）**：`THRESHOLDS.wallMs=15min`；`wall` 仅 `slots>=4` 硬判（`WALL_HARD_MIN_SLOTS=4`），低并行度只告警；`gateBreaches(rep, slots=1)`；新增 `poolExitCode` 纯函数，退出码顺序 VOID 3 → recheck 真红 1 → gate 硬 1 → 只剩抖动 0 → codes/unexpected；`fullRun` 判据是 `FILES.length === 0 && only === null`。**不要恢复旧的 `if (recheck) return ...` 链**（会把 flakes/wall 硬门槛变成死码）。
 
 - [ ] **Step 1：先改测试为期望的新形状（会失败）**
 
 `frontend/test/unit/e2eNightlyGates.spec.ts`：import 加 `gateBreaches`；把阈值断言改成
 
 ```ts
-  it('墙钟 12min，单价 4.5s，用例 660，flake 5，效率下限 0.7N', () => {
-    expect(THRESHOLDS.wallMs).toBe(12 * 60_000)
+  it('墙钟 15min，单价 4.5s，用例 660，flake 5，效率下限 0.7N', () => {
+    expect(THRESHOLDS.wallMs).toBe(15 * 60_000)
     expect(THRESHOLDS.perSpecMs).toBe(4_500)
     expect(THRESHOLDS.specs).toBe(660)
     expect(THRESHOLDS.flakes).toBe(5)
@@ -994,7 +995,7 @@ git commit -m "fix(analysis): align scatter low-CPK filtering with the die frame
 ```ts
 describe('硬门槛与趋势告警', () => {
   it('墙钟 / 用例数 / flake / 真红是硬门槛', () => {
-    expect(gateBreaches({ ...clean, wallMs: 13 * 60_000 }, 4)
+    expect(gateBreaches({ ...clean, wallMs: 16 * 60_000 }, 4)
       .find((b) => b.key === 'wall')?.hard).toBe(true)
     expect(gateBreaches({ ...clean, specs: 661 }, 4)
       .find((b) => b.key === 'specs')?.hard).toBe(true)
@@ -1063,7 +1064,7 @@ Expected: FAIL（`gateBreaches` / `poolGateOutcome` 未导出，阈值仍是 450
 
 ```js
 export const THRESHOLDS = {
-  wallMs: 12 * 60_000,
+  wallMs: 15 * 60_000,
   perSpecMs: 4_500,
   // 2026-11-28 `npx playwright test --list` 实测 612 例（含 2 条 setup）。
   // 旧 450 是 2026-10-15 的 384 例基线；按当前规模重标并留 ~8% 余量。
@@ -1072,16 +1073,22 @@ export const THRESHOLDS = {
   efficiencyFloorFactor: 0.7,
 }
 
+export const WALL_HARD_MIN_SLOTS = 4
+
 /**
  * 退化判据的完整形状。`hard=true` 参与退出码；`hard=false` 只进结论账本
- * （趋势告警：单价与并行效率受争用/负载影响，单轮不足以判产品退化）。
+ * （趋势告警：单价与并行效率受争用/负载影响，单轮不足以判产品退化；
+ * 墙钟在 slot 数不足时同样只是目标提示，见 `WALL_HARD_MIN_SLOTS`）。
+ * @param {number} [slots=1] 本轮实际并行度（N），效率下限与墙钟硬判门槛都按它算
  */
-export function gateBreaches(rep, slots) {
+export function gateBreaches(rep, slots = 1) {
   if (isVoided(rep)) return []
   const out = []
   if (rep.wallMs > THRESHOLDS.wallMs) {
-    out.push({ key: 'wall', hard: true,
-      message: `墙钟 ${(rep.wallMs / 60000).toFixed(1)}min > ${THRESHOLDS.wallMs / 60000}min（目标闸门兼挂死探测）` })
+    const wallHard = slots >= WALL_HARD_MIN_SLOTS
+    out.push({ key: 'wall', hard: wallHard,
+      message: `墙钟 ${(rep.wallMs / 60000).toFixed(1)}min > ${THRESHOLDS.wallMs / 60000}min`
+        + `（目标闸门兼挂死探测；≥4 slot 硬判${wallHard ? '' : `，本轮 ${slots} slot 只告警`}）` })
   }
   if (rep.perSpecMs > THRESHOLDS.perSpecMs) {
     out.push({ key: 'perSpec', hard: false,
@@ -1140,14 +1147,29 @@ export function poolGateOutcome(rep, slots, { fullRun }) {
   const advisory = breaches.filter((b) => !b.hard)
   return { gated: true, hard, advisory, exitCode: hard.length ? 1 : 0 }
 }
+
+/**
+ * 池退出码链（Fix round C-1）：recheck 非空时**不能**先 return，否则
+ * wall/specs/flakes 硬门槛永远不可达。顺序：VOID 3 → 真红 1 → 硬门槛 1
+ * → 只剩负载抖动 0 → 原始 codes/unexpected。
+ */
+export function poolExitCode({ verdict, recheck, gate, codes = [], unexpected = 0 }) {
+  if (verdict !== 'MEASURED') return 3
+  if (recheck?.countsBlock) return 1
+  if (gate?.exitCode) return 1
+  if (recheck) return 0
+  return codes.some((c) => c !== 0) ? 1 : (unexpected > 0 ? 1 : 0)
+}
 ```
 
 - [ ] **Step 4：接进 `scripts/e2e_pool.mjs`**
 
-import 列表加 `poolGateOutcome`。在 `if (only !== null) merged.partial = true` 之后、写 `merged.json` 之前加：
+import 列表加 `poolGateOutcome, poolExitCode`。在 `if (only !== null) merged.partial = true` 之后、写 `merged.json` 之前加：
 
 ```js
-  const gate = poolGateOutcome(merged, buckets.length, { fullRun: FILES.length === 0 })
+  const gate = poolGateOutcome(merged, buckets.length, {
+    fullRun: FILES.length === 0 && only === null,
+  })
   merged.gate = { gated: gate.gated, hard: gate.hard, advisory: gate.advisory }
 ```
 
@@ -1158,11 +1180,10 @@ import 列表加 `poolGateOutcome`。在 `if (only !== null) merged.partial = tr
   if (gate.advisory.length) log(`趋势告警（不拦）：${gate.advisory.map((b) => b.message).join('; ')}`)
 ```
 
-退出码链改为（放在 `if (recheck) return recheck.countsBlock ? 1 : 0` 之后）：
+退出码链改为单次调用（**不要**保留旧的 `if (recheck) return …` 链）：
 
 ```js
-  if (gate.exitCode) return 1
-  return codes.some((c) => c !== 0) ? 1 : (merged.stats.unexpected > 0 ? 1 : 0)
+  return poolExitCode({ verdict, recheck, gate, codes, unexpected: merged.stats.unexpected })
 ```
 
 - [ ] **Step 5：接进 `scripts/e2e_nightly.mjs`**

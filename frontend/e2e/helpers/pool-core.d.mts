@@ -1,6 +1,7 @@
 // frontend/e2e/helpers/pool-core.d.mts
 // pool-core.mjs 的类型面。**SlotManifest 的字段就是 slot.json 的形状** ——
 // TS 侧（e2e/helpers/slot.ts）从这里 import type，契约只有一份声明。
+import type { GateBreach, GateReport } from './nightly-gates.mjs'
 export interface SlotPortPair {
   backend: number
   frontend: number
@@ -162,3 +163,34 @@ export declare function slotEnv(
 ): Record<string, string | undefined>
 
 export declare function mergeRunStats(reports: SlotReport[]): MergedStats
+
+/** 池的退化闸口结果：affected 子集 gated=false；崩池轮 gated=true 但 hard/advisory 为空 */
+export interface PoolGateOutcome {
+  gated: boolean
+  hard: GateBreach[]
+  advisory: GateBreach[]
+  exitCode: 0 | 1
+}
+
+/** 只有全量轮（调用方没给文件表）才套退化阈值；硬门槛非空即 exitCode=1 */
+export declare function poolGateOutcome(
+  rep: GateReport,
+  slots: number,
+  opts: { fullRun: boolean },
+): PoolGateOutcome
+
+export interface PoolExitInput {
+  /** 'MEASURED' 之外一律视为崩池（重跑才是结论） */
+  verdict: string
+  /** 复跑判级；无红文件时为 null */
+  recheck?: RedClassification | null
+  /** `poolGateOutcome` 的结果；affected 档/崩池轮 exitCode=0 */
+  gate?: Pick<PoolGateOutcome, 'exitCode'> | null
+  /** 各 slot 子进程退出码 */
+  codes?: number[]
+  /** `merged.stats.unexpected`（无复跑判级时的原始红数） */
+  unexpected?: number
+}
+
+/** 池的退出码：崩池 3 / 真红或硬门槛 1 / 复跑只判出抖动 0 / 其余按原始信号判 */
+export declare function poolExitCode(input: PoolExitInput): 0 | 1 | 3

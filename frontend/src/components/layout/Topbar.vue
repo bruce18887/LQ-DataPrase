@@ -21,21 +21,8 @@
       </div>
     </div>
 
-    <!-- 右侧：搜索、通知、主题切换、用户菜单 -->
+    <!-- 右侧：介绍书、主题切换、用户菜单 -->
     <div class="topbar-right">
-      <!-- 搜索框（开发中） -->
-      <div class="search-box">
-        <el-input
-          v-model="searchQuery"
-          placeholder="搜索（开发中）"
-          :prefix-icon="Search"
-          size="small"
-          disabled
-          autocomplete="off"
-          aria-label="搜索功能（开发中）"
-        />
-      </div>
-
       <!-- 产品介绍书：新标签页打开（Electron 形态为新窗口）。
            http 形态（dev/preview/服务器）走同源 /intro/；Electron file:// 下
            ES module 无法本地加载，改经后端 origin 的 Django intro 挂载。 -->
@@ -116,7 +103,7 @@
 import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
-import { Search, User, ArrowDown, Setting, SwitchButton, Reading } from '@element-plus/icons-vue'
+import { User, ArrowDown, Setting, SwitchButton, Reading } from '@element-plus/icons-vue'
 import ThemeToggle from '../common/ThemeToggle.vue'
 import AccountDialog from './AccountDialog.vue'
 import UserAvatar from './UserAvatar.vue'
@@ -132,7 +119,6 @@ const router = useRouter()
 const authStore = useAuthStore()
 const { open: openAbout } = useAboutDialog()
 
-const searchQuery = ref('')
 const dropdownVisible = ref(false)
 const accountDialogVisible = ref(false)
 
@@ -271,35 +257,6 @@ const handleCommand = (command: string) => {
   display: flex;
   align-items: center;
   gap: 16px;
-}
-
-/* 搜索框 */
-.search-box {
-  width: 240px;
-}
-
-:deep(.el-input) {
-  --el-input-bg-color: var(--bg);
-  --el-input-border-color: var(--border-2);
-  --el-input-hover-border-color: var(--brand);
-  --el-input-focus-border-color: var(--brand);
-  --el-input-text-color: var(--text);
-  --el-input-placeholder-color: var(--text-2);
-}
-
-:deep(.el-input__wrapper) {
-  background-color: var(--bg);
-  border-radius: 8px;
-  box-shadow: none;
-  transition: background-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-:deep(.el-input__wrapper:hover) {
-  box-shadow: 0 0 0 1px var(--brand);
-}
-
-:deep(.el-input__wrapper.is-focus) {
-  box-shadow: 0 0 0 1px var(--brand), 0 0 8px rgba(37, 99, 235, 0.2);
 }
 
 /* 版本徽章 */

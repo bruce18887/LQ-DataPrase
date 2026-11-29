@@ -351,7 +351,7 @@ class JobsApiTests(APITestCase):
     # ── 启动钩子 ────────────────────────────────────────────────────
 
     def test_running_jobs_are_marked_error_on_boot(self):
-        """进程重启后 running 是僵尸：没人会再来改它，前端会永远轮询。"""
+        """进程重启后 running 与 pending 都是僵尸：没人会再来改它，前端会永远轮询。"""
         zombie = Job.objects.create(owner=self.user, kind='export_excel',
                                     status='running', params={})
         queued = Job.objects.create(owner=self.user, kind='export_excel',
@@ -366,9 +366,9 @@ class JobsApiTests(APITestCase):
         self.assertIn('重启', zombie.error)
         done.refresh_from_db()
         self.assertEqual(done.status, 'done')
-        # pending 不判死：它还没被领取，重启后照常可执行
         queued.refresh_from_db()
-        self.assertEqual(queued.status, 'pending')
+        self.assertEqual(queued.status, 'error')
+        self.assertIn('重启', queued.error)
 
 
 class OfflineCommandPredicateTests(unittest.TestCase):

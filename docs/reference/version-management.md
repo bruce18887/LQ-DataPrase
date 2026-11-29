@@ -27,3 +27,25 @@
 
 - v0.1.0 → v0.2.0 升级时曾只修改 `frontend/package.json` 一处，导致 UI 显示 0.1.0 而安装包命名为 0.2.0 的错位。本规范于 0.2.0 建立，统一版本来源，避免再次发生。
 - 后端（Django / PyInstaller）对用户不可见，不维护独立版本号，跟随前端版本。
+
+## RC / GA 流程（1.0 起）
+
+1. **范围冻结**：`docs/reference/release-1.0-scope.md` 的 P0/P1 全部完成，开发中入口清零。
+2. **RC 版本**：`frontend/package.json` 用 `1.0.0-rc.N`；同步 `package-lock.json` 与 `pyproject.toml`。
+3. **固定 SHA**：干净工作树上跑完技术门（后端全套 / vitest / build / lint:e2e / intro-check / 四槽池），把 SHA 写回范围台账。
+4. **打 tag**：`git tag -a v1.0.0-rc.N -m "LQ-DataPrase 1.0.0-rc.N"`；tag 只建本地，push 由负责人决定。
+5. **证据**：日志、`merged.json`、skip 清单、安装包哈希、Linux/Windows 验收记录归档到 `tasks/release-1.0/<rc>/`。
+6. **GA**：零 P0、零未签认 P1、回滚演练通过、观察期与回退触发条件明确后，版本改为 `1.0.0` 重新走 1–5。
+
+## 产物哈希与分发
+
+```bash
+npm run dist:win
+node scripts/hash-release-artifacts.mjs
+# 产出 out/SHA256SUMS.txt，随安装包一起分发
+```
+
+公网分发前需评估代码签名；1.0 面向内网 / 共享盘分发，接受 SmartScreen 提示，发布说明必须写明：
+- 手动升级频率：每个 RC/GA 由管理员统一下发；
+- 公告责任人：应用负责人；
+- 回退方式：保留上一版安装包与 `backup_db` / `backup_media` 产物，按 `docs/reference/server-deployment.md` 回滚。
