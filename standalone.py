@@ -80,6 +80,93 @@ def _promote_superusers():
     return promoted
 
 
+def _ensure_bootstrap_admin(bind_host='127.0.0.1'):
+    """Make sure an active administrator exists without colliding on a username.
+
+    ``views_users._revoke_superuser_on_demotion`` clears ``is_superuser`` /
+    ``is_staff`` from the account being demoted. If the last administrator was
+    named like the bootstrap username (``admin`` by default), the old
+    "create a superuser when none exists" branch then called
+    ``create_superuser('admin')`` on the existing row's username and died on
+    the unique constraint — the packaged app refused to start.
+
+    Rules:
+      * an enabled administrator (``is_active`` and role='administrator' or
+        ``is_superuser``) already exists -> do nothing;
+      * the configured username exists -> promote that row in place and keep
+        its password (the operator already owns that credential), unless that
+        password is still the built-in default while binding a non-loopback
+        host, in which case the same interlock as the create branch applies;
+      * the username is free -> create the superuser, keeping the non-loopback
+        + default-password interlock.
+
+    Returns the created/promoted username, or None when nothing was needed.
+    """
+    from django.contrib.auth import get_user_model
+    from django.db.models import Q
+
+    User = get_user_model()
+    has_active_admin = User.objects.filter(is_active=True).filter(
+        Q(role='administrator') | Q(is_superuser=True)
+    ).exists()
+    if has_active_admin:
+        return None
+
+    password = os.environ.get('LQDP_BOOTSTRAP_ADMIN_PASSWORD') or _DEFAULT_BOOTSTRAP_PASSWORD
+    username = os.environ.get('LQDP_BOOTSTRAP_ADMIN_USER') or 'admin'
+
+    existing = User.objects.filter(username=username).first()
+    if existing is not None:
+        if bind_host not in _LOOPBACK_HOSTS and existing.check_password(
+            _DEFAULT_BOOTSTRAP_PASSWORD
+        ):
+            # Same interlock as the create branch below, applied to the row we
+            # are about to promote: a first-run account built with the shipped
+            # default password must not become a network-visible superuser
+            # with a publicly known credential. Promotion never sets a
+            # password, so this is the last chance to refuse.
+            raise SystemExit(
+                f'[bootstrap] Refusing to promote existing user {username!r} with '
+                f'built-in default password while binding {bind_host}. Change that '
+                f'account password, or bind one of {", ".join(_LOOPBACK_HOSTS)}.'
+            )
+        existing.role = 'administrator'
+        existing.is_superuser = True
+        existing.is_staff = True
+        existing.is_active = True
+        existing.save(update_fields=['role', 'is_superuser', 'is_staff', 'is_active'])
+        print(
+            f"[bootstrap] WARNING: promoted existing user '{username}' to "
+            'administrator (password unchanged)',
+            flush=True,
+        )
+        return username
+
+    if password == _DEFAULT_BOOTSTRAP_PASSWORD and bind_host not in _LOOPBACK_HOSTS:
+        # Hard interlock: a network-visible service must not ship with the
+        # publicly known first-run credential.
+        raise SystemExit(
+            f'[bootstrap] Refusing to bind {bind_host} with the built-in default '
+            'admin credential. Set LQDP_BOOTSTRAP_ADMIN_PASSWORD to a real '
+            f'password, or bind one of {", ".join(_LOOPBACK_HOSTS)}.'
+        )
+    print(f'[bootstrap] Creating default admin user ({username})...', flush=True)
+    User.objects.create_superuser(
+        username=username,
+        password=password,
+        email='admin@localhost',
+    )
+    if password == _DEFAULT_BOOTSTRAP_PASSWORD:
+        print(
+            '[bootstrap] WARNING: using the built-in default password. This is only '
+            'safe because the server is bound to loopback. Change it after first '
+            'login, and set LQDP_BOOTSTRAP_ADMIN_PASSWORD before ever binding a '
+            'non-loopback --host.',
+            flush=True,
+        )
+    return username
+
+
 def _bootstrap(bind_host='127.0.0.1'):
     """Run migrations, create superuser, collect static files."""
     from django.conf import settings
@@ -96,34 +183,10 @@ def _bootstrap(bind_host='127.0.0.1'):
     print('[bootstrap] Running database migrations...', flush=True)
     call_command('migrate', '--run-syncdb', verbosity=0)
 
-    # Create default admin user if no superuser exists
-    from django.contrib.auth import get_user_model
-    User = get_user_model()
-    if not User.objects.filter(is_superuser=True).exists():
-        password = os.environ.get('LQDP_BOOTSTRAP_ADMIN_PASSWORD') or _DEFAULT_BOOTSTRAP_PASSWORD
-        username = os.environ.get('LQDP_BOOTSTRAP_ADMIN_USER') or 'admin'
-        if password == _DEFAULT_BOOTSTRAP_PASSWORD and bind_host not in _LOOPBACK_HOSTS:
-            # Hard interlock: a network-visible service must not ship with the
-            # publicly known first-run credential.
-            raise SystemExit(
-                f'[bootstrap] Refusing to bind {bind_host} with the built-in default '
-                'admin credential. Set LQDP_BOOTSTRAP_ADMIN_PASSWORD to a real '
-                f'password, or bind one of {", ".join(_LOOPBACK_HOSTS)}.'
-            )
-        print(f'[bootstrap] Creating default admin user ({username})...', flush=True)
-        User.objects.create_superuser(
-            username=username,
-            password=password,
-            email='admin@localhost',
-        )
-        if password == _DEFAULT_BOOTSTRAP_PASSWORD:
-            print(
-                '[bootstrap] WARNING: using the built-in default password. This is only '
-                'safe because the server is bound to loopback. Change it after first '
-                'login, and set LQDP_BOOTSTRAP_ADMIN_PASSWORD before ever binding a '
-                'non-loopback --host.',
-                flush=True,
-            )
+    # Ensure an administrator exists. A colliding username is promoted in
+    # place instead of passed to create_superuser (which used to raise
+    # IntegrityError after the last administrator was demoted).
+    _ensure_bootstrap_admin(bind_host)
 
     # Repair legacy installs: older bootstraps used Django's stock
     # create_superuser, which never set the custom ``role`` field — those

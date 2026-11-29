@@ -200,10 +200,19 @@ AUTH_PASSWORD_VALIDATORS = [
 
 AUTH_USER_MODEL = 'accounts.User'
 
+# 账号生命周期（spec 2026-11-28 §3.1/§3.2）：密码最长 180 天需更换；
+# 管理员创建账号时未填 valid_until 的默认有效期。判定纯函数在
+# apps/accounts/lifecycle.py，运行期读取这两个常量。
+ACCOUNT_PASSWORD_MAX_AGE_DAYS = 180
+ACCOUNT_DEFAULT_VALIDITY_DAYS = 90
+
 REST_FRAMEWORK = {
     'EXCEPTION_HANDLER': 'apps.common.exceptions.custom_exception_handler',
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        # 在 simplejwt 的 JWTAuthentication 上加了账号生命周期两道门
+        # （强制改密 / 有效期，spec 2026-11-28 §3.3）。换掉它是本批唯一
+        # 全局生效的改动：`force_authenticate` 绕过认证类，故既有用例不受影响。
+        'apps.accounts.authentication.LifecycleJWTAuthentication',
     ),
     # Fail-closed default. All 23 existing DRF views declare permission_classes
     # explicitly (LoginView uses AllowAny), so this changes no current behaviour

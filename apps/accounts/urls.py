@@ -9,10 +9,11 @@ from .views import (
     ChangePasswordView,
     LoginView,
     LogoutView,
-    UserManagementViewSet,
     UserProfileView,
     UserSettingsView,
 )
+from .views_users import UserManagementViewSet
+from .views_avatar import AvatarView
 
 router = DefaultRouter()
 router.register(r'users', UserManagementViewSet, basename='user-management')
@@ -31,6 +32,9 @@ urlpatterns = [
         name='token-refresh',
     ),
     path('profile/', UserProfileView.as_view(), name='profile'),
+    # POST multipart file → {avatar: dataURL}；DELETE → {avatar: null}。
+    # 只作用于自己，且不开公开 media 路由（spec 2026-11-28 §3.6）。
+    path('avatar/', AvatarView.as_view(), name='avatar'),
     path('change-password/', ChangePasswordView.as_view(), name='change-password'),
     path('settings/', UserSettingsView.as_view(), name='settings'),
     # 只读端点：没有 detail 路由、没有任何写方法（spec §6「该端点只读」）。

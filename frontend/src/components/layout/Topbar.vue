@@ -71,9 +71,15 @@
       <!-- 用户菜单 -->
       <el-dropdown trigger="click" @command="handleCommand" @visible-change="onDropdownVisibleChange">
         <button class="user-menu" aria-haspopup="true" :aria-expanded="dropdownVisible">
-          <div class="user-avatar">
-            <el-icon :size="18" aria-hidden="true"><User /></el-icon>
-          </div>
+          <!-- 头像显示的唯一实现：有图圆图、无图首字母（哈希稳定配色）。
+               它旁边就是用户名文本，所以对读屏是纯装饰。 -->
+          <UserAvatar
+            :src="authStore.user?.avatar"
+            :name="displayName"
+            :size="32"
+            decorative
+            data-testid="topbar-avatar"
+          />
           <div class="user-info">
             <span class="user-name">{{ displayName }}</span>
             <span class="user-role">{{ roleLabel(authStore.user?.role) }}</span>
@@ -113,6 +119,7 @@ import { useAuthStore } from '../../stores/auth'
 import { Search, User, ArrowDown, Setting, SwitchButton, Reading } from '@element-plus/icons-vue'
 import ThemeToggle from '../common/ThemeToggle.vue'
 import AccountDialog from './AccountDialog.vue'
+import UserAvatar from './UserAvatar.vue'
 import ReleaseNotesPopover from './ReleaseNotesPopover.vue'
 import { useAboutDialog } from '../../composables/useAboutDialog'
 import { APP_VERSION } from '../../utils/version'
@@ -337,7 +344,7 @@ const handleCommand = (command: string) => {
 
 /* 介绍书入口比邻居醒目一档：同尺寸、只换主文本色。只提这一颗 —— 铃铛与它共用 `.icon-btn`
    （`--text-2`），两颗一起提亮就没有层级差，用户要的是「找得到」不是「最亮」；
-   头像那颗是 `--brand` 底上的反白，属另一族，与本条无关。
+   头像（UserAvatar）是深色底上的反白，属另一族，与本条无关。
    hover 不另写一条：共享的 `.icon-btn:hover` 特异性 (0,3,0) 已盖过本条 (0,2,0)，
    实测悬停即落 `--brand`（判据见 e2e/theme/intro-icon-contrast.spec.ts），再补一条是死代码。 */
 .icon-btn--intro {
@@ -366,17 +373,6 @@ const handleCommand = (command: string) => {
 .user-menu:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
-}
-
-.user-avatar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  background: var(--brand);
-  border-radius: 50%;
-  color: #fff;
 }
 
 .user-info {

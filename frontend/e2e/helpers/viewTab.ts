@@ -18,7 +18,7 @@ export async function openViewTab(page: Page, filename: string) {
   // hasText 必须用前缀匹配而非完整文件名
   const row = page.locator('.el-table .el-table__row').filter({ hasText: filename.slice(0, 12) }).first()
   await expect(row).toBeVisible({ timeout: 30_000 })
-  await row.locator('button').filter({ hasText: '查看' }).click()
+  await row.getByTestId('file-action-view').click()
   await expect(page.locator('.tab-btn.active')).toContainText('查看数据')
   await expect(page.locator('.ag-root').first()).toBeVisible({ timeout: 30_000 })
 }
@@ -40,6 +40,6 @@ export async function openFileInViewTab(page: Page, filename: string) {
     .filter({ hasText: filename.slice(0, 12) })
     .first()
   await expect(row).toBeVisible({ timeout: 30_000 })
-  await row.locator('button').filter({ hasText: '查看' }).click()
+  await row.getByTestId('file-action-view').click()
   await expect(page.locator('.tab-btn.active')).toContainText('查看数据')
 }

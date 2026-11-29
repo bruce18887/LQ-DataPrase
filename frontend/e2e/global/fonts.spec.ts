@@ -136,7 +136,7 @@ test.describe('@p2 字体统一', { tag: ['@p2', '@global'] }, () => {
     await searchInput.fill('BPD60320_QA2'.slice(0, 15))
     const row = page.locator('.el-table .el-table__row').filter({ hasText: 'BPD60320_QA2' }).first()
     await expect(row).toBeVisible({ timeout: 30_000 })
-    await row.locator('button').filter({ hasText: '查看' }).click()
+    await row.getByTestId('file-action-view').click()
     await expect(page.locator('.tab-btn.active')).toContainText('查看数据')
     const cell = page.locator('.ag-custom-theme .ag-center-cols-container .ag-cell').first()
     await expect(cell).toBeVisible({ timeout: 30_000 })

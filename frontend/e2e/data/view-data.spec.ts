@@ -461,7 +461,7 @@ test.describe('数据管理 → 查看数据页优化', { tag: ['@data'] }, () =
       (r) => r.url().includes('/browse/') && !r.url().includes('pass_filter='),
       { timeout: 15_000 },
     )
-    await fileRow.locator('button').filter({ hasText: '查看' }).click()
+    await fileRow.getByTestId('file-action-view').click()
     expect((await browseResp).status()).toBe(200)
 
     // 行数与全量一致（未过滤），且 Pass/Fail 下拉回到空（重置生效的可观察状态）。
@@ -506,18 +506,18 @@ test.describe('数据管理 → 查看数据页优化', { tag: ['@data'] }, () =
     expect((await served).status(), '作业结果下载应 200').toBe(200)
     expect(xlsx.suggestedName).toBe(`${base}_analysis.xlsx`)
 
-    const csvResp = page.waitForResponse((r) => r.url().includes('/export/to_csv/'), {
+    const srcResp = page.waitForResponse((r) => r.url().includes('/export/to_source/'), {
       timeout: 60_000,
     })
     const csv = await captureDownload(
       page,
       async () => {
-        await viewScope(page).locator('button').filter({ hasText: '导出 CSV' }).click()
+        await viewScope(page).locator('button').filter({ hasText: '导出原始CSV' }).click()
       },
       'view-data',
     )
-    expect((await csvResp).status(), 'to_csv 应 200').toBe(200)
-    expect(csv.suggestedName).toBe(`${base}_data.csv`)
+    expect((await srcResp).status(), 'to_source 应 200').toBe(200)
+    expect(csv.suggestedName).toBe(SEEDED_FILES.GAGE_S1)
   })
 
   test('@p1 Site 筛选：服务端过滤表格 + 「Site X 过滤后」文案 + 恢复', async ({ page }) => {
@@ -1476,7 +1476,7 @@ test.describe('数据管理 → 查看数据页优化', { tag: ['@data'] }, () =
 
     const banner = page.locator('.active-file-banner:visible').first()
     await expect(banner).toBeVisible()
-    for (const label of ['加载数据', '导出标红Excel', '导出 CSV']) {
+    for (const label of ['加载数据', '导出标红Excel', '导出原始CSV']) {
       await expect(
         banner.locator('button').filter({ hasText: label }).first(),
         `「${label}」应在文件横幅右端，而不是另占一行`,

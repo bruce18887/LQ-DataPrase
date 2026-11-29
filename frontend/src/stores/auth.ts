@@ -8,6 +8,7 @@ import { resetChartDockMemoryState } from '../pages/analysis/composables/useChar
 import { resetSubsetPanels } from '../pages/analysis/composables/useSubsetPanels'
 import { resetSerialHighlight } from '../pages/analysis/composables/useSerialHighlight'
 import { safeGetItem, safeSetItem, safeRemoveItem } from '../utils/safeStorage'
+import { clearActivity, clearRemember, writeRemember } from '../utils/idle'
 import type { User } from '../types'
 
 /**
@@ -50,6 +51,9 @@ export const useAuthStore = defineStore('auth', () => {
     refreshToken.value = data.refresh
     safeSetItem('access_token', data.token)
     safeSetItem('refresh_token', data.refresh)
+    // 记住我标记要与令牌同批落盘：空闲门（utils/idle.ts）靠它决定豁免。
+    // 登录请求本身经 axios 请求拦截器已刷新过活动时间戳，这里不重复写。
+    writeRemember(remember)
     const { data: profile } = await authApi.getProfile()
     user.value = profile
   }
@@ -82,6 +86,22 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   /**
+   * 让内存里的 profile 失效，但**保留令牌**。
+   *
+   * 供 axios 拦截器的 403 `password_change_required` 分支调用：Electron 下
+   * `redirectApp` 只改 hash 不重载页面，路由守卫看到上一个旧 profile（可能是在
+   * 管理员打开 must-change 标记之前拿到的，没有 flag）就会把强制改密页弹回
+   * `/dashboard`，业务请求持续 403 且不弹 toast，用户只能手动重载。
+   *
+   * `user=null` 后守卫会重新 `GET /auth/profile/`（后端 gate 的放行名单里有它，
+   * 200 返回带 `password_change_required`），从而停在强制页。**不要**清 token：
+   * 强制页还需要它去 POST `/auth/change-password/`。
+   */
+  function invalidateProfile() {
+    user.value = null
+  }
+
+  /**
    * 仅清空会话（内存态 + localStorage），不发起 /auth/logout/ 请求。
    * 供 axios 401 拦截器的 forceLogout 使用：此前只清 localStorage 不清
    * store，导致 isLoggedIn 仍为 true，路由守卫把 /login 弹回 dashboard，
@@ -93,6 +113,10 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
     safeRemoveItem('access_token')
     safeRemoveItem('refresh_token')
+    // 记住我与活动时间戳都是会话态：留着会让下一次登录被旧值误判
+    // （记住我残留 = 空闲门被永久绕过；旧时间戳残留 = 登录后立刻被判空闲）。
+    clearRemember()
+    clearActivity()
     resetUserSettingsCaches()
   }
 
@@ -106,5 +130,8 @@ export const useAuthStore = defineStore('auth', () => {
     clearSession()
   }
 
-  return { token, refreshToken, user, isLoggedIn, isAdmin, login, logout, clearSession, fetchProfile, setTokens }
+  return {
+    token, refreshToken, user, isLoggedIn, isAdmin,
+    login, logout, clearSession, fetchProfile, setTokens, invalidateProfile,
+  }
 })

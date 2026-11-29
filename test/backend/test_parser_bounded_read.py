@@ -286,6 +286,8 @@ def cta8290d_meta():
         handler='H-RICH',
         start_time='2026-01-01 10:00:00',
         end_time='2026-01-01 10:05:00',
+        # Task 7：解析结果多一个表头声明行数；富夹具没有 Total 行 ⇒ None
+        declared_total=None,
     )
 
 
@@ -309,6 +311,8 @@ def cta8280f_meta():
         handler='H-RICH2',
         start_time='2026-01-02 11:00:00',
         end_time='2026-01-02 11:05:00',
+        # Task 7：富夹具没有 Total 行 ⇒ None
+        declared_total=None,
     )
 
 
@@ -330,6 +334,8 @@ def sts8200_meta():
         handler='H3',
         start_time='2026-01-03 09:00:00',
         end_time='2026-01-03 09:05:00',
+        # Task 7：夹具只有 ``Total Testing Time``（不是 Total 行）⇒ None
+        declared_total=None,
     )
 
 

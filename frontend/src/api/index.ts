@@ -5,6 +5,7 @@ import { authApi } from './auth'
 import { useAuthStore } from '../stores/auth'
 import { formatError } from '../utils/error'
 import { safeGetItem } from '../utils/safeStorage'
+import { touchActivity } from '../utils/idle'
 
 // 请求级逃生口：设为 true 时该请求的错误不弹全局提示（调用方自行处理，
 // 如表单行内校验、静默轮询）。
@@ -89,6 +90,9 @@ if (typeof window !== 'undefined' && window.electronAPI?.onBackendUrlChange) {
 }
 
 api.interceptors.request.use((config) => {
+  // 空闲门：任何请求都算一次用户活动（含登录本身）。内存实时、持久化 30s 节流，
+  // 见 utils/idle.ts。放在 token 读取之前也没关系——它不依赖鉴权。
+  touchActivity()
   const token = safeGetItem('access_token')
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
@@ -155,7 +159,25 @@ function shouldToastError(url: string): boolean {
   return !NO_TOAST_ENDPOINTS.some((endpoint) => url.includes(endpoint))
 }
 
-function forceLogout() {
+/**
+ * 整页跳到应用内路径（Electron 用 hash、浏览器用 path）。
+ * 判定与 forceLogout 原来的分支写法一致：目标**已经**是这一页时不再赋值，
+ * 避免在登录页反复 403 时把用户困在重载循环里。
+ */
+function redirectApp(path: string) {
+  const isElectron = typeof window !== 'undefined' && !!window.electronAPI
+  if (isElectron) {
+    if (!window.location.hash.startsWith(`#${path.split('?')[0]}`)) {
+      window.location.hash = `#${path}`
+    }
+  } else {
+    if (window.location.pathname !== path.split('?')[0]) {
+      window.location.href = path
+    }
+  }
+}
+
+function forceLogout(reason?: 'expired') {
   // The store's logout() posts /auth/logout/, which would itself be
   // intercepted and (because we have no valid refresh token) bounce
   // through this same path. Drop tokens directly (memory + localStorage)
@@ -165,16 +187,20 @@ function forceLogout() {
   // In Electron the router uses hash history (#/login) because file://
   // protocol does not support pushState.  In a browser, we use the
   // standard path-based redirect.
-  const isElectron = typeof window !== 'undefined' && !!window.electronAPI
-  if (isElectron) {
-    if (!window.location.hash.startsWith('#/login')) {
-      window.location.hash = '#/login'
-    }
-  } else {
-    if (!window.location.pathname.startsWith('/login')) {
-      window.location.href = '/login'
-    }
-  }
+  redirectApp(reason ? `/login?reason=${reason}` : '/login')
+}
+
+/**
+ * 403 生命周期码 → 各自的目的地（spec 2026-11-28 §3.4）。
+ *
+ * 这两种 403 **不弹通用 toast**：它们是「会话状态」而不是「这次操作失败」，
+ * 弹一条错误再跳页只会让用户看见两次同一件事。登录端点上的
+ * `account_expired` 也走这里：已在 /login 时 redirectApp 不导航，内联错误
+ * 照常由 LoginPage 显示（parseLoginError 会翻成同一句中文）。
+ */
+function lifecycleForbiddenCode(error: AxiosError): string | null {
+  const data = error.response?.data as { code?: unknown } | undefined
+  return typeof data?.code === 'string' ? data.code : null
 }
 
 api.interceptors.response.use(
@@ -204,6 +230,25 @@ api.interceptors.response.use(
     )
 
     if (status !== 401) {
+      // 账号生命周期 403：状态跳转，不弹通用 toast（见 lifecycleForbiddenCode 注释）。
+      const lifecycleCode = status === 403 ? lifecycleForbiddenCode(error) : null
+      if (lifecycleCode === 'account_expired') {
+        forceLogout('expired')
+        return Promise.reject(error)
+      }
+      if (lifecycleCode === 'password_change_required') {
+        // 不清会话：强制改密页还需要这个 token 去 POST /auth/change-password/。
+        // 但「还没 flag」的内存 profile 必须失效：Electron 下 redirectApp 只改 hash
+        // 不重载，守卫拿着旧 profile 会把强制页弹回 /dashboard，业务请求持续 403
+        // 且不弹 toast。置空后守卫会重新 GET /auth/profile/（gate 放行，200 带
+        // flag），从而停在强制页。
+        // 已带 flag 就不再置空：一批并发 403 里后到的响应会在守卫取完 profile 之后
+        // 才处理，反复置空会让强制页上的「当前账号」短暂消失。
+        const auth = useAuthStore()
+        if (!auth.user?.password_change_required) auth.invalidateProfile()
+        redirectApp('/force-password-change')
+        return Promise.reject(error)
+      }
       // 统一错误提示：未标记 silent 的请求直接弹全局 toast。
       // login/refresh/logout 由页面内联 UI / 401 管线自行处理，不在此提示。
       if (shouldToastError(error.config?.url ?? '') && !error.config?.silent) {

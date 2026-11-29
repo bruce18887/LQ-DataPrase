@@ -33,6 +33,11 @@
             </span>
           </template>
         </el-table-column>
+        <el-table-column label="有效期" width="130">
+          <template #default="{ row }">
+            <ValidityCell :valid-until="row.valid_until" :days-remaining="row.days_remaining" />
+          </template>
+        </el-table-column>
         <el-table-column label="创建时间" width="170">
           <template #default="{ row }">
             {{ formatDate(row.date_joined) }}
@@ -43,48 +48,31 @@
             {{ formatDate(row.last_login) }}
           </template>
         </el-table-column>
-        <!-- 操作列下限 340 的来源（2026-11-10 按**已装的 element-plus 2.14.0** 的 dist CSS 实测算出，
-             与视口无关；下面几个常数是版本相关的实现细节，升级 EP 后这段要重量一次，别当定律）。
-             数值一律写成散文而不是声明形状 —— 源码级字号守门（e2e/global/fonts.spec.ts:155）只放过
-             行首是注释的写法，模板注释的续行照样会被它扫到，写成 CSS 声明就是在给自己造红。
-             最宽形态是**锁定行**：五枚 small 按钮同时出现（编辑 / 禁用或启用 / 重置密码 / 解锁 / 删除）。
-             .el-button--small 的内距 5px 与 11px、字号 12px，加 CJK 字宽 12px ⇒ 单枚 48/48/72/48/48，
-             合计 264；相邻按钮的外距 12px × 4 = 48；单元格内距 12px × 2 = 24 ⇒ 总计 336px。
-             340 是盖过 336 的第一个整十值；往下退到 330 就不够了 —— .cell 允许折行，
-             最后一枚按钮会被折到第二行（按钮自身不折，因为它 white-space 是 nowrap）。 -->
-        <el-table-column label="操作" min-width="340" fixed="right">
+        <!-- 操作列下限 220 的来源（2026-11-29 Task 10 图标化后重算；上一版 400 是六颗
+             small 文字按钮的量法，那笔算术随文字按钮一起作废，别再把它当依据）。
+             单枚 = small 圆形按钮的固定尺寸 24px（element-plus 2.14.0 dist CSS：.el-button--small
+             把 --el-button-size 定成 24px，.el-button--small.is-circle 直接拿它当宽度），
+             六枚合计 144px；相邻间距由组件内的 flex gap 2px 给（EP 默认的 12px 外边距已在
+             组件内清零），5 份合计 10px；单元格左右内距 12px × 2 = 24px ⇒ 总计 178px。
+             220 是盖过 178 的整十值，余下的 42px 吸收缩放与图标基线的取整误差 —— 折行是
+             这里唯一要防的坏形态（.cell 允许折行，按钮自身不折）。升级 EP 后这段要重量一次，
+             别当定律。数值一律写成散文而不是声明形状 —— 源码级字号守门
+             （e2e/global/fonts.spec.ts:155）只放过行首是注释的写法，模板注释的续行照样会被它
+             扫到，写成 CSS 声明就是在给自己造红。 -->
+        <el-table-column label="操作" min-width="220" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" type="primary" plain @click="openEdit(row)">
-              编辑
-            </el-button>
-            <el-button
-              size="small"
-              :disabled="isSelf(row)"
-              :title="isSelf(row) ? '不能禁用或删除自己的账号' : undefined"
-              @click="toggleUser(row)"
-            >
-              {{ row.is_active ? '禁用' : '启用' }}
-            </el-button>
-            <el-button size="small" type="warning" @click="resetPassword(row)">
-              重置密码
-            </el-button>
-            <el-button
-              v-if="isLocked(row)"
-              size="small"
-              type="primary"
-              @click="unlockUser(row)"
-            >
-              解锁
-            </el-button>
-            <el-button
-              size="small"
-              type="danger"
-              :disabled="isSelf(row)"
-              :title="isSelf(row) ? '不能禁用或删除自己的账号' : undefined"
-              @click="deleteUser(row)"
-            >
-              删除
-            </el-button>
+            <!-- 六颗图标按钮与它们的 disabled/tooltip 都在 UserRowActions 里；
+                 确认弹窗、接口调用与「不能操作自己」的判定仍留在本页。 -->
+            <UserRowActions
+              :user="row"
+              :is-self="isSelf(row)"
+              @edit="openEdit(row)"
+              @extend="openExtend(row)"
+              @reset="resetPassword(row)"
+              @unlock="unlockUser(row)"
+              @toggle="toggleUser(row)"
+              @delete="deleteUser(row)"
+            />
           </template>
         </el-table-column>
       </el-table>
@@ -97,6 +85,8 @@
       :saving="saving"
       @submit="onFormSubmit"
     />
+
+    <ExtendValidityDialog v-model="extendVisible" :user="extending" @saved="loadUsers" />
   </div>
 </template>
 
@@ -114,6 +104,9 @@ import { roleLabel } from '../../utils/roleLabel'
 import AdminPageToolbar from './components/AdminPageToolbar.vue'
 import UserKpiChips from './components/UserKpiChips.vue'
 import UserFormDialog from './components/UserFormDialog.vue'
+import ValidityCell from './components/ValidityCell.vue'
+import ExtendValidityDialog from './components/ExtendValidityDialog.vue'
+import UserRowActions from './components/UserRowActions.vue'
 import type { UserFormPayload } from './components/userFormTypes'
 
 interface User {
@@ -126,6 +119,10 @@ interface User {
   date_joined: string
   last_login: string | null
   lockout_until: string | null
+  /** null = 不限（管理员或运维显式建的不限期账号） */
+  valid_until: string | null
+  /** 后端按天向上取整；valid_until 为 null 时同样为 null */
+  days_remaining: number | null
 }
 
 const users = ref<User[]>([])
@@ -133,6 +130,8 @@ const formVisible = ref(false)
 const formMode = ref<'create' | 'edit'>('create')
 const editing = ref<User | null>(null)
 const saving = ref(false)
+const extendVisible = ref(false)
+const extending = ref<User | null>(null)
 const auth = useAuthStore()
 
 /**
@@ -153,6 +152,10 @@ const kpi = computed(() => ({
   admins: users.value.filter((u) => u.role === 'administrator').length,
 }))
 
+/**
+ * 锁定判据。UserRowActions.vue 里有一份同样的副本（只用来决定「解锁」图标出不出）——
+ * 改口径时两处一起改；KPI、状态列与其它判定都走这一份。
+ */
 function isLocked(user: User): boolean {
   if (!user.lockout_until) return false
   return new Date(user.lockout_until) > new Date()
@@ -214,6 +217,11 @@ function openEdit(user: User) {
   editing.value = user
   formMode.value = 'edit'
   formVisible.value = true
+}
+
+function openExtend(user: User) {
+  extending.value = user
+  extendVisible.value = true
 }
 
 async function onFormSubmit(payload: UserFormPayload) {

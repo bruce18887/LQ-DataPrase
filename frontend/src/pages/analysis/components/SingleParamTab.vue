@@ -107,7 +107,7 @@
             :selected-param="localSelectedParam"
             :outlier-handling="outlierHandling"
             enable-selection @create-subset="subsetPanels.create"
-            @exclude-selection="excludeSelection"
+            @exclude-selection="excludeSelection" @view-data="jumpToViewData"
           />
           <el-empty v-else description="直方图数据加载中" />
         </template>
@@ -131,7 +131,7 @@
             :opacity="effOpacity"
             :range-type="rangeType"
             :jitter="jitter"
-            enable-selection
+            enable-selection @view-data="jumpToViewData"
           />
           <el-empty v-else description="当前参数无序列分布数据，请选择其他参数" />
         </template>
@@ -296,6 +296,8 @@ import AnalysisTabLayout from './AnalysisTabLayout.vue'
 import ChartDock from './ChartDock.vue'
 import { useSubsetDockBridge } from '../composables/useSubsetDockBridge'
 import { useSubsetPanels } from '../composables/useSubsetPanels'
+import { useDockVisibility } from '../composables/useDockVisibility'
+import { useViewDataJump } from '../composables/useViewDataJump'
 import ErrorBanner from '../../../components/common/ErrorBanner.vue'
 import { useHistogram } from '../composables/useHistogram'
 import { useSerialDistribution } from '../composables/useSerialDistribution'
@@ -323,6 +325,7 @@ const props = defineProps<{
 const {
   fileId,
   params,
+  presetFileId,
   selectedParam: localSelectedParam,
   loading: tabLoading,
   rangeType,
@@ -347,7 +350,7 @@ const { excludeSelection } = useSingleExclusions(fileId, localSelectedParam, exc
 
 // 本 tab 的文件→参数列表（与晶圆图/相关性 tab 互不影响）
 useTabFileParams({
-  ctx: { fileId, params, loading: tabLoading, selectedParam: localSelectedParam },
+  ctx: { fileId, params, loading: tabLoading, selectedParam: localSelectedParam, presetFileId },
   files: computed(() => props.files),
   memoryKey: 'single',
   filters: () => ({
@@ -377,7 +380,8 @@ const site3dResetEpoch = ref(0)
 const subsetPanels = useSubsetPanels()
 // 子集面板并入 dock 作为 guest：可与直方图同排拖拽（会话级，不持久化）
 useSubsetDockBridge(() => activeChartKeys.value)
-const hasSubsets = computed(() => subsetPanels.panels.value.length > 0)
+// 右键「查看数据」：图表只 emit 选区，深链换算与 router.push 统一在这里接（Task 12）
+const { jump: jumpToViewData } = useViewDataJump()
 
 // Composable: Histogram
 const {
@@ -519,12 +523,9 @@ const {
 )
 
 // ========== Chart dock（可停靠拼格布局）==========
-// 勾选 key 列表与「× 关闭」都在 useChartToggles（顺序即 ChartDock 的 reconcile 依据）。
-// dock 显隐：其余图由各自 showX 决定挂载，唯直方图需要数据才渲染有意义——
-// 当直方图是唯一选中项且数据未到时先不挂 dock，避免空图。
-// 子集 guest 自带数据：只要有子集面板就挂 dock（即使主图全不勾选）。
-const dockVisible = computed(() =>
-  hasSubsets.value || (anyChartVisible.value && (!showHistogram.value || !!histResult.value)))
+// 勾选 key 列表与「× 关闭」都在 useChartToggles（顺序即 ChartDock 的 reconcile 依据）；
+// dock 显隐（含子集 guest 与「直方图未加载先不挂」两条）在 useDockVisibility。
+const { hasSubsets, dockVisible } = useDockVisibility({ anyChartVisible, showHistogram, histResult })
 
 // ========== Store sync ==========
 // 无：图表配置全部经 storeToRefs 直接读写 store（见上方 state 声明），

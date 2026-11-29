@@ -44,6 +44,9 @@ export const ERROR_CODE_MAP: Record<string, string> = {
   correlation_failed: '相关性分析失败',
   internal_error: '服务器内部错误',
   out_of_memory: '服务器内存不足，请关闭其他任务后重试',
+  // 账号生命周期（apps/accounts/authentication.py + views.py 登录拒绝同码）
+  account_expired: '账号已过期，请联系管理员延长有效期',
+  password_change_required: '请先修改密码后再继续操作',
   // 准入内核拒绝（503）与限流（429）的信封码，文案与 apps/common/exceptions.py 同源
   server_busy: '服务器繁忙，请稍后重试',
   throttled: '请求过于频繁，请稍后再试',

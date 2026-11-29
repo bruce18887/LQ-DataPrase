@@ -99,6 +99,8 @@ class DataFileSerializer(serializers.ModelSerializer):
     combination_kind = serializers.CharField(
         source='combination.kind', read_only=True)
     managed_tags = serializers.SerializerMethodField()
+    # 表头声明的数据行数 vs 实际解析行数的提示位：只做展示，不拦上传。
+    row_count_mismatch = serializers.SerializerMethodField()
 
     class Meta:
         model = DataFile
@@ -106,6 +108,7 @@ class DataFileSerializer(serializers.ModelSerializer):
             'id', 'owner', 'filename', 'file_path', 'file_size',
             'format_type', 'format_type_display', 'file_type', 'file_type_display',
             'batch_name', 'sub_batch', 'row_count', 'col_count',
+            'declared_row_count', 'row_count_mismatch',
             'program_name', 'product_code', 'source_mtime',
             'metadata', 'tags', 'stage', 'data_date',
             'combination_id', 'combination_name', 'combination_kind',
@@ -115,6 +118,8 @@ class DataFileSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             'id', 'owner', 'filename', 'batch_no', 'created_at', 'updated_at',
+            # declared_row_count 由解析链路写入：客户端不该能把「声明行数」改成一个假值。
+            'declared_row_count',
             # 这三列只由专用流程改写（combine/uncombine、批次导入/删除）；
             # 放开 PATCH 会写出无 UI 可修复的非法态（single 行挂在批次里、
             # 批次行没有组合/没有 batch_name）。前端唯一的 PATCH 是 is_hidden。
@@ -123,6 +128,10 @@ class DataFileSerializer(serializers.ModelSerializer):
 
     def get_file_path(self, obj) -> str:
         return resolve_file_path(obj.file_path)
+
+    def get_row_count_mismatch(self, obj) -> bool:
+        return (obj.declared_row_count is not None
+                and obj.declared_row_count != obj.row_count)
 
     def get_stage(self, obj) -> str:
         return extract_stage(obj.filename, obj.program_name)
@@ -159,6 +168,8 @@ class DataFileListSerializer(serializers.ModelSerializer):
     combination_kind = serializers.CharField(
         source='combination.kind', read_only=True)
     managed_tags = serializers.SerializerMethodField()
+    # 列表行也要带提示位：文件列表的警告图标与详情展开读的是 /files/ 的行。
+    row_count_mismatch = serializers.SerializerMethodField()
 
     class Meta:
         model = DataFile
@@ -166,12 +177,21 @@ class DataFileListSerializer(serializers.ModelSerializer):
             'id', 'owner', 'filename', 'file_size', 'format_type',
             'format_type_display', 'file_type', 'file_type_display',
             'batch_name', 'sub_batch', 'row_count', 'col_count', 'program_name',
+            'declared_row_count', 'row_count_mismatch',
             'product_code', 'source_mtime',
             'tags', 'stage', 'data_date',
             'combination_id', 'combination_name', 'combination_kind',
             'batch_no', 'managed_tags',
             'is_hidden', 'status', 'status_display', 'created_at', 'updated_at',
         ]
+        # 今天这个序列化器只服务 list（GET），但计数三列全由解析链路写入：
+        # 仍显式锁成只读，防止将来被复用成写序列化器时客户端伪造行数/声明值
+        # （与 `DataFileSerializer` 对 `declared_row_count` 的口径一致）。
+        read_only_fields = ['declared_row_count', 'row_count', 'col_count']
+
+    def get_row_count_mismatch(self, obj) -> bool:
+        return (obj.declared_row_count is not None
+                and obj.declared_row_count != obj.row_count)
 
     def get_stage(self, obj) -> str:
         return extract_stage(obj.filename, obj.program_name)

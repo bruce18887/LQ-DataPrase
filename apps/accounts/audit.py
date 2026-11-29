@@ -65,9 +65,12 @@ AUDIT_EVENTS = (
     'system_paths_changed',
 )
 
-# 登录失败的四种可区分原因（spec §5.3），detail.reason 的取值域。
+# 登录失败的可区分原因（spec §5.3 + 2026-11-28 §3.4），detail.reason 的取值域。
+# `account_expired` 是本批新增的第五种：有效期已过的账号在登录时被拒。
+# 只加原因值、**不**加事件码 —— `AUDIT_EVENTS` 与前端标签表双向钉死，加码要两边一起改。
 LOGIN_FAILURE_REASONS = (
     'unknown_user', 'bad_password', 'account_disabled', 'account_locked',
+    'account_expired',
 )
 
 # 列宽从模型字段读，不在这里抄第二份：收窄列定义时本常量的判据会红，

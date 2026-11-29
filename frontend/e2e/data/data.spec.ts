@@ -37,7 +37,7 @@ test.describe('数据管理 /data', { tag: ['@data'] }, () => {
     // Click the first file row's "查看" button
     const firstRow = page.locator('.content-section:visible .el-table .el-table__row').first()
     await expect(firstRow).toBeVisible({ timeout: 10_000 })
-    await firstRow.locator('button').filter({ hasText: '查看' }).click()
+    await firstRow.getByTestId('file-action-view').click()
 
     // Should switch to 查看数据 tab
     await expect(page.locator('.tab-btn.active')).toContainText('查看数据')
@@ -84,7 +84,7 @@ test.describe('数据管理 /data', { tag: ['@data'] }, () => {
 
       // Click the row's delete button (操作 column)
       const row = page.locator('.content-section:visible .el-table__row').filter({ hasText: uniqueName })
-      await row.locator('button').filter({ hasText: /删除/ }).click()
+      await row.getByTestId('file-action-delete').click()
 
       // Confirm deletion in the MessageBox
       const confirmBtn = page.locator('.el-message-box').getByRole('button', { name: '删除', exact: true })
@@ -368,14 +368,14 @@ test.describe('数据管理 /data 列表增强（搜索/筛选/分页/批量删�
       await expectUploadSuccess(page)
       const row = page.locator('.content-section:visible .el-table__row').filter({ hasText: uniqueName })
       await expect(row).toBeVisible({ timeout: 15_000 })
-      await row.locator('button').filter({ hasText: '查看' }).click()
+      await row.getByTestId('file-action-view').click()
       await expect(page.locator('.tab-btn.active')).toContainText('查看数据')
       await expect(page.locator('.ag-root').first()).toBeVisible({ timeout: 30_000 })
 
       // 回到文件列表删除该文件
       await page.locator('.tab-btn').filter({ hasText: '文件列表' }).click()
       const row2 = page.locator('.content-section:visible .el-table__row').filter({ hasText: uniqueName })
-      await row2.locator('button').filter({ hasText: /删除/ }).click()
+      await row2.getByTestId('file-action-delete').click()
       const confirmBtn = page.locator('.el-message-box').getByRole('button', { name: '删除', exact: true })
       await expect(confirmBtn).toBeVisible({ timeout: 10_000 })
       await confirmBtn.click()
@@ -671,8 +671,8 @@ test.describe('数据管理 /data 文件列表展开行（方案A）', { tag: ['
     // 4) 完整文件名在展开行内可见（不依赖 middle-ellipsis 截断）
     await expect(detail).toContainText(fileInfo.filename)
 
-    // 5) 展开行内显示"完整文件名/行列/测试程序/所有标签"四行
-    await expect(detail.locator('.detail-label')).toHaveText(['完整文件名', '行列', '测试程序', '所有标签'])
+    // 5) 展开行内六行（表头 Total/实际行数由 Task 7 `ab3138db` 加入，本条期待值当时漏更 → 存量红）
+    await expect(detail.locator('.detail-label')).toHaveText(['完整文件名', '行列', '表头 Total', '实际行数', '测试程序', '所有标签'])
   })
 
   test('@p2 无 popover 弹框：hover 文件名/测试程序 不出现 el-popper', async ({ page }) => {
@@ -714,7 +714,7 @@ test.describe('数据管理 /data 当前文件下拉切换', { tag: ['@data'] },
     // 先在文件列表点「查看」进入查看数据 tab
     const firstRow = page.locator('.content-section:visible .el-table .el-table__row').first()
     await expect(firstRow).toBeVisible({ timeout: 15_000 })
-    await firstRow.locator('button').filter({ hasText: '查看' }).click()
+    await firstRow.getByTestId('file-action-view').click()
     await expect(page.locator('.tab-btn.active')).toContainText('查看数据')
 
     // 顶部应出现当前文件下拉框（替代旧 banner-filename 只读文本）。
@@ -737,7 +737,7 @@ test.describe('数据管理 /data 当前文件下拉切换', { tag: ['@data'] },
     await gotoApp(page, '/data')
     const firstRow = page.locator('.content-section:visible .el-table .el-table__row').first()
     await expect(firstRow).toBeVisible({ timeout: 15_000 })
-    await firstRow.locator('button').filter({ hasText: '查看' }).click()
+    await firstRow.getByTestId('file-action-view').click()
     await expect(page.locator('.tab-btn.active')).toContainText('查看数据')
 
     const fileSelect = page.locator('.content-section:visible .banner-file-select').first()
@@ -948,7 +948,7 @@ test.describe('进数据管理：导航期全量文件列表只拉一次', { tag
     await gotoApp(page, '/data')
     const firstRow = page.locator('.content-section:visible .el-table .el-table__row').first()
     await expect(firstRow).toBeVisible({ timeout: 30_000 })
-    await firstRow.locator('button').filter({ hasText: '查看' }).click()
+    await firstRow.getByTestId('file-action-view').click()
     await expect(page.locator('.tab-btn.active')).toContainText('查看数据')
 
     const banner = page.locator('.content-section:visible .banner-file-select').first()

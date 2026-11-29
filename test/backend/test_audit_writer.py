@@ -149,7 +149,8 @@ class WriterTests(TestCase):
     def test_login_failure_reason_list(self):
         self.assertEqual(
             audit.LOGIN_FAILURE_REASONS,
-            ('unknown_user', 'bad_password', 'account_disabled', 'account_locked'),
+            ('unknown_user', 'bad_password', 'account_disabled', 'account_locked',
+             'account_expired'),
         )
 
     def test_non_string_username_snapshot_is_empty(self):

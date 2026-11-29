@@ -129,9 +129,9 @@ class UserListPaginationTests(APITestCase):
         与 `test_audit_api.py::PaginationTests::test_order_by_sql_carries_the_tiebreaker` 同一条
         理由 —— 本机现量（2026-11-10，SQLite + Django 6.0.9）：没有 ORDER BY 时这条 SELECT 照样
         按 rowid 升序吐行，与 `order_by('id')` 的结果逐字相同，所以「排序被删」在响应体里不可见。
-        不变式：删掉 `views.py` 里的 `.order_by('id')` ⇒ 本条与上面那条告警判据红（顺序断言抓不到，
+        不变式：删掉 `views_users.py` 里的 `.order_by('id')` ⇒ 本条与上面那条告警判据红（顺序断言抓不到，
         见前一条的 docstring）；把它换成别的列（例如 `-date_joined`）⇒ 本条红，而那是一次**用户
-        可见**的显示顺序变更，要连 `views.py` 那段注释一起改，不该顺手发生。
+        可见**的显示顺序变更，要连 `views_users.py` 那段注释一起改，不该顺手发生。
         """
         with CaptureQueriesContext(connection) as cap:
             resp = self.client.get(USERS_URL)
@@ -147,7 +147,7 @@ class UserListPaginationTests(APITestCase):
 class UnorderedRegressionIsVisibleTests(APITestCase):
     """反向自证：把 ViewSet 的排序摘掉，上面那两条**必须**变红（否则绊线恒绿）。
 
-    不动 `views.py` 的字节，而是原地替换 `queryset` 属性 —— 与本仓「判据要能被它声称抓住的那个
+    不动 `views_users.py` 的字节，而是原地替换 `queryset` 属性 —— 与本仓「判据要能被它声称抓住的那个
     改动杀掉」的写法同构（`roleLabelHygiene.spec.ts` 的绊线自证是前端侧的同一件事）。
     """
 
@@ -159,9 +159,10 @@ class UnorderedRegressionIsVisibleTests(APITestCase):
         self.client.force_authenticate(user=self.admin)
 
     def test_unordered_queryset_trips_the_warning_and_the_sql_probe(self):
-        from apps.accounts import views
+        from apps.accounts import views_users
 
-        with patch.object(views.UserManagementViewSet, 'queryset', User.objects.all()):
+        with patch.object(views_users.UserManagementViewSet, 'queryset',
+                          User.objects.all()):
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter('always')
                 with CaptureQueriesContext(connection) as cap:

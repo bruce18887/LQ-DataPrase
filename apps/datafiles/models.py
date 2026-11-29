@@ -90,6 +90,9 @@ class DataFile(models.Model):
     sub_batch = models.CharField(max_length=255, blank=True, default='', help_text='子批次名称（子目录名）')
     row_count = models.IntegerField(null=True, blank=True)
     col_count = models.IntegerField(null=True, blank=True)
+    # 表头声明的数据行数（CTA 的 [SUMMARY] `Total,<n>` / STS 的 `Total: <n>`）。
+    # 与 row_count 不一致只做提示、不拦上传；ETS88 等无 Total 行的格式为 NULL。
+    declared_row_count = models.IntegerField(null=True, blank=True)
     program_name = models.CharField(max_length=255, blank=True, default='')
     product_code = models.CharField(
         max_length=32, blank=True, default='', db_index=True

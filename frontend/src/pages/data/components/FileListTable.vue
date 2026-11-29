@@ -52,6 +52,17 @@
               :class="{ 'file-name-wrap': wrapFilename }"
               :title="row.filename"
             >{{ wrapFilename ? row.filename : truncateMiddle(row.filename, 40) }}</span>
+            <el-tooltip
+              v-if="row.row_count_mismatch"
+              :content="rowCountTip(row)"
+              placement="top"
+            >
+              <el-icon
+                class="row-count-warning"
+                :size="13"
+                data-testid="row-count-warning"
+              ><WarningFilled /></el-icon>
+            </el-tooltip>
             <el-tag
               v-if="row.is_hidden"
               size="small"
@@ -165,16 +176,18 @@
           <span class="size-badge">{{ formatSize(row.file_size) }}</span>
         </template>
       </el-table-column>
-      <!-- 240 而不是 220：三颗按钮里最长的是「取消隐藏」四字，220 时会换行 -->
-      <el-table-column label="操作" width="240" align="center" fixed="right">
+      <!-- 纯图标（2026-11-29）：四颗 24px 圆钮 + 2px 间距 = 102px，140 列宽扣掉单元格
+           左右各 12px 内边距还剩余量；文字按钮时这条列宽是 240（「取消隐藏」四字会换行） -->
+      <el-table-column label="操作" width="140" align="center" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" type="primary" plain @click.stop="emit('view-file', row.id, row.filename)">查看</el-button>
-          <el-button size="small" type="warning" plain @click.stop="emit('toggle-hidden', row)">
-            {{ row.is_hidden ? '取消隐藏' : '隐藏' }}
-          </el-button>
-          <el-button size="small" type="danger" plain @click.stop="emit('delete-file', row)">
-            <el-icon><Delete /></el-icon> 删除
-          </el-button>
+          <FileRowActions
+            :hidden="!!row.is_hidden"
+            :can-analyze="row.status === 'ready' && !row.is_hidden"
+            @view="emit('view-file', row.id, row.filename)"
+            @analyze="emit('analyze-file', row.id, row.filename)"
+            @toggle-hidden="emit('toggle-hidden', row)"
+            @delete="emit('delete-file', row)"
+          />
         </template>
       </el-table-column>
     </el-table>
@@ -183,7 +196,7 @@
 
 <script setup lang="ts">
 import { ref, toRef, onMounted } from 'vue'
-import { Plus, Delete, WarningFilled } from '@element-plus/icons-vue'
+import { Plus, WarningFilled } from '@element-plus/icons-vue'
 import type { ElTable } from 'element-plus'
 import { truncateMiddle, formatSize, formatTime } from '../../../utils/format'
 import { getFilenameWrap } from '../../../utils/filenameWrap'
@@ -191,6 +204,7 @@ import { useTagEditing } from '../composables/useTagEditing'
 import FileRowDetail from './FileRowDetail.vue'
 import FileTagsCell from './FileTagsCell.vue'
 import ColumnHeaderFilter from './ColumnHeaderFilter.vue'
+import FileRowActions from './FileRowActions.vue'
 
 /**
  * 表头筛选状态由父组件持有（服务端筛选参数），此处 v-model 直接读写
@@ -215,6 +229,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'view-file': [id: number, filename: string]
+  'analyze-file': [id: number, filename: string]
   'row-click': [id: number, filename: string]
   'delete-file': [row: any]
   'toggle-hidden': [row: any]
@@ -268,6 +283,11 @@ function tableRowClassName({ row, rowIndex }: { row: any; rowIndex: number }) {
   return row.is_hidden ? `${parity} row-hidden` : parity
 }
 
+/** 行数校验提示：表头声明的 Total 与解析出的实际行数并列（缺失用 —）。 */
+function rowCountTip(row: any) {
+  return `表头 Total=${row.declared_row_count ?? '—'} / 实际行数=${row.row_count ?? '—'}`
+}
+
 defineExpose({ clearSelection: () => tableRef.value?.clearSelection() })
 </script>
 
@@ -307,6 +327,15 @@ defineExpose({ clearSelection: () => tableRef.value?.clearSelection() })
   color: var(--error);
   display: inline-flex;
   flex-shrink: 0;
+}
+
+/* 行数与表头 Total 不一致：警告色走语义 token（dark/light 各带取值），
+   放在文件名旁、不占操作列。 */
+.row-count-warning {
+  color: var(--warn);
+  display: inline-flex;
+  flex-shrink: 0;
+  cursor: help;
 }
 
 .file-name {

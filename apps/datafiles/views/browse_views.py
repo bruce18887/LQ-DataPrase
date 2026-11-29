@@ -51,6 +51,7 @@ from ._duplicate_files import (
     _delete_duplicate_files,
     InvalidKeepSelection,
 )
+from .browse_locate import resolve_locate_index
 
 logger = logging.getLogger(__name__)
 
@@ -249,6 +250,16 @@ class DataBrowserView(APIView):
         if sort_model:
             df = _apply_sort(df, sort_model)
 
+        # 首包序列定位（设计 §6.1，仅 page==1 且显式请求）：已筛选/排序帧上的首个命中行号；
+        # 显式列优先、否则回退 serial_column。未请求（缺省/空白串）时连三键都不下发——
+        # 首包响应形状与 T11 之前逐字一致（否则 page1 键集合会无故多出 locate 三键）。
+        locate_serial = request.query_params.get('locate_serial', '')
+        locate_requested = page == 1 and bool(locate_serial.strip())
+        locate_index, locate_col = resolve_locate_index(
+            df, locate_serial,
+            request.query_params.get('locate_serial_col', ''),
+            serial_column) if locate_requested else (None, '')
+
         # fail_row_count 为「当前筛选集内」的 fail 行数（IRM 下前端无法本地计算，
         # 原文件级全量语义改为筛选集语义；pass_filter=FAIL 时 == total、PASS 时 0）
         fail_row_count = int(df.index.to_series().isin(fail_set).sum())
@@ -289,7 +300,9 @@ class DataBrowserView(APIView):
             + ',"bin_column":' + json.dumps(get_bin_column_name(datafile.format_type), ensure_ascii=False)
             + ((',"site_options":' + json.dumps(site_options, ensure_ascii=False) + ',"numeric_columns":' + json.dumps(numeric_columns, ensure_ascii=False)
                 + ',"system_columns":' + json.dumps(system_columns, ensure_ascii=False)
-                + ',"serial_column":' + json.dumps(serial_column, ensure_ascii=False)) if page == 1 else '')
+                + ',"serial_column":' + json.dumps(serial_column, ensure_ascii=False)
+                + (',"locate_index":' + json.dumps(locate_index) + ',"locate_serial":' + json.dumps(locate_serial, ensure_ascii=False)
+                   + ',"locate_col":' + json.dumps(locate_col, ensure_ascii=False) if locate_requested else '')) if page == 1 else '')
             + '}'
         )
         return HttpResponse(payload, content_type='application/json; charset=utf-8')

@@ -4,6 +4,22 @@ export interface User {
   email: string
   display_name: string
   role: 'administrator' | 'user'
+  /** 账号有效期（ISO 8601）。null = 不限（管理员或运维显式建的不限期账号）。 */
+  valid_until?: string | null
+  /** 后端按天向上取整的剩余天数；valid_until 为 null 时同样为 null。 */
+  days_remaining?: number | null
+  /**
+   * 非管理员账号是否需要强制改密（spec 2026-11-28 §3.4）：首登未改密
+   * （reason='first_login'）或密码超 180 天（reason='expired'）。
+   * 管理员恒 false；登录响应与 profile 都带这两个字段。
+   */
+  password_change_required?: boolean
+  password_change_reason?: 'first_login' | 'expired' | null
+  /**
+   * 头像：`data:image/jpeg;base64,…`（256×256，25–40KB 量级）；没设置过 / 文件丢失为 null。
+   * 只有 `GET /auth/profile/` 带这个字段（管理员用户列表刻意不带，避免放大列表响应）。
+   */
+  avatar?: string | null
 }
 
 export type ExportTypeKey =
@@ -73,6 +89,13 @@ export interface DataFile {
    *  `/files/options/` 的 DTO 也写的是 `number | null`）⇒ 这里必须允许 null，
    *  否则「列数未知 ⇒ 内存预算不介入」那条分支在编译器眼里不存在（useIrmSizing.colCount） */
   col_count: number | null
+  /** 表头声明的数据行数（CTA 的 [SUMMARY] Total / STS 的 Total:）；无该行或旧行为 null */
+  declared_row_count?: number | null
+  /**
+   * 后端判定：declared_row_count 存在且与 row_count 不同。
+   * 只做展示提示（列表警告图标 / 详情两数），不拦上传。
+   */
+  row_count_mismatch?: boolean
   program_name: string
   product_code?: string
   status: string

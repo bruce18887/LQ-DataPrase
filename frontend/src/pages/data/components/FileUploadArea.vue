@@ -53,6 +53,10 @@
         <div class="upload-text">拖拽文件到此处 或 <em>点击上传</em></div>
         <div class="upload-hint">支持 CSV 与 ZIP 压缩包，ZIP 自动解析为批次数据</div>
       </el-upload>
+      <!-- 大文件提示：颜色只走全局 .text-secondary（双主题各带取值），此处不新增颜色 -->
+      <div class="upload-limit-hint text-secondary" data-testid="upload-large-file-hint">
+        大文件（100MB 以上）上传与解析可能需要数分钟，请保持页面打开。
+      </div>
       <el-progress
         v-if="uploadProgress > 0 && uploadProgress < 100"
         :percentage="uploadProgress"
@@ -140,6 +144,25 @@ function beforeUpload(file: File): boolean {
   return true
 }
 
+/**
+ * 表头 Total 与解析行数不一致时提示（**不拦上传**：文件仍然入库、可正常查看）。
+ * ZIP 按逐文件生效——响应里的每条 DataFile 自带判定。最多列 3 个文件名，
+ * 多出的用「等 N 个」收口，避免 toast 被长清单撑穿。
+ */
+function warnRowCountMismatch(rows: any[]) {
+  const mismatched = rows.filter((row) => row?.row_count_mismatch)
+  if (!mismatched.length) return
+  const listed = mismatched.slice(0, 3)
+    .map((row) => `${row.filename}（Total=${row.declared_row_count ?? '—'} / 实际=${row.row_count ?? '—'}）`)
+    .join('、')
+  const extra = mismatched.length > 3 ? ` 等 ${mismatched.length} 个` : ''
+  // 给多文件清单留足阅读时间（默认 3s 读不完 3 个文件名 + 两个数）
+  ElMessage.warning({
+    message: `${mismatched.length} 个文件行数与表头 Total 不一致：${listed}${extra}`,
+    duration: 8000,
+  })
+}
+
 async function handleUpload(options: { file: File }) {
   uploadProgress.value = 0
   const tags = sanitizeManualTags(manualTags.value)
@@ -159,11 +182,13 @@ async function handleUpload(options: { file: File }) {
       tags,
     })
     // ZIP 批量导入时后端返回该 zip 注册的文件数；csv 单文件保持原提示
-    const count = Array.isArray(data) ? data.length : 0
+    const rows: any[] = Array.isArray(data) ? data : []
+    const count = rows.length
     const message = count > 0 && /\.zip$/i.test(options.file.name)
       ? `${options.file.name} 上传成功，导入 ${count} 个文件`
       : `${options.file.name} 上传成功`
     ElMessage.success(message)
+    warnRowCountMismatch(rows)
   } catch {
     // 错误 toast 由 axios 拦截器统一弹出
   } finally {
@@ -216,6 +241,11 @@ async function handleUpload(options: { file: File }) {
   font-size: var(--p-fs-dense);
   color: var(--text-3);
   margin-top: 4px;
+}
+
+.upload-limit-hint {
+  margin-top: 8px;
+  font-size: var(--p-fs-dense);
 }
 
 @media (max-width: 760px) {

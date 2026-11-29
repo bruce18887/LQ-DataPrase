@@ -47,7 +47,7 @@ async function openViewTab(page: Page, filename: string) {
     .filter({ hasText: filename.slice(0, 12) })
     .first()
   await expect(row).toBeVisible({ timeout: 30_000 })
-  await row.locator('button').filter({ hasText: '查看' }).click()
+  await row.getByTestId('file-action-view').click()
   await expect(page.locator('.ag-root').first()).toBeVisible({ timeout: 30_000 })
 }
 

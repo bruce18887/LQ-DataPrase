@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser, UserManager as DjangoUserManager
 from django.db import models
+from django.utils import timezone
 
 # 默认隐藏的记录级列（来自 CTA8290D/CTA8280F 等格式 [Data] 表头记录块）。
 # 导出 Excel 与查看数据 ag-grid 共用；仅为默认值，用户可在系统设置中调整。
@@ -43,6 +44,26 @@ class User(AbstractUser):
     display_name = models.CharField(max_length=150, blank=True)
     login_attempts = models.IntegerField(default=0)
     lockout_until = models.DateTimeField(null=True, blank=True)
+    # 账号生命周期（spec 2026-11-28 §3.1）。password_changed_at 用 default=
+    # timezone.now 而非 null：测试与运维直接 ORM 创建的账号也该有可判定的密码
+    # 基线。同时允许 null（spec §3.2 明确定义了 None 分支）：只有异常数据
+    # （历史行/手工 SQL）会落到 None，此时判定为「不过期」而不是误伤。
+    # `db_default` 与 `default` 并列出现在两个 NOT NULL 新列上，不是重复：`default`
+    # 只作用于 ORM 的 INSERT，缺了数据库级默认值，任何**不走 live model** 的写
+    # （历史模型 / 手工 SQL）都会撞 NOT NULL —— test_combination_migration 把库退到
+    # datafiles 0008 后用历史 accounts.User 插入，正是这条路径。
+    must_change_password = models.BooleanField(default=False, db_default=False)
+    password_changed_at = models.DateTimeField(
+        default=timezone.now, null=True, blank=True,
+    )
+    # null = 不限（管理员豁免，或运维显式建的不限期账号）。
+    valid_until = models.DateTimeField(null=True, blank=True)
+    # 头像：磁盘文件名（MEDIA_ROOT/avatars/<id>.jpg）与最后更新时间。只存路径
+    # 不存二进制，且不开放公开 media 路由（profile 接口以 data URL 返回）。
+    avatar_path = models.CharField(
+        max_length=255, blank=True, default='', db_default='',
+    )
+    avatar_updated_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = 'accounts_user'

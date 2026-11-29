@@ -170,6 +170,8 @@ def _register_file(user, file_path, file_type='single', batch_name='', sub_batch
         sub_batch=sub_batch,
         row_count=row_count,
         col_count=col_count,
+        # 表头声明的数据行数（CTA/STS 的 Total 行）；无该行或解析失败时为空。
+        declared_row_count=(metadata or {}).get('declared_total'),
         program_name=program_name,
         # Prefer the CSV test-program name (PTS/PGS/PDS) over filename regex
         # for product_code: the same product always reuses the same program,

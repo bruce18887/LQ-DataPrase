@@ -35,6 +35,7 @@
       :format-types="formatTypes"
       :all-tags="allTags"
       @view-file="viewFile"
+      @analyze-file="analyzeFile"
       @row-click="onRowClick"
       @delete-file="deleteFile"
       @toggle-hidden="onToggleHidden"
@@ -105,6 +106,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   'view-file': [id: number, filename: string]
+  'analyze-file': [id: number, filename: string]
   'row-click': [id: number, filename: string]
   'total-change': [total: number]
   'open-combination': [combinationId: number]
@@ -472,6 +474,11 @@ async function onBulkDelete() {
 // ── Row interactions ────────────────────────────────────────────────
 function viewFile(id: number, filename: string) {
   emit('view-file', id, filename)
+}
+
+/** 「分析」入口只转发一层：写 store + 切 tab + 路由 push 都在 `DataManagement.analyzeFile` */
+function analyzeFile(id: number, filename: string) {
+  emit('analyze-file', id, filename)
 }
 
 function onRowClick(id: number, filename: string) {

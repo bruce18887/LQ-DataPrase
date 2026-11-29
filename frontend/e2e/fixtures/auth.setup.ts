@@ -19,6 +19,16 @@ setup.beforeAll(() => {
 async function persist(role: Role, statePath: string, page: import('@playwright/test').Page) {
   await uiLogin(page, ACCOUNTS[role].username, ACCOUNTS[role].password)
   await expect(page).toHaveURL(/\/dashboard/, { timeout: 15_000 })
+  // 空闲门（spec 2026-11-28 §3.7）的会话标记要跟 storageState 一起落盘：
+  // 导出的只有 token，而套件里同一份 storageState 可能被隔 40+ 分钟才用到
+  // （全量轮实测），不标记 remember 就会被 60 分钟空闲门整批踢回登录页。
+  // 键名与 `frontend/src/utils/idle.ts` 的 REMEMBER_KEY / ACTIVITY_KEY 同值；
+  // 不 import 那个模块——它经 safeStorage 读 `import.meta.env.DEV`，在
+  // Playwright 的 esbuild 转译下没有 env 对象，import 即抛。
+  await page.evaluate(() => {
+    localStorage.setItem('lqdpr_remember_session', '1')
+    localStorage.setItem('lqdpr_last_activity_at', String(Date.now()))
+  })
   await canonicalize(page)
   await page.context().storageState({ path: statePath })
 }
