@@ -120,10 +120,10 @@ function runPool(filesArg, extraPwArgs = '') {
  * 介绍书档（GATE-3）。两句都得真跑、退出码都得进结论：
  * ① `node scripts/intro/check.mjs` —— 源码闭环八判（引用/孤儿截图、标注坐标、feature ID 双向、
  *    版本同源、导航、组件注册、红线扫描、服务器入口），**只读源码树**（walk 显式跳过 dist），
- *    所以它不依赖构建产物，实测 <1s；
- * ② `npm run intro:build` —— VitePress 能不能编译（复刻组件里的死 import 只有这里现形），
- *    2026-11-30 实测 3.8s。
- * 先跑便宜的：check 红了就直接出声，不必为一个已经判红的档再等构建。
+ *    所以它不依赖构建产物；
+ * ② `npm run intro:build` —— VitePress 能不能编译（复刻组件里的死 import 只有这里现形）。
+ * 先跑便宜的：**check 在前、build 在后**，check 红了就直接出声，不必为一个已经判红的档再等构建
+ * （`.github/workflows/ci.yml` 的 intro 两步按同一顺序排，两边遮住的半失败才一样）。
  *
  * ⚠ 两个 cwd 各是各的，别顺手合并（2026-10-13 那条「后端分支 cwd 拼错，快门禁从没跑通过」的坑）：
  * `node scripts/...` 是**相对仓库根**的路径，而 `intro:build` 挂在 `frontend/package.json`
@@ -197,7 +197,7 @@ console.log(
     : `decide:   e2e 模块 [${[...d.modules].sort().join(', ') || '（仅 T2/后端）'}] + vitest`,
 )
 if (d.modules.has('electron')) console.log('note:     e2e/electron 需要 `npm run electron:build:ts` 产物，缺则该模块会红')
-if (d.intro) console.log('note:     介绍书（docs/intro）改动 → 追加 intro-check 档：check.mjs 源码闭环 + VitePress 构建')
+if (d.intro) console.log('note:     介绍书（docs/intro）或其检查器（scripts/intro）改动 → 追加 intro-check 档：check.mjs 源码闭环 + VitePress 构建')
 
 // 解释器探测留在脚本里（IO），计划本身是纯函数 —— 见 affected-rules.mjs 的 planStages()。
 const pytest = RUN_BACKEND && labels.length ? spawnSync('python', ['-c', 'import pytest'], { cwd: ROOT, encoding: 'utf-8' }).status === 0 : true
@@ -215,7 +215,8 @@ report(executePlan(plan, (s) => {
     return run(cmd, cmd, ROOT)
   }
   // ⚠ 兜底不能是 runPool：新 kind 忘了接执行分支时，掉进「其余一律跑池」等于把没实现的档
-  // 偷偷跑成 10min 全量（`files` 是 undefined → 空文件表 → 全量），日志里还长得像跑了它。
+  // 偷偷跑成一发全量池（`files` 是 undefined → 空文件表 → `node scripts/e2e_pool.mjs` 不带 `--`），
+  // 日志里还长得像跑了它。
   // 判红并点名，让「档没接上」当场现形。
   if (s.kind !== 'pool') {
     console.error(`GATE ABORTED: 档 ${s.name} 的 kind=${s.kind} 在 IO 壳里没有执行分支，拒绝按全量池跑`)

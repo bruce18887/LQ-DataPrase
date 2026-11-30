@@ -267,6 +267,25 @@ describe('真承重：兜底方向必须仍然是全量', () => {
     expect(matchRule('docs/intro-readme.md')).toEqual([])
   })
 
+  // GATE-3b / 风险 G5 的另一半：介绍书的**检查器自身**也在承重面上。
+  // `scripts/intro/check.mjs` 判的就是 `docs/intro/` 那棵树，把里面任一判据放宽
+  // （孤儿截图只查存在、feature ID 双向改成单向、红线清单删一项）只有拿真树跑一遍才现形；
+  // 而它自己的 spec 用 mkdtemp 造一棵假树（`test/unit/introCheck.spec.ts`），替不了真树。
+  // 形状与上面那条同：必须排在 `.md` 早退之前，否则 `scripts/intro/*.md` 又是一条死规则。
+  it('介绍书检查器 scripts/intro/ 自身带 intro 令牌并排进 intro-check 档（双向）', () => {
+    for (const f of ['scripts/intro/check.mjs', 'scripts/intro/README.md']) {
+      expect(matchRule(f), f).toEqual([GLOBAL, INTRO])
+      const d = decide([f])
+      expect(d.intro, f).toBe(true)
+      expect([...d.modules], `${f}：intro 不得掉进「其余即模块」那一路拼出 e2e:intro`).toEqual([])
+      const stages = planStages({ decision: d, labels: backendLabels([f]) })
+      expect(stages.map((s) => s.kind), f).toEqual(['lint', 'unit', 'intro', 'pool'])
+    }
+    // 反向：不外溢到 scripts/ 里其余脚本（它们各有自己的放行通路），也不吃前缀相似的文件名
+    expect(decide(['scripts/icon-lib.cjs']).intro).toBe(false)
+    expect(matchRule('scripts/intro-lib.cjs')).toEqual([GLOBAL])
+  })
+
   it('模块数超过阈值即放弃选例（此前从没有测试压过这条分支）', () => {
     expect(MAX_MODULES_BEFORE_FULL).toBe(6)
     const within = ['admin', 'analysis', 'auth'].map((m) => `frontend/e2e/${m}/${m}.spec.ts`)
@@ -305,7 +324,8 @@ describe('后端标签与 e2e 选例正交', () => {
   // GATE-3 / 风险 G3：`config/`、`requirements/`、`manage.py`、`standalone.py` 这些路径
   // 在 RULES 里**早就**命中 GLOBAL（e2e 全量跑），但 backendLabels 一个标签都不给
   // ⇒ 计划里没有 backend 档，改了 settings / 依赖清单的那轮 Django 契约套件根本没跑。
-  // 全量 e2e 顶多间接碰到 Django，替不了 T1 那 1561 条断言（判据正文见 testing-gates §1）。
+  // 全量 e2e 顶多间接碰到 Django，替不了这一档跑的东西：`python manage.py test test.backend`
+  // （例数取它自己末行打印的 `Ran N tests`，别在这里抄快照；T1 的 test.backend + apps/* 两层口径见 testing-gates §2）。
   it('config/settings 改动必须安排 backend 档', () => {
     const decision = decide(['config/settings/base.py'])
     const stages = planStages({ decision, labels: backendLabels(['config/settings/base.py']) })
@@ -326,6 +346,25 @@ describe('后端标签与 e2e 选例正交', () => {
     // ⚠ `scripts/generate_icon.py` 是唯一的例外代价（打包期工具，被 `scripts/.*\.py$` 顺带命中，
     // 宁多跑一档也不给门禁留洞，方向与 §3 兜底一致）。
     for (const f of ['docs/intro/guide/index.md', 'frontend/manage.py', 'scripts/icon-lib.cjs', 'worker/x.py']) {
+      expect(backendLabels([f]), f).toEqual([])
+    }
+  })
+
+  // GATE-3b / 风险 G3 的同一个洞还剩两个根文件：`pyproject.toml` 与 `.python-version`
+  // 既不在 RULES 的全局清单也不在 BACKEND_PRECONDITION_RE 里 ⇒ 只改它们的提交判出 [lint, unit, pool]，
+  // backend 档一行没有。而替它们说话的恰恰是 T1：`test.backend.test_version_single_source`
+  // 拿它比对 `frontend/package.json`，`test.backend.test_python_floor_metadata` 拿它比已装 wheel 的
+  // Requires-Python、并断言 `.python-version` 存在且 ≥ 声明值（CI 的 `python-version-file` 读的是后者）。
+  // 复现：重放 `3fe96fae chore(release): 版本号更新至 0.9.0`（frontend/package*.json + pyproject.toml
+  // + docs/intro/guide/11-versions.md）当时没有 backend 档 —— 与上面 config/settings 那条同形，只是换了路径。
+  it('根级 pyproject.toml / .python-version 必须安排 backend 档（双向）', () => {
+    for (const f of ['pyproject.toml', '.python-version']) {
+      expect(backendLabels([f]), f).toContain('test.backend')
+      const stages = planStages({ decision: decide([f]), labels: backendLabels([f]) })
+      expect(stages.map((s) => s.kind), f).toEqual(['lint', 'unit', 'backend', 'pool'])
+    }
+    // 反向：这条是**根级限定**（与 `manage.py` 那条同形），子目录同名文件与同前缀的备份文件都不出标签。
+    for (const f of ['frontend/pyproject.toml', 'docs/.python-version', 'pyproject.toml.bak', 'worker/x.py']) {
       expect(backendLabels([f]), f).toEqual([])
     }
   })
@@ -382,7 +421,7 @@ describe('编排内核：一档红不得吃掉后面的档', () => {
   })
 
   // 一条新档要同时钉三件事，缺一条就正好是本批在修的假绿形状：
-  // ① 它在计划里（排在池之前：便宜的档先出声，别让 10min 池的红盖住秒级的文案漂移）
+  // ① 它在计划里（排在池之前：便宜的档先出声，别让整轮池的红盖住秒级的文案漂移）
   // ② 它真的被 runner 调用过（IO 壳里漏了分支就会掉进「其余一律 runPool」的兜底 = 偷跑全量）
   // ③ 它的红进结论的 failed（不计红的档等于装饰）
   it('intro 档排在池之前、真的被执行、失败计进结论', () => {

@@ -13,7 +13,8 @@
 export const GLOBAL = 'GLOBAL'
 
 /**
- * `matchRule` 的第二个哨兵：命中介绍书目录（`docs/intro/`）时随 `GLOBAL` 一起返回，
+ * `matchRule` 的第二个哨兵：命中介绍书目录（`docs/intro/`）或它自己的检查器
+ * （`scripts/intro/`，GATE-3b）时随 `GLOBAL` 一起返回，
  * 由 `decide()` 翻成 `decision.intro`、由 `planStages()` 翻成 `intro-check` 档。
  * 单独起常量（而不是散落的字面量）是因为它**不是模块名**：`MODULES` 里没有 `intro`，
  * 一旦 `decide()` 漏了处理分支，它就会掉进「其余即模块」那一路 ⇒ 拼出 `e2e:intro`
@@ -175,9 +176,9 @@ export const RULES = [
   ['.github/', ['none:CI 配置由 CI 自己验；本仓 CI 刻意不跑 Playwright（阈值按本机标定）']],
 
   // —— 无测试判据受影响
-  // ⚠ `docs/intro/` **不在**这里：它是随版本交付的构建产物，那条规则住在 `matchRule()`
-  // 顶部（`.md` 早退之前）。往本表加 `['docs/intro/', …]` 是死规则 —— 章节文件全是 .md，
-  // 轮不到查表（同 2026-10-16 那批 `apps/<app>/tests*` 的坑）。
+  // ⚠ `docs/intro/` 与 `scripts/intro/` **不在**这里：前者是随版本交付的构建产物、后者是它的
+  // 检查器，那条规则住在 `matchRule()` 顶部（`.md` 早退之前）。往本表加 `['docs/intro/', …]`
+  // 是死规则 —— 章节文件全是 .md，轮不到查表（同 2026-10-16 那批 `apps/<app>/tests*` 的坑）。
   ['docs/', []],
   // 部署/运维模板：systemd unit、env 样例；产品运行时零依赖，由部署指南 §4 走查
   ['deploy/', ['none:部署/运维模板（systemd unit、env 样例），产品运行时零依赖；由部署指南 §4 走查']],
@@ -242,7 +243,9 @@ export function matchRule(file) {
   // `vite.config.ts` 的 introBooklet 把 dist 拷进 `dist/intro`、`config/urls.py` 挂 `/intro/`），
   // 不是文档目录。升 GLOBAL 的方向是**收紧**（§3 兜底方向一致）：介绍书在浏览器里由
   // `frontend/e2e/theme/intro-*.spec.ts`（7 份）承载，此前改章节 .md 却一档都不排。
-  if (file.startsWith('docs/intro/')) return [GLOBAL, INTRO]
+  // GATE-3b：`scripts/intro/`（那本书的检查器）同一条令牌 —— 放宽 check.mjs 里的判据只有
+  // 拿真树跑一遍才现形，它自己的 mkdtemp 夹具（test/unit/introCheck.spec.ts）替不了真树。
+  if (file.startsWith('docs/intro/') || file.startsWith('scripts/intro/')) return [GLOBAL, INTRO]
   if (ALWAYS_GLOBAL_RE.some((re) => re.test(file))) return [GLOBAL]
   if (file.endsWith('.md')) return []
   for (const [re, why] of NOT_TEST_BEARING) {
@@ -290,19 +293,27 @@ export function decide(files) {
 }
 
 /**
- * 这些路径改了就等于动了 Django 的**运行前提**，必须跑 T1 契约套件（`test.backend` 那 935 条）。
+ * 这些路径改了就等于动了 Django 的**运行前提**，必须跑 T1 契约套件里 `test.backend` 那一档
+ * （例数由 `python manage.py test test.backend` 自己打印的 `Ran N tests` 给，不在这里抄快照）。
  *
  * GATE-3 / 风险 G3：此前 `backendLabels()` 只认 `apps/<app>/` 与 `test/backend/`，
  * 而 `config/settings/*`、`manage.py`、`standalone.py`、`requirements/*`、`scripts/*.py`
- * 在 RULES 里命中的是 `[GLOBAL]` —— 于是那几类改动的计划长得**像**全量（跑了 10min 浏览器），
+ * 在 RULES 里命中的是 `[GLOBAL]` —— 于是那几类改动的计划长得**像**全量（整轮浏览器都跑了），
  * 后端档却一行都没执行：Django 契约套件里 `test_server_settings_profile`、`test_backup_db`、
  * `test_e2e_slot_settings`、`test_test_data_gc` 这些正是替这些文件说话的断言。
  * 浏览器全量只是**恰好用了**它们，替不了 T1（testing-gates §2 的三层判据）。
  *
+ * GATE-3b：`pyproject.toml` 与 `.python-version` 同形补上 —— 前者是 `test.backend.test_version_single_source`
+ * （与 `frontend/package.json` 同源）和 `test.backend.test_python_floor_metadata`（与已装 wheel 的
+ * Requires-Python 比下限）的被测对象，后者是 CI `python-version-file` 实际读的那个文件
+ * （同上一条的 `test_the_floor_is_pinned_where_the_build_actually_reads_it`）。
+ * **只认根级**（与 `manage.py` 那条同形）：子目录同名文件不出标签。
+ *
  * ⚠ 代价说清楚：`scripts/generate_icon.py`（打包期图标工具）也会被 `scripts/.*\.py$` 顺带命中，
  * 那类改动因此多跑一档后端。方向是「宁多跑不漏测」，与 §3 兜底一致，不为省一档开反向洞。
  */
-export const BACKEND_PRECONDITION_RE = /^(config\/|manage\.py$|standalone\.py$|requirements\/|scripts\/.*\.py$)/
+export const BACKEND_PRECONDITION_RE =
+  /^(config\/|manage\.py$|standalone\.py$|requirements\/|scripts\/.*\.py$|pyproject\.toml$|\.python-version$)/
 
 /** 改动落在哪些 Django 测试标签上（与 e2e 选例正交，由 e2e_nightly.mjs 的同类函数同口径）。 */
 export function backendLabels(files) {
@@ -368,9 +379,11 @@ export function planStages({ decision, labels = [], runBackend = true, pytest = 
   ]
   if (decision.intro) {
     // 改到介绍书才排这一档（不是恒跑）。放在 backend / pool 之前只有一个理由：便宜。
-    // 2026-11-30 实测 `npm run intro:build` 3.8s、`node scripts/intro/check.mjs` <1s，
-    // 而后端档 ~370s、全量池 ~10min —— 秒级的源码闭环（孤儿截图、失效 feature ID、
-    // 红线扫描）没道理排在贵档后面，否则它的结论会被埋到日志中间没人回看。
+    // 成本差不在这里抄数，由命令自己现证：`node scripts/intro/check.mjs`（只读源码树）与
+    // `npm run intro:build` 都是秒级，而后端档 `python manage.py test test.backend`、
+    // 全量池 `node scripts/e2e_pool.mjs` 是另一个量级（testing-gates §1 的成本口径）。
+    // 秒级的源码闭环（孤儿截图、失效 feature ID、红线扫描）没道理排在贵档后面，
+    // 否则它的结论会被埋到日志中间没人回看。
     stages.push({ kind: 'intro', name: 'intro-check' })
   }
   if (labels.length) {
