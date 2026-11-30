@@ -4,7 +4,13 @@ from typing import Optional, Dict, List, Tuple, Any
 
 import pandas as pd
 
-from .helpers import ensure_numeric, false_mask, get_1d_from, site_sort_key
+from .helpers import (
+    ensure_numeric,
+    false_mask,
+    finite_values,
+    get_1d_from,
+    site_sort_key,
+)
 from .limits import resolve_spec_limits
 
 from pandas.api.types import is_bool_dtype, is_numeric_dtype
@@ -191,13 +197,35 @@ def _limit_fail_mask(data_series: pd.Series, lower_limit: Optional[float],
 
 def compute_wafer_fail_data(df: pd.DataFrame, metadata: Optional[Dict] = None,
                             selected_param: Optional[str] = None) -> Tuple[pd.Series, Dict]:
+    """按 die 计算 Fail 掩码与良率统计。
+
+    口径（A3，2026-11-30）：**NaN / ±inf 读数既不是 pass 也不是 fail，只从分母
+    剔除**。旧写法让 NaN（比较恒 False）冒充 pass、让 ±inf（``> max`` / ``< min``）
+    冒充 fail——两个方向都是把「没有有效读数」当成判定。现在：
+
+    * ``fail_mask`` 只标记「有限且越界」的 die；
+    * ``total`` = 至少有一次有效判定的 die 数。选中参数时 = 该参数有限的行；
+      全局判定时 = **至少一个**有规格限的列给出有限读数的行（真实 CP 文件里
+      «每一列都有限» 会被稀疏列整片清零，实测 15103 颗 die 全被剔除）；
+      一个有限读数都没有的 die（全缺失/全 inf）不进分母；
+    * ``pass_count = total - fail_count``，``yield_pct`` 的分母是 ``total``。
+
+    ``metadata`` 缺省/无规格限时退回旧语义（不越限、全量计数）——那是「没有判据」
+    而不是「有判据但读数缺失」。
+    """
     fail_mask = false_mask(df.index)
+    judged_mask = pd.Series(True, index=df.index, dtype=bool)
+    saw_limit_col = False
     if selected_param and selected_param in df.columns and metadata:
         # ensure_numeric（不 dropna）保留全长与原索引，同时把 bool 转 float、
         # 无法转换的转 NaN；filter_finite 会掉行，不能用于构造全长掩码。
         data_series = ensure_numeric(df, selected_param)
+        finite = pd.Series(
+            finite_values(data_series.to_numpy(dtype=float)), index=df.index)
         lower_limit, upper_limit = resolve_spec_limits(metadata, selected_param)
-        fail_mask = _limit_fail_mask(data_series, lower_limit, upper_limit)
+        fail_mask = _limit_fail_mask(
+            data_series, lower_limit, upper_limit) & finite
+        judged_mask = finite
     else:
         if metadata and 'mins' in metadata and 'maxs' in metadata:
             for col in df.columns:
@@ -209,13 +237,21 @@ def compute_wafer_fail_data(df: pd.DataFrame, metadata: Optional[Dict] = None,
                 if col not in metadata['mins'] or col not in metadata['maxs']:
                     continue
                 data_series = ensure_numeric(df, col)
+                finite = pd.Series(
+                    finite_values(data_series.to_numpy(dtype=float)),
+                    index=df.index)
                 lower_limit, upper_limit = resolve_spec_limits(metadata, col)
-                fail_mask = fail_mask | _limit_fail_mask(
-                    data_series, lower_limit, upper_limit)
+                fail_mask = fail_mask | (_limit_fail_mask(
+                    data_series, lower_limit, upper_limit) & finite)
+                # 任一列有限即可判定这颗 die：缺失的列不产生 fail，也不把
+                # 「其他列有读数」的 die 从分母里赶走（按列 AND 会让稀疏列
+                # 把整片晶圆清零）；所有列都缺失/非有限才不判定。
+                judged_mask = finite if not saw_limit_col else (judged_mask | finite)
+                saw_limit_col = True
 
-    total = len(df)
-    pass_count = int((~fail_mask).sum())
+    total = int(judged_mask.sum())
     fail_count = int(fail_mask.sum())
+    pass_count = total - fail_count
     # 6 位小数：对齐项目口径（limits.compute_pass_yield 同为 round(..., 6)），
     # 1/50000 = 0.002% 不因舍入归零（回归：tiny-fail-bar）。
     yield_pct = round((pass_count / total * 100), 6) if total > 0 else 0.0
