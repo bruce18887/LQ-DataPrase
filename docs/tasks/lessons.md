@@ -1301,3 +1301,9 @@
 - **根因③**：`position: sticky; top:0` 吸在 content 盒顶，而 `.content-area` 有 16px 顶部内边距，滚动内容会从这条缝里露出来。**规则**：吸顶元素 `top:-16px` 抵消该内边距，或在容器上补同色遮条。
 - **伴随**：新增 60px 提示条 + 工具栏把第二张图推到 720px 视口以下，e2e 点 ECharts toolbox 的坐标会落到视口外；导出辅助必须先把目标图滚到吸顶栏下方再取 bbox/点击（`spc.spec.ts::exportChartPng`）。
 - **回查**：`frontend/src/pages/analysis/spc/capabilityChartOption.ts`、`imrChartOption.ts`、`components/spc/spc.css`、`e2e/analysis/spc.spec.ts`。
+## 2026-11-30 `TestCase` 里 catch 住 `save()` 的异常不等于处理掉了：`mark_for_rollback_on_error` 会让之后每条查询都 TransactionManagementError
+
+- **现象**：给登录失败分支补 `User.NotUpdated` 兜底（返回 401 而不是 500）时，红跑起来像"修坏了"——视图自己的 audit INSERT 和后续断言全抛 `TransactionManagementError: An error occurred in the current transaction. You can't execute queries until the end of the 'atomic' block.`
+- **根因**：`Model.save()` 外层包着 `transaction.mark_for_rollback_on_error()`，异常一冒出来就把当前事务标成 needs_rollback；`TestCase` 每条用例跑在自己的 atomic 块里，所以 except 只是"接住了异常"，块已经废了。生产登录是 autocommit（`ATOMIC_REQUESTS` 关），处理本身没问题。
+- **规则**：测「捕获写库异常后还要继续查库」的用例必须用 `TransactionTestCase`，并在用例里自证环境（本次留了 `assertFalse(in_atomic_block)`）；仓内同根因的既有样板是 `apps/common/tests_audit_writer.py` 的 `WriterAutocommitShapeTests`。判读顺序：红得像"修复本身坏了"时先怀疑测试事务边界，别去改产品代码。
+- **同批第二条**：DRF 里"声明了但不在 `Meta.fields`"的字段是在**首次访问 `.fields`** 时抛 `AssertionError`，不是构造期——写注释别说"构造期"；而 `SerializerMethodField` 天生 `read_only=True`，压根进不了 `validated_data`，拿它验"非具体字段漏进 update_fields"会验不到东西（MUTATION 1b 全绿就是证据）。
