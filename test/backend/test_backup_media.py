@@ -1,21 +1,30 @@
 """media 备份命令（OPS-02）：全量 media、排除 temp、轮转、dry-run。
 
+OPS-6 追加：备份自持 media 协调锁（持锁期间别线程取锁必须失败）、发布后写
+``backup-media-latest.json``（``archive_name``/``archive_sha256``/``created_at``），
+失败时不产出 latest。
+
 runner: ``manage.py test test.backend.test_backup_media``
 """
 
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
 import tarfile
 import tempfile
+import threading
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase, override_settings
+
+from apps.common.media_coordinator import MediaLockTimeout, media_guard
 
 
 class BackupMediaTests(SimpleTestCase):
@@ -161,3 +170,122 @@ class BackupMediaTests(SimpleTestCase):
     def test_backup_media_is_an_offline_command(self):
         from apps.jobs.apps import _is_offline_command
         self.assertTrue(_is_offline_command(['manage.py', 'backup_media']))
+
+    # ------------------------------------------------------------------
+    # OPS-6：media 协调锁 + backup-media-latest.json
+    # ------------------------------------------------------------------
+
+    def _probe_lock_from_other_thread(self, timeout=0.2):
+        """另一线程尝试拿 media 锁；返回 {'acquired': bool, 'error': 异常或 None}。
+
+        必须换线程：media_guard 同线程重入是免费的，主线程自己探自己永远「拿到」。
+        """
+        result = {}
+
+        def probe():
+            try:
+                with media_guard(timeout=timeout):
+                    result['acquired'] = True
+            except MediaLockTimeout as exc:
+                result['acquired'] = False
+                result['error'] = exc
+        thread = threading.Thread(target=probe)
+        thread.start()
+        thread.join(timeout=10)
+        return result
+
+    def test_backup_holds_media_lock_during_tar(self):
+        """tar 打开（= 开始扫描 media 树）时，别线程拿 media 锁必须超时失败。"""
+        probes = []
+        probe = self._probe_lock_from_other_thread
+
+        class FakeTar:
+            def __init__(self, name, *args, **kwargs):
+                self._name = name
+
+            def __enter__(self):
+                # 注意：这里的 self 是 FakeTar，测试方法的外层 self 只能走闭包。
+                probes.append(probe())
+                return self
+
+            def __exit__(self, *exc_info):
+                return False
+
+            def add(self, *args, **kwargs):
+                pass
+
+        def fake_open(name, *args, **kwargs):
+            # 真命令之后要 _sha256(tmp) + os.replace(tmp, archive)，tmp 必须存在
+            Path(name).write_bytes(b'fake-archive-bytes')
+            return FakeTar(name)
+
+        with mock.patch.object(tarfile, 'open', fake_open):
+            self._run()
+        self.assertEqual(len(probes), 1)
+        self.assertFalse(probes[0].get('acquired'),
+                         '备份打包期间别的写入者拿到了 media 锁')
+        self.assertIsInstance(probes[0].get('error'), MediaLockTimeout)
+
+    def test_lock_timeout_surfaces_as_command_error(self):
+        """主线程持锁时命令等不到锁：CommandError（非零退出 + 一句话原因），
+        而不是静默跳过或半截归档。"""
+        errors = []
+
+        def run():
+            try:
+                self._run()
+            except CommandError as exc:
+                errors.append(str(exc))
+
+        with mock.patch(
+                'apps.common.management.commands.backup_media'
+                '.BACKUP_LOCK_TIMEOUT', 0.2), \
+                media_guard():  # 主线程持锁；命令线程拿不到
+            thread = threading.Thread(target=run)
+            thread.start()
+            thread.join(timeout=30)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn('media 协调锁等待超时', errors[0])
+        self.assertEqual(self._archives(), [])
+
+    def test_writes_backup_media_latest_json(self):
+        self._run()
+        latest_path = self.dest / 'backup-media-latest.json'
+        self.assertTrue(latest_path.is_file())
+        latest = json.loads(latest_path.read_text(encoding='utf-8'))
+        archives = self._archives()
+        self.assertEqual(len(archives), 1)
+        self.assertEqual(latest['archive_name'], archives[0].name)
+        self.assertEqual(
+            latest['archive_sha256'],
+            hashlib.sha256(archives[0].read_bytes()).hexdigest())
+        # ISO8601 可解析（backup_all 的 manifest 直接透传不了它，但键必须在）
+        self.assertIsNotNone(datetime.fromisoformat(latest['created_at']))
+
+    def test_second_run_latest_json_points_to_newest_archive(self):
+        self._run()
+        names_before = {p.name for p in self._archives()}
+        self._run()
+        latest = json.loads(
+            (self.dest / 'backup-media-latest.json').read_text(encoding='utf-8'))
+        self.assertNotIn(latest['archive_name'], names_before)
+        self.assertTrue((self.dest / latest['archive_name']).is_file())
+
+    def test_failed_backup_writes_no_latest(self):
+        """latest.json 只在归档发布成功后出现：轮转/校验失败路径不留悬指针。"""
+        with mock.patch('apps.common.management.commands.backup_media._sha256',
+                        side_effect=OSError('disk full')):
+            with self.assertRaises(CommandError):
+                self._run()
+        self.assertFalse((self.dest / 'backup-media-latest.json').exists())
+
+    def test_dry_run_does_not_touch_lock_or_latest(self):
+        """dry-run 一个字节都不写（含锁文件本身）：它必须能在「有人正持锁」时跑。"""
+        with media_guard():
+            out = self._run(dry_run=True)
+        self.assertIn('dry-run', out)
+        self.assertFalse((self.dest / 'backup-media-latest.json').exists())
+
+    def test_backup_all_is_an_offline_command(self):
+        from apps.jobs.apps import _is_offline_command
+        self.assertTrue(_is_offline_command(['manage.py', 'backup_all']))

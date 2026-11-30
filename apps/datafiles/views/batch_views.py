@@ -2,7 +2,6 @@
 
 import logging
 import os
-import shutil
 
 from django.db import transaction
 from rest_framework import status
@@ -29,6 +28,7 @@ from ._helpers import (
 )
 from .import_coordinator import import_or_refresh_file, import_owner_lock, import_path_lock
 from .import_options import parse_import_options
+from .media_publish import remove_media_dir
 
 logger = logging.getLogger(__name__)
 
@@ -292,8 +292,10 @@ class BatchDirDeleteView(APIView):
             if combination is not None:
                 combination.delete()
 
-        # Delete directory from disk (outside transaction to avoid long locks)
-        shutil.rmtree(dir_path, ignore_errors=True)
+        # Delete directory from disk (outside transaction to avoid long locks;
+        # OPS-6: rmtree itself runs inside media_guard so a backup can never
+        # catch the batch directory half-deleted).
+        remove_media_dir(dir_path, context='batch dir delete')
         evict_parse_cache_for_paths(touched_paths)
 
         return Response({
@@ -347,8 +349,8 @@ class SubBatchDeleteView(APIView):
             deleted_combination = remove_empty_batch_combination(
                 request.user, batch_name)
 
-        # Delete sub-batch directory from disk
-        shutil.rmtree(sub_batch_dir, ignore_errors=True)
+        # Delete sub-batch directory from disk (OPS-6: guarded rmtree, 同批删)
+        remove_media_dir(sub_batch_dir, context='sub-batch dir delete')
         evict_parse_cache_for_paths(touched_paths)
 
         return Response({

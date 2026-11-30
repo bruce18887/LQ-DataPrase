@@ -23,6 +23,7 @@ import time
 
 from django.utils import timezone
 
+from apps.common.media_coordinator import media_guard
 from apps.datafiles.views._helpers import _user_upload_dir
 from apps.jobs.models import Job
 from apps.sftp import cache, downloads as sftp_downloads
@@ -96,7 +97,13 @@ def run_sftp_download(task: dict) -> dict:
 
     upload_dir = _user_upload_dir(user, 'batch')
     local_dir = os.path.join(upload_dir, dir_name)
-    os.makedirs(local_dir, exist_ok=True)
+    # OPS-6：批次目录的建立也是 media 树变更（备份拍到「空批次目录」虽无害，
+    # 但目录/文件的存在性应与后续逐文件发布同属受锁序列）。逐文件的
+    # part→发布在 download_dir_events 内已持 media 锁，这里只补 makedirs。
+    # 锁超时 → MediaLockTimeout 逸出 → 作业 runner 记 error（含「稍后重试」文案），
+    # 不是静默跳过。
+    with media_guard(context='sftp job dir'):
+        os.makedirs(local_dir, exist_ok=True)
 
     errors: list = []
     done_event: dict = {}

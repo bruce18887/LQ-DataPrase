@@ -11,9 +11,16 @@
 归档先写同目录 ``<名>.tmp``、校验后 ``os.replace`` 定稿，失败清 tmp：中途失败留下的
 半成品能正常 ``tarfile.open``（``TarFile.__exit__`` 仍会写 EOF 块），按名字轮转又永远
 认不出它坏了，于是坏档会一直占 ``keep`` 槽位——与 ``backup.vacuum_into`` 同一条纪律。
+
+OPS-6：tar 扫描/打包/发布/轮转整段自持 ``media_guard``（上传发布、ZIP 解压、SFTP
+发布、combine 移动、删除清理都在锁的另一侧排队），备份不再能拍到半写树。单独运行
+等锁超时**报错退出**（绝不被静默跳过），``backup_all`` 同线程重入外层锁所以不受影响。
+发布成功后写 ``backup-media-latest.json``（``archive_name``/``archive_sha256``/
+``created_at``），供 ``backup_all`` 拼同代 manifest。持锁段只碰文件系统，不碰 DB。
 """
 
 import hashlib
+import json
 import os
 import tarfile
 from datetime import datetime, timezone
@@ -22,8 +29,13 @@ from pathlib import Path
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
+from apps.common.media_coordinator import MediaLockTimeout, media_guard
+
 
 DEFAULT_KEEP = 7
+#: 备份命令的锁预算（秒）：备份是调度型批处理，值得等一次写入高峰；
+#: 比交互路径的 30s 默认宽得多。backup_all 用同值包整轮。
+BACKUP_LOCK_TIMEOUT = 600
 
 
 def _sha256(path: Path) -> str:
@@ -94,6 +106,18 @@ class Command(BaseCommand):
         except OSError as exc:
             raise CommandError(f'备份目录创建失败（{dest}）：{exc}')
 
+        try:
+            # OPS-6：整段 tar 扫描/发布/轮转在 media 锁内。锁内只碰文件系统
+            # （media_coordinator 规则 2：段内不开 DB 事务、不取导入锁）。
+            with media_guard(timeout=BACKUP_LOCK_TIMEOUT, context='backup_media'):
+                self._backup(media, dest, keep, stamp)
+        except MediaLockTimeout as exc:
+            raise CommandError(
+                f'media 协调锁等待超时（{exc.timeout:.0f}s，备份/批量写入占用中）：'
+                f'{exc.lock_path}')
+
+    def _backup(self, media, dest, keep, stamp):
+        """锁内的实际备份体（单独成函数只为把 with 缩进留在 handle 一层）。"""
         archive = _next_archive_path(dest, stamp)
         tmp = archive.with_name(archive.name + '.tmp')
 
@@ -114,6 +138,17 @@ class Command(BaseCommand):
             except OSError:
                 pass
             raise CommandError(f'media 备份失败（上一份备份保持不动）：{exc}')
+
+        # OPS-6：发布成功后写 latest.json（backup_all 的同代 manifest 靠它，
+        # 键名 archive_name/archive_sha256/created_at 与计划一致）。同样 tmp+replace。
+        latest = dest / 'backup-media-latest.json'
+        latest_tmp = latest.with_name(latest.name + '.tmp')
+        latest_tmp.write_text(json.dumps({
+            'archive_name': archive.name,
+            'archive_sha256': digest,
+            'created_at': datetime.now(timezone.utc).isoformat(),
+        }, indent=2, ensure_ascii=False), encoding='utf-8')
+        os.replace(latest_tmp, latest)
 
         candidates = [p for p in dest.glob('media-*.tar.gz')
                       if p != archive and p.is_file()]

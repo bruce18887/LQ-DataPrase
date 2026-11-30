@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.common.errors import error_response
+from apps.common.media_coordinator import media_guard
 from apps.datafiles.combination_service import (
     ensure_batch_combination,
     normalize_batch_name,
@@ -72,6 +73,10 @@ class CombineFilesView(APIView):
                 'combined': 0, 'batch_name': batch_name, 'files': [],
             })
 
+        # OPS-6：物理移动整段持 media 锁（DB 事务已在锁外提交——本仓 atomic()
+        # 是 IMMEDIATE 起手，把事务包进 media 段会与「持写锁等 media」的调用点
+        # 构成 ABBA 死锁，见 media_coordinator 模块头）。备份因此只会拍到
+        # 「全未动」或「全动完」两种树状态。
         updated = []
         with transaction.atomic():
             try:
@@ -93,14 +98,15 @@ class CombineFilesView(APIView):
                 ])
                 updated.append(datafile)
 
-        for datafile, src, target, _name, _src_dir in plans:
-            try:
-                shutil.move(src, target)
-            except OSError:
-                logger.warning(
-                    'combine: file move failed after DB commit, df id=%s src=%s target=%s',
-                    datafile.pk, src, target, exc_info=True,
-                )
+        with media_guard(context='combine move'):
+            for datafile, src, target, _name, _src_dir in plans:
+                try:
+                    shutil.move(src, target)
+                except OSError:
+                    logger.warning(
+                        'combine: file move failed after DB commit, df id=%s src=%s target=%s',
+                        datafile.pk, src, target, exc_info=True,
+                    )
 
         if updated:
             evict_parse_cache_for_paths(
@@ -158,15 +164,17 @@ class UncombineFilesView(APIView):
             for batch_name in batch_names:
                 remove_empty_batch_combination(request.user, batch_name)
 
-        for datafile, src, target, _name, src_dirname in plans:
-            try:
-                shutil.move(src, target)
-                _remove_empty_dirs_up_to(src_dirname, batch_base)
-            except OSError:
-                logger.warning(
-                    'uncombine: file move failed after DB commit, df id=%s src=%s target=%s',
-                    datafile.pk, src, target, exc_info=True,
-                )
+        # OPS-6：同 combine——移动 + 空目录摘除整段进 media 锁，事务留在锁外。
+        with media_guard(context='uncombine move'):
+            for datafile, src, target, _name, src_dirname in plans:
+                try:
+                    shutil.move(src, target)
+                    _remove_empty_dirs_up_to(src_dirname, batch_base)
+                except OSError:
+                    logger.warning(
+                        'uncombine: file move failed after DB commit, df id=%s src=%s target=%s',
+                        datafile.pk, src, target, exc_info=True,
+                    )
 
         if moved:
             evict_parse_cache_for_paths(

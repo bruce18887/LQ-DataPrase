@@ -278,6 +278,14 @@ systemctl start lqdp-backup-media.service
 journalctl -u lqdp-backup-media.service --no-pager   # 看到 [backup_media] 才算数
 ```
 
+OPS-6 起备份的**单一入口是 `backup_all`**：`lqdp-backup.service` 已在同一把
+`BASE_DIR/.media-coordinator.lock` 里依次跑 backup_db + backup_media，并写
+`backup-all-latest.json` 把两个产物绑成同代；media 写入（上传发布/解压/落盘/删除）在同一把锁上排队，
+等锁超时对 API 答 503（`code=server_busy`、`detail.reason=media_lock`）。上面
+`lqdp-backup-media.service/.timer` 模板已标 **DEPRECATED**：新装机器不要再 enable，
+已装的切换后执行一次 `systemctl disable --now lqdp-backup-media.timer`；unit 文件与
+旧平铺备份按 1.0 修复总计划 §6 的共存约定保留至少一个保留周期，恢复演练确认无误后再清理。
+
 作业产物清理用同一形态的 oneshot timer：`deploy/lqdp-prune-jobs.service` + `.timer`（见 §4.4-6）。
 
 - **没做过恢复演练的备份等于没有备份**。
@@ -635,7 +643,7 @@ journalctl -u lqdp -n 50 --no-pager          # 应看到优雅关闭，不是 tr
 
 ### 9.4 升级与回滚
 
-1. 备份：`systemctl start lqdp-backup.service` + `systemctl start lqdp-backup-media.service`，确认两个 `journalctl` 都有成功行。
+1. 备份：`systemctl start lqdp-backup.service`（OPS-6 起即 `backup_all`，库+media 同代；已停用旧 media timer 的机器无需再 start `lqdp-backup-media.service`），确认 `journalctl` 有 `[backup_all] 同代备份完成` 行。
 2. 停服：`systemctl stop lqdp`。
 3. 代码：`git fetch && git merge --ff-only origin/master`（或部署包解压）；载入环境后查迁移：
    `set -a; . /etc/lqdp/server.env; set +a`，`cd /srv/lqdp-src && .venv/bin/python manage.py migrate --check`

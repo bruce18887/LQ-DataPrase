@@ -52,6 +52,7 @@ from ._duplicate_files import (
     InvalidKeepSelection,
 )
 from .browse_locate import resolve_locate_index
+from .media_publish import delete_orphaned_disk_files
 
 logger = logging.getLogger(__name__)
 
@@ -473,26 +474,15 @@ class DataConsistencyCheckView(APIView):
         })
 
     def _delete_orphaned_disk(self, user, action):
-        # Delete disk files not in database (scanner = same set as GET)
+        # Delete disk files not in database (scanner = same set as GET).
+        # OPS-6：删除 + 空目录扫尾整段是一个 media 临界区（实现见
+        # .media_publish.delete_orphaned_disk_files，本文件 594 行贴 600 闸，
+        # 临界区内联写法会撞行数闸——先外移再接线）。
         batch_base = _user_upload_dir(user, 'batch')
-
-        deleted_count = 0
-        for fp, _batch_name, _sub_batch in _scan_orphaned_disk(user):
-            try:
-                os.remove(fp)
-                deleted_count += 1
-            except OSError:
-                pass
-
-        # Clean up empty directories
-        for root, dirs, _files in os.walk(batch_base, topdown=False):
-            for d in dirs:
-                dir_path = os.path.join(root, d)
-                try:
-                    if not os.listdir(dir_path):
-                        os.rmdir(dir_path)
-                except OSError:
-                    pass
+        deleted_count = delete_orphaned_disk_files(
+            [fp for fp, _batch_name, _sub_batch in _scan_orphaned_disk(user)],
+            batch_base,
+        )
 
         return Response({
             'status': 'ok',

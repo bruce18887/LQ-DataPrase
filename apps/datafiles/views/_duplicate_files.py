@@ -192,8 +192,13 @@ def _delete_duplicate_files(user, keep_ids=()):
             # 路径在这里自己解析一次：`unlinked` 为 None 时分不出「本来就没有」与
             # 「remove() 失败」，而 DF 行已经 delete()，之后再也拿不到这个信息。
             path = resolve_file_path(df.file_path)
+            # OPS-6：删文件（media 临界区）**挪到 atomic() 之外**——本仓
+            # transaction.atomic() 是 IMMEDIATE 起手（进来即持写锁），持写锁再等
+            # media 会在一次备份期间把全库写者钉进 30s busy 队列。行删除照旧
+            # 各自一个短事务；失败形状不变（行没删掉、文件已走 = 既有
+            # missing-file 孤儿形态，由一致性检查收敛）。
+            unlinked = _delete_datafile_file_only(df)
             with transaction.atomic():
-                unlinked = _delete_datafile_file_only(df)
                 df.delete()
             deleted_paths.append(unlinked)
             if os.path.exists(path):

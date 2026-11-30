@@ -17,6 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.common.errors import error_response
+from apps.common.media_coordinator import media_guard
 from apps.datafiles.models import DataFile
 from apps.datafiles.serializers import (
     DataFileListSerializer, DataFileSerializer, normalize_tags,
@@ -236,9 +237,13 @@ class DataFileViewSet(
         # Owner-scoped: only the requesting user's files are ever touched.
         qs = DataFile.objects.filter(owner=request.user, id__in=ids)
         touched_paths = []
-        for datafile in qs:
-            # 同上：交回的是**真 unlink 掉的那条路径**，盘上没文件时是 None（淘汰函数滤掉）
-            touched_paths.append(_delete_datafile_file_only(datafile))
+        # OPS-6：整批文件删除收成**一个** media 临界区（段内只有文件动作——helper
+        # 的逐文件 media_guard 同线程重入是免费的；`qs.delete()` 的写事务留在锁外，
+        # 见 media_coordinator 规则 2）。备份因此拍不到「删了一半」的批量。
+        with media_guard(context='bulk file delete'):
+            for datafile in qs:
+                # 同上：交回的是**真 unlink 掉的那条路径**，盘上没文件时是 None（淘汰函数滤掉）
+                touched_paths.append(_delete_datafile_file_only(datafile))
         deleted_count = qs.count()
         qs.delete()
         # 残留（刻意不防，只点名）：淘汰集合来自遍历 `qs` 那一遍，而 `qs.delete()` 先

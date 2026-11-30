@@ -13,6 +13,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.common.exceptions import UnsafeUsernameError
+from apps.common.media_coordinator import media_guard
 from apps.common.usernames import is_safe_username
 from apps.datafiles.combination_service import (
     ensure_batch_combination,
@@ -119,7 +120,13 @@ def parse_file_meta(file_path):
 
 
 def _stage_single_upload(uploaded_file, file_path):
-    """Receive and parse beside the destination, then atomically replace it."""
+    """Receive and parse beside the destination, then atomically replace it.
+
+    OPS-6：staging 写与解析都在 media 锁外（大文件解析要数秒），只有让最终路径
+    「一步到位」的 ``os.replace`` 进锁——备份因此永远拍不到最终名下的半截文件。
+    调用方（``FileUploadView``）已持 owner/path 导入锁，media 只做最内层，
+    锁序见 ``apps/common/media_coordinator.py``。
+    """
     fd, temp_path = tempfile.mkstemp(
         prefix='.upload-', suffix='.tmp', dir=os.path.dirname(file_path),
     )
@@ -129,7 +136,8 @@ def _stage_single_upload(uploaded_file, file_path):
             for chunk in uploaded_file.chunks():
                 dest.write(chunk)
         parsed = parse_file_meta(temp_path)
-        os.replace(temp_path, file_path)
+        with media_guard(context='upload publish'):
+            os.replace(temp_path, file_path)
         return parsed
     finally:
         if os.path.exists(temp_path):
@@ -272,6 +280,12 @@ def _delete_datafile_file_only(datafile):
     directories are cleaned upward, stopping at MEDIA_ROOT; ``_user_upload_dir``
     recreates its own dirs on demand, so this is safe.
 
+    OPS-6：删除与向上摘空整段在 ``media_guard`` 里跑（见
+    ``media_publish.remove_media_files``），备份因此拍不到「删一半」的树。
+    调用方**不得**在开着的 ``transaction.atomic()`` 里调本函数（IMMEDIATE 写锁 +
+    等 media = 把全库写者钉进排队）；``_delete_duplicate_files`` 已按
+    「先删文件再开短事务删行」重排。跨文件的半程状态由一致性检查收敛。
+
     Returns the ``resolve_file_path`` result **only when this call really
     unlinked the file**, otherwise ``None`` (file already gone, or ``os.remove``
     raised and the ``OSError`` was swallowed). Callers feed that value straight
@@ -282,26 +296,10 @@ def _delete_datafile_file_only(datafile):
     argument ② there gives — with no file on disk ``_disk_mtime_ns`` reads 0,
     so no read can rebuild the stale key any more.
     """
+    from .media_publish import remove_media_files
     file_path = resolve_file_path(datafile.file_path)
-    unlinked = False
-    try:
-        if os.path.exists(file_path):
-            os.remove(file_path)
-            unlinked = True
-        parent = os.path.dirname(file_path)
-        root = os.path.normpath(settings.MEDIA_ROOT)
-        while parent and os.path.normpath(parent) != root:
-            try:
-                if os.path.isdir(parent) and not os.listdir(parent):
-                    os.rmdir(parent)
-                else:
-                    break
-            except OSError:
-                break
-            parent = os.path.dirname(parent)
-    except OSError:
-        pass
-    return file_path if unlinked else None
+    unlinked = remove_media_files([file_path])
+    return unlinked[0] if unlinked else None
 
 
 def _remove_empty_dirs_up_to(start_dir, root):
@@ -472,14 +470,19 @@ def _register_zip_batch_locked(user, zip_file, filename,
     os.makedirs(dest_dir, exist_ok=True)
 
     try:
-        extracted = _safe_extract_zip(zip_file, dest_dir)
+        # OPS-6：解压是把最终名文件逐个写进批次目录的「发布」段，整段持 media 锁
+        # （外层 owner/path 导入锁已持有，方向合规）；每个 CSV 的解析/登记留在
+        # 锁外——持锁时长只覆盖解压 IO，不覆盖逐文件 parse。
+        with media_guard(context='zip extract'):
+            extracted = _safe_extract_zip(zip_file, dest_dir)
     except zipfile.BadZipFile:
         return [], f'压缩包 {filename} 已损坏，无法解压'
 
     csv_paths = [p for p in extracted if _is_data_csv(os.path.basename(p))]
     if not csv_paths:
         if not dir_existed:
-            shutil.rmtree(dest_dir, ignore_errors=True)
+            with media_guard(context='zip cleanup'):
+                shutil.rmtree(dest_dir, ignore_errors=True)
         return [], f'压缩包 {filename} 内未找到 CSV 数据文件'
 
     from .import_coordinator import import_or_refresh_file

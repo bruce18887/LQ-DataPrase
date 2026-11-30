@@ -1,5 +1,14 @@
 [Unit]
-Description=LQ-DataPrase media 每日备份
+Description=LQ-DataPrase media 每日备份【已弃用，见下】
+
+# DEPRECATED（OPS-6，2026-11-30）：media 备份已并入 lqdp-backup.service 的
+# `backup_all`（库 + media 同锁同代，03:30 一次跑完）。本 timer 保留文件本体
+# 是为了回滚与旧归档共存一个保留周期（master plan §6），新装机器**不要**再
+# enable 它。已在跑的机器切换命令（一次性）：
+#   systemctl disable --now lqdp-backup-media.timer
+# 回滚：
+#   systemctl enable --now lqdp-backup-media.timer
+#   （lqdp-backup.service 的 ExecStart 同时换回 backup_db，见其注释）
 
 [Timer]
 OnCalendar=*-*-* 03:50:00

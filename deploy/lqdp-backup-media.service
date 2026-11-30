@@ -1,5 +1,19 @@
 [Unit]
-Description=LQ-DataPrase media 备份（一次性）
+Description=LQ-DataPrase media 备份（一次性）【已弃用，见下】
+
+# DEPRECATED（OPS-6，2026-11-30）：media 备份已并入 `backup_all`——单独跑
+# backup_media 拍到的归档与 lqdp-backup.timer 的库快照**不同代**（这正是 D14）。
+# 本 unit 暂时保留可运行：旧媒体归档链要按 master plan §6 与新目录共存至少一个
+# 保留周期，且它是回滚路径（下面两步反过来即恢复旧行为）。
+# 切换（每台装了 lqdp-backup-media 的机器执行一次）：
+#   systemctl daemon-reload                       # lqdp-backup.service 已改为 backup_all
+#   systemctl disable --now lqdp-backup-media.timer
+# 回滚：
+#   systemctl enable --now lqdp-backup-media.timer
+#   并把 lqdp-backup.service 的 ExecStart 换回 `manage.py backup_db --dest ...`
+# 共存保留周期内两侧轮转仍互相咬合：media-*.tar.gz 由本命令与 backup_all 共同
+# 轮转（同一 glob），不会翻倍占盘；但 03:30/03:50 各出一只会把 7 份的实际天数
+# 砍半，切换后请尽快执行上面的 disable。
 
 [Service]
 Type=oneshot

@@ -28,6 +28,11 @@ from apps.datafiles.combination_service import (
 )
 from apps.datafiles.views._helpers import _safe_batch_dir, _user_upload_dir
 from apps.datafiles.views.import_coordinator import register_import_row
+from apps.datafiles.views.media_publish import (
+    discard_media_part,
+    publish_media_part,
+)
+from apps.common.media_coordinator import MediaLockTimeout
 
 from . import pool
 from .local_paths import remove_partial as _remove_partial
@@ -169,6 +174,24 @@ class DirDownloadTimeout(TimeoutError):
     """目录下载整体超时：中止整个 SSE 流（不再逐文件重试）。"""
 
 
+# OPS-6：SFTP 传输写 ``<最终名>.part``，完成后在 media 锁内一次 ``os.replace``
+# 发布。传输（网络、可达分钟级）留在锁外，备份拍到的最终名下永远是完整文件；
+# 中途失败/断开清理的是 part（既有 *_partial 断言语义不变——最终名从头到尾没出现
+# 过半截文件）。``download_dir_events`` 把 MediaLockTimeout 当**全局中止**处理：
+# 备份能占锁到分钟级，逐文件各等 30s 只会把一次目录下载拖成挂死。
+PART_SUFFIX = '.part'
+
+
+def _publish_part(part_path, final_path, context):
+    """锁内发布 + 失败清理。返回 True=已落到最终名；False=已清理 part 并发布失败。"""
+    try:
+        publish_media_part(part_path, final_path, context=context)
+        return True
+    except MediaLockTimeout:
+        discard_media_part(part_path)
+        return False
+
+
 def clamp_timeout(value):
     """钳位用户传入的超时（秒）到 [30, 3600]，非法输入回退默认 600。"""
     try:
@@ -252,6 +275,7 @@ def download_file_events(sftp, user, remote_path, file_path, timeout_sec):
     invalidate 池里可能已失效的连接。
     """
     filename = os.path.basename(remote_path)
+    part_path = file_path + PART_SUFFIX
     start = time.time()
     deadline = start + timeout_sec
     bytes_done = 0
@@ -268,7 +292,7 @@ def download_file_events(sftp, user, remote_path, file_path, timeout_sec):
         total_bytes = sftp.stat(remote_path).st_size or 0
 
         with channel_timeout(sftp, timeout_sec):
-            with open(file_path, 'wb') as local:
+            with open(part_path, 'wb') as local:
                 chunk_iter = iter_remote_chunks(sftp, remote_path)
                 while True:
                     # 先查 deadline 再读：传输停滞（一次 read 即超时）也要先
@@ -303,14 +327,22 @@ def download_file_events(sftp, user, remote_path, file_path, timeout_sec):
     except GeneratorExit:
         # 客户端中途断开：连接状态不可靠，重建连接
         pool.invalidate(user.id)
-        _remove_partial(file_path)
+        _remove_partial(part_path)
         raise
     except Exception as e:
         pool.invalidate(user.id)
-        _remove_partial(file_path)
+        _remove_partial(part_path)
         yield {
             'event': 'error',
             'message': str(e) or e.__class__.__name__,
+        }
+        return
+
+    # OPS-6：传输只写 part，成功后在 media 锁内原子发布（备份拍不到半截最终名文件）。
+    if not _publish_part(part_path, file_path, 'sftp publish'):
+        yield {
+            'event': 'error',
+            'message': '数据备份/批量写入占用 media 协调锁，发布超时，请稍后重试',
         }
         return
 
@@ -403,13 +435,15 @@ def download_dir_events(sftp, user, file_list, local_dir, dir_name, timeout_sec)
                     }
                     continue
                 os.makedirs(os.path.dirname(local_file_path), exist_ok=True)
-                current_partial = local_file_path
+                # OPS-6：写 part、锁内发布（同 download_file_events，见 PART_SUFFIX）
+                part_path = local_file_path + PART_SUFFIX
+                current_partial = part_path
                 pending = False
                 try:
                     if time.time() > deadline:
                         raise DirDownloadTimeout(
                             f'目录下载超时（超过 {timeout_sec} 秒）')
-                    with open(local_file_path, 'wb') as local:
+                    with open(part_path, 'wb') as local:
                         chunk_iter = iter_remote_chunks(sftp, remote_fp)
                         while True:
                             # 先查 deadline 再读（与单文件下载一致）
@@ -428,7 +462,7 @@ def download_dir_events(sftp, user, file_list, local_dir, dir_name, timeout_sec)
                                 yield progress_event(index, rel_path)
                                 pending = False
                                 last_event = now
-                    # 文件已完整写入并关闭：此后的 yield（补偿事件）若客户端
+                    # 文件已完整写入 part 并关闭：此后的 yield（补偿事件）若客户端
                     # 断开，不应再清理该已完成文件（外层 handler 依赖
                     # current_partial 判断待清理的半截文件）
                     current_partial = None
@@ -436,6 +470,17 @@ def download_dir_events(sftp, user, file_list, local_dir, dir_name, timeout_sec)
                     # 保证「每文件至少一次」更新（文件计数/百分比的最终值）
                     if pending:
                         yield progress_event(index, rel_path)
+                    # OPS-6：media 锁内原子发布 part→最终名。锁被备份占用是
+                    # **全局中止**（逐文件各撞 30s 会把一次目录下载拖成挂死），
+                    # 与 DirDownloadTimeout 同形：报错后 return，不发 done。
+                    if not _publish_part(
+                            part_path, local_file_path, 'sftp dir publish'):
+                        yield {
+                            'event': 'error', 'filename': '',
+                            'message': '数据备份/批量写入占用 media 协调锁，'
+                                       '发布超时，请稍后重试',
+                        }
+                        return
                     success_count += 1
                     # 下载即注册（与单文件/旧目录下载同语义）
                     try:
@@ -448,9 +493,9 @@ def download_dir_events(sftp, user, file_list, local_dir, dir_name, timeout_sec)
                 except DirDownloadTimeout:
                     raise
                 except Exception as e:
-                    # 单文件失败：清理半截文件 + 报错，继续下一文件
+                    # 单文件失败：清理半截 part + 报错，继续下一文件
                     logger.warning(f"SFTP download failed for {remote_fp}: {e}")
-                    _remove_partial(local_file_path)
+                    _remove_partial(part_path)
                     yield {
                         'event': 'error',
                         'filename': os.path.basename(rel_path),

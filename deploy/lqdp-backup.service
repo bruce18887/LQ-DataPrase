@@ -1,5 +1,5 @@
 [Unit]
-Description=LQ-DataPrase 库备份（一次性）
+Description=LQ-DataPrase 同代备份（库+media，一次性）
 
 [Service]
 Type=oneshot
@@ -7,4 +7,10 @@ User=lqdp
 Group=lqdp
 WorkingDirectory=/srv/lqdp-src
 EnvironmentFile=/etc/lqdp/server.env
-ExecStart=/srv/lqdp-src/.venv/bin/python manage.py backup_db --dest /srv/lqdp-backup
+# OPS-6：backup_all 在一把 media 协调锁里依次跑 backup_db + backup_media，
+# 并写 backup-all-latest.json 把两个产物绑成同一代（旧的两条独立 timer 会
+# 拍出不同时间点的 DB/media）。等锁超时即失败退出，journalctl 里有原因行。
+# 回滚（保持旧行为）：ExecStart 换回 `... manage.py backup_db --dest /srv/lqdp-backup`
+# 并恢复 lqdp-backup-media.timer 的 enable，见 lqdp-backup-media.service 注释。
+# --keep-media 7 沿用旧 lqdp-backup-media.service 的保留份数；库侧仍走默认/LQDP_BACKUP_KEEP。
+ExecStart=/srv/lqdp-src/.venv/bin/python manage.py backup_all --dest /srv/lqdp-backup --keep-media 7

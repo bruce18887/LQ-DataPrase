@@ -139,6 +139,9 @@ DEBUG_*.md
 # 启动迁移应用的临时锁文件（system_config._startup_lock 加锁后不删除）
 # 规则生效需文件未被跟踪；此前已入库，已 git rm --cached 摘除，勿再 git add
 /.lqdp_startup.lock
+# OPS-6 media 协调锁（apps/common/media_coordinator.py，运行期常驻 BASE_DIR，
+# 刻意不删除——同 .import-locks 的纪律：删已加锁文件会让等待者锁到不同 inode）
+/.media-coordinator.lock
 # 项目约定不入库目录：真实样例库含内部路径/机台主机名/账号，而仓库是公开的。
 # CI 用的那份是**虚拟化夹具**，住在 test/fixtures/gage/（见下面 `!/test/fixtures/`），
 # 由 scripts/make_gage_ci_fixture.py 从这里的真实文件派生。
