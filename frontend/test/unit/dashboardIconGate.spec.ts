@@ -42,9 +42,13 @@ function uiCodeOf(text: string): string {
  * `▲▼` 在 U+25B2/25BC、`▴▾` 在 U+25B4/25BE（近形，只列前者会放过后者），
  * 而本批要清的 `● ◆` 是 U+25CF/U+25C6，落在 U+25BF **以上**，半段 range 抓不到（closeout 实测）。
  * `■ □ ◀ ▶ ○ ◇` 同块，一并封；U+2500–U+257F 箱线（`─`）不是 UI 出口，由注释剥离规则处理。
+ * 另补两段盲区（Task 3 review M-3）：布莱尔点 U+2800–U+28FF（`⠿` U+28BF，计划点名这里是
+ * 该位最高的豆腐块风险）与 Supplemental Arrows-A U+2900–U+297F（`⤢` U+2922 / `⤡` U+2921，
+ * Task 9 的目标字形）。本域今天用不到它们，但 `TARGETS` 就是 Task 10 换成全站 walk 的那个
+ * 数组——这里的 range 洞会原样变成全站闸的洞。实测 8 个目标文件剥注释后在这两段**零命中**。
  */
 const BAD_GLYPH =
-  /[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{25A0}-\u{25FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{2B00}-\u{2BFF}\u{2139}\u{FE0F}]/u
+  /[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{25A0}-\u{25FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{2800}-\u{28FF}\u{2900}-\u{297F}\u{2B00}-\u{2BFF}\u{2139}\u{FE0F}]/u
 
 /** 图标位的两种合规写法（同 Task 2 定稿的匹配器）：字面 `<X />` 或带冒号的 `<component :is="X"`。 */
 function iconForm(icon: string): RegExp {
@@ -94,6 +98,19 @@ function buttonLabels(code: string): string[] {
   return [...code.matchAll(/<el-button\b[^>]*>([\s\S]*?)<\/el-button>/g)].map((m) =>
     visibleText(m[1]),
   )
+}
+
+/**
+ * 取一条 CSS 规则里 `color: var(--text…)` 的**强弱序号**：序号越小对比越高——
+ * `design-tokens.css:63`（light）实测 `--text` slate-800 > `--text-2` slate-500 >
+ * `--text-3` slate-400，`:107`（night）同序；无序号的 `--text` 记作 1。
+ * 规则里没有该形状的 token 声明就返回 null（硬编码色值不算走 token）。
+ * 前置断言用 lookbehind 排除 `background-color`。
+ */
+function textTier(rule: string): number | null {
+  const m = /(?<![-\w])color:\s*var\(--text(?:-(\d+))?\)/.exec(rule)
+  if (!m) return null
+  return m[1] ? Number(m[1]) : 1
 }
 
 /**
@@ -341,12 +358,18 @@ describe('脚本里的字形出口', () => {
     }
     // 出口形态不钉死自闭合：`<TierMark … />` 与 `<TierMark …>` 乃至 Global Constraint 4
     // 认可的 `<component :is="TierMark">` 都算接上，只钉「字符串没接组件」这个偷懒终态。
-    const rendered = [
-      ...code.matchAll(/<TierMark\b[^>]*?(?:\/>|>)|<component\b[^>]*:is="\s*TierMark\s*"/g),
-    ]
-    expect(rendered.length, '模板里没有 <TierMark> 出口（图例只删了字符没接图标）').toBeGreaterThan(
-      0,
-    )
+    // 且必须**两个渲染点各自**都有出口：档位图例在色带（`.cpk-strip`）和下方图例行
+    // （`.cpk-legend`）各出现一次，旧写法 `toBeGreaterThan(0)` 只靠色带就能满足，
+    // 把图例行改回纯文本照样绿（Task 3 review M-5，实测删掉 :29 那颗仍是 57 passed）。
+    const tierMarkHere = /<TierMark\b[^>]*?(?:\/>|>)|<component\b[^>]*:is="\s*TierMark\s*"/
+    for (const cls of ['cpk-strip', 'cpk-legend']) {
+      const block = innerOf(uiCodeOf(code), cls, 'div')
+      expect(block, `找不到 .${cls} 区块（结构变了这条要跟着改）`).toBeTruthy()
+      expect(
+        block!,
+        `.${cls} 里没有 <TierMark> 出口（图例只删了字符没接图标）`,
+      ).toMatch(tierMarkHere)
+    }
   })
 
   it('UphCard 的告警文案：⚠ 属内容，删字形留文字', () => {
@@ -400,7 +423,13 @@ describe('e2e 断言不再按 emoji 前缀取名（Global Constraint 2 同批改
 
   it('负向那条改钉「全批次汇总」这个语义锚点，而不是靠 emoji 区分', () => {
     const src = read(SPEC_DASH)
-    expect(src, '旧环形图的守卫被整条删掉了').toContain('全批次汇总')
+    // 钉**断言形状**而不是那四个字：`全批次汇总` 在 :9/:27/:29 的注释里也出现，
+    // `toContain('全批次汇总')` 在整条守卫被删掉后照样绿（Task 3 review I-1，实测
+    // 删掉 :30 那行仍是 57 passed）。真正要保住的是「按这个锚点取元素并断言计数为 0」。
+    expect(
+      src,
+      '旧环形图的守卫被整条删掉了（文案只在注释里出现不算守卫）',
+    ).toMatch(/getByText\(\/全批次汇总\/\)\)\s*\.toHaveCount\(0\)/)
     expect(src).not.toMatch(/🔴/)
   })
 })
@@ -431,19 +460,38 @@ describe('双主题红线', () => {
    * 撞到的那两处：`.trend-divider` 与 `.dash-footer-note` 的正文本来就是 `--text-3`
    * （2026-11-29 实测白底 2.54:1），emoji 换成 SVG 后图标会一起继承那个低对比色——
    * 图形对象的门槛是 3:1（WCAG 1.4.11），比正文更严。所以这两处只把**图标位**提到
-   * `--text-2`，正文口径不动。这条钉住「提色」这个动作本身，别哪天被当成多余样式删掉。
+   * `--text-2`，正文口径不动。
+   *
+   * 钉的是**关系**，不是 `--text-3` 这个字面值（Task 3 review M-2）：正文按 2026-11-29
+   * 教训提到 `--text-2` 是本仓库鼓励的方向，旧写法 `toContain('--text-3')` 会在那一天
+   * 以「找不到 .X 规则」这种误导性理由变红。改成「宿主声明了 var(--text-*)，图标位序号
+   * 既不弱于 2、也不淡于自己的正文」后，提正文仍绿，而删掉任一条规则照样红——
+   * 两条规则都靠 `?? ''` 兜底成空串，`not.toBe('')` 直接判死，`textTier` 拿不到 token 也判死。
    */
   it.each([
     [BYT, 'trend-divider'],
     [EFOOT, 'dash-footer-note'],
-  ])('%s 的 .%s：正文留 --text-3，图标位单独走 --text-2', (rel, cls) => {
+  ])('%s 的 .%s：正文走 var(--text-*)，图标位单独提色且不淡于正文', (rel, cls) => {
     const style = /<style[\s\S]*?<\/style>/.exec(read(rel))?.[0] ?? ''
     const host = new RegExp(`\\.${cls}\\s*\\{[^}]*\\}`).exec(style)?.[0] ?? ''
-    expect(host, `找不到 .${cls} 规则（结构变了这条要跟着改，别让它空跑）`).toContain('--text-3')
+    expect(host, `找不到 .${cls} 规则（结构变了这条要跟着改，别让它空跑）`).not.toBe('')
+    const hostTier = textTier(host)
+    expect(hostTier, `.${cls} 正文没有走 var(--text-*) token（图标提色失去比较基准）`).not.toBeNull()
     const bump = new RegExp(`\\.${cls}\\s+\\.el-icon\\s*\\{[^}]*\\}`).exec(style)?.[0] ?? ''
-    expect(bump, `.${cls} 里的图标位缺 --text-2 出口（2.54:1 的 --text-3 过不了图形对象 3:1）`).toMatch(
-      /color:\s*var\(--text-2\)/,
-    )
+    expect(
+      bump,
+      `.${cls} 的图标位缺独立取色出口（--text-3 白底 2.54:1，过不了图形对象 3:1）`,
+    ).not.toBe('')
+    const iconTier = textTier(bump)
+    expect(iconTier, `.${cls} .el-icon 的取色不是 var(--text-*) token`).not.toBeNull()
+    expect(
+      iconTier!,
+      `.${cls} .el-icon 弱于 --text-2（图形对象 WCAG 1.4.11 要 3:1，Global Constraint 6）`,
+    ).toBeLessThanOrEqual(2)
+    expect(
+      iconTier!,
+      `.${cls} .el-icon 比它带头的正文还淡（图标不许弱于正文）`,
+    ).toBeLessThanOrEqual(hostTier!)
     expect(bump, '提色又提回硬编码色值，等于没走 token').not.toMatch(/#[0-9a-f]{3,8}/i)
   })
 })
