@@ -177,6 +177,46 @@ class ProfilePrivilegeEscalationTests(TestCase):
         self.assertEqual(self.plain.valid_until, past)
         self.assertTrue(self.plain.must_change_password)
 
+    def test_stale_request_user_put_keeps_concurrent_security_changes(self):
+        """AUTH-2 复审 Item 2：端到端形状 —— `request.user` 陈旧时 profile PUT 也不许复活安全列。
+
+        与上一条的分工：`test_profile_update_does_not_resurrect_concurrent_security_changes`
+        跑的是**视图里那套写形**（本地陈旧实例 + setattr + 窄 `save`），不经 `PUT`、不经
+        响应通路；本条把同一份陈旧实例交给 `force_authenticate`（本模块 setUp 既有的用法），
+        请求真走 `UserProfileView.put`，钉的是「视图写的就是 request.user 手里那份陈旧对象」
+        这个端到端前提 —— 换回 `serializer.save()`（ModelSerializer.update 末尾是不带
+        update_fields 的全行写）时这里三条安全列断言一起红。
+
+        **能复现什么**：一个已经陈旧的 `request.user`。`User.objects.get()` 先把行读进内存，
+        随后 queryset `.update()` 落管理员那次写 —— 它不碰那个 Python 对象，快照因此保持陈旧，
+        之后的 PUT 才发生。这与「认证类把行读进内存」和「视图写回」之间两个连接交错一次
+        在语义上等价。
+        **不能复现什么**：一个真在那两次 SQL 之间提交的并发 socket。`TestCase` 把用例包在
+        外层原子块里、SQLite 又是单连接，别的连接看不见本事务、本事务也排不出两个连接的
+        交错。所以本条钉的是**窄写这道防御**（SET 里只有展示列 ⇒ 复活不了任何安全列），
+        不是「并发调度本身被挡住了」。
+        """
+        stale_user = User.objects.get(pk=self.plain.pk)
+        past = timezone.now() - timedelta(days=1)
+        self.client.force_authenticate(user=stale_user)
+        User.objects.filter(pk=self.plain.pk).update(
+            is_active=False, valid_until=past, must_change_password=True,
+        )
+        # 前提自证：管理员那次写没碰到内存快照，快照确实是陈旧的（否则本条空转）。
+        self.assertTrue(stale_user.is_active, '陈旧前提不成立：queryset.update 刷到了实例')
+        resp = self.client.put(PROFILE_URL, {'display_name': 'Joseph'}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.plain.refresh_from_db()
+        # 该写的照写：展示列必须落库，否则「窄写」会退化成「什么都不写」。
+        self.assertEqual(self.plain.display_name, 'Joseph')
+        # 不该碰的一律不许复活。
+        self.assertFalse(self.plain.is_active,
+                         '陈旧 request.user 的全行写会把管理员的停用盖回 is_active=True')
+        self.assertEqual(self.plain.valid_until, past,
+                         '同上：valid_until 被盖回 None（过期账号变回不限期）')
+        self.assertTrue(self.plain.must_change_password,
+                        '同上：强制改密标记不许被 profile 写盖掉')
+
     def test_get_still_returns_role_for_frontend_menus(self):
         """Response contract unchanged: the SPA re-fetches profile on refresh
         to rebuild role-dependent admin menus (``router/index.ts``)."""
@@ -268,6 +308,53 @@ class ProfileConcreteFieldGuardTests(TestCase):
             resp, _ = self._put_with_non_concrete_field()
         self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
         self.assertTrue(any('ghost' in line for line in logs.output), logs.output)
+
+    def test_real_profile_serializer_writable_keys_are_all_columns(self):
+        """AUTH-2 复审 Item 1：绊线要挂在**真**序列化器上，不能只挂注入的 Ghost 形状。
+
+        `_concrete_update_fields` 存在的全部理由是「将来的可写字段可能不是模型列」，
+        可今天它只被上面注入的 `GhostProfileSerializer` 演到，列集合那条判据也只送
+        `display_name`/`email`。往真 `UserProfileSerializer` 上加一个非具体的可写字段，
+        仓里每一份**已提交**的用例都照样绿：视图把那个键过滤掉、只记一行 WARNING，
+        值从此不落库。本条就是补上的那根绊线 —— 加字段的当场红。
+
+        口径取 `field.source` 而不是 `field.field_name`：视图喂给 helper 的是
+        `serializer.validated_data` 的键，而 DRF 的 `to_internal_value()` 用
+        `set_value(ret, field.source_attrs, value)` 落键 ⇒ 键是 source（默认同字段名，
+        今天两个可写字段都走默认）。按字段名判会让 `full_name = CharField(source=
+        'display_name')` 这种**真能落库**的写法假红，故不走字段名。
+        带点的 source 另钉一条：那样会落成一个嵌套 dict，视图那边
+        `setattr(request.user, 顶层键, dict)`，列口径根本救不回来。
+        """
+        columns = {
+            name
+            for field in User._meta.concrete_fields
+            if not field.primary_key
+            # 两个口径都收（FK 的 user / user_id），与 helper、与 Django 自己的
+            # `f.name in update_fields or f.attname in update_fields` 一致。
+            # `User` 上没有外键 ⇒ 今天这两维重合，attname 那一维由
+            # `test_helper_keeps_only_columns_the_table_has` 与 helper 本体负责。
+            for name in (field.name, field.attname)
+        }
+        writable = [
+            field for field in UserProfileSerializer().fields.values()
+            if not field.read_only
+        ]
+        keys = {field.source for field in writable}
+        # 前提自证（lessons R2⑥ 同一形状）：若哪天全部字段都 read_only，空集恒为子集，
+        # 本条就成了恒真判据。今天可写的恰好是 email / display_name 两个展示列。
+        self.assertTrue(keys, '真序列化器一个可写字段都没有 ⇒ 本条判据会空转')
+        self.assertEqual(
+            [f.field_name for f in writable if '.' in f.source], [],
+            '带点的 source 会让 validated_data 落成一个 dict，视图按顶层键 setattr 救不回')
+        self.assertEqual(
+            sorted(keys - columns), [],
+            f'这些可写字段的键在 accounts_user 里没有对应的列，视图会静默过滤掉：'
+            f'{sorted(keys - columns)} ⊄ 具体非主键列')
+        # 同一条判据再过一遍 helper 本体：两边口径不许漂（喂进去的键必须一个都不被过滤）。
+        self.assertEqual(
+            accounts_views._concrete_update_fields(User(), {k: None for k in keys}),
+            list(keys), 'helper 与本条的列口径不一致：有一边在说谎')
 
 
 class AdminRoleManagementStillWorksTests(TestCase):

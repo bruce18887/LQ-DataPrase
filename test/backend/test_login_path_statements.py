@@ -1,7 +1,8 @@
 """D2 · 登录路径的语句数收敛（2026-10-30 从 `test_accounts_write_paths.py` 拆出）。
 
 本模块只装登录一族；设置页 GET/PUT 的写形状与原子性留在同目录
-`test_accounts_write_paths.py`。**两模块合计 22 条用例**（本模块 7 + 那边 15），拆分只挪归属、
+`test_accounts_write_paths.py`。**两模块合计 24 条用例**（本模块 9 + 那边 15；2026-11-30
+AUTH-2c 给本模块加了两条 `LoginDeleteRaceTests`，7 → 9），拆分只挪归属、
 不改收集：`scripts/affected-rules.mjs` 的 `AFFECTED_RULES` 里 `['test/backend/', []]` 那条是按
 **目录前缀**命中的（不是按文件名），新文件同样落在里面；同文件的 `backendLabels()` 对任何
 `test/backend/` 开头的改动回 `test.backend` 标签 ⇒ 受影响门禁的 backend 档照常收到本模块。
@@ -60,8 +61,8 @@ import re
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
-from django.db import connection
-from django.test import TestCase
+from django.db import connection, transaction
+from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -361,3 +362,102 @@ class LoginPathTests(TestCase):
              ['lockout_until', 'login_attempts']],
             _user_updates(cap),
         )
+
+
+class LoginDeleteRaceTests(TransactionTestCase):
+    """AUTH-2c：失败分支的窄写撞上「行在本次请求中途被删」⇒ 不许 500、不许复活。
+
+    `save(update_fields=…)` 在 UPDATE 命中 0 行时抛 `Model.NotUpdated`（Django 6.0.9
+    `db/models/base.py` 的 update_fields 分支，引符号名不引行号）。触发面是未认证通路：
+    管理员那发 `DELETE /auth/users/<id>/`（`views_users.py:perform_destroy`）只要落在视图
+    `filter(...).first()` 与失败分支写之间 —— 中间正夹着 ~0.3 s 的 pbkdf2，同 AUTH-5 那两条
+    同一扇窗。视图现在两支都接住它并降回密码错误那发 401（`views.py` 的 `_login_row_gone`）。
+    老的裸 `save()` 在这条竞态下更糟：整行写会走 INSERT 分支，把刚删掉的账号按陈旧快照
+    复活回库里，所以两条用例各钉一记「行保持删除」+「accounts_user 上没有 INSERT」。
+
+    **为什么必须是 `TransactionTestCase`（本文件其余用例都是 `TestCase`）**：`Model.save`
+    外层包着 `transaction.mark_for_rollback_on_error()`，异常穿过它时只要
+    `connection.in_atomic_block` 为真就把 `needs_rollback` 置 True —— `TestCase` 那个整用例
+    原子块正是这种块，于是 `except` 之后视图自己的审计 INSERT、以及这里每一条断言查询，
+    一律抛 `TransactionManagementError`（红的是测试装置，不是产品）。生产上登录跑在
+    autocommit（`ATOMIC_REQUESTS` 未开）⇒ 不置位，本类用 `assertFalse(in_atomic_block)`
+    把这条前提自证。同一根因的四格表在本仓已有出处：`test_audit_writer.py` 文件头
+    （`WriterAutocommitShapeTests` 也是为这个才改用 TransactionTestCase 的）。
+    **能复现什么/不能复现什么**与 `_concurrent_admin_write_during_authenticate` 同一条：
+    patch 的是消费模块的绑定 `apps.accounts.views.authenticate`（lessons R6③），DELETE 落在
+    真 `authenticate()` 返回之后、视图写之前；钉的是那道 `except User.NotUpdated`，
+    不是「并发调度本身被挡住了」。
+    """
+
+    # 复用上面那个类的测试口令：本批硬约束是「不新增凭据字面量」，同文件既然已经有了就引用。
+    PASSWORD = LoginPathTests.PASSWORD
+
+    def _post_wrong_password(self, ip, username):
+        # 每条用例独占一个 REMOTE_ADDR：login 端点按 IP 限速（见模块头）。
+        return self.client.post(reverse('login'),
+                                {'username': username,
+                                 'password': self.PASSWORD + 'typo'},
+                                REMOTE_ADDR=ip)
+
+    def _delete_row_during_authenticate(self):
+        real = account_views.authenticate
+
+        def probing_authenticate(request, **credentials):
+            result = real(request, **credentials)
+            User.objects.filter(username=credentials['username']).delete()
+            return result
+
+        account_views.authenticate = probing_authenticate
+        self.addCleanup(setattr, account_views, 'authenticate', real)
+
+    def test_counter_branch_survives_row_deleted_mid_request(self):
+        """views.py 计数分支（原 :195）：无行可加 ⇒ 401 `invalid_credentials`，不是 500。"""
+        user = User.objects.create_user(username='d2c-race-count',
+                                        password=self.PASSWORD)
+        self._delete_row_during_authenticate()
+        self.assertFalse(transaction.get_connection().in_atomic_block,
+                         '前置：本用例必须真跑在 autocommit 上，否则钉的是另一套装置')
+        with CaptureQueriesContext(connection) as cap:
+            resp = self._post_wrong_password('10.99.0.41', 'd2c-race-count')
+        self.assertEqual(resp.status_code, 401, resp.status_code)
+        self.assertEqual(resp.json()['code'], 'invalid_credentials')
+        self.assertNotIn('remaining_attempts', resp.json(),
+                         '行都不在了，不许凭空报一个剩余次数（前端按 != null 才显示）')
+        self.assertFalse(User.objects.filter(pk=user.pk).exists(),
+                         'AUTH-2c：命中 0 行的窄写绝不许把删掉的行 INSERT 回来')
+        self.assertEqual(
+            [sql for verb, sql in _pairs(cap)
+             if verb == 'INSERT' and '"accounts_user"' in sql], [],
+            '写回必须停在 UPDATE 那一支：出现 accounts_user 的 INSERT 就是复活账号')
+        self.assertEqual(
+            list(AuditEvent.objects.filter(target_username='d2c-race-count')
+                 .values_list('event', flat=True)), ['login_failure'],
+            '计数落空也要留一笔可取证的失败审计（target 空、靠快照列）')
+        self.assertIsNone(
+            AuditEvent.objects.get(target_username='d2c-race-count').target_id,
+            '行已不在 ⇒ FK 无从给起，口径同 unknown_user 支（`audit.py` 的 `_live`）')
+
+    def test_lockout_branch_survives_row_deleted_mid_request(self):
+        """views.py 锁定分支（原 :177）：同一要求，且 423 在这里是句谎话。
+
+        这一支原本来的是 423 + `locked_until`，可锁定根本没发生（无行可写）⇒ 降回 401；
+        `account_locked` 是一条**状态变化**事件（spec §5.2），没发生的状态变化不许记账。
+        """
+        user = User.objects.create_user(username='d2c-race-lock',
+                                        password=self.PASSWORD)
+        User.objects.filter(pk=user.pk).update(login_attempts=MAX_LOGIN_ATTEMPTS - 1)
+        self._delete_row_during_authenticate()
+        with CaptureQueriesContext(connection) as cap:
+            resp = self._post_wrong_password('10.99.0.42', 'd2c-race-lock')
+        self.assertEqual(resp.status_code, 401, resp.status_code)
+        self.assertEqual(resp.json()['code'], 'invalid_credentials')
+        self.assertFalse(User.objects.filter(pk=user.pk).exists(),
+                         'AUTH-2c：触发锁定的那一支同样不许复活被删的行')
+        self.assertEqual(
+            [sql for verb, sql in _pairs(cap)
+             if verb == 'INSERT' and '"accounts_user"' in sql], [],
+            '同上：写回必须停在 UPDATE 那一支，出现 accounts_user 的 INSERT 就是复活账号')
+        self.assertEqual(
+            list(AuditEvent.objects.filter(target_username='d2c-race-lock')
+                 .values_list('event', flat=True)), ['login_failure'],
+            '锁定没发生 ⇒ 只许留 login_failure，不许有 account_locked')

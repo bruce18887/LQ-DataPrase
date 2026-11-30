@@ -19,6 +19,7 @@ from apps.common.errors import error_response
 
 from . import audit
 from .lifecycle import account_gate_reason, password_gate_reason
+from .login_writes import note_counter_write_lost
 from .models import AuditEvent, User, UserSetting
 from .permissions import FeaturePermission
 from .serializers import (
@@ -72,6 +73,24 @@ def _error(code, detail, *, status_code, **extra):
     登录侧既有的「detail 必填 + 任意附加字段」调用习惯，附加字段原样透传。
     """
     return error_response(code, detail, status_code, **extra)
+
+
+def _login_row_gone(request, username):
+    """窄写命中 0 行 ⇒ 降到密码错误那发 401：既不 500，也绝不把删掉的行写回来。
+
+    兜底动作（WARNING + 快照口径的审计）连同全部理由在
+    `apps/accounts/login_writes.note_counter_write_lost`；信封留在这里是因为
+    `LOGIN_ERROR_CODES` 与 `_error` 都住本文件（反向 import 会成环）。
+    不报 `remaining_attempts`：行都没了，任何剩余次数都是凭空的数（前端按 != null 才显示）。
+    **不对称是有意的**：同一条 NotUpdated 刻意不往下面 `UserProfileView.put` 接 ——
+    自服务写撞上被删的行该给 401 还是 404 得先定，不属本批，那条路上目前仍会冒到 500。
+    """
+    note_counter_write_lost(request, username)
+    return _error(
+        LOGIN_ERROR_CODES['INVALID_CREDENTIALS'],
+        '密码错误，请重试',
+        status_code=status.HTTP_401_UNAUTHORIZED,
+    )
 
 
 class LoginView(APIView):
@@ -174,7 +193,12 @@ class LoginView(APIView):
             if user.login_attempts >= MAX_LOGIN_ATTEMPTS:
                 user.lockout_until = timezone.now() + LOCKOUT_DURATION
                 user.login_attempts = 0
-                user.save(update_fields=['login_attempts', 'lockout_until'])
+                try:
+                    user.save(update_fields=['login_attempts', 'lockout_until'])
+                except User.NotUpdated:
+                    # 行没了 ⇒ 没有可锁的东西：423 + locked_until 会在库里宣称一次
+                    # 从未发生的锁定，所以降回下面那支的 401（理由见 `_login_row_gone`）。
+                    return _login_row_gone(request, username)
                 # 两条行、顺序即时间线：先记「这一次为什么失败」，再记「它触发了锁定」
                 # 这个状态变化（spec §5.2 把 account_locked 定义为状态变化，不是第五次
                 # 失败的别名 —— 计数已被清零，不单独留这一笔就查不到锁于何时）。
@@ -192,7 +216,11 @@ class LoginView(APIView):
                     locked_until=user.lockout_until.isoformat(),
                 )
             # 这一支只动 `login_attempts` 一列（见上面 AUTH-5 那段）。
-            user.save(update_fields=['login_attempts'])
+            try:
+                user.save(update_fields=['login_attempts'])
+            except User.NotUpdated:
+                # 同一条竞态、同一个收口：无行可加 ⇒ 401，不是 500，也不 INSERT 回来。
+                return _login_row_gone(request, username)
             remaining = MAX_LOGIN_ATTEMPTS - user.login_attempts
             audit.record(request, 'login_failure', target=user,
                          detail={'reason': 'bad_password',
