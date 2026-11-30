@@ -11,6 +11,11 @@
  * - 杀进程 / git 写操作 / 改 docs/tasks/* 一律不做：本脚本会在无人值守时被独立
  *   会话执行，与别人的会话共享同一份工作区、同一颗 8000 端口和同一个 db.sqlite3。
  * - 前置不过一律 SKIPPED + exit 0。跳过不是失败；把跳过报成失败会让兜底轮失去可信度。
+ * - 前置顺序固定为「端口/脏门 → 独占取锁 → 解释器 → unit → T1 → T3」：解释器不过关时 unit 一步都不跑，
+ *   否则缺 pytest 的 .venv 会先把 unit 跑红、再把那条红随 SKIPPED 一起丢掉（1.0 复审 G2）。
+ * - --dry-run 什么都不动：不取锁、不建产物目录、不写时间序列（Step 6 的自证判据）。
+ * - 结论由 nightlyResult() 定（判据在 frontend/e2e/helpers/nightly-orchestration.mjs，被 T2 钉住）：
+ *   unit/T1/T3 三个退出码 + VOID + 硬门槛全都要参与，缺一项就是假绿。
  * - CI=1 强制自起自收：reuseExistingServer=false 才不会复用上一轮遗留的旧包（假绿）。
  */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -20,6 +25,9 @@ import { fileURLToPath } from 'node:url'
 import {
   THRESHOLDS, blockingReds, flakeTotal, gateBreaches, isVoided, WALL_HARD_MIN_SLOTS,
 } from '../frontend/e2e/helpers/nightly-gates.mjs'
+// 结论判据与锁的原子获取都是纯函数（同 e2e_affected.mjs ↔ affected-rules.mjs 的分工）：
+// 本文件只剩 subprocess 与落盘，判据那份能被 vitest 钉住。
+import { acquireLock, nightlyResult } from '../frontend/e2e/helpers/nightly-orchestration.mjs'
 // 端口基址只有一份来源：池用它分配，夜间轮用它探测占用（两处各写一遍必然漂，
 // 而漂了的后果是「探测永远说端口空闲」—— 见 portsBusy 的注释）。
 import { SLOT_BACKEND_BASE, SLOT_FRONTEND_BASE } from '../frontend/e2e/helpers/pool-core.mjs'
@@ -72,7 +80,10 @@ if (REPORT_ONLY) {
       (rep.slots ? ` · ${rep.slots}slot 效率=${(rep.efficiency ?? 0).toFixed(2)}` : '') +
       (rep.recheck ? ` · 复跑：真红${rep.recheck.confirmed.length} 抖动${rep.recheck.loadFlakes.length} 未决${rep.recheck.unresolved.length}` : ''),
   )
-  if (rep.voidInfra) console.log(`判 VOID(infra)：连接级错误占 ${(rep.infraShare * 100).toFixed(1)}%，本轮指标不可信`)
+  // VOID 判定必须走 isVoided：池的 merged.json 写的是 `verdict='VOID (infra)'`，只有旧串行产物写
+  // `voidInfra`。原先只看 rep.voidInfra ⇒ 拿 merged.json 复盘一场崩池会打印「不判 DEGRADED」，
+  // 而 gateBreaches 对 VOID 轮直接返回空列表 —— 复盘通路自己造了一次假绿（1.0 复审 J13）。
+  if (isVoided(rep)) console.log(`判 VOID(infra)：连接级错误占 ${(rep.infraShare * 100).toFixed(1)}%，本轮指标不可信`)
   else console.log(b.length ? `判 DEGRADED：${b.map((x) => x.message).join('；')}` : '不判 DEGRADED')
   for (const [f, ms] of rep.top.slice(0, 5)) console.log(`  ${(ms / 1000).toFixed(0).padStart(5)}s  ${f}`)
   process.exit(0)
@@ -108,14 +119,17 @@ function portsBusy() {
   }
 }
 
+/**
+ * 前置门只做**端口 / 脏门**两件事。
+ *
+ * 锁不在这里判：原先这里 `existsSync(LOCK)` → 主流程再 `writeFileSync(LOCK)`，两步之间第二个会话
+ * 也能判定「没锁」，于是两轮全量同时开跑（1.0 复审 G2）。锁改由 acquireLock() 用 `wx` 独占创建，
+ * 陈旧判定（>4h 才回收）也住在同一个函数里 —— 判据只有一份。
+ * 解释器（pytest）探针也不在这里：它要在取锁之后、跑 unit 之前判，好把 SKIPPED 与 unit 红分开。
+ */
 function precheck() {
   const busy = portsBusy()
   if (busy.length) return `端口被占用 ${busy.join(', ')} —— 另一会话在服务，跳过而不是抢它的端口`
-  if (fs.existsSync(LOCK)) {
-    const ageSec = (Date.now() - fs.statSync(LOCK).mtimeMs) / 1000
-    if (ageSec < 4 * 3600) return `锁 ${path.relative(ROOT, LOCK)} 存在（${Math.round(ageSec / 60)} 分钟前）—— 已有轮次在跑`
-    fs.rmSync(LOCK, { force: true }) // 陈旧锁（>4h）视为上一轮崩溃残留
-  }
   if (!ALLOW_DIRTY) {
     // 只查**被跟踪文件的未提交改动**：这条门防的是"别人的在制品被算到本轮账上"
     // （2026-10-14 实测两次：另一会话在夜跑后端套件跑到一半时改
@@ -190,10 +204,14 @@ function parseReport(file) {
 function parseMerged(file) {
   const j = JSON.parse(fs.readFileSync(file, 'utf-8'))
   const top = Object.entries(j.files ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 10)
+  // 池只按 slot 记 refusedCount（判 INFRA 用的是逐 slot ≥5），占比在这里折算 ——
+  // VOID 那行要说「连接级错误占百分之几」，缺这个字段就会打印成 NaN%。
+  const infraCount = (j.health ?? []).reduce((a, h) => a + (h.refusedCount ?? 0), 0)
   return {
     ...j, top, passCount: j.passCount ?? 0,
-    infraCount: (j.health ?? []).reduce((a, h) => a + (h.refusedCount ?? 0), 0),
+    infraCount,
     attempts: j.specs ?? 0,
+    infraShare: j.specs ? infraCount / j.specs : 0,
   }
 }
 
@@ -215,23 +233,32 @@ const outDir = path.join(OUT_ROOT, stamp)
 const jsonFile = path.join(outDir, 'results.json')      // 旧产物名，仅供 --report-only 读历史
 const mergedFile = path.join(outDir, 'merged.json')     // slot 池的合并统计
 
-fs.mkdirSync(outDir, { recursive: true })
+// DRY 连产物目录都不建：只打印计划的语义包含「不落盘」，否则每次 --dry-run 都在
+// tasks/e2e-nightly/ 下留一个空轮次目录，读的人以为跑过一轮。
+if (!DRY) fs.mkdirSync(outDir, { recursive: true })
 // DRY 只打印计划、什么都不跑，前置门（防的是「真跑时抢别人的端口/工作区」）无意义。
-const skip = DRY ? null : precheck()
+let skip = DRY ? null : precheck()
+let lockHeld = false
+if (!skip && !DRY) {
+  // 独占取锁（flag:'wx'）：拿不到就是别的会话在跑，判跳过而不是抢它的现场。
+  lockHeld = acquireLock({ fs, lockPath: LOCK })
+  if (!lockHeld) skip = `锁 ${path.relative(ROOT, LOCK)} 已被占用 —— 已有轮次在跑（超 4h 的陈旧锁才会被回收）`
+}
 const series = []
 
 if (skip) {
   console.log(`SKIPPED: ${skip}`)
   series.push({ date: today, stamp, result: 'SKIPPED', reason: skip })
 } else {
-  fs.writeFileSync(LOCK, `${new Date().toISOString()} pid=${process.pid}\n`)
   try {
-    const unit = run('npm run test:unit')
-    const py = spawnSync('python', ['-c', 'import pytest'], { cwd: ROOT })
+    // 解释器门排在 unit **之前**：缺 pytest 的 .venv 会把 import 失败伪装成回归，所以拒跑；
+    // 而旧顺序先跑 unit 再探解释器，探测一失败就把已经跑出来的 unit 红整条丢掉、记成 SKIPPED（1.0 复审 G2）。
+    const py = run('python -c "import pytest"', {}, ROOT)
     if (py.status !== 0) {
       console.log('SKIPPED: `python` 无 pytest —— .venv 会缺它并把 import 失败伪装成回归，拒绝在夜间轮里用错解释器')
       series.push({ date: today, stamp, result: 'SKIPPED', reason: 'python 无 pytest' })
     } else {
+      const unit = run('npm run test:unit')
       const labels = backendLabels()
       const t1 = run(`python manage.py test ${labels.join(' ')}`, { PYTHONIOENCODING: 'utf-8' }, ROOT)
       // T3 走 slot 池：1 进程 = 1 worker = 1 slot，每 slot 独立库副本 + 独立 data_dir + 独立端口对。
@@ -264,7 +291,8 @@ if (skip) {
           (red.count ? ` | 拦门禁的真红 ${red.count}` : ''),
         )
         for (const [f, ms] of rep.top) console.log(`  ${(ms / 1000).toFixed(1).padStart(7)}s  ${f}`)
-        if (isVoided(rep)) {
+        const voided = isVoided(rep)
+        if (voided) {
           // 环境塌方（池自判：某 slot 成片红带连接级错误）—— 指标全部不可信，重跑才是结论
           console.log(
             `VOID (infra): slot${(rep.infraSlots ?? []).join('/slot')} 崩池 ` +
@@ -277,12 +305,15 @@ if (skip) {
         series.push({
           date: today,
           stamp,
-          result: isVoided(rep)
-            ? 'VOID-INFRA'
-            : (blockingReds(rep).count > 0 || t1.status || unit.status || hard.length)
-              ? 'FAILED' : 'PASSED',
-          breaches: isVoided(rep) ? [] : breaches.map((b) => b.message),
-          hardBreaches: isVoided(rep) ? [] : hard.map((b) => b.message),
+          // 结论由纯函数定：unit/T1/T3 三个退出码 + VOID + 硬门槛缺一不判绿（判据与用例
+          // 都在 nightly-orchestration.mjs / e2eNightlyOrchestration.spec.ts）。旧表达式漏了 t3.status，
+          // 而单列的 blockingReds 与 gateBreaches 的 red 硬条目重复（red.count>0 必然进 hard）。
+          result: nightlyResult({
+            pytestStatus: py.status, unitStatus: unit.status, t1Status: t1.status, t3Status: t3.status,
+            rep, hardCount: hard.length,
+          }),
+          breaches: voided ? [] : breaches.map((b) => b.message),
+          hardBreaches: voided ? [] : hard.map((b) => b.message),
           slots: slotsUsed,
           efficiency: rep.efficiency ?? null,
           flakeTotal: flakeTotal(rep),
@@ -291,7 +322,10 @@ if (skip) {
             : null,
           specs: rep.specs,
           wallMs: rep.wallMs,
-          perSpecMs: rep.voidInfra ? null : rep.perSpecMs,
+          // 崩池轮的单价不进时间序列：它只由跑通的那几十例算出，比健康轮还好看，
+          // 留下这一行下次就能被当成「性能正常」的基线（1.0 复审 J15；旧写法判的是 rep.voidInfra，
+          // 而池写的是 verdict ⇒ 真崩池时这条 null 从来不生效）。
+          perSpecMs: voided ? null : rep.perSpecMs,
           infraCount: rep.infraCount,
           attempts: rep.attempts,
           stats: rep.stats,
@@ -300,13 +334,15 @@ if (skip) {
       }
     }
   } finally {
-    fs.rmSync(LOCK, { force: true })
+    // 只摘自己拿到的锁：DRY 与被别人占用的轮次都没持有它，无条件 rmSync 会把正在跑的那轮的现场清掉
+    //（旧壳在 DRY 下也是先 writeFileSync 再 rmSync —— 一次 --dry-run 就能顶掉别人的锁）。
+    if (lockHeld) fs.rmSync(LOCK, { force: true })
   }
 }
 
 // DRY 只出计划，不写时间序列（否则假轮次会污染退化判断的曲线）。
 if (DRY) {
-  console.log('(dry-run：未执行、未写 latest.json/LATEST.md)')
+  console.log('(dry-run：未执行、未取锁、未建产物目录，latest.json/LATEST.md 未动)')
   process.exit(0)
 }
 
