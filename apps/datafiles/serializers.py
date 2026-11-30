@@ -116,6 +116,13 @@ class DataFileSerializer(serializers.ModelSerializer):
             'is_hidden', 'status', 'status_display',
             'created_at', 'updated_at',
         ]
+        # 派生列白名单：以下十列全部由解析链路独占写入——创建路径
+        # `_helpers._register_file`（`DataFile.objects.create`）与刷新路径
+        # `import_coordinator._refresh_in_transaction`（`QuerySet.update`）。
+        # 放开 PATCH 就等于让手搓请求把库里那一行改成与盘上文件无关的值
+        # （行数/列数/格式/产品码/status），而分析、仪表板、gage 读的都是库里那份。
+        # 只读字段对 PATCH 是**静默忽略**（仍回 200），不是报错——这是有意的：
+        # 现有客户端（文件管理页）只 PATCH is_hidden，标签走 set_tags。
         read_only_fields = [
             'id', 'owner', 'filename', 'batch_no', 'created_at', 'updated_at',
             # declared_row_count 由解析链路写入：客户端不该能把「声明行数」改成一个假值。
@@ -124,6 +131,10 @@ class DataFileSerializer(serializers.ModelSerializer):
             # 放开 PATCH 会写出无 UI 可修复的非法态（single 行挂在批次里、
             # 批次行没有组合/没有 batch_name）。前端唯一的 PATCH 是 is_hidden。
             'file_type', 'batch_name', 'sub_batch',
+            # 解析器独占的派生列（DATA-1 / risk D1）。
+            'file_size', 'format_type', 'row_count', 'col_count',
+            'program_name', 'product_code', 'source_mtime',
+            'metadata', 'status',
         ]
 
     def get_file_path(self, obj) -> str:
@@ -187,7 +198,14 @@ class DataFileListSerializer(serializers.ModelSerializer):
         # 今天这个序列化器只服务 list（GET），但计数三列全由解析链路写入：
         # 仍显式锁成只读，防止将来被复用成写序列化器时客户端伪造行数/声明值
         # （与 `DataFileSerializer` 对 `declared_row_count` 的口径一致）。
-        read_only_fields = ['declared_row_count', 'row_count', 'col_count']
+        # 锁的是同一整套派生列，不是只有计数三列——留一半等于把 risk D1 的其余
+        # 九列重新打开（`test_serializers_expose_no_parser_owned_field_as_writable`
+        # 钉的就是这件事）。
+        read_only_fields = [
+            'declared_row_count', 'row_count', 'col_count',
+            'file_size', 'format_type', 'program_name', 'product_code',
+            'source_mtime', 'metadata', 'status',
+        ]
 
     def get_row_count_mismatch(self, obj) -> bool:
         return (obj.declared_row_count is not None
