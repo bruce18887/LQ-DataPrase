@@ -12,6 +12,15 @@
 
 export const GLOBAL = 'GLOBAL'
 
+/**
+ * `matchRule` 的第二个哨兵：命中介绍书目录（`docs/intro/`）时随 `GLOBAL` 一起返回，
+ * 由 `decide()` 翻成 `decision.intro`、由 `planStages()` 翻成 `intro-check` 档。
+ * 单独起常量（而不是散落的字面量）是因为它**不是模块名**：`MODULES` 里没有 `intro`，
+ * 一旦 `decide()` 漏了处理分支，它就会掉进「其余即模块」那一路 ⇒ 拼出 `e2e:intro`
+ * 这种不存在的目录给池（空文件表 = 偷跑全量，或 POOL ABORTED）。
+ */
+export const INTRO = 'intro'
+
 /** 命中模块数超过它就放弃选例、升级全量。 */
 export const MAX_MODULES_BEFORE_FULL = 6
 
@@ -164,6 +173,9 @@ export const RULES = [
   ['.github/', ['none:CI 配置由 CI 自己验；本仓 CI 刻意不跑 Playwright（阈值按本机标定）']],
 
   // —— 无测试判据受影响
+  // ⚠ `docs/intro/` **不在**这里：它是随版本交付的构建产物，那条规则住在 `matchRule()`
+  // 顶部（`.md` 早退之前）。往本表加 `['docs/intro/', …]` 是死规则 —— 章节文件全是 .md，
+  // 轮不到查表（同 2026-10-16 那批 `apps/<app>/tests*` 的坑）。
   ['docs/', []],
   // 部署/运维模板：systemd unit、env 样例；产品运行时零依赖，由部署指南 §4 走查
   ['deploy/', ['none:部署/运维模板（systemd unit、env 样例），产品运行时零依赖；由部署指南 §4 走查']],
@@ -219,6 +231,16 @@ export const NOT_TEST_BEARING = [
 
 /** 前缀 → 模块；首条命中即生效。 */
 export function matchRule(file) {
+  // ⚠ 必须在下面那句 `.md` 早退**之前**：本函数是先判后缀再查 RULES 表，写在表里
+  // （`['docs/intro/', …]`）对章节 .md 永远是死规则 —— 与 2026-10-16 那批
+  // `apps/<app>/tests*` 被 `apps/<app>/` 遮蔽同形，由 e2eAffectedDecide.spec.ts 钉住这个位置。
+  // 排在 ALWAYS_GLOBAL_RE 之前是为了「宁多不漏」：介绍书目录里任何形状的文件都保证带上
+  // intro 令牌（否则那条文件的红线扫描会静默消失），全量升级本身两条都是 GLOBAL。
+  // 为什么介绍书算承重：`docs/intro/` 是**随版本交付的构建产物**（VitePress 工程，
+  // `vite.config.ts` 的 introBooklet 把 dist 拷进 `dist/intro`、`config/urls.py` 挂 `/intro/`），
+  // 不是文档目录。升 GLOBAL 的方向是**收紧**（§3 兜底方向一致）：介绍书在浏览器里由
+  // `frontend/e2e/theme/intro-*.spec.ts`（7 份）承载，此前改章节 .md 却一档都不排。
+  if (file.startsWith('docs/intro/')) return [GLOBAL, INTRO]
   if (ALWAYS_GLOBAL_RE.some((re) => re.test(file))) return [GLOBAL]
   if (file.endsWith('.md')) return []
   for (const [re, why] of NOT_TEST_BEARING) {
@@ -235,9 +257,9 @@ export function matchRule(file) {
   return [GLOBAL] // 未知路径 → 兜底全量，不猜
 }
 
-/** 一组改动文件 → 该跑哪一档。`global` 为真即升级全量。 */
+/** 一组改动文件 → 该跑哪一档。`global` 为真即升级全量；`intro` 为真即加排 `intro-check` 档。 */
 export function decide(files) {
-  const out = { modules: new Set(), unit: false, global: false, notes: [], reasons: [] }
+  const out = { modules: new Set(), unit: false, global: false, intro: false, notes: [], reasons: [] }
   for (const f of files) {
     for (const m of matchRule(f)) {
       if (m === GLOBAL) {
@@ -245,6 +267,10 @@ export function decide(files) {
         out.reasons.push(`${f} → 全局清单`)
       } else if (m === 'unit') {
         out.unit = true
+      } else if (m === INTRO) {
+        // 必须在「其余即模块」那一路**之前**接住：漏了它 `intro` 就变成一个不存在的
+        // e2e 模块目录（`e2e/intro`），池展开成空文件表 ⇒ 要么 ABORTED 要么偷跑全量。
+        out.intro = true
       } else if (m.startsWith('none:')) {
         out.notes.push(m.slice(5))
       } else {
@@ -261,13 +287,28 @@ export function decide(files) {
   return out
 }
 
+/**
+ * 这些路径改了就等于动了 Django 的**运行前提**，必须跑 T1 契约套件（`test.backend` 那 935 条）。
+ *
+ * GATE-3 / 风险 G3：此前 `backendLabels()` 只认 `apps/<app>/` 与 `test/backend/`，
+ * 而 `config/settings/*`、`manage.py`、`standalone.py`、`requirements/*`、`scripts/*.py`
+ * 在 RULES 里命中的是 `[GLOBAL]` —— 于是那几类改动的计划长得**像**全量（跑了 10min 浏览器），
+ * 后端档却一行都没执行：Django 契约套件里 `test_server_settings_profile`、`test_backup_db`、
+ * `test_e2e_slot_settings`、`test_test_data_gc` 这些正是替这些文件说话的断言。
+ * 浏览器全量只是**恰好用了**它们，替不了 T1（testing-gates §2 的三层判据）。
+ *
+ * ⚠ 代价说清楚：`scripts/generate_icon.py`（打包期图标工具）也会被 `scripts/.*\.py$` 顺带命中，
+ * 那类改动因此多跑一档后端。方向是「宁多跑不漏测」，与 §3 兜底一致，不为省一档开反向洞。
+ */
+export const BACKEND_PRECONDITION_RE = /^(config\/|manage\.py$|standalone\.py$|requirements\/|scripts\/.*\.py$)/
+
 /** 改动落在哪些 Django 测试标签上（与 e2e 选例正交，由 e2e_nightly.mjs 的同类函数同口径）。 */
 export function backendLabels(files) {
   const labels = new Set()
   for (const f of files) {
     const app = /^apps\/([a-z_]+)\//.exec(f)?.[1]
     if (app && app !== '__init__' && app !== 'CLAUDE.md') labels.add(`apps.${app}`)
-    if (f.startsWith('test/backend/')) labels.add('test.backend')
+    if (f.startsWith('test/backend/') || BACKEND_PRECONDITION_RE.test(f)) labels.add('test.backend')
   }
   return [...labels]
 }
@@ -284,7 +325,7 @@ export function backendLabels(files) {
 
 /**
  * 一档的执行计划。字段按 `kind` 生效：
- * - `lint` / `unit`：无额外字段；
+ * - `lint` / `unit` / `intro`：无额外字段；
  * - `backend`：带 `labels`；
  * - `pool`：带 `files`（空串 = 全量）与可选 `pw`；
  * - `skip`：带 `skipped`（原因）；`abort`：带 `aborted`（原因，判红）。
@@ -311,7 +352,7 @@ export function backendLabels(files) {
  * 该按序执行哪几档 —— **入参里没有退出码**，这是「一档失败不吃掉后面的档」在结构上的保证：
  * 计划只由改动集（decide 结果 + 后端标签）与「解释器/开关」这两类静态事实决定。
  *
- * @param {{decision: {global: boolean, modules: Set<string>}, labels?: string[], runBackend?: boolean, pytest?: boolean, p0Files?: string[]}} o
+ * @param {{decision: {global: boolean, modules: Set<string>, intro?: boolean}, labels?: string[], runBackend?: boolean, pytest?: boolean, p0Files?: string[]}} o
  *   `p0Files` 是「哪些文件带 @p0」的可注入事实（默认取 P0_SPEC_FILES），单测用它压住空档分支。
  * @returns {GateStage[]}
  */
@@ -323,6 +364,13 @@ export function planStages({ decision, labels = [], runBackend = true, pytest = 
     // T2 永远跑（2026-10-20 实跑 353 例 / 0.6s），全量档也不例外。
     { kind: 'unit', name: 'vitest' },
   ]
+  if (decision.intro) {
+    // 改到介绍书才排这一档（不是恒跑）。放在 backend / pool 之前只有一个理由：便宜。
+    // 2026-11-30 实测 `npm run intro:build` 3.8s、`node scripts/intro/check.mjs` <1s，
+    // 而后端档 ~370s、全量池 ~10min —— 秒级的源码闭环（孤儿截图、失效 feature ID、
+    // 红线扫描）没道理排在贵档后面，否则它的结论会被埋到日志中间没人回看。
+    stages.push({ kind: 'intro', name: 'intro-check' })
+  }
   if (labels.length) {
     if (!runBackend) {
       // 显式跳档可以不算红，但必须进结论表（`skipped`），否则「没跑」长得和「跑过且绿」一样。

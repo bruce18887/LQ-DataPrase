@@ -1,7 +1,7 @@
 # 最小 CI（架构评审 P1-9）。
 #
-# 只把「本地每次 commit 已经在跑、但目前只有本机在跑」的四件事搬到磁盘上：
-# 后端全量用例、前端类型检查+构建、vitest、e2e 静态体检。
+# 只把「本地每次 commit 已经在跑、但目前只有本机在跑」的几件事搬到磁盘上：
+# 后端全量用例、前端类型检查+构建、vitest、e2e 静态体检、介绍书构建与 check.mjs（GATE-3）。
 #
 # **不跑 Playwright 全量**，两个原因：
 #   1. 全量轮的判读依赖 slot 池与按本机实测标定的门禁阈值
@@ -122,3 +122,24 @@ jobs:
       # e2e 不在 tsconfig 的任何 include 覆盖范围内，删用例留下的死 import 只有这条路能发现
       - name: e2e static check
         run: npm run lint:e2e
+
+      # GATE-3：介绍书（docs/intro，VitePress 工程）是**随版本交付的构建产物**——
+      # vite.config.ts 的 introBooklet 把 dist 拷进 dist/intro、config/urls.py 挂 /intro/、
+      # 顶栏 [data-testid=open-intro] 打开它。此前 CI 从不跑那个真正的检查器，
+      # 而本地 affected 又把 docs/intro/*.md 判成「.md 早退 ⇒ 无门禁」，两边同时没人管（风险 G5）。
+      # 判据本身在 scripts/affected-rules.mjs（docs/intro → GLOBAL + intro-check 档）。
+      #
+      # ⚠ 构建那一步上面 `npm run build` 其实已经自动链过一次（introBooklet.closeBundle 里
+      # import('vitepress') 建介绍书，见 vite.config.ts:53-58 与 CLAUDE.md「app build 自动链」）。
+      # 这里显式再跑只为**失败归因**——红在介绍书还是红在 SPA：2026-11-30 实测多花 3.8s，值。
+      # 依赖前提：vitepress 只声明在仓库根 package.json，靠上面 "Install root deps" 那步；
+      # CI 缓存已含根 package-lock.json（setup-node 的 cache-dependency-path）。
+      - name: Build intro booklet
+        run: npm run intro:build
+
+      - name: Check intro booklet
+        # scripts/intro/check.mjs 的 ROOT 由脚本自身位置推（cwd 无关，可用 INTRO_CHECK_ROOT 覆盖），
+        # 但这条**相对路径**要在仓库根执行 ⇒ 显式盖掉 job 级 working-directory: frontend。
+        # 它 require 的是 frontend/node_modules/typescript ⇒ 必须排在两步 npm ci 之后。
+        run: node scripts/intro/check.mjs
+        working-directory: .

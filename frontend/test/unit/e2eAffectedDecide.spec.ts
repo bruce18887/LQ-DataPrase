@@ -24,6 +24,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   GLOBAL,
+  INTRO,
   MAX_MODULES_BEFORE_FULL,
   MODULES,
   P0_SPEC_FILES,
@@ -238,6 +239,31 @@ describe('真承重：兜底方向必须仍然是全量', () => {
     }
   })
 
+  // GATE-3 / 风险 G5：介绍书（docs/intro/，VitePress 工程）是**随版本交付的构建产物**
+  // （vite.config.ts 的 introBooklet 把它拷进 dist/intro、config/urls.py 挂 /intro/），
+  // 而 `matchRule` 里 `file.endsWith('.md')` 那句早退排在整张 RULES 表**之前**
+  // ⇒ 章节 .md 一条规则都轮不到（连 `docs/` 那条都碰不上），改完介绍书零门禁。
+  // 所以这条必须写在 `.md` 早退之前：放在 RULES 里等于再写一条死规则
+  // （同一个故障形状 2026-10-16 在 `apps/<app>/tests*` 上已经栽过一次）。
+  it('介绍书升级全量并带 intro 令牌；无关 .md 仍走早退（双向）', () => {
+    expect(matchRule('docs/intro/guide/05-analysis.md')).toEqual([GLOBAL, INTRO])
+    const d = decide(['docs/intro/guide/05-analysis.md'])
+    expect(d.global).toBe(true)
+    expect(d.intro).toBe(true)
+    // `intro` 是 decide 自己认识的令牌：漏进模块集合就会拼出 `e2e:intro` 这种不存在的目录，
+    // 池那边展开成空文件表 ⇒ 要么 POOL ABORTED 要么偷偷跑全量。
+    expect([...d.modules]).toEqual([])
+    // 非 .md 的介绍书资产（截图 / data.ts / Vue 组件）同样承重：早退只管 .md，RULES 又排在后面
+    expect(decide(['docs/intro/public/assets/shot.png']).intro).toBe(true)
+    expect(decide(['docs/intro/.vitepress/theme/data.ts']).intro).toBe(true)
+    // 反向（不许把早退改成「docs/ 全量」）：普通文档改动仍由 .md 早退放行
+    const doc = decide(['docs/tasks/lessons.md'])
+    expect(doc.intro, 'intro 规则不得外溢到别的文档').toBe(false)
+    expect(doc.global).toBe(false)
+    // 前缀边界探针：`docs/intro-*.md` 不是介绍书目录
+    expect(matchRule('docs/intro-readme.md')).toEqual([])
+  })
+
   it('模块数超过阈值即放弃选例（此前从没有测试压过这条分支）', () => {
     expect(MAX_MODULES_BEFORE_FULL).toBe(6)
     const within = ['admin', 'analysis', 'auth'].map((m) => `frontend/e2e/${m}/${m}.spec.ts`)
@@ -271,6 +297,34 @@ describe('后端标签与 e2e 选例正交', () => {
     const r = staysFast(['apps/analysis/tests_histogram.py'])
     expect(r.global).toBe(false)
     expect(r.modules).toEqual([])
+  })
+
+  // GATE-3 / 风险 G3：`config/`、`requirements/`、`manage.py`、`standalone.py` 这些路径
+  // 在 RULES 里**早就**命中 GLOBAL（e2e 全量跑），但 backendLabels 一个标签都不给
+  // ⇒ 计划里没有 backend 档，改了 settings / 依赖清单的那轮 Django 契约套件根本没跑。
+  // 全量 e2e 顶多间接碰到 Django，替不了 T1 那 1561 条断言（判据正文见 testing-gates §1）。
+  it('config/settings 改动必须安排 backend 档', () => {
+    const decision = decide(['config/settings/base.py'])
+    const stages = planStages({ decision, labels: backendLabels(['config/settings/base.py']) })
+    expect(stages.some((s) => s.kind === 'backend')).toBe(true)
+  })
+
+  it('后端入口 / 依赖清单 / 门禁侧 .py 都出 test.backend，且不外溢到同名非后端路径', () => {
+    for (const f of [
+      'config/settings/base.py',
+      'manage.py',
+      'standalone.py',
+      'requirements/base.txt',
+      'scripts/test_data_gc.py',
+    ]) {
+      expect(backendLabels([f]), f).toContain('test.backend')
+    }
+    // 反向：别把「永远跑后端」当成修法。文档、根外同名文件、scripts 下的非 .py 壳都不出标签。
+    // ⚠ `scripts/generate_icon.py` 是唯一的例外代价（打包期工具，被 `scripts/.*\.py$` 顺带命中，
+    // 宁多跑一档也不给门禁留洞，方向与 §3 兜底一致）。
+    for (const f of ['docs/intro/guide/index.md', 'frontend/manage.py', 'scripts/icon-lib.cjs', 'worker/x.py']) {
+      expect(backendLabels([f]), f).toEqual([])
+    }
   })
 })
 
@@ -313,6 +367,39 @@ describe('编排内核：一档红不得吃掉后面的档', () => {
     expect(pools).toHaveLength(1)
     expect(pools[0].name).toBe('e2e:全量')
     expect(pools[0].files).toBe('')
+  })
+
+  // GATE-3 / 风险 G5 的第二半：只把 docs/intro 升级成全量并不等于修好。
+  // 浏览器全量验的是「这本书渲染得出来」，验不出 check.mjs 那八条源码闭环
+  // （孤儿截图 / 失效 feature ID / 版本号硬编码 / 红线扫描）—— 那正是介绍书最容易漂的地方。
+  it('docs/intro 改动必须安排 intro-check 档', () => {
+    const decision = decide(['docs/intro/guide/05-analysis.md'])
+    const stages = planStages({ decision })
+    expect(stages.some((s) => s.kind === 'intro')).toBe(true)
+  })
+
+  // 一条新档要同时钉三件事，缺一条就正好是本批在修的假绿形状：
+  // ① 它在计划里（排在池之前：便宜的档先出声，别让 10min 池的红盖住秒级的文案漂移）
+  // ② 它真的被 runner 调用过（IO 壳里漏了分支就会掉进「其余一律 runPool」的兜底 = 偷跑全量）
+  // ③ 它的红进结论的 failed（不计红的档等于装饰）
+  it('intro 档排在池之前、真的被执行、失败计进结论', () => {
+    const stages = plan(['docs/intro/guide/05-analysis.md'])
+    expect(stages.map((s) => s.kind)).toEqual(['lint', 'unit', 'intro', 'pool'])
+    expect(stages.find((s) => s.kind === 'intro')?.name).toBe('intro-check')
+    const f = fakeRun(['intro-check'])
+    const v = gateVerdict(executePlan(stages, f.run))
+    expect(f.seen).toEqual(['lint:e2e', 'vitest', 'intro-check', 'e2e:全量'])
+    expect(v).toEqual({ ok: false, failed: ['intro-check'], skipped: [] })
+  })
+
+  it('对照组：没动介绍书时计划里没有 intro 档；同批动后端时两档各在其位、互不吃掉', () => {
+    expect(plan(['apps/sftp/views/search.py']).map((s) => s.kind)).not.toContain('intro')
+    const both = plan(['docs/intro/guide/05-analysis.md', 'test/backend/test_test_data_gc.py'])
+    expect(both.map((s) => s.kind)).toEqual(['lint', 'unit', 'intro', 'backend', 'pool'])
+    const f = fakeRun(['backend'])
+    const v = gateVerdict(executePlan(both, f.run))
+    expect(f.seen, '后端一红不得让 intro 档消失（旧 ||= 短路的那个形状）').toContain('intro-check')
+    expect(v.failed).toEqual(['backend'])
   })
 
   it('附带 P0 只带真含 @p0 的文件：按模块目录塞会出「No tests found」的空桶判红', () => {

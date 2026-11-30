@@ -117,6 +117,26 @@ function runPool(filesArg, extraPwArgs = '') {
 }
 
 /**
+ * 介绍书档（GATE-3）。两句都得真跑、退出码都得进结论：
+ * ① `node scripts/intro/check.mjs` —— 源码闭环八判（引用/孤儿截图、标注坐标、feature ID 双向、
+ *    版本同源、导航、组件注册、红线扫描、服务器入口），**只读源码树**（walk 显式跳过 dist），
+ *    所以它不依赖构建产物，实测 <1s；
+ * ② `npm run intro:build` —— VitePress 能不能编译（复刻组件里的死 import 只有这里现形），
+ *    2026-11-30 实测 3.8s。
+ * 先跑便宜的：check 红了就直接出声，不必为一个已经判红的档再等构建。
+ *
+ * ⚠ 两个 cwd 各是各的，别顺手合并（2026-10-13 那条「后端分支 cwd 拼错，快门禁从没跑通过」的坑）：
+ * `node scripts/...` 是**相对仓库根**的路径，而 `intro:build` 挂在 `frontend/package.json`
+ * （根 package.json 里没有这条脚本 —— 计划正文那句「根级脚本」不成立）。
+ * check.mjs 自身的 ROOT 由 `import.meta.url` 推，与 cwd 无关，可覆盖项是 `INTRO_CHECK_ROOT`。
+ */
+function runIntro() {
+  const check = run('node scripts/intro/check.mjs', 'node scripts/intro/check.mjs', ROOT)
+  if (check) return check
+  return run('npm run intro:build', 'npm run intro:build', FRONTEND)
+}
+
+/**
  * 结论一律打成日志的**最后**几行：退出码会被 `| tail` 这类管道吃掉（2026-10-20 实测
  * 「exit 0」与「FAILED (failures=1)」同时出自一条命令），而末尾的 RESULT 行落在任何
  * `tail -N` 的窗口里。**判这一轮的绿/红取 RESULT 行，不取 `$?`。**
@@ -165,7 +185,7 @@ for (const n of d.notes) console.log(`note:     ${n}`)
 if (d.reasons.length) for (const r of d.reasons.slice(0, 8)) console.log(`why:      ${r}`)
 
 if (!changed.files.length) reportNoTests('工作区无改动')
-if (!d.global && !d.modules.size && !d.unit && !labels.length) {
+if (!d.global && !d.modules.size && !d.unit && !d.intro && !labels.length) {
   reportNoTests(
     `${changed.files.length} files${d.notes.length ? ' —— 那部分改动不由 e2e 承载，验证通路见上方 note' : ''}`,
   )
@@ -177,6 +197,7 @@ console.log(
     : `decide:   e2e 模块 [${[...d.modules].sort().join(', ') || '（仅 T2/后端）'}] + vitest`,
 )
 if (d.modules.has('electron')) console.log('note:     e2e/electron 需要 `npm run electron:build:ts` 产物，缺则该模块会红')
+if (d.intro) console.log('note:     介绍书（docs/intro）改动 → 追加 intro-check 档：check.mjs 源码闭环 + VitePress 构建')
 
 // 解释器探测留在脚本里（IO），计划本身是纯函数 —— 见 affected-rules.mjs 的 planStages()。
 const pytest = RUN_BACKEND && labels.length ? spawnSync('python', ['-c', 'import pytest'], { cwd: ROOT, encoding: 'utf-8' }).status === 0 : true
@@ -185,12 +206,20 @@ const plan = planStages({ decision: d, labels, runBackend: RUN_BACKEND, pytest }
 report(executePlan(plan, (s) => {
   if (s.kind === 'lint') return run('npm run lint:e2e', 'npm run lint:e2e')
   if (s.kind === 'unit') return run('npm run test:unit', 'npm run test:unit')
+  if (s.kind === 'intro') return runIntro()
   if (s.kind === 'backend') {
     // manage.py 在仓库根，而 npm 脚本挂在 frontend/ —— cwd 必须跟着切，
     // 否则 python 会在 frontend/ 下找不到 manage.py（2026-10-13 实测：后端步骤
     // 只要被选中就必断，这条快门禁从没跑通过）。
     const cmd = `python manage.py test ${s.labels.join(' ')}`
     return run(cmd, cmd, ROOT)
+  }
+  // ⚠ 兜底不能是 runPool：新 kind 忘了接执行分支时，掉进「其余一律跑池」等于把没实现的档
+  // 偷偷跑成 10min 全量（`files` 是 undefined → 空文件表 → 全量），日志里还长得像跑了它。
+  // 判红并点名，让「档没接上」当场现形。
+  if (s.kind !== 'pool') {
+    console.error(`GATE ABORTED: 档 ${s.name} 的 kind=${s.kind} 在 IO 壳里没有执行分支，拒绝按全量池跑`)
+    return 1
   }
   return runPool(s.files ?? '', s.pw ?? '')
 }), plan.length)
