@@ -45,7 +45,7 @@ from apps.common.admission import HeavyActionMixin
 from apps.common.errors import error_response
 from apps.analysis.services.range_limits import site_table_limits
 
-from ._guards import all_missing_params, split_params
+from ._guards import all_missing_params, guard_param, split_params
 from ._helpers import (
     clean_data,
     _sanitize_numeric_params,
@@ -124,7 +124,11 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
         df_fail_base = df
         site_only_item_fail = get_bool_param(request, 'site_only_item_fail')
 
-        param = get_param(request, 'param')
+        param, shape_err = guard_param(request)
+        if shape_err is not None:
+            # 与单参数端点同闸（ANALYSIS-5 / R3①）：列表 param 过去死在下面那行
+            # `param not in df.columns`（unhashable → 500）。
+            return shape_err
         if not param:
             return error_response('param_required')
         if param not in df.columns:
@@ -204,7 +208,11 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
         if err:
             return error_response(err)
 
-        param = get_param(request, 'param')
+        param, shape_err = guard_param(request)
+        if shape_err is not None:
+            # 本端点的 ``param`` 是可选项（缺省走全局判定），但「可选」只覆盖
+            # 没传 / 空串；传了却不是字符串同样是形状错误，不是「未提供」。
+            return shape_err
         if param and param not in df.columns:
             return error_response('param_not_found', f'参数 {param!r} 不在该文件中')
 
@@ -485,10 +493,16 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
         }
         """
         file_ids = get_param_list(request,'file_ids')
-        param = get_param(request, 'param')
+        param, shape_err = guard_param(request)
 
         if not file_ids:
             return error_response('file_ids_required')
+
+        # 形状闸必须排在 `_load_files_from_request` **之前**：本端点的 param 过去只在
+        # service 里被用到，于是一个列表 param 会把 file_ids 全部解析一遍再 500
+        # （`compute_param_trend` 里 `df[param]` → unhashable）。判据是零条 SELECT。
+        if shape_err is not None:
+            return shape_err
 
         if not param:
             return error_response('param_required')

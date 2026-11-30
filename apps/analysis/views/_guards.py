@@ -11,14 +11,25 @@
 * 列表级「存在但都无有效数值」→ ``no_valid_params``；
 * 单参数「存在但无有效数值」→ ``param_no_valid_data``。
 
+2026-11-30（ANALYSIS-5 第二笔）本模块多了 ``guard_param``：管的是**形状**而不是**存在性**
+——七个单参数端点的 ``param`` 收到非字符串时曾是 500（``unhashable type``）或穿到
+「列不存在」那一档，判据见 ``test/backend/test_param_shape_guard.py``。
+
 **已知未覆盖**：``boxplot`` 与 ``correlation_matrix`` 走
 ``_sanitize_numeric_params``，那个函数把「列不存在」与「非数值/全 NaN/bool」一次滤掉，
 调用方拿不到区分，所以这两处仍只能报 ``no_valid_params``。要让它们也分档，得在
 sanitize 之前先 `split_params` —— 那会改变 `need_at_least_2_params` 的触发面，属独立改动。
 """
 from apps.common.errors import error_response
+from apps.common.params import get_param
 
 ALL_MISSING_MESSAGE = '请求的参数均不在该文件中，请重新选择文件或参数'
+
+#: 形状闸的句子（``{}`` 填参数名）。它刻意与「列不存在」那档**字面不同**：
+#: 去掉闸门后 ``param=1`` 仍会从 ``param not in df.columns`` 拿到同一个 400 同一个码
+#: ``param_not_found``（serial_distribution 那处连 detail 都不给），只比状态码和码就
+#: 分不清是哪道防线出的判决 —— 判据因此钉这句（lessons 2026-11-15 现象① 的同一条论证）。
+PARAM_SHAPE_MESSAGE = '{} 必须是字符串（列名）'
 
 
 def split_params(df, params):
@@ -27,6 +38,42 @@ def split_params(df, params):
     valid = [p for p in params if p in columns]
     missing = [p for p in params if p not in columns]
     return valid, missing
+
+
+def guard_param(request, key='param'):
+    """读「单个列名」参数并做形状闸，返回 ``(value, error_or_None)``。
+
+    本模块已有 ``split_params`` / ``guard_all_missing`` 管**多参数**列表，这一支管
+    ``param`` 这种「一个列名」的参数。收口的是 ANALYSIS-2（``f887fa12``）盘出的同族分叉
+    （lessons R3①）：``correlation`` 的 ``param_x``/``param_y`` 加了 ``isinstance(str)``
+    闸之后，``serial_distribution`` / ``qqplot`` / ``site_stats`` / ``zonal_yield`` /
+    ``param_trend`` / ``wafer_map`` / ``multi_lot`` 传列表仍是
+    ``TypeError: unhashable type: 'list'`` → 500，而「可哈希但不是字符串」那几形
+    （``1`` / ``1.5`` / ``True``）会穿到下一分支报 ``param_not_found``（文案是
+    「参数 1 不在该文件中」）—— 同一类失败三种结果。
+
+    判定顺序刻意是「**缺失 / 是字符串** 就放行」，而不是「非空字符串才放行」：
+
+    * ``None``（没传）与 ``''``（传了空串）都归各端点既有的「未指定参数」语义 ——
+      required 端点报 ``param_required``，optional 端点（``zonal_yield`` / ``wafer_map`` /
+      ``multi_lot`` 的全局判定）继续出 200。把空串并进本闸会把这两档改掉，
+      而本项只要求「非字符串 → 400」，不动既有档位。
+    * 其余一切非字符串（列表 / 字典 / 整数 / 浮点 / 布尔 / 嵌套列表）都在这里拦下，
+      **含真值为假的那几个**：``[]`` / ``{}`` / ``False`` 过去从 ``if not param``
+      那条真值闸溜走 —— 报 ``param_required``，或在 optional 端点被当成「未提供」
+      静默出一张按全局判定着色的晶圆图。「传了个不能用的东西」和「没传」不是一回事。
+    * ``False`` 之类的假值也在这一格判掉：闸口的判据是**类型**，不是真值 —— 写成
+      ``if not value: return value, None`` 就等于把它退回「没传」那一档（三个假值形状
+      ``[]`` / ``{}`` / ``False`` 在七个端点上各有用例钉着，真值化写法会红在那 21 格）。
+
+    码沿用既有的 ``param_not_found``（前端 ``utils/error.ts`` 已映射为「参数不存在」）：
+    非字符串的 ``param`` 必然不是该文件里的列名，与「列不存在」是同一档客户端动作
+    （重新选参数）。新增一个码要同时改前端映射，属独立改动。
+    """
+    value = get_param(request, key)
+    if value is None or isinstance(value, str):
+        return value, None
+    return value, error_response('param_not_found', PARAM_SHAPE_MESSAGE.format(key))
 
 
 def all_missing_params(params, missing):

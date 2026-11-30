@@ -48,7 +48,7 @@ from apps.analysis.services.data_services.subset_selection import (
 from .file_correlation_views import FileCorrelationActions
 from .correlation_scatter_views import CorrelationScatterActions
 from .param_actions import ParamStatActions
-from ._guards import guard_all_missing
+from ._guards import guard_all_missing, guard_param
 from ._helpers import (
     clean_data, load_wafer_fail_cells,
     _filter_blank_params,
@@ -325,7 +325,11 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
                 'no_coord_columns',
                 '该文件没有坐标列（X_COORD/Y_COORD），无法绘制晶圆图')
 
-        param = get_param(request, 'param')
+        param, shape_err = guard_param(request)
+        if shape_err is not None:
+            # 形状闸同 zonal_yield：`{}` / `[]` 这类假值非字符串过去会走「空 param」
+            # 那条分支，静默出一张按全局判定着色的图（ANALYSIS-5）。
+            return shape_err
         # 与 zonal_yield 同源同守卫（同一份 compute_wafer_fail_data）：stale
         # 参数不得静默按「全局判定」返回一张着色完全错误的晶圆图——zonal 是
         # 400 param_not_found，这里曾是 200 + 全局判定着色（R3① 守卫不一致）。
@@ -356,9 +360,16 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
     @action(detail=False, methods=['get', 'post'])
     def multi_lot(self, request):
         file_ids = get_param_list(request, 'file_ids')
-        param = get_param(request, 'param')
+        param, shape_err = guard_param(request)
         if len(file_ids) < 2:
             return error_response('need_at_least_2_files')
+
+        # 本端点此前对 param **没有任何形状守卫**（ANALYSIS-2 盘出的那一格）：列表会
+        # 一路走到带 param 的分支死在 `param not in df.columns` → unhashable → 500，
+        # 而 `[]` / `{}` 这类假值从 `if not param` 溜进「全局判定」分支静默出图。
+        # 闸排在取文件之前 ⇒ 一个坏 param 不再把每片文件都解析一遍（判据：零条 SELECT）。
+        if shape_err is not None:
+            return shape_err
 
         # Load each selected file once (cached parse + DB row for filename).
         # 一次 in_bulk 取回全部行：逐 fid 查询在 8 个文件时就是 8 次 SELECT，

@@ -39,7 +39,7 @@ from apps.common.user_settings import get_cpk_thresholds
 from apps.common.errors import error_response
 
 from .spc_actions import SpcActions
-from ._guards import guard_all_missing
+from ._guards import guard_all_missing, guard_param
 from ._helpers import (
     clean_data,
     _filter_blank_params,
@@ -63,7 +63,11 @@ class ParamStatActions(SpcActions):
         if excl_err is not None:
             return excl_err
 
-        param = get_param(request, 'param')
+        param, shape_err = guard_param(request)
+        if shape_err is not None:
+            # 形状闸排在真值判断之前：[] / {} / False 是「传了不能用的东西」，
+            # 不得从 `if not param` 溜成 param_required（ANALYSIS-5 / R3①）。
+            return shape_err
         if not param:
             return error_response('param_required')
         if param not in df.columns:
@@ -171,7 +175,11 @@ class ParamStatActions(SpcActions):
         if excl_err is not None:
             return excl_err
 
-        param = get_param(request, 'param')
+        param, shape_err = guard_param(request)
+        if shape_err is not None:
+            # 与 serial_distribution 同闸：列表 param 过去死在下一行的
+            # `param not in df.columns`（unhashable → 500）。
+            return shape_err
         if not param:
             return error_response('param_required')
         if param not in df.columns:
