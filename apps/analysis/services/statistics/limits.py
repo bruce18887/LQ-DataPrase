@@ -397,6 +397,22 @@ def _finite_array(df, param):
     return np.isfinite(values)
 
 
+def _finite_fail_count(index, labels, finite):
+    """某测试项「判红 **且** 读数有限」的芯片数（分子与分母同一个有限框）。
+
+    ``fail_cells`` 的键是 df 的 index **标签**（``_scan_limit_cells`` 用
+    ``df.index[mask]`` 建），而 ``finite`` 是**位置**数组：解析/去重后的帧 index
+    有缺口甚至乱序，把标签当行号用会静默数到别的芯片（lessons 2026-11-28）。
+    ``Index.isin`` 返回与 ``index`` 同序的位置掩码，重复标签一律算命中 —— 与本模块
+    ``first_fail.at[idx]`` 的标签语义一致；帧里没有的标签（缓存带来的失败格来自另一
+    份帧）不命中，与 ``_test_item_fail_context`` 里 ``idx not in first_fail.index``
+    的跳过同语义。只有确实判红的参数才会进这里，无 Fail 的列零额外开销。
+    """
+    if not labels:
+        return 0
+    return int(np.count_nonzero(index.isin(labels) & finite))
+
+
 def calculate_test_item_census(df, metadata, fail_indices=None, fail_cells=None,
                                include_total_fail=False):
     """每个测试项的 ``valid_count`` / ``only_item_fail_count`` 普查。
@@ -409,6 +425,15 @@ def calculate_test_item_census(df, metadata, fail_indices=None, fail_cells=None,
     失败的芯片数，**含同时在其他项失败**，即旧仪表板 Fail 列口径）与
     ``total_fail_percentage``（分母 = 该参数读数有限的芯片数，与 valid 的
     「到达」口径不同：更早失败但本项有读数的芯片也进分母）。
+
+    **分子与分母同框**（评审 S5）：非有限读数既不进分子也不进分母 —— inf 越限
+    在红格里是真的红（``_scan_limit_cells`` 的判据），但一个有限读数都没有时
+    比率无定义，此时 ``total_fail_percentage`` 为 **None** 而不是 0.0（旧写法把
+    inf 数进分子、又把它挡在分母外，整列 inf 的参数会报「Fail 3 (0.00%)」）。
+    None 蕴含 ``total_fail_count`` 与 ``only_item_fail_count`` 都是 0，所以
+    消费方（``apps/dashboard/services.py`` 的「only 与 total 皆 0 则跳过」、
+    ``browse_views`` 只取 ``total_fail_count``）不会把 None 漏进数值字段；
+    该不变量由 ``test/backend/test_fail_census.py`` 钉住。
     """
     (params, _pos, first_fail, only_fail, reached_base, _no_fail,
      fail_sets) = _test_item_fail_context(
@@ -416,11 +441,13 @@ def calculate_test_item_census(df, metadata, fail_indices=None, fail_cells=None,
     ff = first_fail.to_numpy(dtype='int64')
     rb = reached_base.to_numpy(dtype=bool)
     of = only_fail.to_numpy(dtype=object)
-    totals = {}
+    # 按参数倒排「判红的 index 标签」，与 totals 不同：留标签才能在该参数的
+    # finite 掩码上做与运算（同一帧、同一形状），而不是先数完再套到别的框上。
+    fail_labels = {}
     if include_total_fail:
-        for cols in fail_sets.values():
+        for idx, cols in fail_sets.items():
             for param in cols:
-                totals[param] = totals.get(param, 0) + 1
+                fail_labels.setdefault(param, []).append(idx)
     census = {}
     for i, param in enumerate(params):
         finite = _finite_array(df, param)
@@ -431,10 +458,10 @@ def calculate_test_item_census(df, metadata, fail_indices=None, fail_cells=None,
         }
         if include_total_fail:
             finite_count = int(np.count_nonzero(finite))
-            total = int(totals.get(param, 0))
+            total = _finite_fail_count(df.index, fail_labels.get(param), finite)
             counts['total_fail_count'] = total
             counts['total_fail_percentage'] = (
-                round(total / finite_count * 100, 6) if finite_count else 0.0)
+                round(total / finite_count * 100, 6) if finite_count else None)
         census[param] = counts
     return census
 

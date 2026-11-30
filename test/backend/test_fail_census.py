@@ -120,13 +120,118 @@ class CensusTests(SimpleTestCase):
         self.assertEqual(census['B']['total_fail_count'], 1)
         self.assertEqual(census['B']['total_fail_percentage'], 25.0)
         self.assertEqual(census['B']['only_item_fail_count'], 0)
-        # inf 仍是红格（总 Fail 计入），但不进有限分母：C 只有 3 个有限读数
-        self.assertEqual(census['C']['total_fail_count'], 1)
-        self.assertEqual(census['C']['total_fail_percentage'], 33.333333)
+        # inf 既是红格也不是有限读数 ⇒ 分子分母同框后两边都不计（S5）：
+        # C 只有 3 个有限读数、0 个有限越限
+        self.assertEqual(census['C']['total_fail_count'], 0)
+        self.assertEqual(census['C']['total_fail_percentage'], 0.0)
         # 默认契约不变：不带 total 键
         plain = calculate_test_item_census(df, _meta())
         self.assertEqual(
             set(plain['A']), {'valid_count', 'only_item_fail_count'})
+
+    def test_all_inf_column_reports_no_fail_and_no_zero_percent_pair(self):
+        """整列 ±inf：判红却无有限读数 —— 不得「Fail 3 配 0.00%」（评审 S5）。
+
+        旧实现分子把 inf 数成失败（3 颗）、分母按有限读数算（0 颗），
+        `if finite_count else 0.0` 把 3/0 兜成 **0.0%** —— 表上就是
+        「这颗测试项挂了 3 次，挂率 0%」的自相矛盾读数。
+        """
+        df = pd.DataFrame({
+            'SW_Bin': [99, 99, 99],
+            'A': [1.0, 1.0, 1.0],
+            'B': [1.0, 1.0, 1.0],
+            'C': [float('inf'), float('inf'), float('inf')],
+        })
+        # 对照组：夹具本身确实带毒 —— inf 越限在红格判定里是真的红（每格都是
+        # ['C','SW_Bin']：C 越限 + Bin!=1）。没有这一句，本用例可能只是在验一列
+        # 干净的帧，改了实现也不会变红。
+        _idx, _cols, fail_cells = detect_fail_data(df, _meta())
+        self.assertEqual([sorted(fail_cells[i]) for i in (0, 1, 2)],
+                         [['C', 'SW_Bin']] * 3)
+
+        census = calculate_test_item_census(df, _meta(), include_total_fail=True)
+        self.assertEqual(census['C']['total_fail_count'], 0,
+                         '非有限读数不进分子')
+        self.assertIsNone(census['C']['total_fail_percentage'],
+                          '一个有限读数都没有 ⇒ 比率无定义，不是 0.0%')
+        # 同帧的另两个计数早就按有限框算 —— 三者口径必须一致
+        self.assertEqual(census['C']['valid_count'], 0)
+        self.assertEqual(census['C']['only_item_fail_count'], 0)
+
+    def test_total_fail_percentage_shares_the_finite_frame(self):
+        """混框：inf 越限不进分子，真实有限越限照常计数（既不高估也不归零）。"""
+        df = pd.DataFrame({
+            'SW_Bin': [99, 99, 1, 1],             # 后两行 Bin=1：合格但进分母
+            'A': [3.0, float('inf'), 1.0, 1.0],    # 1 颗有限越限 + 1 颗 inf 越限
+            'B': [1.0, 1.0, 1.0, 1.0],
+            'C': [float('nan'), 1.0, 1.0, 1.0],    # 空值既不红也不进分母
+        })
+        census = calculate_test_item_census(df, _meta(), include_total_fail=True)
+        # 分子 1 / 分母 3（有限读数）= 33.333333%
+        #   旧实现分子 2（inf 也算失败）⇒ 66.666667%（高估一倍）
+        #   把分母改成 len(df)=4 的另一头错法 ⇒ 25%（低估）
+        self.assertEqual(census['A']['total_fail_count'], 1)
+        self.assertEqual(census['A']['total_fail_percentage'], 33.333333)
+        # 那颗有限越限仍留在「仅本项 Fail」与「有效」里 ⇒ 不是整列一笔勾销
+        self.assertEqual(census['A']['only_item_fail_count'], 1)
+        self.assertEqual(census['A']['valid_count'], 3)
+        # NaN 列：不进分子也不进分母，但分母非 0 ⇒ 比率是 0.0 而不是 None
+        self.assertEqual(census['C']['total_fail_count'], 0)
+        self.assertEqual(census['C']['total_fail_percentage'], 0.0)
+
+    def test_labels_and_positions_stay_aligned_on_a_gapped_index(self):
+        """``fail_cells`` 是 index **标签**键、有限掩码是**位置**数组（lessons 2026-11-28）。
+
+        去重/过滤后的帧 index 有缺口甚至乱序；把标签当行号用就会静默错位，
+        于是分子数到别的芯片。这条钉住标签→位置的换算。
+        """
+        df = pd.DataFrame(
+            {
+                'SW_Bin': [99, 99, 1, 1],
+                'A': [3.0, float('inf'), 1.0, 1.0],
+                'B': [1.0, 1.0, 1.0, 1.0],
+                'C': [1.0, 1.0, 1.0, 1.0],
+            },
+            index=[10, 3, 77, 5],
+        )
+        _idx, _cols, fail_cells = detect_fail_data(df, _meta())
+        # A 判红的两行是标签 10（3.0，位置 0）与标签 3（inf，位置 1）——
+        # 标签≠行号，计数只有走「标签→位置」换算才对得上有限掩码。
+        self.assertEqual(sorted(fail_cells), [3, 10])
+        self.assertTrue(all(cols == ['A', 'SW_Bin'] for cols in fail_cells.values()),
+                        '两行都只红 A 项 + Bin（Bin=1 的两行不进红格表）')
+        census = calculate_test_item_census(df, _meta(), include_total_fail=True)
+        self.assertEqual(census['A']['total_fail_count'], 1)
+        self.assertEqual(census['A']['total_fail_percentage'], 33.333333)
+        self.assertEqual(census['A']['valid_count'], 3)
+
+    def test_undefined_percentage_never_ships_with_a_nonzero_count(self):
+        """None ⟺ 该列一个有限读数都没有 ⟹ ``total_fail_count`` 必为 0。
+
+        消费契约（不在本文件实现、但由这条钉住）：``apps/dashboard/services.py``
+        对普查值做裸 ``float(...)``，靠「only 与 total 都是 0 就跳过」挡住 None；
+        这条不变量一旦破了，``/api/v1/summary/`` 就是 TypeError → 500。
+        """
+        df = pd.DataFrame({
+            'SW_Bin': [99, 99, 1, 1],
+            'A': [float('inf')] * 4,          # 判红 + 无有限读数 → None
+            'B': [float('nan')] * 4,          # 不判红 + 无有限读数 → None
+            'C': [3.0, 1.0, 1.0, 1.0],        # 有限越限 → 数值百分比
+        })
+        census = calculate_test_item_census(df, _meta(), include_total_fail=True)
+        self.assertIsNone(census['A']['total_fail_percentage'])
+        self.assertIsNone(census['B']['total_fail_percentage'])
+        self.assertEqual(census['C']['total_fail_percentage'], 25.0)
+        for param, counts in census.items():
+            pct = counts['total_fail_percentage']
+            if pct is None:
+                self.assertEqual(counts['total_fail_count'], 0, param)
+                self.assertEqual(counts['only_item_fail_count'], 0, param)
+                continue
+            self.assertIsInstance(pct, float, param)
+            self.assertLessEqual(pct, 100.0, param)   # 分子 ⊆ 分母
+            if counts['total_fail_count']:
+                self.assertGreater(pct, 0.0, param)   # 有 Fail 就不该报 0%
 
     def test_fast_path_matches_series_semantics_on_mixed_dtypes(self):
         """numpy 快路径与旧 Series 实现在 bool/str/NaN/inf 上逐项相等。"""
@@ -142,7 +247,7 @@ class CensusTests(SimpleTestCase):
             'D': [1.0, float('nan'), float('inf'), 2.0],
         })
         fail_indices, _cols, fail_cells = detect_fail_data(df, _meta())
-        params, _pos, first_fail, only_fail, reached_base, _no_fail, _fs = \
+        params, _pos, first_fail, only_fail, reached_base, _no_fail, fail_sets = \
             _test_item_fail_context(df, _meta(), fail_indices, fail_cells)
         expected = {}
         for i, param in enumerate(params):
@@ -154,4 +259,22 @@ class CensusTests(SimpleTestCase):
         self.assertEqual(
             calculate_test_item_census(
                 df, _meta(), fail_indices=fail_indices, fail_cells=fail_cells),
+            expected)
+        # 总 Fail 走同一条参考路径：按 index **标签**判「该行该项红」，再与 Series
+        # 版有限掩码（同样带标签）取交 —— 与快路径的「isin 标签 → 位置 ∧ finite」
+        # 是两套机制，结果必须逐项相等（bool/str/NaN/inf 四种列都在里面）。
+        for param in params:
+            fails = pd.Series(
+                [param in fail_sets.get(idx, set()) for idx in df.index],
+                index=df.index, dtype=bool)
+            finite = _finite_mask(df, param)
+            finite_count = int(finite.sum())
+            total = int((fails & finite).sum())
+            expected[param]['total_fail_count'] = total
+            expected[param]['total_fail_percentage'] = (
+                round(total / finite_count * 100, 6) if finite_count else None)
+        self.assertEqual(
+            calculate_test_item_census(
+                df, _meta(), fail_indices=fail_indices, fail_cells=fail_cells,
+                include_total_fail=True),
             expected)

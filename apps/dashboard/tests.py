@@ -447,6 +447,61 @@ class SummaryInfApiTests(APITestCase):
         self.assertTrue(math.isfinite(row['std']))
         json.dumps(payload, allow_nan=False)
 
+    def test_inf_cells_are_not_counted_as_total_fail(self):
+        """整列 ±inf 的参数不得在总览里报成「Fail N (0.00%)」（评审 S5）。
+
+        普查层的分子与分母同框后，这一列 ``total_fail_count`` = 0；仪表板服务对
+        「only 与 total 都是 0」的行直接跳过计数，出口仍是**数值** 0.0（不是 null），
+        所以前端 ``total_fail_percentage: number`` 契约不变 —— 这条同时钉住那两层。
+        """
+        from apps.datafiles.census_cache import clear_test_item_census_cache
+
+        clear_test_item_census_cache()
+        self.addCleanup(clear_test_item_census_cache)
+        # 与上一条同形状，但整列都是超量程 inf（且每行 Bin!=1 ⇒ 每行都判红）
+        self.df = pd.DataFrame({
+            'PG_RES': ['inf', 'inf', 'inf', 'inf'],
+            'Site #': ['1', '1', '2', '2'],
+            'Bin': [2, 2, 2, 2],
+        })
+        resp = self.client.get('/api/v1/summary/', {'file_id': self.datafile.id})
+        self.assertEqual(resp.status_code, 200)
+        payload = json.loads(resp.content)
+        row = next(r for r in payload['test_item_overview'] if r['name'] == 'PG_RES')
+        self.assertEqual(row['total_fail_count'], 0, 'inf 不是有限读数，不算 Fail')
+        self.assertEqual(row['total_fail_percentage'], 0.0,
+                         '普查层的 None 不得漏进 API 数值字段')
+        self.assertIsInstance(row['total_fail_percentage'], float)
+        self.assertEqual(row['fail_count'], 0)
+        self.assertEqual(row['data_count'], 0, '整列非有限 ⇒ 没有统计读数')
+        self.assertNotIn('PG_RES', [i['name'] for i in payload['fail_test_items']])
+        json.dumps(payload, allow_nan=False)
+
+    def test_mixed_inf_and_finite_fail_counts_only_finite(self):
+        """inf + 真实越限混在一列：总 Fail 只数有限那颗，且不归零。
+
+        4 行里 row0 是 inf（判红、非有限）、row1 是 950（判红、有限），row2/3 合格
+        ⇒ 分子 1 / 分母 3（有限读数）= 33.333333%。旧实现分子算 2 ⇒ 66.666667%。
+        """
+        from apps.datafiles.census_cache import clear_test_item_census_cache
+
+        clear_test_item_census_cache()
+        self.addCleanup(clear_test_item_census_cache)
+        self.df = pd.DataFrame({
+            'PG_RES': ['inf', '950.0', '800.0', '820.0'],
+            'Site #': ['1', '1', '2', '2'],
+            'Bin': [2, 2, 2, 2],
+        })
+        resp = self.client.get('/api/v1/summary/', {'file_id': self.datafile.id})
+        self.assertEqual(resp.status_code, 200)
+        payload = json.loads(resp.content)
+        row = next(r for r in payload['test_item_overview'] if r['name'] == 'PG_RES')
+        self.assertEqual(row['total_fail_count'], 1)
+        self.assertEqual(row['total_fail_percentage'], 33.333333)
+        self.assertEqual(row['fail_count'], 1, '有限越限仍在「仅本项 Fail」里')
+        self.assertEqual(row['data_count'], 3)
+        json.dumps(payload, allow_nan=False)
+
     def test_nonfinite_from_any_source_is_neutralized_before_response(self):
         """防线：payload 里混进 ±inf/nan 时，Response 仍必须序列化成功。
 
