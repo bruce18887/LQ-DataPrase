@@ -153,11 +153,16 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
 import { Upload, Delete, Search, ArrowRight, ArrowDown, ArrowUp } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { datafilesApi, type BatchDirInfo } from '../../../api/datafiles'
 import { useFilesStore } from '../../../stores/files'
 import { formatSize } from '../../../utils/format'
-import { groupStats, groupFilesBySub, filterBatchGroups, groupFileCount, groupFilesCapHint, sumFileCount, type BatchGroup } from '../composables/useBatchGroupStats'
+import {
+  filterBatchGroups, filterDirRows, groupCombinationStatus, groupFileCount, groupFilesBySub,
+  groupFilesCapHint, groupStats, pruneExpandedBatches, pruneSelectedIds, sumFileCount,
+  sumListedByteSize, toBatchGroups, unregisteredDirsOf, type BatchGroup,
+} from '../composables/useBatchGroupStats'
+import { useBatchMutations } from '../composables/useBatchMutations'
 import BatchFilesTable from './BatchFilesTable.vue'
 import BatchSummaryBar from './BatchSummaryBar.vue'
 import UnregisteredDirCard from './UnregisteredDirCard.vue'
@@ -183,44 +188,20 @@ const selectedIds = ref<Record<string, number[]>>({})
 // 已导入批次默认折叠：单批次可能含 100+ 文件，全部展开会撑高页面。
 const expandedBatches = ref<Set<string>>(new Set())
 
-// ── 派生数据 ────────────────────────────────────────────────────────
+// ── 派生数据（纯函数外移到 composables/useBatchGroupStats.ts）─────────────────
 
-const unregisteredDirs = computed(() => batchDirs.value.filter((d) => !d.registered))
+const unregisteredDirs = computed(() => unregisteredDirsOf(batchDirs.value))
 
-const batchGroups = computed<BatchGroup[]>(() =>
-  batchDirs.value.filter((d) => d.registered).map((d) => {
-    const subs = new Set<string>()
-    for (const f of d.files) {
-      if (f.sub_batch) subs.add(f.sub_batch)
-    }
-    return { name: d.name, files: d.files, subBatchNames: [...subs].sort(), truncated: d.files_truncated ?? 0 }
-  }),
-)
-
-function groupCombinationStatus(group: BatchGroup) {
-  if ((group.truncated ?? 0) > 0) return '状态不完整'
-  const names = new Set(group.files.map(file => file.combination_name || ''))
-  if (names.size > 1) return '多个组合'
-  return [...names][0] || '未分组'
-}
+const batchGroups = computed<BatchGroup[]>(() => toBatchGroups(batchDirs.value))
 
 const filteredBatchGroups = computed<BatchGroup[]>(() => filterBatchGroups(batchGroups, batchSearch.value))
 
-const filteredUnregisteredDirs = computed(() => {
-  const kw = batchSearch.value.trim().toLowerCase()
-  if (!kw) return unregisteredDirs.value
-  return unregisteredDirs.value.filter((d) => d.name.toLowerCase().includes(kw))
-})
+const filteredUnregisteredDirs = computed(() => filterDirRows(unregisteredDirs.value, batchSearch.value))
 
 const totalFileCount = computed(() => sumFileCount(batchGroups.value))
 // 汇总条总大小只统计已导入批次行（file_size 求和），不含未导入目录的
 // 磁盘 total_size——否则待导入目录会污染“已导入批次”汇总。
-const totalByteSize = computed(() =>
-  batchGroups.value.reduce(
-    (acc, g) => acc + g.files.reduce((s, f: any) => s + (Number(f.file_size) || 0), 0),
-    0,
-  ),
-)
+const totalByteSize = computed(() => sumListedByteSize(batchGroups.value))
 
 // ── 展开/折叠 ───────────────────────────────────────────────────────
 
@@ -260,25 +241,20 @@ async function loadBatchDirs() {
     // tab 角标 = 已导入批次文件总数（与汇总条口径一致；未导入目录另有
     // pending-dirs 警示数，不混入此处）。
     emit('total-change', sumFileCount(batchGroups.value))
-    // 清理已不存在的批次（用户可能在别的 tab 删了批次）
-    const valid = new Set(batchGroups.value.map((g) => g.name))
-    const filtered = new Set([...expandedBatches.value].filter((n) => valid.has(n)))
-    if (filtered.size !== expandedBatches.value.size) {
-      expandedBatches.value = filtered
+    // 清理已不存在的批次（用户可能在别的 tab 删了批次）：展开集只在真的少东西时换引用，
+    // 勾选集每次换成新对象（与外移前逐字一致，别「顺手」加相等性短路）。
+    const pruned = pruneExpandedBatches(expandedBatches.value, batchGroups.value)
+    if (pruned.size !== expandedBatches.value.size) {
+      expandedBatches.value = pruned
     }
-    // 勾选集合同步清理
-    const nextSel: Record<string, number[]> = {}
-    for (const [name, ids] of Object.entries(selectedIds.value)) {
-      if (valid.has(name)) nextSel[name] = ids
-    }
-    selectedIds.value = nextSel
+    selectedIds.value = pruneSelectedIds(selectedIds.value, batchGroups.value)
   } catch {
     batchDirs.value = []
     emit('total-change', 0)
   }
 }
 
-// ── 导入/删除目录 ───────────────────────────────────────────────────
+// ── 导入目录 ────────────────────────────────────────────────────────
 
 async function importDir(payload: {
   dir: BatchDirInfo
@@ -300,84 +276,20 @@ async function importDir(payload: {
   }
 }
 
-async function deleteDir(dir: BatchDirInfo) {
-  try {
-    await ElMessageBox.confirm(
-      `确定删除目录 "${dir.name}" 及其 ${dir.file_count} 个文件吗？此操作不可恢复。`,
-      '确认删除',
-      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
-    )
-    await datafilesApi.deleteBatchDir(dir.name)
-    ElMessage.success(`目录 "${dir.name}" 已删除`)
-    await loadBatchDirs()
-    filesStore.notifyFilesChanged()
-  } catch {
-    // ElMessageBox 取消 reject "cancel"；真实错误 toast 由拦截器弹出
-  }
-}
-
-async function deleteBatch(group: BatchGroup) {
-  try {
-    await ElMessageBox.confirm(
-      `确定删除批次 "${group.name}" 及其 ${groupFileCount(group)} 个文件吗？此操作不可恢复。`,
-      '确认删除批次',
-      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
-    )
-    await datafilesApi.deleteBatchDir(group.name)
-    ElMessage.success(`批次 "${group.name}" 已删除`)
-    await loadBatchDirs()
-    filesStore.notifyFilesChanged()
-  } catch {
-    // ElMessageBox 取消 reject "cancel"；真实错误 toast 由拦截器弹出
-  }
-}
-
-async function deleteSubBatch(batchName: string, subBatchName: string) {
-  try {
-    await ElMessageBox.confirm(
-      `确定删除子批次 "${subBatchName}" 及其文件吗？此操作不可恢复。`,
-      '确认删除子批次',
-      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
-    )
-    await datafilesApi.deleteSubBatch(batchName, subBatchName)
-    ElMessage.success(`子批次 "${subBatchName}" 已删除`)
-    await loadBatchDirs()
-    filesStore.notifyFilesChanged()
-  } catch {
-    // ElMessageBox 取消 reject "cancel"；真实错误 toast 由拦截器弹出
-  }
-}
-
-// ── 移出批次（还原为单文件） ────────────────────────────────────────
+// ── 删除 / 移出（确认框与写流程在 composables/useBatchMutations.ts）────────────
 
 function onBatchSelection(batchName: string, ids: number[]) {
   selectedIds.value = { ...selectedIds.value, [batchName]: ids }
 }
 
-async function uncombine(paths: number[], batchName: string, count: number) {
-  try {
-    await ElMessageBox.confirm(
-      `确定将 ${count} 个文件从批次 "${batchName}" 移出吗？文件将恢复为单文件。`,
-      '移出批次',
-      { confirmButtonText: '移出', cancelButtonText: '取消', type: 'warning' },
-    )
-    const { data } = await datafilesApi.uncombineFiles(paths)
-    ElMessage.success(`已将 ${data.moved} 个文件移出批次 "${batchName}"`)
-    selectedIds.value = { ...selectedIds.value, [batchName]: [] }
-    await loadBatchDirs()
-    filesStore.notifyFilesChanged()
-  } catch {
-    // ElMessageBox 取消 reject "cancel"；真实错误 toast 由拦截器弹出
-  }
-}
-
-async function uncombineSelected(group: { name: string }) {
-  await uncombine(selectedIds.value[group.name] ?? [], group.name, selectedIds.value[group.name]?.length ?? 0)
-}
-
-async function uncombineOne(group: { name: string }, row: any) {
-  await uncombine([row.id], group.name, 1)
-}
+const { deleteDir, deleteBatch, deleteSubBatch, uncombineSelected, uncombineOne } = useBatchMutations({
+  reload: loadBatchDirs,
+  selectionOf: (name) => selectedIds.value[name] ?? [],
+  clearSelection: (name) => {
+    selectedIds.value = { ...selectedIds.value, [name]: [] }
+  },
+  onChanged: () => filesStore.notifyFilesChanged(),
+})
 
 // ── 外部刷新 ────────────────────────────────────────────────────────
 
