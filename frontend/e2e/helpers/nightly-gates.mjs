@@ -10,10 +10,18 @@ export const THRESHOLDS = {
   wallMs: 15 * 60_000,
   // 实测 N=4 干净轮 3.01~3.10s/例，留 ~45% 余量给争用波动；几轮夜间数据出来后再收紧。
   perSpecMs: 4_500,
-  // 2026-11-28 `npx playwright test --list` 实测 614 例（其中 2 条 setup，业务 612）。
-  // 旧 450 是 2026-10-15 的 384 例基线；按当前规模重标并留 ~8% 余量。
-  specs: 660,
+  // 2026-11-30 重标定：`node scripts/e2e_pool.mjs --slots=2 --dry-run` 实测「文件 131 · 计划用例 651」，
+  // 留 ~10.6% 余量（651 → 720）。上一档 660 是 2026-11-28 按 `--list` 614 例（含 2 setup、业务 612）
+  // + ~8% 定的，到今天就只剩 9 例余量，而 1.0 整改批还要在 ~20 个任务里继续加 T3 断言 ——
+  // 撞 ceiling 报的是「套件变大」这条**假退化**，会掩盖它本来要信号的真实东西（用例数失控）。
+  // 改这个数前先重测，别引用本注释里的快照：
+  //   仓库根 `node scripts/e2e_pool.mjs --slots=2 --dry-run` 看「计划用例 N」，
+  //   或 frontend/ 下 `npx playwright test --list`（口径 = `pool-core.listPlan` 的非 setup 计数）。
+  // 更老的 450 是 2026-10-15 的 384 例基线，已无参考价值。
+  specs: 720,
   flakes: 5,              // = Playwright flaky + 复跑判为负载抖动的文件数
+  // ↑ 2026-11-30 基线全量轮实测 `flake 6 > 5` 已经踩穿它 —— 这条**不跟着 specs 一起放宽**：
+  // 报上去的是真 flake 问题（口径来自用户：抖动算 flaky 记账、不为此降并行度），把阈值调大只是消掉症状。
   efficiencyFloorFactor: 0.7,   // Σ通过时长/墙钟 ≥ 0.7×N，否则「并行在空转」
 }
 

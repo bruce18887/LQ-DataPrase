@@ -9,6 +9,8 @@ import {
   nextLivenessState, LIVENESS_MISSES, LIVENESS_TIMEOUT_MS, classifyReds, parsePassthrough, poolGateOutcome,
   listPlan, poolExitCode,
 } from '../../e2e/helpers/pool-core.mjs'
+// 退化阈值的唯一来源：池的硬门槛用例只引它、不再复制一份数（2026-11-30 ceiling 660 → 720 的教训）。
+import { THRESHOLDS } from '../../e2e/helpers/nightly-gates.mjs'
 
 describe('classifyReds（红文件自动复跑判级）', () => {
   it('复跑绿 ⇒ 记负载抖动，不算真红；复跑仍红 ⇒ 真红', () => {
@@ -363,10 +365,14 @@ describe('poolGateOutcome（池的退化闸口）', () => {
   })
 
   it('全量档的硬门槛参与退出码', () => {
-    const out = poolGateOutcome({ ...rep, specs: 661 }, 4, { fullRun: true })
+    // ceiling **跟着阈值走**而不是写死数：2026-11-30 把 `THRESHOLDS.specs` 从 660 重标定到 720 时，
+    // 原来那个 661 的 fixture 就悄悄不再是违反（`hard` 变空、退 0）—— 这条用例当场失去牙齿。
+    const out = poolGateOutcome({ ...rep, specs: THRESHOLDS.specs + 1 }, 4, { fullRun: true })
     expect(out.gated).toBe(true)
     expect(out.hard.map((b) => b.key)).toEqual(['specs'])
     expect(out.exitCode).toBe(1)
+    // 反向门：ceiling 之下（含今天实测的计划数 651）不得判出这条硬门槛，否则 ceiling 变成假退化源
+    expect(poolGateOutcome({ ...rep, specs: THRESHOLDS.specs }, 4, { fullRun: true }).hard).toEqual([])
   })
 
   it('只有趋势告警时退 0', () => {

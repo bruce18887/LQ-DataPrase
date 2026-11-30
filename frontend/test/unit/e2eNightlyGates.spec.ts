@@ -8,11 +8,21 @@ const clean = {
   stats: { unexpected: 0, flaky: 0 },
 }
 
+/**
+ * 2026-11-30 标定 `specs` 时实测的套件计划数（不是阈值，是**标定依据**，改 ceiling 要连着改它）：
+ * 仓库根 `node scripts/e2e_pool.mjs --slots=2 --dry-run` → 「文件 131 · 计划用例 651」；
+ * 同一数取自 frontend/ 下 `npx playwright test --list --reporter=json`（`pool-core.listPlan` 口径，
+ * 扣掉 fixtures/ 的 2 条 setup）。
+ */
+const PLAN_MEASURED = 651
+
 describe('阈值就是实测标定', () => {
-  it('墙钟 15min，单价 4.5s，用例 660，flake 5，效率下限 0.7N', () => {
+  it('墙钟 15min，单价 4.5s，用例 720，flake 5，效率下限 0.7N', () => {
     expect(THRESHOLDS.wallMs).toBe(15 * 60_000)
     expect(THRESHOLDS.perSpecMs).toBe(4_500)
-    expect(THRESHOLDS.specs).toBe(660)
+    expect(THRESHOLDS.specs).toBe(720)
+    // flake 5 **不跟着 ceiling 一起放宽**：2026-11-30 基线全量轮实测 `flake 6 > 5` 已经踩穿它，
+    // 那是要报给 owner 的真 flake 问题（照下面 roundE 那条一样如实拦），不是靠调大阈值消掉的症状。
     expect(THRESHOLDS.flakes).toBe(5)
     expect(THRESHOLDS.efficiencyFloorFactor).toBe(0.7)
   })
@@ -98,7 +108,19 @@ describe('evaluateGates', () => {
   })
 
   it('用例数超上限单独报（套件变大是另一件事）', () => {
-    expect(evaluateGates({ ...clean, specs: 661 }, 4).join()).toMatch(/用例数/)
+    expect(evaluateGates({ ...clean, specs: THRESHOLDS.specs + 1 }, 4).join()).toMatch(/用例数/)
+  })
+
+  it('用例 ceiling 的生效边界：实测计划数不撞、ceiling+1 才撞（2026-11-30 660 → 720 重标定）', () => {
+    // 旧 ceiling 660 照 2026-11-28 的 614 例 +~8% 定，剩 9 例余量；1.0 整改批还要在 ~20 个任务里
+    // 继续加 T3 断言 ⇒ 撞到 ceiling 报的是「套件变大」这条假退化，不是产品变慢。
+    // 反向门：ceiling 被改回 660 以下时，今天这一轮（651 例）会被判成退化 ⇒ 前两条断言先红。
+    expect(PLAN_MEASURED).toBeLessThan(THRESHOLDS.specs)
+    expect(evaluateGates({ ...clean, specs: PLAN_MEASURED }, 4)).toEqual([])
+    expect(evaluateGates({ ...clean, specs: PLAN_MEASURED + 1 }, 4)).toEqual([])
+    expect(evaluateGates({ ...clean, specs: THRESHOLDS.specs }, 4)).toEqual([])
+    expect(evaluateGates({ ...clean, specs: THRESHOLDS.specs + 1 }, 4).join())
+      .toMatch(new RegExp(`用例数 ${THRESHOLDS.specs + 1} > ${THRESHOLDS.specs}`))
   })
 })
 
@@ -106,7 +128,7 @@ describe('硬门槛与趋势告警', () => {
   it('墙钟 / 用例数 / flake / 真红是硬门槛', () => {
     expect(gateBreaches({ ...clean, wallMs: 16 * 60_000 }, 4)
       .find((b) => b.key === 'wall')?.hard).toBe(true)
-    expect(gateBreaches({ ...clean, specs: 661 }, 4)
+    expect(gateBreaches({ ...clean, specs: THRESHOLDS.specs + 1 }, 4)
       .find((b) => b.key === 'specs')?.hard).toBe(true)
     expect(gateBreaches({ ...clean, stats: { unexpected: 0, flaky: 6 } }, 4)
       .find((b) => b.key === 'flakes')?.hard).toBe(true)

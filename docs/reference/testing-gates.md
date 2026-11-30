@@ -176,14 +176,17 @@ e2e 只断页面渲染出 CPK 且非空）。**不要在浏览器里逐组合点
 ## 4. 退化阈值
 
 单源在 `frontend/e2e/helpers/nightly-gates.mjs`，改阈值只改那里（`e2e_nightly.mjs` 与池都引它）：
-墙钟 15min（仅 ≥4 slot 硬判）· 单价 4.5s/例（告警）· 效率 <0.7×N（告警）· 用例 660 · flake 5。
+墙钟 15min（仅 ≥4 slot 硬判）· 单价 4.5s/例（告警）· 效率 <0.7×N（告警）· 用例 720 · flake 5。
 硬门槛 = 墙钟（≥4 slot）/ 用例数 / flake / 真红，参与池与夜跑退出码；单价与效率只进趋势账本。
 有复跑判级时以判级为准，但硬门槛仍生效：红文件复跑转绿只解释 unexpected 那部分，
 解释不了墙钟 / 用例数超标与含 `loadFlakes` 的 flake 累计。
 夜跑同样守这条：脚本**最后打印的一行**是 `RESULT: <verdict> · unit=<exit> t1=<exit> t3=<exit> hard=<n>`，
 没跑的那一档打 `-`（不是 0），`--dry-run` / `--report-only` 分别打 `RESULT: DRY-RUN …` / `RESULT: REPORT-ONLY …`
 且都不判绿；`run.log` 收 unit/T1/T3 三档全文 —— 只因 unit 单独红的轮次也必须能事后归因。
-用例阈值 660 的依据：2026-11-28 `npx playwright test --list` 实测 614 例（其中 2 条 setup，业务 612），留 ~8% 余量。
+用例阈值 720 的依据：2026-11-30 `node scripts/e2e_pool.mjs --slots=2 --dry-run` 实测「文件 131 · 计划用例 651」，
+留 ~10.6% 余量。上一档 660 是 2026-11-28 按 `--list` 614 例（含 2 条 setup，业务 612）+ ~8% 标的，
+余量只剩 9 例，而 1.0 整改批还要在 ~20 个任务里继续加 T3 断言 ⇒ 撞 ceiling 报的是「套件变大」这条假退化。
+改阈值前先按 `nightly-gates.mjs` 注释里的命令重测计划数（阈值只有那一份，本节只记节奏与依据）。
 墙钟 15min 的依据：同一天四槽实测 12.3min（612 例、无权重按文件数均分，最重桶 199 例），留 22% 余量；
 1/2 slot 的全量轮（`--slots=1` 复现污染、`--slots=2` 自证、无权重时 `autoSlots` 退回 1）墙钟只告警。
 

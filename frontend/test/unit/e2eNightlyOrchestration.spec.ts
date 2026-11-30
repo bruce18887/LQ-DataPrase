@@ -20,6 +20,8 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import * as orch from '../../e2e/helpers/nightly-orchestration.mjs'
+// 阈值的唯一来源：本文件只引它、不复制数（构造"真违反"的 fixture 时从 THRESHOLDS 推）。
+import { THRESHOLDS, gateBreaches } from '../../e2e/helpers/nightly-gates.mjs'
 
 const { STALE_LOCK_MS, acquireLock, nightlyResult } = orch
 /** 释放半边是回炉新增的导出：软取命名空间，缺了只是 undefined，红证据落在断言上而不是整文件加载失败 */
@@ -92,8 +94,12 @@ describe('nightlyResult：结论吃全部退出码', () => {
 
   // ↓ 缺陷 2：`hardCount = 0` 的默认值把硬门槛那一臂做成了「不传就当没违反」。
   it('hardCount 是必填项：undefined / NaN / 负数 / 非数都要抛，不许默默当 0', () => {
-    // 一份**真有硬门槛违反**的产物（specs 900 > 660、flaky 9 > 5）：漏传 hardCount 时旧实现判 PASSED
-    const breach = { ...measured, specs: 900, stats: { unexpected: 0, flaky: 9 } }
+    // 一份**真有硬门槛违反**的产物（用例数超 ceiling、flaky 9 > 5）：漏传 hardCount 时旧实现判 PASSED。
+    // 违反量从 `THRESHOLDS` 推、不写死 900：2026-11-30 ceiling 660 → 720 时，压线型 fixture
+    // （如旧的 661）会**悄悄不再违反** ⇒ 这条用例只剩下「hardCount 必填」那一半牙齿。下一行先证输入确实是红的。
+    const breach = { ...measured, specs: THRESHOLDS.specs + 180, stats: { unexpected: 0, flaky: 9 } }
+    expect(gateBreaches(breach, 4).filter((b: { hard: boolean }) => b.hard).map((b: { key: string }) => b.key))
+      .toEqual(['specs', 'flakes'])
     expect(nightlyResult({ ...allGreen, rep: breach, hardCount: 2 })).toBe('FAILED') // 先证这确实是红输入
     expect(() => nightlyResult({ ...allGreen, rep: breach, hardCount: undefined })).toThrow(/hardCount/)
     expect(() => nightlyResult({ ...allGreen, hardCount: undefined })).toThrow(/hardCount/)
