@@ -2972,3 +2972,7 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
   （该测试现在因 C2 代理未提交的 `apps/jobs/runner.py`/`prune_jobs.py` 改动而红 4 条，属预期，不是产品缺陷）。
 - **两条新记待办**：被 kill 的 `sftp.get` 留下的 `.part` 仍然过不了 `_is_data_csv` ⇒ `_scan_orphaned_disk` 看不见（归 DATA-6）；
   `sftp_download_failed`/`sftp_parse_failed` 不在 `frontend/src/utils/error.ts` 的 `ERROR_CODE_MAP` 里（既有问题，`str(e)` 非空时无害，归前端批）。
+- OPS-6 C2 代理也撞到 150 轮上限，**但代码已写进工作树**（`apps/jobs/runner.py` +138 做 `.part`+publish、`prune_jobs.py` +34 接 media 锁、
+  新 `test/backend/test_jobs_artifact_publish.py`、`media_coordinator.py`/部署文档注释），只是从未跑测也没提交；
+  `test_media_guard_sites` 因此红 5 条（新站点没进账本，属预期）。已派**只做验证+账本对齐+提交**的收尾代理，
+  并特别要求它核 `apps/jobs/tests_jobs.py` 的 **+4 行是否顶破豁免账的冻结行数**（那文件在 EXEMPT 里按精确行数冻着，多一行即红）。
