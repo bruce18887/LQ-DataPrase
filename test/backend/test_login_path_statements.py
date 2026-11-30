@@ -1,7 +1,7 @@
 """D2 · 登录路径的语句数收敛（2026-10-30 从 `test_accounts_write_paths.py` 拆出）。
 
 本模块只装登录一族；设置页 GET/PUT 的写形状与原子性留在同目录
-`test_accounts_write_paths.py`。**两模块合计 20 条用例**（本模块 5 + 那边 15），拆分只挪归属、
+`test_accounts_write_paths.py`。**两模块合计 22 条用例**（本模块 7 + 那边 15），拆分只挪归属、
 不改收集：`scripts/affected-rules.mjs` 的 `AFFECTED_RULES` 里 `['test/backend/', []]` 那条是按
 **目录前缀**命中的（不是按文件名），新文件同样落在里面；同文件的 `backendLabels()` 对任何
 `test/backend/` 开头的改动回 `test.backend` 标签 ⇒ 受影响门禁的 backend 档照常收到本模块。
@@ -53,8 +53,10 @@ DML 数组上是隐形的。所以干净账号那条用例**额外**把含簿记
 DML）**：`get_tokens_for_user` 签完 30 天 refresh 后必须把落库行的 `token`/`expires_at` 同步成
 30 天（否则改密吊销漏掉第 8–30 天的 remember token）。本模块只记这条预算、不负责钉它 ——
 落库断言（行数、到期时刻、改密后 401）在 `apps/accounts/tests_remember_me.py`；
-若把同步挪进 `get_tokens_for_user` 之外或删掉，红的是那边，这里的 5 条形状判据不动。
+若把同步挪进 `get_tokens_for_user` 之外或删掉，红的是那边，本模块的形状判据不动
+（AUTH-5 那两条送的是默认 `remember=false`，同样不背这笔账）。
 """
+import re
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
@@ -64,7 +66,9 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.accounts import views as account_views
 from apps.accounts.models import AuditEvent
+from apps.accounts.views import MAX_LOGIN_ATTEMPTS
 
 User = get_user_model()
 
@@ -105,6 +109,16 @@ def _user_updates(captured):
             if verb == 'UPDATE' and '"accounts_user"' in sql]
 
 
+def _set_columns(sql):
+    """一条 UPDATE 的 SET 列集合（升序）。
+
+    与 `test_profile_privilege.py` 同一条口径：钉「SET 里到底是哪几列」，不钉
+    「某一列在不在」——后者挡不住换个列名回归的全行写（规格复审 Finding 1 的盲区）。
+    """
+    set_clause = sql.lower().split(' set ', 1)[1].split(' where ', 1)[0]
+    return sorted(re.findall(r'"(\w+)" =', set_clause))
+
+
 def _inserts_touching(captured, needle):
     return [sql for verb, sql in _pairs(captured)
             if verb == 'INSERT' and needle in sql]
@@ -115,7 +129,13 @@ class LoginPathTests(TestCase):
     含簿记的完整序列另钉一记；缺失/密码错误路径各多一条审计 INSERT。错误包络不是一视同仁：
     缺失路径钉整个 JSON（那段的文案是前端直接显示的），密码错误只钉 `code` 与
     `remaining_attempts` 两项 —— `apps/accounts/tests.py` 的登录族用例已经把同样两项钉过一遍，
-    本模块只补「这条分支现在多了一条审计 INSERT」，不重复包络判据。"""
+    本模块只补「这条分支现在多了一条审计 INSERT」，不重复包络判据。
+
+    最后两条是 AUTH-5（计划风险表里没有、规格复审挖出来的）：密码错误那两支视图写的是
+    取行那次 `filter(...).first()` 拿到的快照，窄写之前它会把管理员并发落库的停用/过期/
+    强制改密整行盖回去。
+    它们钉写形与库里的值，不靠 DML 计数 —— 见 `_concurrent_admin_write_during_authenticate`
+    那份「能复现什么/不能复现什么」。"""
 
     PASSWORD = 'x-pass-12345678'
 
@@ -249,3 +269,95 @@ class LoginPathTests(TestCase):
         self.assertEqual(User.objects.get(username='d2-login-badpw').login_attempts, 1)
         self.assertIsNone(User.objects.get(username='d2-login-badpw').last_login,
                           '失败计数那条 UPDATE 不许顺手写 last_login（spec §8：失败不算登录过）')
+
+    # ---- AUTH-5：密码错误两支的写形（计划风险表里没有，规格复审挖出来的）----
+
+    def _concurrent_admin_write_during_authenticate(self, **columns):
+        """把「视图取行之后、失败分支写之前」那扇窗交给测试（复现点，非真并发）。
+
+        视图在 `apps/accounts/views.py` 的 `filter(...).first()` 拿到 user 快照，随后
+        `authenticate()` 里那次 pbkdf2_sha256$1200000 实测约 0.3 s —— 两条密码错误分支
+        的写发生在这之后，中间正是管理员并发落库的窗口。
+
+        **能复现什么**：patch 消费模块的绑定 `apps.accounts.views.authenticate`
+        （lessons R6③），在真 `authenticate()` 返回后、视图写之前插一次 queryset
+        `.update()`。那次 `.update()` 模拟的是管理员那一侧的写：它不碰视图手里那个
+        Python 对象，于是快照保持陈旧 —— 与两个连接交错在语义上等价。
+        **不能复现什么**：一个真在 0.3 s 窗口里提交的并发 socket。`TestCase` 把用例包在
+        外层原子块里、SQLite 又是单连接的内存库，别的连接看不见本事务、本事务也排不出
+        两个连接的交错。所以这两条钉的是**窄写这道防御**（SET 里只有计数器列 ⇒ 复活不了
+        任何安全列），不是「并发调度本身被挡住了」。
+        """
+        real = account_views.authenticate
+
+        def probing_authenticate(request, **credentials):
+            result = real(request, **credentials)
+            User.objects.filter(username=credentials['username']).update(**columns)
+            return result
+
+        account_views.authenticate = probing_authenticate
+        self.addCleanup(setattr, account_views, 'authenticate', real)
+
+    def test_failed_login_does_not_resurrect_concurrent_security_change(self):
+        """AUTH-5 主判据：第 1–4 次密码错（`views.py` 那支裸 `user.save()`）不许复活账号。
+
+        未认证的人输错一次密码就够：快照里 `is_active=True`/`valid_until=None` 会被整行
+        写盖回库，管理员刚做的停用/过期当场失效。窄写之后 SET 只剩 `"login_attempts"`。
+        """
+        User.objects.create_user(username='d2-resurrect', password=self.PASSWORD)
+        past = timezone.now() - timedelta(days=1)
+        self._concurrent_admin_write_during_authenticate(
+            is_active=False, valid_until=past,
+        )
+        with CaptureQueriesContext(connection) as cap:
+            resp = self._post('10.99.0.17', 'd2-resurrect',
+                              password=self.PASSWORD + 'typo')
+        self.assertEqual(resp.status_code, 401)
+        fresh = User.objects.get(username='d2-resurrect')
+        # 该写的照写：失败计数必须落库（否则锁定永远不触发）。
+        self.assertEqual(fresh.login_attempts, 1)
+        # 不该碰的一律不许复活。
+        self.assertFalse(fresh.is_active,
+                         'AUTH-5：陈旧快照的整行写把管理员的停用盖回 is_active=True')
+        self.assertEqual(fresh.valid_until, past,
+                         'AUTH-5：同上，valid_until 被盖成 None（过期账号变回不限期）')
+        # 写形：两条 accounts_user UPDATE —— 先是探针注入的「管理员写」，再是视图那一支。
+        # 整列序成对比，不做位置取数（lessons：`[-1]` 在语句顺序变化时会悄悄指错语句）。
+        self.assertEqual(
+            [_set_columns(sql) for sql in _user_updates(cap)],
+            [['is_active', 'valid_until'], ['login_attempts']],
+            _user_updates(cap),
+        )
+
+    def test_lockout_triggering_failure_does_not_resurrect_security_change(self):
+        """AUTH-5 另一支：第 5 次失败（触发锁定的那支裸 `user.save()`）同一条要求。
+
+        这一支同时改 `login_attempts`（清零）与 `lockout_until`（+15 min），所以窄写是
+        两列而不是三列 —— 少了 `lockout_until` 锁定就只活在内存里（`test_admin_lockout.py`
+        那族量的是库里的值），多了任何一列就是又去盖别人的字段。
+        """
+        user = User.objects.create_user(username='d2-resurrect5',
+                                        password=self.PASSWORD)
+        User.objects.filter(pk=user.pk).update(login_attempts=MAX_LOGIN_ATTEMPTS - 1)
+        past = timezone.now() - timedelta(days=1)
+        self._concurrent_admin_write_during_authenticate(
+            is_active=False, valid_until=past, must_change_password=True,
+        )
+        with CaptureQueriesContext(connection) as cap:
+            resp = self._post('10.99.0.18', 'd2-resurrect5',
+                              password=self.PASSWORD + 'typo')
+        self.assertEqual(resp.status_code, 423)
+        fresh = User.objects.get(username='d2-resurrect5')
+        self.assertEqual(fresh.login_attempts, 0)
+        self.assertIsNotNone(fresh.lockout_until)
+        self.assertFalse(fresh.is_active,
+                         'AUTH-5：触发锁定的那次整行写同样会复活被停用的账号')
+        self.assertEqual(fresh.valid_until, past, 'AUTH-5：同上，过期时刻不许被盖回 None')
+        self.assertTrue(fresh.must_change_password,
+                        'AUTH-5：强制改密标记也不许被失败分支盖掉')
+        self.assertEqual(
+            [_set_columns(sql) for sql in _user_updates(cap)],
+            [['is_active', 'must_change_password', 'valid_until'],
+             ['lockout_until', 'login_attempts']],
+            _user_updates(cap),
+        )

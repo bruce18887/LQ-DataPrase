@@ -161,11 +161,20 @@ class LoginView(APIView):
         )
 
         if authenticated_user is None:
+            # AUTH-5（规格复审挖出、不在计划风险表里）：这两支以前是**裸 `user.save()`**，
+            # 写的是上面 `filter(...).first()` 那份快照，而中间夹着 `authenticate()` 里
+            # 那次 pbkdf2_sha256$1200000（本机实测约 0.3 s）。整行写会把这 0.3 s 内管理员
+            # 并发落库的 `is_active=False` / `valid_until` / `must_change_password` 按陈旧
+            # 值盖回去 —— 被停用或过期的账号因为别人输错一次密码就复活，且这条通路
+            # **未认证也能触发**。收窄成「只写本分支拥有的列」，与下面成功路径
+            # （`update_fields=['last_login','login_attempts','lockout_until']`）同一条纪律。
+            # 判据：test/backend/test_login_path_statements.py 的 AUTH-5 两条（列集合 +
+            # 库里的值，注入形状与局限写在那份探针的 docstring 里）。
             user.login_attempts += 1
             if user.login_attempts >= MAX_LOGIN_ATTEMPTS:
                 user.lockout_until = timezone.now() + LOCKOUT_DURATION
                 user.login_attempts = 0
-                user.save()
+                user.save(update_fields=['login_attempts', 'lockout_until'])
                 # 两条行、顺序即时间线：先记「这一次为什么失败」，再记「它触发了锁定」
                 # 这个状态变化（spec §5.2 把 account_locked 定义为状态变化，不是第五次
                 # 失败的别名 —— 计数已被清零，不单独留这一笔就查不到锁于何时）。
@@ -182,7 +191,8 @@ class LoginView(APIView):
                     retry_after_minutes=15,
                     locked_until=user.lockout_until.isoformat(),
                 )
-            user.save()
+            # 这一支只动 `login_attempts` 一列（见上面 AUTH-5 那段）。
+            user.save(update_fields=['login_attempts'])
             remaining = MAX_LOGIN_ATTEMPTS - user.login_attempts
             audit.record(request, 'login_failure', target=user,
                          detail={'reason': 'bad_password',
