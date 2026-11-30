@@ -2828,3 +2828,16 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
 - Wave 1 遗留（不改码，记账）：blob 生命周期 403 现在「拦截器导航 + 页面 catch 仍弹 toast」双声（Electron hash 模式下会并排）；
   正解是抽 `isLifecycleError(err)` 单一判据给三处 `silent` blob catch 用，属导出泳道，不在 UI-1 里做。
   另两处待订正的注释：`composables/useJobExport.ts:154`（「与改动前一致」已不成立）、`utils/error.ts:97-98`（「拦截器与调用方都不 await」已不成立）。
+- GATE-1 二轮 `4ad67e5a`：注册表在**计划阶段**读并校验（缺 title/带通配符直接拒起 slot）；零计划退化形（`E2E_PW_ARGS=--project=setup`）
+  由 `planGuard` 拦在副作用之前，`--dry-run` 不拦；`pool-core.d.mts` 与 `.mjs` 逐字段对齐、补 `plannedSpecs`；skip 对账从 IO 壳搬进纯函数
+  `skipRegistryReport`（新增 24 例 spec，`unexplained`/`unused`/`drift` 三条分硬软）；`renderer-memory` 的 skip **标题**脱离 `LQDP_PROBE_FILE`
+  （否则换探针料号就冒白名单外 skip 假红）。协调者本人复跑 107 passed、dry-run 计划用例 651。待判定：注册表连 `[` 一起禁，
+  而仓内 3 个既有标题含 `[`（`duplicate-keep.spec.ts`）——匹配是字面相等，禁 `[` 只造摩擦，复审给了建议后我收口时定。
+- AUTH-2 加严 `971aaa77` + AUTH-5 `f5dda6d9`：列集断言补上（`update_fields` 混进 `last_login`/`login_attempts`/`password_changed_at` 现在会红）；
+  `save(update_fields=list(validated_data))` 的非具体字段地雷改成 `_concrete_update_fields` 过滤 + 出声日志；
+  **AUTH-5 是计划外新风险**：登录失败分支裸 `save()` 能复活管理员刚打上的停用（红证据逐字留档），现两处只写自己那几列。
+  `apps/accounts/views.py` 已无裸 save；同形状还剩 `views_users.py:81`（管理员改用户，无哈希窗口）待判。协调者本人复跑 `Ran 47 / OK`。
+- DATA-1 `46cd5a2d`：十列进 `read_only_fields`，新模块 `test_datafile_field_whitelist.py`（计划让塞进 524 行的 `test_combination_integrity.py`，
+  且 DATA-2 还要往那文件加例 ⇒ 拆新档）。实施还纠出计划两处会让判据空转的形状：上传后 `status` 本就是 `ready`，伪造 `ready` 永不红
+  （改成先用 QuerySet.update 落到 `error` 再伪造）；响应体断言拿 `Serializer(refreshed_row)` 反推等于「伪造比伪造」（改成拿 PATCH 前的真值做期望）。
+  **计划正文缺口**：D1 只关 PATCH 半边，真正的行伪造面是裸 `POST /api/v1/files/`（写全读只后它会 IntegrityError 500）⇒ 追加 `http_method_names` 收 405。
