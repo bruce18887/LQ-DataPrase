@@ -9,25 +9,132 @@
  * 实现以 `dataIconGate.spec.ts` 为基准（它是四份里判据最严的一份），逐条保持等价语义。
  *
  * 用法与先例同 `scripts/line-limit.mjs`：`frontend/test/unit/*.spec.ts` 用相对路径 import，
- * 判据是纯函数，IO（读文件）留在闸那一侧。
+ * 判据是纯函数。IO 的分工按计划的 Task 10 Step 1 收口在这一版：**取文件清单的 walk 与
+ * 读正文的 read 也在内核里**（`walkSources` / `readSource`），壳只负责「扫哪些根目录 + 断言」。
+ * 理由与 `line-limit.mjs` 一致——IO 一旦各闸各写一份，就会有人漏掉某个目录、
+ * 有人排序不同，全站闸的适用面从一次 grep 变成五份互不一致的清单。
+ *
+ * 内核自测在 `frontend/test/unit/vueSourceScan.spec.ts`（Task 10 的全站闸要直接吃这里，
+ * 没有对照样本的话，任何人把剥离规则写宽一点就会让五份闸一起静默绿）。
  */
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+/** 剥掉的片段换成等量换行：输出与源码逐行对齐，Task 10 报违规才报得出真实行号。 */
+const blankOut = (match) => match.replace(/[^\n]/g, '')
 
 /**
- * 只留「可能是 UI 出口」的正文：剥 HTML 注释、`<style>` 区、CSS 注释、行注释。
+ * 根级 SFC 区块（`<template>` / `<script>` / `<style>`）的位置。
  *
- * 为什么必须剥：`components/common/Card.vue:28` 的 `📊` 活在 JSDoc 里、各文件的
- * `// ── 分节线 ──` 落在 U+2500 段、`ParamSelector.vue:75` 的 `⚠` 是注释——
- * 它们都不是渲染出口，不剥离就是满屏误报（计划「实测补充」表最后一行）。
- *
- * `(^\s*|[^:])\/\/` 那条排除了 `https://` 这类冒号后紧跟的双斜杠，别把它简化成 `//`。
+ * 「根级」= 开标签顶格（行首无缩进），本仓 188 个 `.vue` 全是这个形状（prettier 出口）。
+ * 缩进的 `<template v-if>` / `<template #footer>` 是模板**内部**的具名插槽与条件包裹，
+ * 不是区块边界，所以闭合靠同标签的嵌套深度配平，而不是「遇第一个 `</template>` 就收」。
+ * 未配平（写法异常）时整段不当区块，退回按脚本语法处理，宁可多扫也不静默漏。
  */
-export function uiCodeOf(text) {
+function regionsOf(text) {
+  const found = []
+  for (const tag of ['template', 'script', 'style']) {
+    const open = new RegExp(`^<${tag}\\b[^>]*>`, 'gm')
+    let m
+    while ((m = open.exec(text))) {
+      const scan = new RegExp(`<(/?)${tag}\\b`, 'g')
+      scan.lastIndex = m.index + m[0].length
+      let depth = 1
+      let s
+      while ((s = scan.exec(text))) {
+        depth -= s[1] === '/' ? 1 : -1
+        if (depth === 0) break
+      }
+      if (!s || depth !== 0) {
+        open.lastIndex = m.index + m[0].length
+        continue
+      }
+      const end = text.indexOf('>', s.index) + 1
+      found.push({
+        kind: tag,
+        start: m.index,
+        end,
+        raw: text.slice(m.index, end),
+        body: text.slice(m.index + m[0].length, s.index),
+      })
+      open.lastIndex = end
+    }
+  }
+  return found.sort((a, b) => a.start - b.start)
+}
+
+/** 脚本语法的注释：`/* … *\/` 与 `//…`。 */
+function stripScript(text) {
   return text
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<style[\s\S]*?<\/style>/g, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, blankOut)
     .replace(/(^\s*|[^:])\/\/[^\n]*/g, '$1')
 }
+
+/** 模板语法的注释：只有 `<!-- … -->`。 */
+function stripTemplate(text) {
+  return text.replace(/<!--[\s\S]*?-->/g, blankOut)
+}
+
+/**
+ * 只留「可能是 UI 出口」的正文：**按 SFC 区块分别选注释语法**——
+ * template 区只剥 `<!-- … -->`，script 区剥 `//` 与 `/* … *\/`，`<style>` 区整块抹平。
+ *
+ * 为什么必须分区（Task 10 Step 3 原文的洞）：模板文本里的 `//` 是**正文**（`宽//高`、
+ * URL、`a // b` 的字面量），一个通吃的行注释正则会把那一行整行豁免，同行字形静默漏网——
+ * 全站零字形闸建在这个洞上就会假绿。反面也要守住：脚本区 `// ── 分节线 ──` 与
+ * `ParamSelector.vue:75` 的 `⚠` 是注释、`components/common/Card.vue:28` 的 `📊` 活在 JSDoc 里，
+ * 不剥就是满屏误报（计划「实测补充」表最后一行）。
+ *
+ * script 区那条 `(^\s*|[^:])\/\/` 排除了 `https://` 这类冒号后紧跟的双斜杠，别简化成裸 `//`。
+ * `<style>` 是整块抹掉而不是只剥注释：CSS `content: '▲'` 确实会渲染，但它不在本闸口径里，
+ * 要收它得先证明「装饰性 content」与「数据性 content」怎么分——那是 Task 10 的裁定，不是这里顺手扩的。
+ */
+export function uiCodeOf(text) {
+  const parts = []
+  let cursor = 0
+  for (const region of regionsOf(text)) {
+    parts.push(stripScript(text.slice(cursor, region.start)))
+    parts.push(
+      region.kind === 'template'
+        ? stripTemplate(region.body)
+        : region.kind === 'style'
+          ? blankOut(region.raw)
+          : stripScript(region.body),
+    )
+    cursor = region.end
+  }
+  parts.push(stripScript(text.slice(cursor)))
+  return parts.join('')
+}
+
+/** walk 默认跳过的目录：依赖与产物，不是源码适用面。 */
+const WALK_SKIP = new Set(['node_modules', 'dist', 'build', 'out', 'release', 'coverage', '.git'])
+
+/**
+ * 递归列出 `rootDir` 下指定后缀的源文件，返回**相对 rootDir 的 '/' 分隔路径**并排序。
+ * 排序是判据的一部分：不排序的话同一份代码在两台机器上可能给出不同的第一条违规。
+ */
+export function walkSources(rootDir, { extensions = ['.vue'], skip = WALK_SKIP } = {}) {
+  const out = []
+  const walk = (dir, rel) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const relPath = rel ? `${rel}/${entry.name}` : entry.name
+      if (entry.isDirectory()) {
+        if (!skip.has(entry.name)) walk(join(dir, entry.name), relPath)
+      } else if (extensions.some((ext) => entry.name.endsWith(ext))) {
+        out.push(relPath)
+      }
+    }
+  }
+  walk(rootDir, '')
+  return out.sort()
+}
+
+/** 读源文件正文（UTF-8）。闸侧只传路径，不做编码回退——读不出来就红，别静默给空串。 */
+export function readSource(file) {
+  return readFileSync(file, 'utf8')
+}
+
 
 /**
  * 假字形（该换成真 SVG 组件的位图/几何字符）匹配器。
