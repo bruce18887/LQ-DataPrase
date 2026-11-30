@@ -17,7 +17,7 @@
 | Bin | 测试结果分箱：Pass bin（常为 Bin1）与各类 Fail bin；Bin 构成即良率的结构分解 |
 | Wafer Map | 按 X/Y 坐标把 die 判定画回晶圆平面，用于看失效的空间图案 |
 | Notch | 晶圆边缘的定位缺口；晶圆图叠加它以便与物理片对齐方位 |
-| LSL / USL | 规格下限 / 上限；直方图上的红色虚线，超限即 Fail 判定依据之一 |
+| LSL / USL | 规格下限 / 上限；直方图上的红色虚线，有限读数超限即 Fail 判定依据之一；非有限读数（空 / ±∞）按数据缺失，不判 Fail |
 | RDL / DR / CL | 范围类型：文件 RowDataLimit / Data Range / CustomLimit（自定义上下限）；另有 S3/S4/S6 sigma 口径 |
 | CPK | 过程能力指数：min(USL−μ, μ−LSL) / 3σ；衡量分布相对规格限的余量 |
 | IQR 裁剪 | 以四分位距的 1.5×（严格）或 3.0×（宽松）为界剔除离群点后再统计 |
