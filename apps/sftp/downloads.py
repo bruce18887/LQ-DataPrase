@@ -32,7 +32,7 @@ from apps.datafiles.views.media_publish import (
     discard_media_part,
     publish_media_part,
 )
-from apps.common.media_coordinator import MediaLockTimeout
+from apps.common.media_coordinator import MediaLockPathError, MediaLockTimeout
 
 from . import pool
 from .local_paths import remove_partial as _remove_partial
@@ -183,13 +183,39 @@ PART_SUFFIX = '.part'
 
 
 def _publish_part(part_path, final_path, context):
-    """锁内发布 + 失败清理。返回 True=已落到最终名；False=已清理 part 并发布失败。"""
+    """锁内发布 + 失败清理。成功返回 ``None``；失败返回异常对象（part 已清理）。
+
+    I2（OPS-6 复核）：catch 的集合必须是 ``media_guard`` 的**全部**契约异常加一般
+    ``OSError``——只 catch ``MediaLockTimeout`` 时，Windows 上最常见的「目标 CSV 正被
+    Excel 打开」（``PermissionError``）会穿出单文件生成器：SSE 断流、无 ``error`` 事件，
+    并把 ``.part`` 漏在 ``MEDIA_ROOT``（``_scan_orphaned_disk`` 因 ``x.csv.part`` 过不了
+    ``_is_data_csv`` 而看不见它，于是每一轮 ``backup_media`` 的 tar 都会带走它）。
+    调用方**必须**检查返回值：这里不静默吞异常，也不在失败时保留 part。
+    """
     try:
         publish_media_part(part_path, final_path, context=context)
-        return True
-    except MediaLockTimeout:
+    except (MediaLockTimeout, MediaLockPathError, OSError) as exc:
         discard_media_part(part_path)
-        return False
+        return exc
+    return None
+
+
+def _publish_error_detail(exc):
+    """发布失败 → ``(稳定 code, 可渲染中文 message)``。
+
+    code 给前端/日志做分支；message 自解释——SSE 消费端（``frontend/src/api/sftp.ts``）
+    只读 ``data.message``，所以两条都必备，缺 message 就只剩一条死掉的进度条。
+    """
+    if isinstance(exc, MediaLockTimeout):
+        return ('media_busy',
+                '数据备份/批量写入占用 media 协调锁，发布超时，请稍后重试')
+    if isinstance(exc, MediaLockPathError):
+        return ('media_lock_unavailable',
+                f'media 协调锁不可用（部署配置或磁盘异常），发布失败，'
+                f'请联系管理员：{exc}')
+    return ('publish_failed',
+            '文件已下载但无法改名到最终文件（目标文件可能正被其他程序（如 Excel）'
+            f'占用），请关闭后重试：{exc}')
 
 
 def clamp_timeout(value):
@@ -269,7 +295,9 @@ def download_file_events(sftp, user, remote_path, file_path, timeout_sec):
     - ``{'event': 'progress', 'percent', 'speed', 'eta', 'filename',
         'bytes_done', 'total_bytes'}``
     - ``{'event': 'done', 'filename', 'size', 'datafile_id'}``
-    - ``{'event': 'error', 'message'}``
+    - ``{'event': 'error', 'code'?, 'message'}`` —— 发布段失败额外带稳定 ``code``
+      （``media_busy``/``media_lock_unavailable``/``publish_failed``，见
+      :func:`_publish_error_detail`；传输失败分支只给异常文本）
 
     失败/超时/客户端断开时清理半截文件；客户端断开（GeneratorExit）时还要
     invalidate 池里可能已失效的连接。
@@ -339,11 +367,14 @@ def download_file_events(sftp, user, remote_path, file_path, timeout_sec):
         return
 
     # OPS-6：传输只写 part，成功后在 media 锁内原子发布（备份拍不到半截最终名文件）。
-    if not _publish_part(part_path, file_path, 'sftp publish'):
-        yield {
-            'event': 'error',
-            'message': '数据备份/批量写入占用 media 协调锁，发布超时，请稍后重试',
-        }
+    # I2：这次发布**在大 try/except 之外**，所以 _publish_part 必须把失败全部接住并
+    # 变成 error 事件（异常穿出这里 = 断流 + 漏 part）。
+    failure = _publish_part(part_path, file_path, 'sftp publish')
+    if failure is not None:
+        code, message = _publish_error_detail(failure)
+        logger.warning('SFTP publish failed for %s: %s', file_path, failure,
+                       exc_info=failure)
+        yield {'event': 'error', 'code': code, 'message': message}
         return
 
     # 下载完成 → 注册（与 download / download_batch 同语义：下载即注册）
@@ -375,8 +406,8 @@ def download_dir_events(sftp, user, file_list, local_dir, dir_name, timeout_sec)
       —— percent = 实际累计下载字节 / 远端文件大小总和；**分块到达即更新**
       （0.1s 节流 + 每文件至少一次补偿事件），大文件下载期间进度条实时前进，
       不会再卡在低百分比。
-    - ``{'event': 'error', 'filename', 'message'}`` —— 单文件失败：清理半截
-      文件后继续下一个文件（与旧行为一致）。
+    - ``{'event': 'error', 'filename', 'code'?, 'message'}`` —— 单文件失败：清理半截
+      文件后继续下一个文件（与旧行为一致）；发布段失败带 ``code``（同单文件下载）。
     - ``{'event': 'done', 'dir_name', 'file_count', 'total', 'saved_dir'}``
 
     超时（``DirDownloadTimeout``）是全局性的：中止整个目录下载并清理当前
@@ -473,14 +504,23 @@ def download_dir_events(sftp, user, file_list, local_dir, dir_name, timeout_sec)
                     # OPS-6：media 锁内原子发布 part→最终名。锁被备份占用是
                     # **全局中止**（逐文件各撞 30s 会把一次目录下载拖成挂死），
                     # 与 DirDownloadTimeout 同形：报错后 return，不发 done。
-                    if not _publish_part(
-                            part_path, local_file_path, 'sftp dir publish'):
-                        yield {
-                            'event': 'error', 'filename': '',
-                            'message': '数据备份/批量写入占用 media 协调锁，'
-                                       '发布超时，请稍后重试',
-                        }
-                        return
+                    # 其余发布失败（I2 那族，如 Windows 目标被 Excel 占用）仍按
+                    # 「单文件失败：清理 + 报错 + 继续下一文件」处理，不牵连整批。
+                    failure = _publish_part(
+                        part_path, local_file_path, 'sftp dir publish')
+                    if failure is not None:
+                        code, message = _publish_error_detail(failure)
+                        logger.warning(
+                            'SFTP dir publish failed for %s: %s',
+                            local_file_path, failure, exc_info=failure)
+                        if isinstance(failure, MediaLockTimeout):
+                            yield {'event': 'error', 'filename': '',
+                                   'code': code, 'message': message}
+                            return
+                        yield {'event': 'error',
+                               'filename': os.path.basename(rel_path),
+                               'code': code, 'message': message}
+                        continue
                     # 下载即注册（与单文件/旧目录下载同语义），且**注册成功才
                     # 算一只**（G7）：没登记的文件在应用里不存在、还会被修复
                     # 中心报成孤儿，把它计进 file_count 等于让进度说谎。
