@@ -257,7 +257,7 @@ export function roundVerdict(slotReports) {
  * Playwright 源码 `for (const test of this.suite.allTests()) ++report.stats[test.outcome()]`）——
  * 红与 skip 只会把它压到执行数之下，「执行 < 计划」永不成立（实测轮 013950-61200：
  * list 计划 649 = merged.specs 649，而 stats.expected 只有 630）。真计划数只有 --list 通路给得出。
- * 口径与 allFiles()/realTests()/statsOf() 三方一致（改动必须同步三处）：
+ * 口径与编排器 IO 壳里的 realTests()/statsOf() 一致（`allFiles()` 那份 ad-hoc walk 已在 eebba0c5 并进本函数）：
  * - `fixtures/` 的条目不进文件表也不计数 —— auth.setup 属 setup project，每个 slot 进程自己跑，
  *   当业务文件分桶只会污染分区（实测 slot2 因此多摊一个「文件」）；
  * - 计数单位 = **含 ≥1 条非 setup 测试的 spec 条目**（一条 file::title 记 1）：执行侧 statsOf
@@ -282,6 +282,140 @@ export function listPlan(listJson, onlyFiles) {
   }
   for (const s of listJson?.suites ?? []) walk(s)
   return { files: [...files], planned }
+}
+
+/**
+ * 计划闸（纯函数）：真实轮**没有可对账的计划就不该起 slot**。返回 null = 放行，返回字符串 = 拒起理由。
+ *
+ * 为什么 0 计划也算「没有计划」（2026-11-30 复核 F2）：`--list` 成功但一条业务用例都没数出来
+ * （`E2E_PW_ARGS="--project=setup" node scripts/e2e_pool.mjs --slots=2 --dry-run` 就是这个形状：
+ * 2026-11-30 实测打「文件 0 · 计划用例 0 · 计划 slot 0」而退 0；同一 env 去掉 `--dry-run` 则拒起）、
+ * testDir/标签改动、选择器拼错，旧条件 `plannedSpecs === 0 && runFiles.length` 因 `runFiles=[]` 整条被跳过，于是走完整轮：
+ * buckets=[] ⇒ perSlot=[] ⇒ `roundVerdict([])`=MEASURED ⇒ 0 个 slot 什么都 breaches 不到 ⇒
+ * `poolExitCode` 三臂全不触发 ⇒ **退 0，并用一份 0 例的 merged.json 覆盖 latest/**，
+ * 夜跑拿那一份复盘 ⇒ 假绿。这条退化链的每一环都由
+ * `frontend/test/unit/e2ePoolSkipRegistry.spec.ts` 逐环钉住（含「poolExitCode 事后判不出来」）。
+ *
+ * `--dry-run` 一律放行：它不产出退出码也不写盘，而 `node scripts/e2e_pool.mjs --slots=2 --dry-run`
+ * 是本仓的自证命令，给它新增失败等于废掉自证通路。收窄轮（`--files=`）文件表对不上计划 ⇒ 同样拒起。
+ *
+ * @param {{dryRun?: boolean, plannedSpecs?: number|null, files?: string[], runFiles?: string[]}} input
+ * @returns {string | null} 拒起 slot 的理由；null 表示放行
+ */
+export function planGuard({ dryRun = false, plannedSpecs, files = [], runFiles = [] }) {
+  if (dryRun) return null
+  if (plannedSpecs == null) {
+    return `没有 list 计划产物（文件 ${files.length} · 会跑 ${runFiles.length}）⇒ 截断无从对账，拒起 slot（fail-closed）`
+  }
+  if (Number.isFinite(plannedSpecs) && plannedSpecs > 0) return null
+  return `--list 在 ${files.length} 个文件（本轮会跑 ${runFiles.length} 个）上数出 0 条计划用例`
+    + ' ⇒ 产物与会跑文件表脱节（选择器/testDir 拼错就是这个形状），拒起 slot（fail-closed）'
+}
+
+/** 台账键：`file::title` 是 expected-skips.json 与运行期 JSON 之间唯一的公共形状。 */
+export function skipKeyOf(file, title) {
+  return `${file}::${title}`
+}
+
+/**
+ * skip 白名单（`frontend/e2e/helpers/expected-skips.json`）的形状契约，返回 `file::title` 键集合。
+ * 任何一条不合规当场抛（2026-11-30 复核 F1/F4b）：
+ *  - 顶层必须是数组，每条必须是对象；
+ *  - `file`/`title` 必须是非空字符串 —— 旧实现缺字段时会拼出 `undefined::undefined`，
+ *    那条豁免永远对不上却看不出来（健康轮被对账判成未登记 skip ⇒ 退 1）；
+ *  - 条目内禁止通配/方括号字符 `*`、`?`、`[`（单独的 `]` 没有 glob 含义，放过）：对账是**精确**匹配，登记 `analysis/*` 一条都匹配不上，
+ *    只会给人一种「整目录已豁免」的假安全感。代价要说清：标题里带字面方括号的用例将来若要登记豁免，
+ *    得先把方括号去掉 —— 现量 3 条（`grep -rn "test('" frontend/e2e --include=*.spec.ts | grep -c "\["`，
+ *    都在 `duplicate-keep.spec.ts` 的 `[B3A-…]`），本轮 `renderer-memory` 那条 `[${PROBE_KEY}]` 就是这么收掉的
+ *    （它同时还是「env 进标题 ⇒ 台账键不稳定」那只坑）。
+ *
+ * **调用时机**：编排器必须在 plan 阶段（起 slot 之前）调用它。跑完 11–25min 才在 `merged.json`
+ * 写盘前抛的话，整轮证据被丢弃、`latest/` 留着上一轮，夜跑只能报「无 merged.json 产物」这种误导性理由。
+ *
+ * @param {unknown} raw 已解析的 JSON（数组）
+ * @returns {Set<string>} 精确匹配用的键集合
+ */
+export function validateSkipRegistry(raw) {
+  if (!Array.isArray(raw)) throw new Error('expected-skips.json 顶层必须是数组（[{file,title}, …]）')
+  const keys = new Set()
+  raw.forEach((entry, i) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`expected-skips.json 第 ${i} 条不是对象：${JSON.stringify(entry)}`)
+    }
+    for (const field of ['file', 'title']) {
+      const v = entry[field]
+      if (typeof v !== 'string' || !v.trim()) {
+        throw new Error(`expected-skips.json 第 ${i} 条的 ${field} 不是非空字符串（缺字段会拼出 undefined::… 这类永远匹配不上的键）`)
+      }
+      if (/\*|\?|\[/.test(v)) {
+        throw new Error(`expected-skips.json 第 ${i} 条的 ${field} 含通配/方括号字符（${v}）⇒ 对账是精确 file::title 匹配，通配条目一条都豁免不了`)
+      }
+    }
+    keys.add(skipKeyOf(entry.file, entry.title))
+  })
+  return keys
+}
+
+/**
+ * 从**已解析**的运行期 Playwright JSON（slot 的 results.json / 复跑产物）折叠 skip 条目。
+ * 口径与 `scripts/e2e_pool.mjs` 的 `statsOf` 完全一致（所以两者必须共用本函数，别留第二份 walk）：
+ *  - 只认非 setup project 的测试（`projectId !== 'setup'`，即 realTests 那条排除）；
+ *  - 计数单位是**测试**：一条用例命中两个业务 project（@p0 又 @p1）留两条同键条目 —— 与
+ *    Playwright 自己的 `stats.skipped` 同单位（实测轮 013950-61200：收集 21 == stats.skipped 21）；
+ *  - 纯 setup project 整条被 skip 时不进台账（`--only-slot`/崩池那种没跑上的不算业务台账），
+ *    这一条会造成 collected < stats.skipped ⇒ 编排器把差值当 `drift` 打建议行，让漂移看得见。
+ *
+ * @param {any} json 运行期 JSON reporter 产物
+ * @returns {Array<{file: string, title: string}>}
+ */
+export function collectedSkips(json) {
+  const skips = []
+  const walk = (s) => {
+    for (const x of s.suites ?? []) walk(x)
+    for (const sp of s.specs ?? []) {
+      for (const t of sp.tests ?? []) {
+        if (t.projectId === 'setup') continue
+        if ((t.results ?? []).some((r) => r.status === 'skipped')) skips.push({ file: sp.file, title: sp.title })
+      }
+    }
+  }
+  for (const s of json?.suites ?? []) walk(s)
+  return skips
+}
+
+/**
+ * skip 对账的判据（纯函数，2026-11-30 复核 F4）：把「本轮实际 skip 的条目」与「台账键集合」两头对齐，
+ * 三个方向都报出来：
+ *  - `unexplained` 未登记的 skip（**硬失败**：新增静默跳过必须显式登记）；
+ *  - `unused` 登记了但本轮没 skip（**建议行**：台账陈旧，不是本轮的问题。复跑真实轮 013950-61200
+ *    恰好剩 1 条 `data/file-list-sort-filter.spec.ts::@p2 表头筛选-产品下拉…`，那一轮它没 skip）；
+ *  - `drift` = 收集条数 − `statsSkipped`（**建议行**：台账口径与 reporter 分桶漂移；不给 statsSkipped 时为 null）。
+ *
+ * 匹配是**精确** `file::title`，没有前缀/通配的第二种解释（复核验证过：把对账写成 `startsWith`
+ * 也能过当时的整套单测 ⇒ 由 `e2ePoolSkipRegistry.spec.ts` 用前缀条目与通配条目两条钉死）。
+ * 两侧键都去重排序：同一个问题不该被吹成两个。
+ *
+ * @param {Array<{file: string, title: string}>} reportedSkips 各 slot 收集的 skip（= merged.skips）
+ * @param {Set<string>} allowedKeys `validateSkipRegistry` 的产物
+ * @param {{statsSkipped?: number}} [opts] Playwright 自己分桶的 skipped 总数（观测用）
+ * @returns {{unexplained: string[], unused: string[], drift: number | null}}
+ */
+export function skipRegistryReport(reportedSkips, allowedKeys, { statsSkipped } = {}) {
+  const allowed = allowedKeys ?? new Set()
+  const seen = new Set()
+  const unexplained = new Set()
+  let collected = 0
+  for (const s of reportedSkips ?? []) {
+    collected++
+    const k = skipKeyOf(s.file, s.title)
+    seen.add(k)
+    if (!allowed.has(k)) unexplained.add(k)
+  }
+  return {
+    unexplained: [...unexplained].sort(),
+    unused: [...allowed].filter((k) => !seen.has(k)).sort(),
+    drift: statsSkipped == null ? null : collected - statsSkipped,
+  }
 }
 
 /**

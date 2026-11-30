@@ -150,7 +150,8 @@ e2e 只断页面渲染出 CPK 且非空）。**不要在浏览器里逐组合点
 - 打包期图标工具：`scripts/icon-lib.cjs`（判据已由 `iconLib.spec.ts` / `appIcon.spec.ts` 钉住）、
   `icon-audit.cjs`、`icon-metrics.cjs`、`gen-icon.ico.js`、`generate_icon.py`；
 - 门禁自己的判据与编排器：`nightly-gates.mjs`（`e2eNightlyGates.spec.ts`）、`pool-core.mjs`
-  （`e2ePoolCore.spec.ts` 59 例）、`scripts/e2e_*`。
+  （`e2ePoolCore.spec.ts` 68 例 + `e2ePoolSkipRegistry.spec.ts` 24 例；`cd frontend && npx vitest run test/unit/e2ePoolCore.spec.ts test/unit/e2ePoolSkipRegistry.spec.ts` → 92）、
+  `scripts/e2e_*`。
   2026-10-20 起编排**判据**（`planStages` / `executePlan` / `gateVerdict`）已从 `e2e_affected.mjs`
   搬进 `affected-rules.mjs`、由 `e2eAffectedDecide.spec.ts` 钉住；脚本里只剩 IO 壳
   （取改动集、探测解释器、spawn）。⚠ **IO 壳仍没有单测**，改完必须自证 `--dry-run` 并核对打印的

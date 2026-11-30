@@ -338,7 +338,7 @@ describe('mergeRunStats', () => {
     expect(mergeRunStats([]).efficiency).toBe(0)
     expect(mergeRunStats([]).specs).toBe(0)
   })
-  it('汇总 skips 与 setupSpecs —— GATE-1 的 plannedSpecs 与 skip 对账全靠这两个（缺字段按 0/空算）', () => {
+  it('汇总 skips 与 setupSpecs —— skips 是 skip 对账的输入（编排器把 merged.skips 交给 skipRegistryReport），setupSpecs 只剩观测（缺字段按 0/空算）', () => {
     const merged = mergeRunStats([
       { specs: 10, stats: { expected: 9 }, setupSpecs: 2, skips: [{ file: 'a.spec.ts', title: 'x' }] },
       { specs: 10, stats: { expected: 8 }, skips: [{ file: 'b.spec.ts', title: 'y' }, { file: 'a.spec.ts', title: 'z' }] },

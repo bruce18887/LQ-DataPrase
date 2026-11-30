@@ -60,10 +60,19 @@ export interface MergedStats {
   /** 并发 ⇒ 最长 slot 的跨度，不是求和 */
   wallMs: number
   stats: Required<SlotStats>
-  /** 各 slot setupSpecs 之和（plannedSpecs 的扣减项） */
+  /**
+   * 各 slot setupSpecs 之和 —— **纯观测字段**：eebba0c5 起计划数改由 `listPlan(--list JSON)` 数出，
+   * 不再拿它扣减；判级通路（`poolExitCode` / `poolGateOutcome` / `e2e_nightly.mjs` 的 `parseMerged`）
+   * 都不读它，它只为「setup project 到底跑了几条」留一条取证线索。
+   */
   setupSpecs: number
-  /** 各 slot skip 条目汇总（对账 expected-skips.json 用） */
+  /** 各 slot skip 条目汇总 = skip 对账的**输入**（编排器把它直接交给 `skipRegistryReport`，不留第二条通路） */
   skips: SkipEntry[]
+  /**
+   * list 通路的计划用例数（截断对账的基准）。**由编排器在写盘前挂上**（`e2e_pool.mjs` 的
+   * `merged.plannedSpecs`），`mergeRunStats` 本身不产出 ⇒ 可选；收窄 dry-run 那轮是 null。
+   */
+  plannedSpecs?: number | null
   /** 只计通过用例；秒失败的 duration≈0，计入分母会让崩池轮算出更好看的数字 */
   perSpecMs: number
   /** Σ通过时长 / 墙钟 ≈ 实际达到的并行度 */
@@ -168,6 +177,60 @@ export declare function listPlan(
   onlyFiles?: readonly string[] | null,
 ): ListPlanResult
 
+export interface PlanGuardInput {
+  dryRun?: boolean
+  /** `listPlan(...).planned`；收窄 dry-run 那轮没有 list 产物 ⇒ null（真实轮 null 就是拒起） */
+  plannedSpecs?: number | null
+  /** 本轮进桶的文件表（只为理由文字服务） */
+  files?: string[]
+  /** 本轮真会跑的文件表（`--only-slot` 的那一只桶）：计划数按它算 */
+  runFiles?: string[]
+}
+
+/**
+ * 计划闸（GATE-1 F2）：真实轮没有可对账的计划（0 条业务用例，或压根没有 list 产物）⇒ 返回拒起 slot 的理由。
+ * 0 计划轮走完整条链每一环都判绿（`roundVerdict([])`=MEASURED、0 slot breaches 不到、`poolExitCode` 三臂不触发），
+ * 所以必须拦在起 slot 之前。`dryRun` 一律放行（不产出退出码也不写盘）。
+ */
+export declare function planGuard(input: PlanGuardInput): string | null
+
+/** skip 台账键：`file::title`，expected-skips.json 与运行期 JSON 唯一的公共形状 */
+export declare function skipKeyOf(file: string, title: string): string
+
+/**
+ * expected-skips.json 的形状契约（GATE-1 F1/F4b），返回精确匹配用的键集合。
+ * 顶层非数组、条目非对象、`file`/`title` 不是非空字符串、条目含 `*`/`?`/`[` ⇒ 当场抛。
+ * 编排器**必须在 plan 阶段（起 slot 之前）**调用：坏台账跑完 11–25min 才抛的话，整轮证据被丢、
+ * `latest/merged.json` 留着上一轮，夜跑只会报「无 merged.json 产物」那种误导性理由。
+ */
+export declare function validateSkipRegistry(raw: unknown): Set<string>
+
+/**
+ * 从**已解析**的运行期 Playwright JSON 折叠 skip 条目（GATE-1 F4c）。
+ * 与 `statsOf` 同口径（只认非 setup project 的测试），且条数与 Playwright `stats.skipped` 同单位
+ * （实测轮 013950-61200：21 == 21）；纯 setup 条目被 skip 时不进台账，代价是 collected < stats.skipped。
+ */
+export declare function collectedSkips(json: unknown): SkipEntry[]
+
+export interface SkipRegistryReportResult {
+  /** 未登记的 skip 键（去重排序）⇒ 硬失败 */
+  unexplained: string[]
+  /** 登记了但本轮没 skip 的键（台账陈旧）⇒ 只打建议行 */
+  unused: string[]
+  /** 收集条数 − `statsSkipped`（口径漂移）；没给 `statsSkipped` 时为 null ⇒ 只打建议行 */
+  drift: number | null
+}
+
+/**
+ * skip 对账判据（GATE-1 F4）：**精确** `file::title` 匹配，无前缀/通配语义，
+ * unexplained 与 unused 两个方向都报出来。
+ */
+export declare function skipRegistryReport(
+  reportedSkips: readonly SkipEntry[] | null | undefined,
+  allowedKeys: ReadonlySet<string> | null | undefined,
+  opts?: { statsSkipped?: number | null },
+): SkipRegistryReportResult
+
 export interface ParsedArgs {
   /** `--` 之后的原始参数（文件路径等） */
   files: string[]
@@ -230,11 +293,12 @@ export interface PoolExitInput {
   /** 未被「红文件全部复跑判绿」解释的非零 slot 退出码（GATE-1） */
   unexplainedCodes?: number[]
   /** 计划用例数 = `listPlan(--list JSON)` 的 planned（**不是 stats.expected**，那是通过数）；
-   * 真实轮缺 list 产物或计划数为 0 时编排器直接抛（fail-closed），不会带着 null 走到这里 */
+   * 真实轮缺 list 产物或计划数为 0 时，编排器在起 slot 之前由 `planGuard` 直接抛（fail-closed），
+   * 所以带着 null/0 走到这里的只有收窄 dry-run 那种不判退出码的轮 */
   plannedSpecs?: number | null
   /** 执行用例数 = merged.specs */
   executedSpecs?: number | null
-  /** 不在 expected-skips.json 白名单内的 skip 条数 */
+  /** 不在 expected-skips.json 台账内的 skip **键数**（= `skipRegistryReport().unexplained.length`，同键已去重） */
   unexplainedSkips?: number
 }
 

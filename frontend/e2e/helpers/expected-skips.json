@@ -57,7 +57,7 @@
   },
   {
     "file": "data/renderer-memory.spec.ts",
-    "title": "@p2 [ETS88_FT] 1 块 / 满缓存 / 4 标签的堆与 long task"
+    "title": "@p2 渲染内存探针：1 块 / 满缓存 / 4 标签的堆与 long task"
   },
   {
     "file": "exports/exports.spec.ts",

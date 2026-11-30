@@ -258,9 +258,20 @@ function dump(rows: MetricRow[], shape: ProbeShape): string {
   return outFile
 }
 
-test(`@p2 [${PROBE_KEY}] 1 块 / 满缓存 / 4 标签的堆与 long task`, async ({ page }) => {
+/**
+ * 标题**必须**是静态字符串，不能插 `PROBE_KEY`。
+ *
+ * 池的 skip 对账（GATE-1，`frontend/e2e/helpers/expected-skips.json` + `pool-core.skipRegistryReport`）
+ * 按 **精确 `file::title`** 匹配，而本文件的门控（`LQDP_PERF_PROBE` 未设置 ⇒ `test.skip`）让这条用例
+ * 在每一轮全量池里都是 skip。标题里一旦带上 `LQDP_PROBE_FILE`，`docs/reference/renderer-memory-baseline-2026-10-22.md`
+ *  §1 那两条 `LQDP_PROBE_FILE=STS8200_CP` 复跑命令（键的选择见 §2）就会产出一条**台账里没有的** skip 标题 ⇒ 健康轮退 1。
+ * 方括号也不行：`validateSkipRegistry` 禁 `* ? [`（对账没有通配语义，登记方括号只会假豁免）。
+ * 被测文件照样落在**日志与产物名**里（`renderer-probe-<key>.json`、下面的 console.log）。
+ */
+test('@p2 渲染内存探针：1 块 / 满缓存 / 4 标签的堆与 long task', async ({ page }) => {
   // 千列文件翻 20 块再开 4 个标签，单条就是要几分钟；config 里的 60s 是给业务用例定的。
   test.setTimeout(600_000)
+  console.log(`[renderer-memory] 被测文件键 LQDP_PROBE_FILE=${PROBE_KEY}（标题刻意不带它：skip 台账按 file::title 精确匹配）`)
 
   // 配置不成立就立刻红在这一条上（门控关着时整条用例是 skip，永远走不到这里）。
   const configErrors = validateProbeConfig()

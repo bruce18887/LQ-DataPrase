@@ -18,7 +18,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   MAX_SLOTS, SERIAL_REF_PER_SPEC_MS, SLOT_BACKEND_BASE, SLOT_FRONTEND_BASE,
-  allocatePortBlock, assertSafeRelPath, autoSlots, buildSlotManifest, classifyReds, classifySlotHealth, listPlan, mergeRunStats,
+  allocatePortBlock, assertSafeRelPath, autoSlots, buildSlotManifest, classifyReds, classifySlotHealth, collectedSkips,
+  listPlan, mergeRunStats, planGuard, skipRegistryReport, validateSkipRegistry,
   LIVENESS_MISSES, LIVENESS_TIMEOUT_MS, nextLivenessState,
   normalizeTotalMs, parseArgs, parsePassthrough, partitionFiles, poolExitCode, poolGateOutcome, roundVerdict, slotEnv,
 } from '../frontend/e2e/helpers/pool-core.mjs'
@@ -37,6 +38,8 @@ const E2E_BASE = process.env.LQDP_E2E_ROOT || 'C:\\lqdp-e2e'
 const TEMPLATE = path.join(E2E_BASE, 'template')
 const SLOTS_ROOT = path.join(E2E_BASE, 'slots')
 const PW_EXTRA = parsePassthrough(process.env.E2E_PW_ARGS)   // 调用方透传给 Playwright 的开关（走 env，不混进 `--` 后的文件表）
+// skip 台账：它坏掉 = 对账失去基准（F1），所以读取点在 plan 阶段而不是收尾（见 readSkipRegistry）。
+const EXPECTED_SKIPS = path.join(ROOT, 'frontend', 'e2e', 'helpers', 'expected-skips.json')
 const RUN_ID = new Date().toISOString().slice(11, 19).replace(/:/g, '') + `-${process.pid}`
 const PORT_SPAN = 60
 // 基址会进 cmd 的 argv 与 Django 的库名：空格/引号/元字符一律拒绝，别让它变成解析歧义
@@ -237,7 +240,6 @@ function statsOf(jsonPath) {
   try { j = JSON.parse(fs.readFileSync(jsonPath, 'utf-8')) } catch { return null }
   let specs = 0, passCount = 0, passMs = 0, refusedCount = 0, setupSpecs = 0
   const files = {}
-  const skips = []
   const redSet = new Set()
   const countRefused = (t) => {
     for (const r of t.results ?? []) for (const e of r.errors ?? []) {
@@ -256,8 +258,6 @@ function statsOf(jsonPath) {
       specs++
       for (const t of tests) {
         countRefused(t)
-        // skip 对账（GATE-1）：spec 条目即用例，file::title 就是 expected-skips.json 的登记键
-        if ((t.results ?? []).some((r) => r.status === 'skipped')) skips.push({ file: sp.file, title: sp.title })
         for (const r of t.results ?? []) if (r.status === 'passed') {
           passCount++; passMs += r.duration
           files[sp.file] = (files[sp.file] ?? 0) + r.duration
@@ -270,19 +270,23 @@ function statsOf(jsonPath) {
     }
   }
   for (const s of j.suites ?? []) walk(s)
+  // skip 条目走 pool-core.collectedSkips（与 Playwright stats.skipped 同单位，T2 已钉 F4c），别在这里再写一份 walk
+  const skips = collectedSkips(j)
   return { specs, passCount, passMs, wallMs: j.stats?.duration ?? 0, stats: j.stats ?? {}, files, refusedCount, redFiles: [...redSet], skips, setupSpecs }
 }
 
-/** skip 白名单（frontend/e2e/helpers/expected-skips.json）：{file,title} 精确匹配，禁止通配符。
- *  文件缺失/坏 JSON 直接抛 ⇒ 整轮 fail-closed，宁可红也不静默放过。 */
-function loadExpectedSkips() {
-  const raw = JSON.parse(fs.readFileSync(
-    path.join(ROOT, 'frontend', 'e2e', 'helpers', 'expected-skips.json'), 'utf-8'))
-  return new Set(raw.map((s) => `${s.file}::${s.title}`))
-}
-
-function collectSkips(reports) {
-  return reports.flatMap((r) => r.skips ?? [])
+/**
+ * skip 台账的读取（F1）：解析 + `validateSkipRegistry` 的形状校验，返回精确匹配用的键集合。
+ * **在 plan 阶段调用**（起 slot 之前）：文件缺失/坏 JSON/条目缺字段/含通配 ⇒ 当场抛，
+ * 而不是跑完 11–25min 才在 `merged.json` 写盘前抛 —— 那会丢掉整轮证据、`latest/` 留着上一轮，
+ * 夜跑（`scripts/e2e_nightly.mjs:279` 那档）只能报「无 merged.json 产物」这种误导性理由。
+ * dry-run 也读：几十毫秒、不写盘，坏台账在任何档上都该先红。
+ */
+function readSkipRegistry() {
+  let raw
+  try { raw = JSON.parse(fs.readFileSync(EXPECTED_SKIPS, 'utf-8')) }
+  catch (e) { throw new Error(`读不到/解析不了 skip 台账 ${EXPECTED_SKIPS}：${e.message}`) }
+  return validateSkipRegistry(raw)
 }
 
 /**
@@ -396,6 +400,8 @@ async function main() {
   await prefetchPorts()
   const { byFile: durations, perSpecMs: basisPerSpec } = latestDurations()
   const only = ARGS.onlySlot === undefined ? null : Number(ARGS.onlySlot)
+  // 台账在 plan 阶段就读并校验（F1）：坏台账必须被起 slot 之前的这一抛挡住，而不是跑完整轮才在写盘前炸。
+  const allowedSkips = readSkipRegistry()
   // list 通路一份产物两用：文件表（全量轮）+ 计划用例数（截断对账，判据在 pool-core.listPlan）。
   // GATE-1 修复：旧对账拿 stats.expected 当计划 —— 那是**通过数**（实测轮 013950-61200：
   // list 计划 649 = merged.specs 649，expected 只有 630），红/skip 只会把它压到执行数之下，
@@ -417,9 +423,11 @@ async function main() {
   // 收窄/部分轮因此可比，不需要「悄悄跳过 arm」（--only-slot 的其余桶没 JSON，判级在 verdict 之前先崩池）。
   const runFiles = (only === null ? buckets : [buckets[only] ?? []]).flat()
   const plannedSpecs = listJson === null ? null : listPlan(listJson, runFiles).planned
-  if (!ARGS.dryRun && plannedSpecs === 0 && runFiles.length) {
-    throw new Error(`--list 计划在 ${runFiles.length} 个文件上数出 0 条用例 ⇒ 产物与会跑文件表脱节，拒起slot（fail-closed）`)
-  }
+  // F2（2026-11-30 复核）：0 计划 / 无计划 = 没有对账基准 ⇒ 真实轮一律拒起（旧条件还带 `&& runFiles.length`，
+  // 于是「--list 数出 0 条业务用例」这个最坏形状反而绕过闸门，一路跑到 0 slot → MEASURED → 退 0 → 用
+  // 0 例 merged.json 覆盖 latest/）。判据与那条退化链的理由都在 pool-core.planGuard。
+  const planIssue = planGuard({ dryRun: ARGS.dryRun, plannedSpecs, files, runFiles })
+  if (planIssue) throw new Error(planIssue)
   log(`文件 ${files.length} · 计划用例 ${plannedSpecs ?? 'n/a（收窄 dry-run）'} · 加权总量 ${(totalMs / 1000).toFixed(0)}s`
     + (basisPerSpec ? `（原始 ${(rawTotalMs / 1000).toFixed(0)}s ÷ 争用系数 ${(basisPerSpec / SERIAL_REF_PER_SPEC_MS).toFixed(2)}）` : '')
     + ` · 计划 slot ${buckets.length}`
@@ -482,7 +490,8 @@ async function main() {
   // ② 计划用例数 plannedSpecs 已在起 slot 前由 list 通路数出（pool-core.listPlan，与执行侧
   //    statsOf 同单位）；少于它的执行数即整轮不可信。stats.expected 只是结局分桶的通过数，
   //    这里继续只作观测（merged.stats），不再充当计划源。
-  // ③ skip 必须落在 expected-skips.json 白名单内（file::title 精确匹配，新增必须显式登记）。
+  // ③ skip 必须落在 expected-skips.json 台账内（精确 file::title，新增必须显式登记；台账本身在 plan
+  //    阶段就已读取并校验 ⇒ 这里拿到的 allowedSkips 一定是可用键集合，见 readSkipRegistry）。
   const explainedFiles = new Set(recheck?.loadFlakes ?? [])
   const unexplainedCodes = codes.flatMap((code, i) => {
     if (code === 0) return []
@@ -491,8 +500,9 @@ async function main() {
     return [code]
   })
   const executedSpecs = merged.specs
-  const allowedSkips = loadExpectedSkips() // {file,title} 精确匹配
-  const unexplainedSkips = collectSkips(reports).filter((s) => !allowedSkips.has(`${s.file}::${s.title}`))
+  // skip 对账（F4）：判据在 pool-core.skipRegistryReport，这里只接线。基准取 merged.skips ——
+  // mergeRunStats 汇总的正是各 slot 的 skips，与旧的 reports.flatMap 同一份数据，不留第二条通路。
+  const skipReport = skipRegistryReport(merged.skips, allowedSkips, { statsSkipped: merged.stats.skipped })
   merged.files = reports.reduce((acc, r) => {
     for (const [f, ms] of Object.entries(r.files)) acc[f] = (acc[f] ?? 0) + ms
     return acc
@@ -537,9 +547,17 @@ async function main() {
     if (recheck.loadFlakes.length) log(`  判为负载抖动（记 flaky，不拦门禁）：${recheck.loadFlakes.join(' ')}`)
     if (recheck.unresolved.length) log(`  悬而未决（复跑崩池或没跑上，保守算红）：${recheck.unresolved.join(' ')}`)
   }
-  if (unexplainedCodes.length || unexplainedSkips.length) {
-    log(`未解释项：slot 退出码 ${unexplainedCodes.length} 个 · 白名单外 skip ${unexplainedSkips.length} 条`
-      + (unexplainedSkips.length ? `（前 5 条：${unexplainedSkips.slice(0, 5).map((s) => `${s.file}::${s.title}`).join(' | ')}，需登记进 expected-skips.json）` : ''))
+  if (unexplainedCodes.length || skipReport.unexplained.length) {
+    log(`未解释项：slot 退出码 ${unexplainedCodes.length} 个 · 白名单外 skip ${skipReport.unexplained.length} 条`
+      + (skipReport.unexplained.length ? `（前 5 条：${skipReport.unexplained.slice(0, 5).join(' | ')}，需登记进 expected-skips.json）` : ''))
+  }
+  // 台账陈旧与收集口径漂移都只作**建议行**：它们说明台账要维护，不是本轮不健康 ⇒ 不进 poolExitCode 的任何输入。
+  if (skipReport.unused.length) {
+    log(`skip 台账陈旧（建议，不拦）：${skipReport.unused.length} 条登记的 skip 本轮没出现 ⇒ ${skipReport.unused.slice(0, 5).join(' | ')}`)
+  }
+  if (skipReport.drift) {
+    log(`skip 收集与 Playwright 分桶不一致（建议，不拦）：收集 ${merged.skips.length} 条 vs stats.skipped ${merged.stats.skipped}`
+      + ' ⇒ setup project 的 skip 不进台账（见 pool-core.collectedSkips 的排除）')
   }
   if (plannedSpecs != null && executedSpecs < plannedSpecs) {
     log(`截断：执行 ${executedSpecs} < list 计划 ${plannedSpecs}`
@@ -553,7 +571,7 @@ async function main() {
   // 决策链住在 pool-core.mjs（纯函数，T2 钉住）：崩池 > 真红 > 硬门槛 > 未解释项 > 抖动放行
   return poolExitCode({
     verdict, recheck, gate, codes, unexpected: merged.stats.unexpected,
-    unexplainedCodes, plannedSpecs, executedSpecs, unexplainedSkips: unexplainedSkips.length,
+    unexplainedCodes, plannedSpecs, executedSpecs, unexplainedSkips: skipReport.unexplained.length,
   })
 }
 
