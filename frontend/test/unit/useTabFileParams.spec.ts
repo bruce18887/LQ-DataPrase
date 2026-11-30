@@ -4,8 +4,8 @@
  * 使用真实 useTabFileParams + Vue scope/watch，只把 axios 边界换成 deferred，
  * 以便控制同文件、跨 scope、筛选防抖之间的响应顺序并观察 AbortSignal。
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, nextTick, ref, type EffectScope, type Ref } from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick, ref, type Ref } from 'vue'
 
 import type { DataFile } from '../../src/types'
 import {
@@ -13,76 +13,26 @@ import {
   type TabFileCtx,
   type TabFilterPayload,
 } from '../../src/pages/analysis/composables/useTabFileParams'
+import {
+  dataFile,
+  FILTER_A,
+  FILTER_B,
+  FILTER_C,
+  histogramCalls,
+  installFixture,
+  respond,
+  scopes,
+  settle,
+} from './tabFileParamsHarness'
 
 const apiMocks = vi.hoisted(() => ({ post: vi.fn() }))
 vi.mock('../../src/api', () => ({ default: { post: apiMocks.post } }))
-
-interface Deferred<T> {
-  promise: Promise<T>
-  resolve: (value: T) => void
-  reject: (reason: unknown) => void
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void
-  let reject!: (reason: unknown) => void
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
-  return { promise, resolve, reject }
-}
-
-interface HistogramResponse {
-  file_id: number
-  results: Record<string, unknown>
-}
-
-interface HistogramCall {
-  payload: Record<string, unknown> & { file_id: number }
-  signal?: AbortSignal
-  pending: Deferred<{ data: HistogramResponse }>
-}
 
 interface TestCtx extends TabFileCtx {
   selectedParam: Ref<string>
 }
 
-const FILTER_A: TabFilterPayload = { ignore_no_limit: true, data_only_bin1: false }
-const FILTER_B: TabFilterPayload = { ignore_no_limit: true, data_only_bin1: true }
-const FILTER_C: TabFilterPayload = {
-  ignore_no_limit: true,
-  data_only_bin1: false,
-  only_fail_test_item: true,
-}
-
-let scopes: EffectScope[]
-let histogramCalls: HistogramCall[]
-
-beforeEach(() => {
-  vi.useFakeTimers()
-  vi.resetAllMocks()
-  scopes = []
-  histogramCalls = []
-  apiMocks.post.mockImplementation((
-    _url: string,
-    payload: HistogramCall['payload'],
-    config?: { signal?: AbortSignal },
-  ) => {
-    const pending = deferred<{ data: HistogramResponse }>()
-    histogramCalls.push({ payload, signal: config?.signal, pending })
-    return pending.promise
-  })
-})
-
-afterEach(async () => {
-  for (const scope of scopes) scope.stop()
-  // 参数刷新 timer 由 scope 清理；仍推进完整 debounce 窗口，避免 fake timer
-  // 残留跨用例。这里不调用 clearAllTimers。
-  await vi.advanceTimersByTimeAsync(250)
-  vi.useRealTimers()
-})
-
-function dataFile(id: number): DataFile {
-  return { id, filename: `${id}.csv` } as DataFile
-}
+installFixture(apiMocks)
 
 function createCtx(): TestCtx {
   return {
@@ -106,22 +56,6 @@ function mount(
     filters: () => filters.value,
   }))!
   return { scope, composable }
-}
-
-async function settle() {
-  await vi.advanceTimersByTimeAsync(0)
-  await nextTick()
-  await vi.advanceTimersByTimeAsync(0)
-}
-
-async function respond(call: HistogramCall, fileId: number, params: string[]) {
-  call.pending.resolve({
-    data: {
-      file_id: fileId,
-      results: Object.fromEntries(params.map((param) => [param, {}])),
-    },
-  })
-  await settle()
 }
 
 describe('useTabFileParams 请求生命周期', () => {

@@ -63,9 +63,12 @@ function createFilterStateWithoutOutlier() {
 function createSingleState() {
   return {
     fileId: ref<number | null>(null),
-    // 跨页预设（数据页「分析」写入）：候选列表还没刷新到包含它之前，这个 id 是权威的。
-    // keep-alive 缓存的分析页 `onActivated` 才 `await loadFiles()`，写入当刻旧列表
-    // 必然不含新文件 —— 没有这个标记，useTabFileParams 的回退分支会当场换成别的文件。
+    // 跨页预设（数据页「分析」与仪表板「测试项总览」行点击都会写它）：候选列表还没刷新到
+    // 包含它之前，这个 id 是权威的。keep-alive 缓存的分析页 `onActivated` 才 `await loadFiles()`，
+    // 写入当刻旧列表必然不含新文件 —— 没有这个标记，useTabFileParams 的回退分支会当场换成别的文件。
+    // 它同时是那条 watcher 的第三个源：预设指向的就是已选文件时 fileId/列表都不动，缺了这个源
+    // 那次跳转根本不会重跑；释放时若参数列表为空且没人负责加载它（在途请求、已排的防抖定时器
+    // 都算负责人），才会补一发。
     presetFileId: ref<number | null>(null),
     params: ref<string[]>([]),
     selectedParam: ref(''),

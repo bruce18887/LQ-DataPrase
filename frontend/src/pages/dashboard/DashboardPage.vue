@@ -4,6 +4,7 @@
       <el-tab-pane label="📊 单文件分析" name="single">
     <!-- 文件选择行（同批次页头结构） -->
     <header class="single-head">
+      <!-- popper-class 是 e2e 的实例级下拉身份串（与 helpers/elplus.ts 的 DASH_FILE_POPPER 同值），改一处必须同步另一处 -->
       <FileSelect
         v-model="selectedFileId"
         :files="files"
@@ -12,6 +13,7 @@
         @change="onFileChange"
         :loading="filesLoading"
         clearable
+        popper-class="dp-dash-file-popper"
         class="dash-file-select"
       />
       <span class="dash-meta">更新: {{ updateTime }}</span>

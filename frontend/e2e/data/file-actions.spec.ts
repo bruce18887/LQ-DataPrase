@@ -4,6 +4,7 @@ import os from 'node:os'
 import fs from 'node:fs'
 import { PRIMARY_SAMPLE_FILE, SEEDED_FILES } from '../fixtures/test-data'
 import { gotoApp, navByMenu } from '../helpers/nav'
+import { DASH_FILE_POPPER, popperOf } from '../helpers/elplus'
 import { filePicker } from '../helpers/params'
 import { capturedParamList } from '../helpers/paramList'
 import { parseFastRequest } from '../helpers/paramListCore'
@@ -293,7 +294,10 @@ test.describe('仪表板跳转分析页：跨页文件预设', { tag: ['@p1', '@
     await expect(select).toBeVisible({ timeout: 15_000 })
     await select.click()
     await select.locator('input').fill(keyword)
-    const option = page.locator('.dp-file-select-dropdown .el-select-dropdown__item')
+    // 按实例取面板：`.dp-file-select-dropdown` 是 FileSelect 内部给**每个**实例都挂的共用类名
+    // （横幅/多文件 tab/设置页各一份），而本用例后面还会经分析页跳转，退场帧里按共用类名查
+    // 会挑中别家 ⇒ 用 DashboardPage 那颗的实例级 popper-class（helpers/elplus.ts 同值）。
+    const option = popperOf(page, DASH_FILE_POPPER).locator('.el-select-dropdown__item')
       .filter({ hasText: keyword }).first()
     await expect(option).toBeVisible({ timeout: 15_000 })
     await option.click()
@@ -329,7 +333,13 @@ test.describe('仪表板跳转分析页：跨页文件预设', { tag: ['@p1', '@
     expect(landed.length, '目标文件的参数列表应非空').toBeGreaterThan(0)
 
     // 4) 同文件第二次跳转（预设 id == 已选 id、列表已健康）：不得再补发一发
+    //    先把仪表板自己那一发 `/files/options/` 结算掉再装分析页侧的等待：`navByMenu` 命中
+    //    keep-alive 的 onActivated → loadFiles，若注册时那一发还在飞，optionsAgain 会被它
+    //    命中，本用例唯一真正的同步点（跳转后分析页重拉候选面）就从未发生，只剩下面那 1.5s
+    //    sleep 在盖着它。等待装在导航**之前** —— 这一发由本次导航触发，不是页面自己抢跑。
+    const dashOptionsLanded = page.waitForResponse((r) => OPTIONS_ROUTE.test(r.url()), { timeout: 30_000 })
     await navByMenu(page, '仪表板')
+    await dashOptionsLanded
     const secondRow = page.locator('.dash-data .overview-table .el-table__row').first()
     await expect(secondRow).toBeVisible({ timeout: 30_000 })
     const beforeSecond = listFileIds.length

@@ -232,6 +232,10 @@ export function useTabFileParams(opts: {
   function paramsWillBeLoaded() {
     const token = loadWatchToken
     if (!token || token.id !== ctx.fileId.value || token.gen !== fileGeneration.value) return true
+    // 防抖定时器从 `scheduleRefresh` 排定那一刻起就认领了下一发（到期即以当时的口径
+    // 派发 filter 请求），而它不在 `currentRequest` 里：只看同 key 会漏判 —— 在途那发
+    // 是旧口径时，释放分支抢一发、定时器再一发，同口径就重复 POST 了。
+    if (refreshTimer !== null) return true
     const snapshot = requestSnapshot()
     return currentRequest?.key === snapshot.key && currentRequest.pending
   }

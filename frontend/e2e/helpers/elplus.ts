@@ -66,6 +66,18 @@ export const CORR_X_POPPER = 'dp-corr-x-popper'
 export const CORR_Y_POPPER = 'dp-corr-y-popper'
 
 /**
+ * 仪表板文件下拉面板的**实例级** class（Task UI-2 遗留项）。
+ *
+ * 与上面几颗同族、同理由：它是组件上 `popper-class` 的字面值（产品侧事实，见
+ * `DashboardPage.vue` 单文件页签头部那颗 `FileSelect`），两边必须同步改，用例里不内联身份串。
+ * 不能改用 `FileSelect` 内部固定挂的 `dp-file-select-dropdown`：那是**所有** `FileSelect`
+ * 实例共用的类名（横幅、多文件 tab、设置页各有一份），本用例先开仪表板下拉、再靠分析页
+ * 的跳转，按共用类名查会在「上一个面板正在退场」那一帧挑中别家（机理见上面
+ * `visibleSelectOptions` 的注释）。本实例没开 `collapse-tags`，类名只落在这一个 popper 上。
+ */
+export const DASH_FILE_POPPER = 'dp-dash-file-popper'
+
+/**
  * 当前可见下拉选项。
  *
  * ⚠ 这是**全局**查询，同名 popper 有多份实例时不保险（隐藏 tab / 同页其它下拉）：
@@ -90,7 +102,7 @@ export function visibleSelectOptions(page: Page): Locator {
  * `visibleSelectOptions` 那条全局查询的唯一解药就是这里传的 `popperClass`，它必须来自
  * 组件模板上的 `popper-class`（`COL_POPPER` / `SERIAL_POPPER` / `EXPORT_PARAM_POPPER` /
  * `PIN_COL_POPPER` / `PARAM_POPPER_SINGLE`（在 `helpers/params.ts`）/ `CORR_X_POPPER` /
- * `CORR_Y_POPPER` 就是这些身份串，产品侧改类名时用例侧只改这里）。谓词只用 `[aria-hidden="false"]`
+ * `CORR_Y_POPPER` / `DASH_FILE_POPPER` 就是这些身份串，产品侧改类名时用例侧只改这里）。谓词只用 `[aria-hidden="false"]`
  * 一种写法（2026-11-13 订正第 4 条）：写成 `:not([aria-hidden="true"])` 的话，EP 换了
  * 绑定方式只会红一半，根因看不出来。
  *

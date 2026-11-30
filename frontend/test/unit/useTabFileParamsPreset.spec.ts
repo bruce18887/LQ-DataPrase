@@ -17,8 +17,8 @@
  *    `params` 与 `selectedParam`（筛选模式两者都保留），并在响应落地后把派发前
  *    捕获的预设参数自愈回去。`loadParams` 的形参不在外部可见，这是它唯一的探针。
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, nextTick, ref, type EffectScope, type Ref } from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick, ref, type Ref } from 'vue'
 
 import type { DataFile } from '../../src/types'
 import {
@@ -26,62 +26,24 @@ import {
   type TabFileCtx,
   type TabFilterPayload,
 } from '../../src/pages/analysis/composables/useTabFileParams'
+import {
+  dataFile,
+  FILTER_A,
+  histogramCalls,
+  installFixture,
+  respond,
+  scopes,
+} from './tabFileParamsHarness'
 
 const apiMocks = vi.hoisted(() => ({ post: vi.fn() }))
 vi.mock('../../src/api', () => ({ default: { post: apiMocks.post } }))
-
-interface Deferred<T> {
-  promise: Promise<T>
-  resolve: (value: T) => void
-  reject: (reason: unknown) => void
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void
-  let reject!: (reason: unknown) => void
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
-  return { promise, resolve, reject }
-}
-
-interface HistogramCall {
-  payload: { file_id: number } & Record<string, unknown>
-  pending: Deferred<{ data: { file_id: number; results: Record<string, unknown> } }>
-}
 
 interface TestCtx extends TabFileCtx {
   selectedParam: Ref<string>
   presetFileId: Ref<number | null>
 }
 
-const FILTER_A: TabFilterPayload = { ignore_no_limit: true, data_only_bin1: false }
-
-let scopes: EffectScope[]
-let histogramCalls: HistogramCall[]
-
-beforeEach(() => {
-  vi.useFakeTimers()
-  vi.resetAllMocks()
-  scopes = []
-  histogramCalls = []
-  apiMocks.post.mockImplementation((
-    _url: string,
-    payload: HistogramCall['payload'],
-  ) => {
-    const pending = deferred<{ data: { file_id: number; results: Record<string, unknown> } }>()
-    histogramCalls.push({ payload, pending })
-    return pending.promise
-  })
-})
-
-afterEach(async () => {
-  for (const scope of scopes) scope.stop()
-  await vi.advanceTimersByTimeAsync(250)
-  vi.useRealTimers()
-})
-
-function dataFile(id: number): DataFile {
-  return { id, filename: `${id}.csv` } as DataFile
-}
+installFixture(apiMocks)
 
 function createCtx(fileId: number): TestCtx {
   return {
@@ -93,28 +55,19 @@ function createCtx(fileId: number): TestCtx {
   }
 }
 
-function mount(ctx: TestCtx, files: Ref<DataFile[]>) {
+function mount(
+  ctx: TestCtx,
+  files: Ref<DataFile[]>,
+  filters?: () => TabFilterPayload,
+) {
   const scope = effectScope()
   scopes.push(scope)
   const composable = scope.run(() => useTabFileParams({
     ctx,
     files,
-    filters: () => FILTER_A,
+    filters: filters ?? (() => FILTER_A),
   }))!
   return { scope, composable }
-}
-
-async function settle() {
-  await vi.advanceTimersByTimeAsync(0)
-  await nextTick()
-  await vi.advanceTimersByTimeAsync(0)
-}
-
-async function respond(call: HistogramCall, fileId: number, params: string[]) {
-  call.pending.resolve({
-    data: { file_id: fileId, results: Object.fromEntries(params.map((p) => [p, {}])) },
-  })
-  await settle()
 }
 
 /** 挂载并把首包参数列表结算成 `params`（空数组 = 列表拉回来是空的，F4 的前置态） */
@@ -151,6 +104,39 @@ describe('useTabFileParams 跨页预设（presetFileId）', () => {
 
     await vi.advanceTimersByTimeAsync(250)
     expect(histogramCalls, '一次同 id 预设只补一发').toHaveLength(2)
+  })
+
+  it('F4 落在防抖窗口内 → 已排的定时器就是负责人，释放不得再补一发', async () => {
+    const ctx = createCtx(1)
+    const files = ref([dataFile(1), dataFile(2)])
+    const filters = ref<TabFilterPayload>({ ...FILTER_A })
+    // 列表拉回来是空的（F4 前置态），且 filters 是活的，防抖通路才可达
+    mount(ctx, files, () => filters.value)
+    await respond(histogramCalls[0], 1, [])
+    expect(histogramCalls).toHaveLength(1)
+
+    // 勾选一项筛选：scheduleRefresh 已就新口径排定 250ms 后那一发，
+    // 而在途/最后落地的请求仍是旧口径 —— 只看同 key 判据看不见这个约定。
+    filters.value = { ...FILTER_A, data_only_bin1: true }
+    await nextTick()
+    expect(ctx.loading.value, '防抖已排 ⇒ 列表处于 pending').toBe(true)
+
+    // 仪表板同 id 跳转落在窗口内：列表虽空，但下一发已有人认领
+    ctx.presetFileId.value = 1
+    ctx.selectedParam.value = 'P'
+    await nextTick()
+
+    expect(ctx.presetFileId.value, '定时器那发会填列表 ⇒ 预设照样释放').toBeNull()
+    expect(histogramCalls, '释放分支不得抢在定时器前面补一发').toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(250)
+    expect(histogramCalls, '整次跳转只多出防抖那一发').toHaveLength(2)
+    expect(histogramCalls[1].payload).toMatchObject({ file_id: 1, data_only_bin1: true })
+
+    await respond(histogramCalls[1], 1, ['P', 'Q'])
+    expect(ctx.params.value).toEqual(['P', 'Q'])
+    expect(ctx.selectedParam.value, '防抖那发是 filter 模式，不清选择 ⇒ 预设参数留着').toBe('P')
+    expect(ctx.loading.value).toBe(false)
   })
 
   it('同 id 预设但列表已有内容 → 只释放预设，不再白拉一遍', async () => {
