@@ -274,7 +274,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - [ ] **Step 3:** 逐处替换。`ExportFooter.vue:7` 的「保存 HTML 报表」**文字必须保留**（`dashboard.spec.ts:83` 依赖）。`TestItemOverviewSection:138` 的 `🔥` → `WarningFilled`（不是 `Lightning`，同页 `⚡` UPH 已占）。`UphCard:9` 的 `⚡` → `Lightning`。`BatchYieldTab` 三颗按钮 → `Search`/`Document`/`Download` + 留文字（工具条 CTA 范式）。
 - [ ] **Step 4:** 同批改 e2e 断言（摘 emoji 前缀，文字不动）。
 - [ ] **Step 5:** 双主题目视 dashboard 首屏 + 批次页签。
-- [ ] **Step 6:** 验证 + 提交：`npx vitest run && npm run build` → `node scripts/e2e_pool.mjs --slots=2 -- e2e/dashboard frontend/e2e/batch`。
+- [ ] **Step 6:** 验证 + 提交：`npx vitest run && npm run build` → `node scripts/e2e_pool.mjs --slots=2 -- e2e/dashboard e2e/batch`。
 
 ---
 
@@ -305,7 +305,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - [ ] **Step 3:** 替换。`ExportActions` 两颗批量导出按钮 → `Histogram`/`Film` + **留文字**。`ExportEmptyState:3` 的大号 `📥` → `Download`，尺寸/留白参照 `components/common/Empty.vue:4–16` 与 `pages/weight/components/WeightEmptyState.vue`，**不许退回 emoji**。
 - [ ] **Step 4:** `FileListTable.vue` 改完立刻跑 `npx vitest run test/unit/lineLimit.spec.ts`。
 - [ ] **Step 5:** 双主题目视 `/data` 列表、导出工具条、空态。
-- [ ] **Step 6:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/data frontend/e2e/exports`。
+- [ ] **Step 6:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/data e2e/exports`。
 
 ---
 
@@ -345,7 +345,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - [ ] **Step 4:** `WeightFilterChips.vue` 是原生 `<button>`：保持原生元素（别为了套 `el-button` 改 DOM 语义），只把文字换成图标 + `aria-label` + `title`，尺寸沿用该类现有样式。
 - [ ] **Step 5:** 同改三处 e2e：`correlation-inline.spec.ts:59`、`file-correlation.spec.ts:405,413`、`weight-plot.spec.ts:122,125`——**优先靠保留 `aria-label` 让 `getByRole(name)` 原样绿**；若 Playwright 的可访问名算不出来，才换 `getByTestId`，并在 report 里写明为什么。
 - [ ] **Step 6:** 四层判据验收（Task 10 那条）：四要素齐、点下去仍触发原动作、状态翻转图标跟着翻。
-- [ ] **Step 7:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/analysis/correlation-inline.spec.ts frontend/e2e/data/file-correlation.spec.ts frontend/e2e/weight/weight-plot.spec.ts`。
+- [ ] **Step 7:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/analysis/correlation-inline.spec.ts e2e/data/file-correlation.spec.ts e2e/weight/weight-plot.spec.ts`。
 
 ---
 
@@ -372,7 +372,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
   - 行内可逆动作图标 only：`重命名`→`EditPen`、`删除分类`/`删除条件`/`清除全部`/`清除已结束`→`Delete`（`link size=small` → `text circle size=small`）、`◀`/`▶`→`ArrowLeft`/`ArrowRight`。
 - [ ] **Step 3:** 同改 combination 三个 spec 的 exact 串（`删除批次`/`解除组合`/`确认删除组合` 属 D 档留文字 → 断言不动即绿；若因图标导致可访问名变化，收紧为原 exact 串仍匹配）。
 - [ ] **Step 4:** 双主题目视 + 四层判据。
-- [ ] **Step 5:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/data/combination-data.spec.ts frontend/e2e/data/combination-final-fixes.spec.ts frontend/e2e/data/combination-management.spec.ts`。
+- [ ] **Step 5:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/data/combination-data.spec.ts e2e/data/combination-final-fixes.spec.ts e2e/data/combination-management.spec.ts`。
 
 ---
 
@@ -398,7 +398,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - [ ] **Step 4:** `SearchResultsTable.vue:41` 的 `下载` → `Download`。**只改工具条那颗**；`SftpFileTable` 行内的「`Download` + 下载」保持原样——`e2e/sftp/reconnect.spec.ts:237,290,332–355`、`search.spec.ts:314,316`、`sftp.spec.ts:229,379` 共 12 处按名钉的是行内那颗。
 - [ ] **Step 5:** 同改 e2e：`重试` 两处必须同批（e2e 直接按名点它）。`重置`/`查询` 若图标化后仍留文字，按名断言原样绿——先跑，红了才改，别预防性放宽断言。
 - [ ] **Step 6:** 双主题目视 admin 两页 + settings 两面板 + sftp 结果表。
-- [ ] **Step 7:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/analysis/chart-error-state.spec.ts frontend/e2e/analysis/subset-drilldown.spec.ts frontend/e2e/admin/audit.spec.ts frontend/e2e/admin/admin.spec.ts`。
+- [ ] **Step 7:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/analysis/chart-error-state.spec.ts e2e/analysis/subset-drilldown.spec.ts e2e/admin/audit.spec.ts e2e/admin/admin.spec.ts`。
 
 ---
 
@@ -439,6 +439,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
   - 测试/工具目录、`*.md`、`docs/**`。
   - **不许**给产品码里的 emoji 开逐文件豁免口子——本批 Task 1–9 已清完；真有清不掉的（如导出内容里的字面量），进白名单必须注明「为什么它是数据不是 UI」。
 - [ ] **Step 3: 剥离规则。** 现在 `codeOf()` 只滤行首注释（`^\s*(//|/\*|\*|<!--)`），不滤行尾注释也不滤 `<style>`。本仓注释极爱用 `⚠`（`src/**/*.ts` 里 18 处全是注释性）——不补齐就是未来的误报面。实测当前 `src/**/*.vue` 的 style 块/行尾注释里 emoji-range 字符为 **0**，所以现在补剥离开关是干净的。
+  ⚠ **别照抄 `iconComponents.spec.ts:31-37` 的 `uiCodeOf`**：它对「前面不是 `:` 的 `//`」一路吃到行尾，模板文本里真出现 `//`（URL、`宽//高` 之类）就会把整行豁免、字形静默漏网。Task 10 的内核必须按 SFC 区块（template/script/style）分别选注释语法，而不是一个正则通吃。
 - [ ] **Step 4: 加 aria-label 闸。** 扫 `src/**/*.vue` 里 class/属性含 `text circle`（或 `circle` + `text`）的 `el-button` 行，缺 `aria-label` 即红。
 - [ ] **Step 5:** 写红灯 → 实现 → 全绿。**跑法就是 `cd frontend && npx vitest run`，不开浏览器**（T2 档，testing-gates §1）。
 - [ ] **Step 6:** ⚠ `frontend/e2e/global/fonts.spec.ts` 是 **Playwright @p2（T3）**、且只断「声明字体栈一致」，**不做任何字形覆盖检查**——本闸不复用它、也不把它当 T1。审计 §6 已核。
