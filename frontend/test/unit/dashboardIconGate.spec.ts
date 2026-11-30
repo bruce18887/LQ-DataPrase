@@ -38,11 +38,13 @@ function uiCodeOf(text: string): string {
 
 /**
  * 假字形匹配器：**裸码位 + 整段 range**，不列带 VS16 的组合序列。
- * `⚠` 是 U+26A0（写 `⚠️` 会漏掉裸写法）；`● ◆ ▼` 落在 U+25B0–U+25BF 整段
- * （`▴▾` 是 U+25B4/25BE，与 `▲▼` 的 U+25B2/25BC 不同码位，整段一起封）。
+ * `⚠` 是 U+26A0（写 `⚠️` 会漏掉裸写法）；几何图形块整段 U+25A0–U+25FF 一起封——
+ * `▲▼` 在 U+25B2/25BC、`▴▾` 在 U+25B4/25BE（近形，只列前者会放过后者），
+ * 而本批要清的 `● ◆` 是 U+25CF/U+25C6，落在 U+25BF **以上**，半段 range 抓不到（closeout 实测）。
+ * `■ □ ◀ ▶ ○ ◇` 同块，一并封；U+2500–U+257F 箱线（`─`）不是 UI 出口，由注释剥离规则处理。
  */
 const BAD_GLYPH =
-  /[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{25B0}-\u{25BF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{2B00}-\u{2BFF}\u{2139}\u{FE0F}]/u
+  /[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{25A0}-\u{25FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{2B00}-\u{2BFF}\u{2139}\u{FE0F}]/u
 
 /** 图标位的两种合规写法（同 Task 2 定稿的匹配器）：字面 `<X />` 或带冒号的 `<component :is="X"`。 */
 function iconForm(icon: string): RegExp {
@@ -242,6 +244,23 @@ describe('卡头与分区标题走 el-icon + 同文案', () => {
     expect(headText(hit!), `${rel}「${label}」文案漂移`).toContain(label)
   })
 
+  /**
+   * `dashboard.spec.ts:22` 用 `getByText('良率趋势', { exact: true })` 定位这条分隔线，
+   * 而那条用例在池里因批次数据接口没在窗口内响应而 self-skip（T3 抓不到它）。
+   * 所以在这里把「分隔线的可见文本必须精确等于良率趋势」钉成静态判据：图标是
+   * `<svg>`（不贡献文本），任何多挂上去的字符都会让那条 exact 断言悬空。
+   */
+  it('trend-divider 的可见文本精确等于「良率趋势」（e2e 的 exact 匹配靠它）', () => {
+    const code = uiCodeOf(read(BYT))
+    const divider = /<div v-if="filteredPhases\.length" class="trend-divider">([\s\S]*?)<\/div>/.exec(
+      code,
+    )
+    expect(divider, '.trend-divider 的结构变了（那条 exact 断言要跟着改，别让它静默空转）').toBeTruthy()
+    expect(visibleText(divider![1]), '分隔线多了别的可见字符，getByText(exact) 会匹配不到').toBe(
+      '良率趋势',
+    )
+  })
+
   /** `#header` 插槽里的卡头（el-card，不是 CollapsibleSection）与批次页头不同源，单独钉。 */
   it('BatchYieldTab 阶段汇总卡头：List 图标 + 文案与描述同存', () => {
     const code = uiCodeOf(read(BYT))
@@ -320,7 +339,11 @@ describe('脚本里的字形出口', () => {
     for (const shape of ['check', 'circle', 'diamond', 'tri-down']) {
       expect(code, `CPK 档位缺 shape '${shape}'`).toContain(shape)
     }
-    const rendered = [...code.matchAll(/<TierMark\b[^>]*\/>/g)]
+    // 出口形态不钉死自闭合：`<TierMark … />` 与 `<TierMark …>` 乃至 Global Constraint 4
+    // 认可的 `<component :is="TierMark">` 都算接上，只钉「字符串没接组件」这个偷懒终态。
+    const rendered = [
+      ...code.matchAll(/<TierMark\b[^>]*?(?:\/>|>)|<component\b[^>]*:is="\s*TierMark\s*"/g),
+    ]
     expect(rendered.length, '模板里没有 <TierMark> 出口（图例只删了字符没接图标）').toBeGreaterThan(
       0,
     )
