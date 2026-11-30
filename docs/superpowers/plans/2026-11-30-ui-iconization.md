@@ -114,6 +114,35 @@
 
 **多行按钮锚点提醒**：约 15 处引用的是 `<el-button` 起始行，实际文案在其下 4–9 行（已在映射表里逐条标出）。改文案时别只盯引的那一行。
 
+## 实测补充：字符串属性装不下组件（逐行扫描 `frontend/src/**/*.vue` 得出，原分析未记）
+
+权威清单在 `probe.local/ui-scan/emoji-worklist.md`（131 行，含 `─` 注释分隔线等假阳性，按下面四类处理）。
+**关键：emoji 不一定在模板文本节点里，落在「字符串属性/字符串常量」里时换不成图标，只能删字符。**
+
+| 形状 | 出现点 | 处理 |
+|---|---|---|
+| `el-tab-pane :label="'emoji 文字'"` 字符串属性 | `pages/settings/SettingsPage.vue:4,8,11,14,18,21,24`、`pages/dashboard/DashboardPage.vue:4,86` | 改 `<template #label>` 才能塞 `<el-icon>`。**这会改变 tab 的可访问名**——牵着 e2e `getByRole('tab',{name})` 同批改 |
+| 组件的 `title` 字符串 prop | `CollapsibleSection title="📊 阶段明细表"`（`BatchYieldTab.vue:53,133`）、`BatchBinSection.vue:5` | Task 1 给 `CollapsibleSection` 加 `#title` 插槽（或 `icon: Component` prop），**照它现有 `title` 口径向后兼容**，别让未改的调用点变哑 |
+| ElMessageBox 的 `confirmButtonText` | `pages/settings/components/SystemPathsSettings.vue:189`（`'🔁 立即重启'`） | 字符串进不了组件——**只删 emoji 前缀**，留「立即重启」。原分析说的 `RefreshRight` 在此不可行 |
+| 脚本内渲染函数的文本字形 | `pages/sftp/components/SearchResultsTable.vue:298`（`h('span', {class:'srt-twisty'}, '▶'/'▼')`）、`pages/dashboard/components/UphCard.vue:87`（`` `⚠ ${w}` ``）、`TestItemOverviewSection.vue:219–222`（CPK 档位图例 `{A:'✓',B:'●',C:'◆',D:'▼'}`） | 换成 `h(ElIcon, null, () => h(CaretRight))` 之类；档位图例复用 Task 1 的 `TierMark`。**Task 1 的 `TierMark` 因此是三处共用出口**（CpkBadge、YieldBadge、TestItemOverview 图例） |
+| 注释里的 emoji / `─` 分隔线 / `⚠` | `components/common/Card.vue:28`、`ChartDock.vue:5,173,269`、`ParamSelector.vue:75`、`DataFilterSection.vue:244`、`DataManagement.vue:141,266`、各 `── xx ──` 分节线、`TestColumnSelector.vue:80`、`SerialSelector.vue:86`、`ExportParamSelector.vue:68`、`SettingsPage.vue:104`、`DuplicateFilesCard.vue:113` | **不是 UI 出口，不改产品码**。但 Task 10 的闸必须把它们剥离掉（`─` 落在 U+2500 段、`⚠` 落在 U+2600 段，都在禁则 range 里，不剥离就是满屏误报） |
+
+**实测与原分析不符的字形（照实测办）：**
+
+| 位置 | 原分析说 | 实测是 | 结论 |
+|---|---|---|---|
+| `SiteYieldAnalysis.vue:7` | 🏭 → 自制 `Wafer` | 🟢 `Site 良率` | EP 即可（`Position`/`Aim` 择一，与 `SiteStatsTable` 同形） |
+| `GageSummary.vue:6,23,54` | 需自制 `Gage`（卡尺） | 📊 🔌 📋 | **全有 EP 对等**（`Histogram`/`Connection`/`List`），不需要自制 |
+| `BuyoffForm.vue:6,23,51` | 需自制 | 📝 🎭 📊 | EP `Memo` / `Stamp`(或 `Tickets`) / `Histogram` |
+| `CorrelationToolsTab.vue` | 📱/散点需自制 `Scatter` | **全文件零 emoji** | 无 emoji 可清；自制 `Scatter` 属可选视觉升级 |
+| `FileCorrelationSection.vue:6` | 需自制 `Scatter` | 📁 | EP `Folder`，Task 4 owner |
+| `QQPlotStatsTable.vue:3` | 需自制 `QQPlot` | 📈 | EP `TrendCharts` 即可 |
+| `BoxPlotStatsTable.vue:4` | 需自制 `BoxPlot` | 📊 | EP `Histogram`（与 emoji 现义一致） |
+| `SearchCriteria.vue:50` | 需自制 `Preset` | **该行零 emoji** | 同上，属可选升级 |
+
+⇒ **批C 的必要性被实测推翻了一半**：Task 10 的零 emoji 闸**不需要任何 ATE 领域自制图标就能过**（`Grip`/`TierMark`/`CpkGauge` 三个在 Task 1 建，已覆盖全部「EP 无对等」的实际缺口）。Task 9 因此改成「字体无关化 + 领域图标提案」，见该 task。
+
+
 ---
 
 ## 执行顺序
@@ -128,7 +157,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 
 **Files:**
 - Create: `frontend/src/components/icons/Grip.vue`
-- Create: `frontend/src/components/icons/TierMark.vue`（props: `shape: 'circle' | 'diamond' | 'tri-up' | 'tri-down' | 'check'`）
+- Create: `frontend/src/components/icons/TierMark.vue`（props: `shape: 'circle' | 'diamond' | 'tri-up' | 'tri-down' | 'check'`；**它是 CpkBadge、YieldBadge、以及 Task 3 的 TestItemOverview CPK 档位图例三处共用的出口**，所以 API 要能被 `h()` 调用）
 - Create: `frontend/src/components/icons/CpkGauge.vue`
 - Modify: `frontend/components/common`→ 实为 `frontend/src/components/common/ErrorBanner.vue:5`
 - Modify: `frontend/src/components/common/CollapsibleSection.vue:9`
@@ -158,6 +187,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 
 - [ ] **Step 4: 逐个换状态字形**，严格按映射总表。要点：
   - `CollapsibleSection`：视觉只留 caret，「收起/展开」文案移进 `aria-label` 与 tooltip；`aria-expanded` 已有，不动。
+  - `CollapsibleSection` **本 task 顺带开一个 `#title` 插槽（或 `icon: Component` prop），保持现有 `title` 字符串调用点向后兼容不破**——Task 3 要把 `BatchYieldTab.vue:53,133`、`BatchBinSection.vue:5` 三处 `title="emoji 文字"` 图标化，字符串属性装不下组件，没有这个出口 Task 3 只能删字符。**只做出口，不改任何调用点。**
   - `SingleFileTable`：`CircleCheck` + 保留「当前」。
   - `ChartPanel:25` 用 `<Grip />`、`:44` 用 `Close`；**`:36` 的 `⤢` 本批不动**（Task 9 换同形 SVG）。
   - `ChartDock:12` 改成不含 `⠿` 的等价文案（如「拖动手柄可重排图表」）。
@@ -201,7 +231,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 
 - [ ] **Step 3: 换页签。** 7 个 tab 按映射表：`DataBoard / List / CpkGauge(自制) / Document / Connection / Link / Folder`，走 `<template #label>`。若 `SettingsPage.vue` 因此超出 600 行或 tab 结构重复 7 次显得笨重，把 tab 定义收成 `const tabs = [{ name, label, icon: Component }]` + `v-for`，用 `<component :is="tab.icon" />`（与 Task 5 的 DataManagement、既有 Sidebar 同一范式）。
 
-- [ ] **Step 4: 换按钮。** `💾 保存设置` → 删 emoji 留文字；`🔄 恢复默认` → `RefreshLeft` + 留文字；`💾 保存路径` → 删 emoji 留文字；`🔁 立即重启` → `RefreshRight` + 留文字；三个 `section-title` 与 `⏱️` → `Document`/`Timer`。
+- [ ] **Step 4: 换按钮。** `💾 保存设置` → 删 emoji 留文字；`🔄 恢复默认` → `RefreshLeft` + 留文字；`💾 保存路径` → 删 emoji 留文字；`🔁 立即重启`（`:189`，实测是 `ElMessageBox` 的 `confirmButtonText` 字符串）→ **只删 emoji 前缀**，留「立即重启」，别试图塞组件；三个 `section-title` 与 `⏱️` → `Document`/`Timer`。
 
 - [ ] **Step 5: 同批改 e2e（8 个文件，逐条按 Step 1 的清单）**：
   - 规则：**只摘 emoji 前缀，文字与空格规范化**。`'💾 保存设置'` → `'保存设置'`；`'📁 存储路径'` → `'存储路径'`。
@@ -223,19 +253,19 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 ### Task 3: dashboard / batch 域卡头与按钮 emoji
 
 **Files:**
-- Modify: `frontend/src/pages/dashboard/DashboardPage.vue:4,50,86`
-- Modify: `frontend/src/pages/dashboard/components/BatchYieldTab.vue:5,41,48,53,133` + 按钮 `:23,24,25`
-- Modify: `frontend/src/pages/dashboard/components/TestItemOverviewSection.vue:4,138` + 脚本 `:219`（`✓` 图例）
-- Modify: `frontend/src/pages/dashboard/components/UphCard.vue:9` + 脚本 `:87`（模板串 `` `⚠ ${w}` `` 属文案区，不是标题）
-- Modify: `frontend/src/pages/dashboard/components/ExportFooter.vue:4,7`
-- Modify: `frontend/src/pages/dashboard/components/BinSiteCrossTable.vue:9`
+- Modify: `frontend/src/pages/dashboard/DashboardPage.vue:4,50,86`（**`:4` 与 `:86` 是 `el-tab-pane label="emoji 文字"` 字符串属性**——照 Task 2 的 `<template #label>` 做法，并同批改 `getByRole('tab',{name})` 断言）
+- Modify: `frontend/src/pages/dashboard/components/BatchYieldTab.vue:5,41,48,53,133` + 按钮 `:23,24,25`（**`:53` 与 `:133` 是 `<CollapsibleSection title="emoji 文字">` 字符串 prop**——走 Task 1 新开的 `#title` 出口；`:23` 的 emoji 在按钮子节点而非 `<el-button` 起始行）
+- Modify: `frontend/src/pages/dashboard/components/TestItemOverviewSection.vue:4`（🔬→`MagicStick`/`DataAnalysis` 择一）、`:138`（🔥→`WarningFilled`）+ 脚本 `:219–222`（CPK 档位图例 `A:'✓' B:'●' C:'◆' D:'▼'` → 复用 Task 1 的 `TierMark`）
+- Modify: `frontend/src/pages/dashboard/components/UphCard.vue:9`（⚡→`Lightning`）+ 脚本 `:87`（`` `⚠ ${w}` `` 属文案，**删字形留文字**）
+- Modify: `frontend/src/pages/dashboard/components/ExportFooter.vue:4,7`（`:4` 📥→`Download`、`:7` 📅→`Calendar`；「保存 HTML 报表」文字保留）
+- Modify: `frontend/src/pages/dashboard/components/BinSiteCrossTable.vue:9`（📊→`Histogram`）
+- Modify: `frontend/src/pages/dashboard/components/SiteYieldAnalysis.vue:7`（**实测是 🟢 而非原分析说的 🏭**；EP `Position` 即可，与 `SiteStatsTable` 同形，**不需要自制 `Wafer`**）
 - Modify: `frontend/src/pages/dashboard/components/batch/BatchBinSection.vue:5,51`
-- Modify: `frontend/src/pages/dashboard/components/AlertBanner.vue`（若 Task 1 漏项）
 - Modify: `frontend/e2e/batch/batch-phase.spec.ts:121,136,144,184`
 - Modify: `frontend/e2e/batch/batch.spec.ts:61`
 - Modify: `frontend/e2e/dashboard/dashboard.spec.ts:22,335` + 负向 `:28`（`🔴`）
 
-**本批不动（归 Task 9，因需自制图标）：** `SiteYieldAnalysis.vue:7`（🏭→`Wafer`）。
+**本批不动：** `dashboard/components/AlertBanner.vue`（Task 1 是唯一 owner，本批不得再改）。
 
 - [ ] **Step 1:** 在 `e2e-impact.md` + `frontend/e2e/` 内 grep 本批每个待删 emoji 串与其卡头文字，列全命中清单（`batch-phase`/`batch`/`dashboard` 之外若还有，一并进本 task 写域）。
 - [ ] **Step 2:** 写 RED（T2 静态：上述文件模板区目标行零 emoji；T3：改后的 e2e 断言按新文案）。
@@ -254,15 +284,18 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - Modify: `frontend/src/pages/data/components/FileListTable.vue:49`（**559 行，净零增行**）
 - Modify: `frontend/src/pages/data/components/browser/ActiveFileBanner.vue:3`
 - Modify: `frontend/src/pages/data/components/UnregisteredDirCard.vue:4`
-- Modify: `frontend/src/pages/data/components/correlation/FileCorrelationSection.vue:6`（`Scatter` 自制 → **本步先跳过，归 Task 9**；若 `:6` 只是 `🔗` 类通用符号则可就地换 EP）
+- Modify: `frontend/src/pages/data/components/correlation/FileCorrelationSection.vue:6`（**实测是 📁，不是散点语义** → EP `Folder`，Task 4 owner；原分析说需自制 `Scatter` 是错的）
 - Modify: `frontend/src/pages/data/components/export/ExportActions.vue:25,30`
 - Modify: `frontend/src/pages/data/components/export/ExportEmptyState.vue:3`
-- Modify: `frontend/src/pages/data/GageSummary.vue:54,84`（**`:6,23` 归 Task 9**；`:84` 的 `📥` → `Download`）
-- Modify: `frontend/src/pages/data/BuyoffForm.vue:51`（**`:6,23` 归 Task 9**；文案/按钮按映射表，`:124,132` → `Download`/`DataAnalysis`）
+- Modify: `frontend/src/pages/data/GageSummary.vue:6,23,54,84`（**实测 📊🔌📋📥，四支全有 EP 对等** → `Histogram`/`Connection`/`List`/`Download`；原分析说需自制 `Gage` 是错的）
+- Modify: `frontend/src/pages/data/BuyoffForm.vue:6,23,51,124,132`（实测 📝🎭📊🔍📥 → `Memo`/`Stamp`/`Histogram`/`Search`/`Download`；`:124,132` 留文字）
 - Modify: `frontend/src/pages/data/ExportChartConfig.vue:4`（⚠ 不是 `pages/data/components/export/` 下的同名文件）
 - Modify: `frontend/src/pages/data/ExportToolsTab.vue:6`
 - Modify: `frontend/src/pages/analysis/components/ChartConfigPanel.vue:4`
-- Modify: `frontend/src/pages/analysis/components/RangeComparisonTable.vue:4`
+- Modify: `frontend/src/pages/analysis/components/RangeComparisonTable.vue:4`（📊→`Histogram`）
+- Modify: `frontend/src/pages/analysis/components/SiteStatsTable.vue:4`（📱→EP `Position`，与 Task 3 的 `SiteYieldAnalysis` 同形；**原分析说需自制 `Site3D` 是错的**）
+- Modify: `frontend/src/pages/analysis/components/QQPlotStatsTable.vue:3`（📈→`TrendCharts`）
+- Modify: `frontend/src/pages/analysis/components/distribution/BoxPlotStatsTable.vue:4`（📊→`Histogram`）
 - Test: 按 grep 结果同改 `frontend/e2e/data/`、`frontend/e2e/exports/` 内命中的断言
 
 - [ ] **Step 1:** grep `frontend/e2e` 找全本批 emoji 串与标题文字的断言，列清单进 report。
@@ -298,7 +331,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - Modify: `frontend/src/pages/data/components/correlation/SerialSelector.vue:32,35`
 - Modify: `frontend/src/pages/data/components/export/ExportParamSelector.vue:37,38`
 - Modify: `frontend/src/pages/sftp/components/SftpBatchActions.vue:6`
-- Modify: `frontend/src/pages/sftp/components/SearchResultsTable.vue:22,23,26`
+- Modify: `frontend/src/pages/sftp/components/SearchResultsTable.vue:22,23,26` **+ `:298`**（`:298` 是脚本里 `h('span',{class:'srt-twisty'}, '▶'/'▼')` 的树形展开指示——**原分析漏记**；换成 `h(ElIcon, …, () => h(CaretRight))` / `CaretBottom`，与同文件 `:22,23` 的展开折叠图标同族）
 - Modify: `frontend/src/pages/weight/components/WeightFilterChips.vue:62,63`（原生 `<button class="text-action">`——**原分析漏记**，基线扫描只数了 `el-button`）
 - Modify: `frontend/e2e/analysis/correlation-inline.spec.ts:59`
 - Modify: `frontend/e2e/data/file-correlation.spec.ts:405,413`
@@ -367,29 +400,25 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 
 ---
 
-### Task 9: 自制 ATE 领域图标 8 支 + 挂载 + 同形 SVG
+### Task 9: `⤢`/`⤡` 字体无关化 + ATE 领域图标提案（**默认不接线**）
 
-**Files:**
-- Create: `frontend/src/components/icons/{Wafer,BoxPlot,Scatter,QQPlot,SpcChart,Site3D,Gage,Preset,ExpandGlyph,CollapseGlyph}.vue`
-- Modify: `frontend/src/pages/analysis/components/SiteStatsTable.vue:4`（📱→`Site3D`）
-- Modify: `frontend/src/pages/dashboard/components/SiteYieldAnalysis.vue:7`（🏭→`Wafer`）
-- Modify: `frontend/src/pages/analysis/components/QQPlotStatsTable.vue:3`→`QQPlot`
-- Modify: `frontend/src/pages/analysis/components/distribution/BoxPlotStatsTable.vue:4`→`BoxPlot`
-- Modify: `frontend/src/pages/analysis/components/CorrelationToolsTab.vue`→`Scatter`
-- Modify: `frontend/src/pages/data/components/correlation/FileCorrelationSection.vue:6`→`Scatter`
-- Modify: `frontend/src/pages/analysis/components/spc/SpcTab.vue:5`（SPC 控制台标题）→`SpcChart`
-- Modify: `frontend/src/pages/data/GageSummary.vue:6,23`、`frontend/src/pages/data/BuyoffForm.vue:6,23`→`Gage`/`Tools`
-- Modify: `frontend/src/pages/sftp/components/SearchCriteria.vue:50`→`Preset`
-- Modify: `frontend/src/pages/analysis/components/ChartPanel.vue:36`、`frontend/src/pages/analysis/components/spc/SpcChartFrame.vue:19`→`ExpandGlyph`/`CollapseGlyph`（**字形不动**，只摆脱字体依赖）
-- Modify: `frontend/src/pages/analysis/components/WaferMapPanel.vue`、`frontend/src/pages/analysis/components/Site3DChart.vue`（图标位若已有 EP 借用，换成自制并对齐）
-- Test: `frontend/test/unit/iconComponents.spec.ts`（扩，Task 1 建的那份）
+**实测前提（见「实测补充」）**：原分析 §4 点名的 8 支 ATE 自制图标，其挂载位置上的 emoji 实测是 📊/🔌/📋/📁/📈/📱/🟢 一类**已有 EP 对等**的通用符号，且 `CorrelationToolsTab.vue`、`SearchCriteria.vue:50` 实测**零 emoji**。⇒ **Task 10 的零 emoji 闸不需要这 8 支就能过**。把它们默认接进去属于「新造视觉 affordance」，不是清理，而原分析 §7 批C 自己写明「视觉取舍要先看实物再拍板」。
 
-- [ ] **Step 1:** 先出 10 支 SVG 稿，建一个**三屏对照**（现状 / EP 借用 / 自制）的一次性视觉页或 HTML（放 gitignored `tasks/`，**不入库**），截 light + night 两套 PNG 交出去。**这是原分析 §7 批C 明确要求的人工闸。**
-- [ ] **Step 2:** 写 RED：T2 断言 10 支图标的规范五要素（viewBox/fill/stroke/stroke-width=2/aria-hidden）+ 挂载点不再含 emoji 或 `⤢⤡` 文本字形。
-- [ ] **Step 3:** 落码 10 支 + 逐个挂载。**注意 stroke vs fill 不同族**（原分析 §4.2）：自制 stroke 图标不得与 EP 实心 fill 图标排在同一条视觉线上——挂载前目视，混用处宁可整条线都用 stroke 或都用 fill。
-- [ ] **Step 4:** 尺寸全部走 `WeightActionButton.vue:31–34` 的既有 14px 出口（或该位置原有的显式尺寸），**不新写 px**。
-- [ ] **Step 5:** 双主题 + 420px 目视；同改命中的 e2e 断言。
-- [ ] **Step 6:** 验证 + 提交。
+所以本 task 拆成必做与提案两半：
+
+**Files（必做半）：**
+- Create: `frontend/src/components/icons/ExpandGlyph.vue`、`frontend/src/components/icons/CollapseGlyph.vue`
+- Modify: `frontend/src/pages/analysis/components/ChartPanel.vue:36`、`frontend/src/pages/analysis/components/spc/SpcChartFrame.vue:19`
+- Test: `frontend/test/unit/iconComponents.spec.ts`（扩）
+
+**Files（提案半，只出稿不接线）：**
+- Create（gitignored，**不入库**）：`tasks/ui-icon-proposal.html` 或一次性视觉页
+
+- [ ] **Step 1（必做）:** 写 RED：`ChartPanel.vue:36` 与 `SpcChartFrame.vue:19` 不再含 `⤢`/`⤡` 文本字形，改为 `<ExpandGlyph/>`/`<CollapseGlyph/>`；两支图标符合规范五要素。
+- [ ] **Step 2（必做）:** 落码。**形状严格照 `⤢`/`⤡` 现有外观画**（成对镜像的对角双箭头）——2026-09-06 已定稿「字形不动」，本步只是摆脱字体回退（`e2e/global/fonts.spec.ts:24` 的栈里没有 Segoe UI Symbol）。改完目视：最大化/还原两态在 light + night 下都认得出是同一对。
+- [ ] **Step 3（必做）:** 同改命中的 e2e 断言（grep `⤢`/`⤡`/`最大化`/`还原`，注意 `aria-label`/`title` 要留住，否则按名断言红）。
+- [ ] **Step 4（提案）:** 出 `Wafer`/`BoxPlot`/`Scatter`/`QQPlot`/`SpcChart`/`Site3D`/`Gage`/`Preset` 八支 SVG 稿，做**三屏对照**（现状 EP 图标 / 借用 / 自制），light + night 各截图，落 gitignored `tasks/`，交出去等拍板。**不接任何挂载点、不入库。**
+- [ ] **Step 5:** 验证 + 提交（只提交必做半）。提案半写进 report，标注「等用户按支拍板；否决某支 = 一笔回退提交」。
 
 ---
 
