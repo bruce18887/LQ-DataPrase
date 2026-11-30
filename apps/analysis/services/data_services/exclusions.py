@@ -18,7 +18,22 @@ MAX_TOTAL_SERIALS = 100_000
 
 
 def _is_finite_number(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    """有限数判定：bool 与非法类型显式拒收；超大 int 先转换后判定。
+
+    不许对 int 直接调 ``math.isfinite``：``math.isfinite(10**1000)`` 本身抛
+    ``OverflowError: int too large to convert to float``，crafted 规则会以 500
+    收场（S11，2026-11-30）。isfinite 只接 float；int 的「能否表示为 float」
+    由转换本身判定。``bool`` 单列拒绝：``isinstance(True, int)`` 且
+    ``math.isfinite(True)`` 为真，不挡就会拿 True 当 1 参与值域比较。
+    """
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    if isinstance(v, int):
+        try:
+            v = float(v)
+        except OverflowError:
+            return False
+    return math.isfinite(v)
 
 
 def _as_rule_list(raw):
@@ -47,6 +62,16 @@ def _parse_serials_rule(item, serial_count, df):
         if isinstance(s, float) and not math.isfinite(s):
             return None, serial_count, error_response(
                 'invalid_exclusions', 'serials 不允许 NaN/inf')
+        if isinstance(s, int):
+            # bool 已在上一分支拒收。超大 int 必须在校验层拦：
+            # pd.to_numeric(errors='coerce') 对 int too large 不回落 NaN，
+            # 而是在 mask 阶段抛 OverflowError（本机 2026-11-30 实测，
+            # pandas/_libs/lib.pyx maybe_convert_objects）⇒ 500。
+            try:
+                float(s)
+            except OverflowError:
+                return None, serial_count, error_response(
+                    'invalid_exclusions', 'serials 整数超出可计算范围')
     serial_col = item.get('serial_col')
     if serial_col is not None and (not isinstance(serial_col, str) or not serial_col):
         return None, serial_count, error_response(

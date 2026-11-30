@@ -1,4 +1,5 @@
 """T1：统一排除规则的解析、校验与请求级行过滤。"""
+import json
 import os
 import sys
 
@@ -372,6 +373,139 @@ class EndpointExclusionWiringTests(SimpleTestCase):
         self.assertEqual(
             spy.call_args_list[1].kwargs['exclusions_key'],
             exclusions_cache_key([{'kind': 'serials', 'serials': [2]}]))
+
+
+# ─────────── S11：超大整数与边界类型契约（Task ANALYSIS-6） ───────────
+
+BOUND_MSG = 'value_range 边界必须是有限数或 null'
+SERIAL_OVERFLOW_MSG = 'serials 整数超出可计算范围'
+
+
+class ExclusionBoundTypeBoundaryTests(SimpleTestCase):
+    """value_range / serials 校验器对「一切非可计算数形状」必须给出显式 400。
+
+    断言三件套（status / code / message）全查：只断 code 证明不了「哪道守卫拦的」，
+    message 才是守卫身份 —— 2026-11-15 教训：判据只钉外层形状时，别的防线恰好
+    兜住也算绿（另见 R3②：直连 API 绕过前端，类型边界不能指望调用方净化）。
+    """
+
+    def _assert_rejected(self, raw, message):
+        _, _, err = parse_exclusions(raw, _frame())
+        self.assertIsNotNone(err, raw)
+        self.assertEqual(err.status_code, 400)
+        self.assertEqual(err.data['code'], 'invalid_exclusions')
+        self.assertEqual(err.data['message'], message)
+
+    def test_huge_int_bound_is_400_not_overflow(self):
+        # math.isfinite(10**1000) 自身抛 OverflowError（int too large to convert
+        # to float）：守卫必须先转换、把转换异常吞成 400，而不是让它穿到端点变 500。
+        self._assert_rejected(
+            [{'kind': 'value_range', 'param': 'A', 'lo': 10**1000, 'hi': None}],
+            BOUND_MSG)
+        self._assert_rejected(
+            [{'kind': 'value_range', 'param': 'A', 'lo': None, 'hi': -(10**1000)}],
+            BOUND_MSG)
+
+    def test_non_numeric_bound_types_are_400(self):
+        # bool：isinstance(True, int) 且 math.isfinite(True) 为真 —— 显式 bool 闸
+        # 是唯一防线；数字字符串不许隐式转数（'5' 不是 5，契约在排除语义里）。
+        self._assert_rejected(
+            [{'kind': 'value_range', 'param': 'A', 'lo': True, 'hi': 5}], BOUND_MSG)
+        self._assert_rejected(
+            [{'kind': 'value_range', 'param': 'A', 'lo': '5', 'hi': None}], BOUND_MSG)
+        self._assert_rejected(
+            [{'kind': 'value_range', 'param': 'A', 'lo': None, 'hi': [5]}], BOUND_MSG)
+
+    def test_non_finite_float_bound_is_400(self):
+        # 1e400 字面量经 Python/JSON 解析即 inf；nan 同闸 —— 都钉既有回归。
+        self._assert_rejected(
+            [{'kind': 'value_range', 'param': 'A', 'lo': 1e400, 'hi': None}],
+            BOUND_MSG)
+        self._assert_rejected(
+            [{'kind': 'value_range', 'param': 'A', 'lo': None, 'hi': float('nan')}],
+            BOUND_MSG)
+
+    def test_legal_bound_boundary_keeps_working(self):
+        # None=开口侧；float 可表示的超大 int（10**308）转换后照常进计算；
+        # 最大有限 float 放行 —— 闸只拦「不可表示/非有限」，不是拦「数值大」。
+        rules, _, err = parse_exclusions(
+            [{'kind': 'value_range', 'param': 'A', 'lo': 10**308, 'hi': None}],
+            _frame())
+        self.assertIsNone(err)
+        self.assertEqual(rules[0]['lo'], float(10**308))
+        _, _, err = parse_exclusions(
+            [{'kind': 'value_range', 'param': 'A', 'lo': -1.7976931348623157e308,
+              'hi': None}], _frame())
+        self.assertIsNone(err)
+        _, mask, err = parse_exclusions(
+            [{'kind': 'value_range', 'param': 'A', 'lo': None, 'hi': 10.0}], _frame())
+        self.assertIsNone(err)
+        # 闭区间上界：A=[1,10,2,11] 中 10 也被排除（等于限值不算越界）
+        self.assertEqual(mask.tolist(), [True, True, True, False])
+
+    def test_huge_int_serial_is_400_not_overflow(self):
+        # 修复前的第二条 500 通路：整型在 serials 校验里绕过 isfinite 检查（47 行只查
+        # float），随后 _serials_mask 的 pd.to_numeric(errors='coerce') 对不可表示的
+        # int 仍抛 OverflowError 而不是 coerce 成 NaN（2026-11-30 本机实测）。
+        self._assert_rejected(
+            [{'kind': 'serials', 'serials': [10**1000]}], SERIAL_OVERFLOW_MSG)
+        self._assert_rejected(
+            [{'kind': 'serials', 'serials': [3, -(10**1000)]}], SERIAL_OVERFLOW_MSG)
+
+    def test_representable_int_serial_still_accepted(self):
+        # 10**300 可表示为 float：维持原契约（进校验；匹配不到任何行是正常语义，
+        # 不是溢出守卫该管的事）。
+        _, _, err = parse_exclusions(
+            [{'kind': 'serials', 'serials': [10**300]}], _frame())
+        self.assertIsNone(err)
+
+
+class EndpointHugeIntExclusionTests(SimpleTestCase):
+    """走真实 viewset 的端点判据：crafted 超大整数规则落 400 invalid_exclusions。
+
+    修复前 OverflowError 穿透视图、由全局处理器转 500 internal_error —— 状态码
+    本身就是 bug 的签名；message 再钉是哪道守卫拦的（与 500 处理器、empty_exclusions
+    闸、JSON 形状闸区分开）。
+    """
+
+    def setUp(self):
+        self.restore = test_support.patch_df_loader(
+            _endpoint_frame(), fake_datafile(), _endpoint_md())
+        self.addCleanup(self.restore)
+
+    def test_histogram_huge_int_bound_returns_400(self):
+        resp = _post(AnalysisViewSet, 'histogram', {
+            'file_id': 1, 'params': ['A'],
+            'exclusions': [
+                {'kind': 'value_range', 'param': 'A', 'lo': 10**1000, 'hi': None}],
+        })
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertEqual(resp.data['code'], 'invalid_exclusions')
+        self.assertEqual(resp.data['message'], BOUND_MSG)
+
+    def test_histogram_huge_int_serial_returns_400(self):
+        resp = _post(AnalysisViewSet, 'histogram', {
+            'file_id': 1, 'params': ['A'],
+            'exclusions': [{'kind': 'serials', 'serials': [10**1000]}],
+        })
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertEqual(resp.data['code'], 'invalid_exclusions')
+        self.assertEqual(resp.data['message'], SERIAL_OVERFLOW_MSG)
+
+    def test_histogram_get_query_string_path_same_guard(self):
+        # 排除规则也能从 GET query string 进来（get_param → _as_rule_list 对字符串
+        # 做 json.loads，大整数字面量解析后仍是 int）：两条通路共用同一校验器。
+        request = APIRequestFactory().get('/api/v1/analysis/histogram/', {
+            'file_id': '1', 'params': 'A',
+            'exclusions': json.dumps(
+                [{'kind': 'value_range', 'param': 'A', 'lo': 10**1000, 'hi': None}]),
+        })
+        force_authenticate(request, user=_fake_user())
+        resp = AnalysisViewSet.as_view({'get': 'histogram'})(request)
+        resp.render()
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertEqual(resp.data['code'], 'invalid_exclusions')
+        self.assertEqual(resp.data['message'], BOUND_MSG)
 
 
 class SiteStatsOnlyItemFailWiringTests(SimpleTestCase):
