@@ -11,7 +11,7 @@
     <div class="banner-head" role="button" tabindex="0" @click="open = !open" @keydown.enter="open = !open">
       <el-icon class="b-icon" aria-hidden="true"><component :is="icon" /></el-icon>
       <span class="b-title">{{ title }}</span>
-      <span class="b-toggle">{{ open ? '收起明细' : '展开明细' }} <span class="b-caret">{{ open ? '▴' : '▾' }}</span></span>
+      <span class="b-toggle">{{ open ? '收起明细' : '展开明细' }} <el-icon class="b-caret" aria-hidden="true"><CaretTop v-if="open" /><CaretBottom v-else /></el-icon></span>
     </div>
     <ul v-if="open" class="banner-body">
       <li v-for="(c, i) in checks" :key="i">
@@ -24,7 +24,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { CircleCheckFilled, WarnTriangleFilled } from '@element-plus/icons-vue'
+import { CaretBottom, CaretTop, CircleCheckFilled, WarnTriangleFilled } from '@element-plus/icons-vue'
 
 const props = defineProps<{
   checks: { check: string; expected: string; actual: string; status: string }[]
@@ -42,7 +42,9 @@ const tone = computed<'success' | 'warning'>(() =>
   passCount.value === props.checks.length ? 'success' : 'warning'
 )
 
-// 通过/差异两支图标（组件对象走 `<component :is>`，同 AlertBanner）
+// 通过/差异两支图标（组件对象走 `<component :is>`，同 AlertBanner）。
+// 折叠 caret 同 AlertBanner 换成 CaretTop/CaretBottom（与 CollapsibleSection 同形，
+// Global Constraint 5）：原先是裸文本 `▴/▾`（U+25B4/25BE），无 CSS 兜尺寸且属字体栈外的几何三角。
 const icon = computed(() => (tone.value === 'success' ? CircleCheckFilled : WarnTriangleFilled))
 
 const title = computed(() =>

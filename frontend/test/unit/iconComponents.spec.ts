@@ -36,8 +36,21 @@ function uiCodeOf(text: string): string {
     .replace(/(^\s*|[^:])\/\/[^\n]*/g, '$1')
 }
 
-/** Task 1 要清掉的状态字形（`×` 走片段断言，见文件头注）。 */
-const FAKE_GLYPHS = ['⛔', '▲', '▼', '✓', '●', '◆', '⠿', '🔴', '⚠️', 'ℹ️', '✅']
+/**
+ * Task 1 要清掉的状态字形（`×` 走片段断言，见文件头注）。
+ *
+ * 三个刻意的写法：
+ * - `⚠`/`ℹ` 写**裸码位**（U+26A0 / U+2139），不写带 VS16 的 `⚠️`/`ℹ️`：带变体选择器的
+ *   序列以裸码位开头，`toContain('⚠')` 两种写法一起命中；反过来只列带 VS16 的版本，
+ *   模板里漏掉 VS16 的裸 `⚠` 就正好放过（`AlertBanner.vue:42` 的注释今天就写着裸 `⚠/ℹ`，
+ *   全靠剥注释才没误报——注释区受保护，UI 出口必须红）。
+ * - `▴`/`▾`（U+25B4/25BE）是 AlertBanner / QaValidationBar 的折叠指示，与
+ *   `CollapsibleSection` 的 `CaretTop/CaretBottom` 同义：同一页两种折叠语言
+ *   违反 Global Constraint 5，且它们是裸文本、没有任何 CSS 兜尺寸。
+ * - 几何三角（`▲▼▴▾`）与 `●◆` 全列：它们都不在 `fonts.spec.ts:24` 声明的字体栈里，
+ *   豆腐风险即换图标的原始动机（见 `TierMark.vue` 头注）。
+ */
+const FAKE_GLYPHS = ['⛔', '▲', '▼', '✓', '●', '◆', '⠿', '🔴', '⚠', 'ℹ', '✅', '▴', '▾']
 
 const ICON_DIR = '../../src/components/icons/'
 const ICON_FILES = ['Grip.vue', 'TierMark.vue', 'CpkGauge.vue']
@@ -68,9 +81,26 @@ describe('src/components/icons/ 三个自制图标（EP 无对等语义位）', 
   it('TierMark 一个 shape prop 收 5 种档位标记，不拆成 5 个文件', () => {
     const code = read(ICON_DIR + 'TierMark.vue')
     expect(code).toMatch(/defineProps/)
-    for (const shape of ['circle', 'diamond', 'tri-up', 'tri-down', 'check']) {
-      expect(code, `TierMark 缺 shape '${shape}'`).toContain(`'${shape}'`)
+    // 光 `toContain("'check'")` 是橡皮图章：五个名字全都能在 `TierShape` 那一行 union 里
+    // 命中，分支一个都不必存在。`check` 的分支是 `v-else`（模板里没有名字可比对），
+    // 所以 union 与分支要**分别**钉，缺一边都红。
+    for (const shape of ['circle', 'diamond', 'tri-up', 'tri-down']) {
+      expect(code, `TierMark 缺 '${shape}' 的渲染分支`).toContain(`shape === '${shape}'`)
     }
+    const union = code.match(/export type TierShape\s*=\s*([^\n]+)/)?.[1] ?? ''
+    const members = union.match(/'[a-z-]+'/g) ?? []
+    expect(
+      members.length,
+      `TierShape union 应恰好 5 个成员，实得 ${members.length}（${members.join(' ')}）`,
+    ).toBe(5)
+    expect(members, "TierShape union 缺 'check'").toContain("'check'")
+    // 分支数与 union 对齐：4 条显式 + 1 条 v-else 兜底 = 5 档，少一条就有一档渲染成勾
+    expect((code.match(/shape === '/g) || []).length, 'TierMark 的显式 shape 分支应恰好 4 条').toBe(
+      4,
+    )
+    expect((code.match(/\bv-else\b(?!-if)/g) || []).length, 'TierMark 应恰好一条 v-else 兜底分支').toBe(
+      1,
+    )
     // Task 3 的 CPK 档位图例是在 render 函数里 h() 出来的：形状必须是 **prop**
     // （defineProps 声明的 shape），不能只靠插槽或 class，否则 `h(TierMark, { shape })` 挂不上。
     expect(code, 'TierMark 的 shape 必须是 defineProps 声明的 prop').toContain('defineProps<')
@@ -89,13 +119,22 @@ describe('src/components/icons/ 三个自制图标（EP 无对等语义位）', 
 })
 
 describe('共享组件的假状态字形换成真 SVG', () => {
+  /**
+   * 整文件（剥注释后）扫描必须覆盖 Task 1 Files 里**每一个被点名的产品文件**：
+   * 下面的 `fragments` 只钉「原文案那一串还在不在」，把 `收起 ▲` 换成裸 `▼` 就能绕过片段断言，
+   * 但绕不过整文件扫描（`CollapsibleSection` / `SingleFileTable` / `ExclusionRulesPanel`
+   * 原先只受片段断言保护，就是这个盲区）。
+   */
   const targets = [
     '../../src/components/common/ErrorBanner.vue',
+    '../../src/components/common/CollapsibleSection.vue',
     '../../src/components/common/CircularProgress.vue',
     '../../src/components/common/CpkBadge.vue',
     '../../src/components/common/YieldBadge.vue',
     '../../src/pages/dashboard/components/AlertBanner.vue',
     '../../src/pages/dashboard/components/batch/QaValidationBar.vue',
+    '../../src/pages/data/components/SingleFileTable.vue',
+    '../../src/pages/analysis/components/ExclusionRulesPanel.vue',
     '../../src/pages/analysis/components/ChartPanel.vue',
     '../../src/pages/analysis/components/ChartDock.vue',
   ]
@@ -112,10 +151,33 @@ describe('共享组件的假状态字形换成真 SVG', () => {
     ['../../src/pages/analysis/components/ExclusionRulesPanel.vue', ['>×<']],
     ['../../src/pages/analysis/components/ChartPanel.vue', ['>⠿<', '>×<']],
     ['../../src/pages/analysis/components/ChartDock.vue', ['拖 ⠿']],
+    // 两条横幅的折叠指示：原文案是 mustache 里的带引号字形
+    ['../../src/pages/dashboard/components/AlertBanner.vue', ["'▴'", "'▾'"]],
+    ['../../src/pages/dashboard/components/batch/QaValidationBar.vue', ["'▴'", "'▾'"]],
   ]
   it.each(fragments)('%s 的原文案片段已消失', (rel, olds) => {
     const code = uiCodeOf(read(rel))
     for (const old of olds) expect(code, `${rel} 仍在渲染「${old}」`).not.toContain(old)
+  })
+
+  /**
+   * 折叠指示的**目标态**，不只是「旧字形没了」：与 `CollapsibleSection.vue:20-23`
+   * 同一套写法（`el-icon` + `aria-hidden` + `CaretTop v-if / CaretBottom v-else`），
+   * 否则同一张 dashboard 会出现两种折叠语言（Global Constraint 5）。
+   * 「收起明细 / 展开明细」是 D 档文案，必须留在可见文本里（Global Constraint 3）——
+   * 图标化只删装饰字形，不删标签。
+   */
+  const CARET =
+    '<el-icon class="b-caret" aria-hidden="true"><CaretTop v-if="open" /><CaretBottom v-else /></el-icon>'
+  it.each([
+    '../../src/pages/dashboard/components/AlertBanner.vue',
+    '../../src/pages/dashboard/components/batch/QaValidationBar.vue',
+  ])('%s 的折叠 caret 走 CaretTop/CaretBottom 且保留明细文案', (rel) => {
+    const code = uiCodeOf(read(rel))
+    expect(code, `${rel} 的 caret 不是 CaretTop/CaretBottom 的 el-icon 写法`).toContain(CARET)
+    expect(code, `${rel} 没 import CaretTop/CaretBottom`).toContain('@element-plus/icons-vue')
+    expect(code, `${rel} 丢了「收起明细」文案（D 档不动）`).toContain("'收起明细'")
+    expect(code, `${rel} 丢了「展开明细」文案（D 档不动）`).toContain("'展开明细'")
   })
 
   it('CpkBadge / YieldBadge 经 TierMark 出口画档位（三处共用出口的前两支）', () => {
