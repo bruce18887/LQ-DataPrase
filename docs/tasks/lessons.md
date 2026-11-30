@@ -1313,3 +1313,16 @@
 - **规则一**：一次性预设若只写进 store、不进 watcher 的源列表，**同 id 的预设根本不会触发回调**（既有源一个都没变），窗口从不开启。所以新增预设字段必须同步加进 watch source（`useTabFileParams.ts:243` 那个列表就是契约本身），否则写入被静默忽略。
 - **规则二**：释放预设时不能只看「列表为空」，还要看**这轮加载有没有人认领**——参数列表可能被另一条通路（在飞请求 / 已排的防抖定时器）马上加载，此时释放分支再补一发就是重复请求。判据写法见 `paramsWillBeLoaded()`（`useTabFileParams.ts` 的 `paramsWillBeLoaded()`；它同时看 `currentRequest` 与已排的 `refreshTimer`（`1e55b8e0` 补的上半条，判据是「整次跳转只多出发抖那一发」））。
 - **被实测否证的写法**：计划正文 Step 4 的 `wasSameIdPreset = oldId === id && oldPreset === presetId` 两个方向都错——写预设那一拍 `oldPreset` 恒为 null（永不触发），换 id 那一拍却又过宽（自己的请求还在飞就补发）。变异档 `m5-planliteral.ts` 同时红在 F4 判据与 F2 判据上。**照抄计划伪代码前，先问这条谓词在哪一拍为真。**
+
+## 2026-11-30 服务器升级走 GitHub fetch 慢到不可用：历史重写后无共同祖先，本机直推临时分支才是快路
+
+- **现象**：在 `bpsemi@100.121.94.114` 上 `git fetch origin --tags --prune` 拉 1311 个提交，GitHub 侧只有 ~1.8MB/min
+  （`index-pack --pack_header=2,16797`，10 分钟才 10MB+，估 20–40 分钟）。**杀掉本地 SSH 客户端不会杀掉远端 fetch**：
+  `bash -c` / `git fetch` / `index-pack` 三个进程会挂成 PPID 1 继续跑，要按 PID 杀，再删 `.git/objects/pack/tmp_pack_*`。
+- **根因**：2026-11-28 的 GitHub 贡献者清理做了一次历史重写。服务器在旧史 `18b7eab`（与新史 `24750b66` 同树异哈希），
+  与 `origin/master` **没有共同祖先** ⇒ `merge --ff-only` 不成立，且 fetch 必须传 16,797 个对象；服务器到 GitHub 的 SSH 带宽只有 ~2MB/min。
+- **规则**：给这台服务器升级优先走「本机直推」——
+  `GIT_SSH_COMMAND="ssh -i ~/.ssh/lq_windows" git push ssh://bpsemi@100.121.94.114/home/bpsemi/project/LQ_DataPrase master:refs/heads/<tmp>`
+  （推到非当前分支即可绕过 `receive.denyCurrentBranch`），服务器上 `git reset --hard <tmp>`、删临时分支、
+  `git update-ref refs/remotes/origin/master <新 HEAD>` 修正跟踪引用；pre-push 钩子照跑（本次 `RESULT: PASS`）。
+  实测 6.5MB dist 的 scp 与整包直推都在秒级完成。**判据**：本机 `git rev-parse` 与服务器 `git rev-parse` 同值，且服务器 `git status --short` 只剩既有漂移。

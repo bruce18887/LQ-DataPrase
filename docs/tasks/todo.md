@@ -3055,3 +3055,32 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
   但初轮 10 条被记成 skip，台账 31 ≠ `stats.skipped` 21 ⇒ skip 硬下限拦退出码。重跑干净（21/21），该文件不在任何一轮的真红集合里。
   **建议并入 GATE 后续**：serial 组 retry 转绿时，初轮 cascade skip 不应计入 skip 台账（跳过的用例在 retry 里其实跑过）。
 
+# 任务：RC1 推送部署验证（2026-11-30）
+
+用户指令：「帮我试下目前项目推送过去有没有问题」。目标 = 服务器 `bpsemi@100.121.94.114`
+（公网 `https://125.69.67.169:18124`，nginx 8124 → 127.0.0.1:18000，dev_spa 档手工 runserver），
+把本地 master（`fa88984a`，`1.0.0-rc.1`）从线上 v0.9.0（`18b7eab`）升上去并验收。
+
+## 结果：通过
+
+- 备份：`~/lqdp-backup/lqdp-20261130123501.sqlite3`（500KB，VACUUM INTO）、
+  `~/dist-backup-18b7eab.tar.gz`（3.9MB）、回滚分支 `server-rollback-20261130`（`18b7eab`）。
+- 代码：服务器 `git fetch` 实测 ~1.8MB/min（16,797 对象、新史无共同祖先），改走**本机直推临时分支**
+  → 服务器 `git reset --hard fa88984a`；playwright 漂移 stash 后干净 pop；
+  `git update-ref refs/remotes/origin/master fa88984a` 修正跟踪引用。
+- 迁移：7 条全部 OK（accounts `0015`；datafiles `0007`–`0011`，含 `0010` 清空单文件 batch_no 的数据迁移；
+  jobs `0002`）；`migrate --check` 退出 0。
+- dist：本地 `npm run build`（v1.0.0-rc.1，73 assets，index sha256 `d29c2848…`）→ scp → 替换；
+  服务端 index 引用 `assets/index-CKMV1A4G.js`，与磁盘产物一致。
+- 重启：`nohup ./start_backend.sh 18000 127.0.0.1`；health 200，日志近 300 行 Traceback/ERROR = 0。
+- 数据：files=127、combos=8、users=22、jobs=12（全 done）；重启前 running/pending = 0，未中断作业。
+- 公网：http→301、https health 200；`zhuliqun` 登录 200（role=user，valid_until 2027-05-29）。
+- 浏览器（Playwright + ignoreHTTPSErrors）：徽标 `v1.0.0-rc.1`；`/analysis`（2 图）、`/data`、`/dashboard`
+  均渲染、无「页面未找到」，console 0 错误；截图 `tasks/verify-rc1-*.png`。
+
+## 遗留
+
+- 服务器再走 GitHub fetch 仍会慢（带宽），后续升级优先本机直推（见 lessons 2026-11-30）。
+- 服务器内存 commit 约 10.8/11.4GB，`manage.py` 启动打印「空闲提交内存不足预算」告警
+  （升级前更差，-0.8GB）；与本次部署无关，建议后续排查长驻进程。
+
