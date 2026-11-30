@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta
 
 from django.contrib.auth import authenticate
@@ -31,6 +32,8 @@ from .serializers import (
 )
 from .services import get_user_setting
 from .tokens import get_tokens_for_user, revoke_refresh_tokens
+
+logger = logging.getLogger(__name__)
 
 MAX_LOGIN_ATTEMPTS = 5
 LOCKOUT_DURATION = timedelta(minutes=15)
@@ -270,6 +273,34 @@ class LogoutView(APIView):
         return Response({'detail': 'Successfully logged out.'})
 
 
+def _concrete_update_fields(instance, changed):
+    """筛出 ``save(update_fields=…)`` 真收得下的键（= 表里确有这一列）。
+
+    Django 6.0.9 的 ``Model.save`` 拿 ``_meta._non_pk_concrete_field_names`` 比对
+    ``update_fields``，多出来的键直接 ``ValueError`` ⇒ HTTP 500（引符号名不引行号：
+    ``.venv`` 不入库，行号会静默腐烂 —— 同 `apps/accounts/audit.py` 文件头的约定）。
+    ``list(serializer.validated_data)`` 今天恰好全是列，但那是**巧合不是契约**：将来
+    给序列化器加一个可写的非具体字段（注解 / property / 方法字段），整条自服务路由
+    就会 500。这里把非具体键挡在写之外，并给它记一条 WARNING —— 过滤不能是静默的，
+    否则加字段的人只会看到「它从来没落库」。
+    键名与 attname 两个口径都收（FK 的 ``user``/``user_id``），与 Django 自己一致。
+    """
+    columns = {
+        name
+        for field in instance._meta.concrete_fields
+        if not field.primary_key
+        for name in (field.name, field.attname)
+    }
+    dropped = [name for name in changed if name not in columns]
+    if dropped:
+        logger.warning(
+            '%s.save(update_fields=…) 收到非具体字段 %s：这些键没有对应的模型列，'
+            '已被排除在本次写之外（validated_data 里有它们却不落库 = 需要显式通路）。',
+            type(instance).__name__, dropped,
+        )
+    return [name for name in changed if name in columns]
+
+
 class UserProfileView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -293,9 +324,12 @@ class UserProfileView(APIView):
         # 停用/改期盖回去（风险 A1）。这里只回写本次校验通过的展示列；
         # 空变更集 ⇒ update_fields=[] ⇒ Django 直接早退，整请求零写。
         # 响应仍交 serializer.data，载荷形状与收窄前逐字段一致。
-        for attr, value in serializer.validated_data.items():
-            setattr(request.user, attr, value)
-        request.user.save(update_fields=list(serializer.validated_data))
+        # AUTH-2 复审 Finding 3：过一遍「这键在表里真有列吗」再交给 update_fields ——
+        # 见 _concrete_update_fields（同文件 UserSettingsView.put 共用这一形状，那边尚未接）。
+        update_fields = _concrete_update_fields(request.user, serializer.validated_data)
+        for attr in update_fields:
+            setattr(request.user, attr, serializer.validated_data[attr])
+        request.user.save(update_fields=update_fields)
         return Response(serializer.data)
 
 
