@@ -188,7 +188,7 @@ e2e 只断页面渲染出 CPK 且非空）。**不要在浏览器里逐组合点
 余量只剩 9 例，而 1.0 整改批还要在 ~20 个任务里继续加 T3 断言 ⇒ 撞 ceiling 报的是「套件变大」这条假退化。
 改阈值前先按 `nightly-gates.mjs` 注释里的命令重测计划数（阈值只有那一份，本节只记节奏与依据）。
 
-flake 8 的依据：基线 `c8302689` 与同日 Wave 1 收口轮的 flake 都是 6（前者 flaky 3 + 判负载抖动 3）；A/B 修复后的收口轮仍是 6（flaky 1 + 判负载抖动 5，多出 `analysis/chart-filter-switches.spec.ts`、`analysis/serial-subset-panel.spec.ts` 两条随负载漂移）。三个反复出现的抖动文件：`exports/exports.spec.ts`、`exports/grouped-export.spec.ts`、`settings/settings.spec.ts`。复现命令 `node scripts/e2e_pool.mjs --slots=4`，读池自己打印的「复跑判级」行；回退条件：那三个文件一旦被治掉，阈值回压到 6。
+flake 8 的依据：基线 `c8302689` 与同日 Wave 1 收口轮的 flake 都是 6（前者 flaky 3 + 判负载抖动 3）；A/B 修复后的两轮收口为 flake 6（flaky 1 + 判负载抖动 5）与 flake 8（flaky 3 + 判负载抖动 5，触线未超）；多出的抖动文件随负载漂移（`analysis/chart-filter-switches.spec.ts`、`analysis/serial-subset-panel.spec.ts` 等）。三个反复出现的抖动文件：`exports/exports.spec.ts`、`exports/grouped-export.spec.ts`、`settings/settings.spec.ts`。复现命令 `node scripts/e2e_pool.mjs --slots=4`，读池自己打印的「复跑判级」行；回退条件：那三个文件一旦被治掉，阈值回压到 6。
 墙钟 15min 的依据：同一天四槽实测 12.3min（612 例、无权重按文件数均分，最重桶 199 例），留 22% 余量；
 1/2 slot 的全量轮（`--slots=1` 复现污染、`--slots=2` 自证、无权重时 `autoSlots` 退回 1）墙钟只告警。
 

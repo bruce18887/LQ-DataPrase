@@ -2908,8 +2908,13 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
     而 `_scan_limit_cells` 刻意不算）；②`limits.py:309-337 calculate_fail_test_item_statistics` 全 inf 列仍报 `percentage 100.0`，
     六个端点经 `.keys()` 消费 ⇒ 普查说 0、它们说是 fail 项；③`statistics/site_yield.py:190-224` 把 NaN/空读值算成 **pass**、inf 算 fail（方向相反的同一类）；
   ④`statistics/uph.py:153` 注释写「positive, finite」代码却是 `.notna() & >0` ⇒ inf Test_Time 让 UPH 变 0（一行 `np.isfinite`）。
+- **四条同族缺陷已落地（2026-11-30）**：① A2 `2a9f08b3`；② A1 `2a9f08b3`（红格有限化后全 inf 列自然不再报 fail 项）；
+  ③ A3 `d31c4338`；④ A4 `7a6718a5`。三档期望表（全 NaN / 混合 / 5000 行）与复跑命令写在各新判据文件的 docstring：
+  `test/backend/test_{nonfinite_limit_cells,bin_yield_missing,wafer_fail_missing,uph_finite_time}.py`；
+  A5 消费者（dashboard / batch_report / trends / export / 真实 CP）164 例 OK。
 - **要签知的产品可见变化**（ANALYSIS-4）：browse 表头 `Fail N` 与仪表板 `Total Fail` 不再计越界 inf 单元，但 `_scan_limit_cells` 仍把那些格涂红
   ⇒ 可能出现「红格 + Fail 0」。与既有 `valid_count`/`only_item_fail_count` 口径一致，但界面会让人困惑。
+  **2026-11-30 A1 `2a9f08b3` 已收口**：非有限读数不再涂红（`clean_data` 本就序列化成 null），红格与 `Fail N` 落在同一个有限框上。
 ## 提交映射快照（截至本轮，供压缩后续跑）
 
 Wave 1：计划+拍板 `42f00b99`；GATE-1 `9f542951`+`eebba0c5`+`4ad67e5a`+`6fba398d`；GATE-2 `a6e1bd93`+`bc95f680`+`a057b751`+`2b239268`+`47f044de`+`47f2bdac`；
@@ -2961,8 +2966,11 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
   全部「先闸后判」，复用既有码 `param_not_found` ⇒ **前端零改动**。变异 M1 摘闸 ⇒ 86 红（其中 21 条正是 500 unhashable）、
   M3 只解绑 wafer_map ⇒ 12 红且全带 `endpoint='wafer_map'`。协调者复跑 6 OK。
   它纠了 draft 一处错判据：`param_trend`/`multi_lot` 对**不存在的字符串**参数合法返回 200 空信封，硬要 400 等于改既有行为 ⇒ 改成逐端点策略列。
-- **同族未关的两条（记待办）**：`param_actions.py:77 serial_col` 与 `uph` 的 `test_time_col`/`manual_test_time_sec` 仍是「list ⇒ 500」，
-  一行 `guard_param` 就能关但要有自己的判据；`multi_lot` 仍走裸 `int(fid)` + `pk__in=file_ids` ⇒ `file_ids=[10**1000]` 是 S9 同形 500。
+- **同族未关的两条（记待办；前一条已于 2026-11-30 落地 `eeecde89`）**：`param_actions.py:77 serial_col` 与 `uph` 的 `test_time_col`/`manual_test_time_sec`
+  已走 `guard_param`（列名 str-only；时长 `allow_numbers` 档，数值合法、容器/bool/非有限数与 query `"Infinity"` 一律 400 `param_not_found`），
+  判据 `test/backend/test_param_shape_guard_cols.py`；复跑 `manage.py test test.backend.test_param_shape_guard_cols test.backend.test_param_shape_guard apps.analysis.tests_batch4_contract`
+  → 34 OK（analysis 全模块 250 OK）。`manual_test_time_sec` 的容器输入旧行为是 **200 降级**（不是 500）、raw JSON `Infinity` 由 DRF 解析层 400 —— 两条旧前提已否证。
+  **仍未关**：`multi_lot` 走裸 `int(fid)` + `pk__in=file_ids` ⇒ `file_ids=[10**1000]` 是 S9 同形 500。
 - SFTP lane 两笔：`29d6d537`（I2 发布错误路径：`_publish_part` 现在吃 `MediaLockTimeout`/`MediaLockPathError`/`OSError`，
   三个 SSE 专用码 `media_busy`/`media_lock_unavailable`/`publish_failed`，失败必丢 `.part`；红证据就是「PermissionError 逃逸出流 + part 泄漏」）
   与 `b13b3ba5`（四个真的写盘的 JSON 端点改走 `fetch_media_file()`，复用 `media_publish` 的 publish/discard，另加一条控制用例
@@ -2972,6 +2980,7 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
   （该测试现在因 C2 代理未提交的 `apps/jobs/runner.py`/`prune_jobs.py` 改动而红 4 条，属预期，不是产品缺陷）。
 - **两条新记待办**：被 kill 的 `sftp.get` 留下的 `.part` 仍然过不了 `_is_data_csv` ⇒ `_scan_orphaned_disk` 看不见（归 DATA-6）；
   `sftp_download_failed`/`sftp_parse_failed` 不在 `frontend/src/utils/error.ts` 的 `ERROR_CODE_MAP` 里（既有问题，`str(e)` 非空时无害，归前端批）。
+  **2026-11-30 C4 已正式归口**（见文末「C4 同族缺陷登记」）：`.part`/`.bak-*` → DATA-6；`sftp_*` 错误码 → UI 批；另加「锁核不依赖 Django」→ OPS 批。
 - OPS-6 C2 代理也撞到 150 轮上限，**但代码已写进工作树**（`apps/jobs/runner.py` +138 做 `.part`+publish、`prune_jobs.py` +34 接 media 锁、
   新 `test/backend/test_jobs_artifact_publish.py`、`media_coordinator.py`/部署文档注释），只是从未跑测也没提交；
   `test_media_guard_sites` 因此红 5 条（新站点没进账本，属预期）。已派**只做验证+账本对齐+提交**的收尾代理，
@@ -2995,6 +3004,7 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
   ⇒ GATE-1 的「计划数只能取自 --list」与 skip 硬下限**首次在真轮上现证**（656==656、白名单内 21/21、无 unexplained）；
   台账陈旧那条按设计只出**建议**（1 条登记的 skip 本轮没出现：`data/file-list-sort-filter.spec.ts::@p2 表头筛选-产品下拉…`）。
 - 仍只红在基线既有硬门槛 **`flake 6 > 5`**（flaky 3 + 判负载抖动 3）：与 `c8302689` 基线同因，非本波引入。抬不抬 `flakes` 由你定，我没动。
+  **2026-11-30 已拍板并落地 `8148aebc`**：`THRESHOLDS.flakes` 5 → 8（A/B 修复后实测 flake=6 = flaky 1 + 负载抖动 5），依据与回退条件只在 `nightly-gates.mjs`，镜像见 `testing-gates.md` §4。
 - UI-1 浏览器档变异红（欠账最后一条）：`tasks/w1close/ui1-mut.log`（变异期望 unexpected≥1）与 `ui1-restored.log`（还原期望 unexpected 0），
   还原用 sha256 前后比对自证。
 - UI-1 浏览器档变异红**已现证**：把 `const errorData = await normalizeErrorData(error)` 换成 `status === 403 && false ? …` 跑 `--slots=1` ⇒
@@ -3014,4 +3024,34 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
 - **归 DATA-6（孤儿扫描）**：被 SIGKILL 留下的 `*.part` / `*.bak-*` 无人回收；`.part` 过不了 `_is_data_csv`，`_scan_orphaned_disk` 看不见（OPS-6 实拍：`sftp.get` 被 kill 后目标名下的 `.part` 留在盘上）。DATA-6 的扫描口径要同时覆盖 `.part` / `.bak-*`，并保留「下载中断 / 备份中断」这两条已知来源；按幂等账计入孤儿，不做一刀切删除。
 - **归 OPS 批（OPS-6 后续工单）**：作业池子进程 `import apps.common.media_coordinator` 会抛 `AppRegistryNotReady`（Django 未 ready），子进程拿不到 media 锁 ⇒ 作业产物的「内容完整」有 `.part`+publish 保证，「与持锁删改者（prune / backup）的先后」仍无保证。工单：把锁核做成不依赖 Django（纯文件锁模块 + Django 侧薄接线），并让子进程复用。
 - **归 UI 批（错误映射）**：`sftp_download_failed` / `sftp_parse_failed` 不在 `frontend/src/utils/error.ts` 的 `ERROR_CODE_MAP`；`str(e)` 非空时文案无害，但码表缺项会让无 detail 的失败落成通用文案。与 UI-5（跳转错误）同族，跟进时一并补映射与断言。
+
+### 落地台账与复跑命令（2026-11-30）
+
+- **A1+A2 `2a9f08b3`**：非有限读数不判红/不算 fail；bin 百分比分母 = 有 bin 的行；`compute_pass_yield` 的 pass/fail 都从 `bin_stats` 推。
+  复跑：`.venv/Scripts/python.exe -X utf8 manage.py test test.backend.test_nonfinite_limit_cells test.backend.test_bin_yield_missing test.backend.test_fail_census test.backend.test_bin_trend_yield`
+  → 39 例 OK（全 NaN / 混合 / 5000 行三档期望表在文件头：7 + 5 + 12 + 15）。
+- **A3 `d31c4338`**：晶圆 Fail 统计只判有限读数；全局模式「至少一列有限」（按列 AND 会把 15103 颗真实 die 清零）。
+  复跑：`manage.py test test.backend.test_wafer_fail_missing test.backend.test_duplicate_coordinates` → 真实 CP 金值 15103/13159/1944 不变。
+- **A4 `7a6718a5`**：UPH 只收正的有限测试时间。复跑：`manage.py test test.backend.test_uph_finite_time apps.analysis.tests_batch4_contract`。
+- **A5 消费者**：`manage.py test apps.dashboard.tests apps.batch_report.tests test.backend.test_batch_yield_service test.backend.test_fail_census test.backend.test_duplicate_coordinates test.backend.test_site_only_item_fail test.backend.test_serial_fail_count test.backend.test_dashboard_only_item_fail test.backend.test_false_mask_single_source test.backend.test_spec_limits_and_correlation test.backend.test_bin_grid_consistency apps.analysis.tests_batch4_contract`
+  → 176 例 OK；另 `apps.export.tests` + `test_batch_report_payload` 等 77 例 OK（日志 `tasks/w4a/`）。
+- **A6 `3a236086`**：介绍书 03/04/05/10/12 五章同步；`cd frontend && npm run intro:build` → 仓库根 `node scripts/intro/check.mjs`
+  → `INTRO-CHECK PASS · 截图 30 · 热点 111 · 导航 18 · 组件 35 · 源文件 64 · 版本 v1.0.0-rc.1 同源`；
+  浏览器 1440px / 420px 走读五章，JS 控制台零错（dev 形态唯一 404 是 `/favicon.svg`，设计如此：href 是根绝对路径，生产由 Django 供）。
+- **A7**：不需要新中性色。`clean_data` 已把 NaN/inf 序列化成 null，红格消失即「数据缺失」空白呈现，与 `valid_count` 的灰色口径一致。
+- **B `eeecde89`**：`serial_col` / `test_time_col` str-only；`manual_test_time_sec` 字符串或有限数值（数值是文档合法形态，旧「非字符串一律 400」会误杀）；query `"Infinity"` 一并 400。
+  复跑：`manage.py test test.backend.test_param_shape_guard_cols test.backend.test_param_shape_guard apps.analysis.tests_batch4_contract` → 34 例 OK；
+  `apps.analysis.tests_*` 15 模块 → 250 例 OK。否证的前提：manual 容器输入旧行为是 200 降级（非 500）；raw JSON `Infinity` 被 DRF 解析层 400。
+- **C1-C4 `8148aebc`**：`THRESHOLDS.flakes` 5→8（A/B 后实测 flake=6 = flaky 1 + 负载抖动 5）；派生夹具；`testing-gates.md` §4；三条同族登记。
+  复跑：`cd frontend && npx vitest run` → 125 文件 passed；阈值变异 8→5 → 标定判据红「expected 5 to be 8」。
+
+**收口（2026-11-30）**：
+
+- 后端 13 label：`Ran 3565 tests / OK (skipped=17) / 838.967s`。
+- pytest 暗面：`71 passed, 1 warning`（七个模块级 `def test_` 文件；命令带 `DJANGO_SETTINGS_MODULE=config.settings.unit PYTHONPATH=.`）。
+- 最终全量池 `--slots=4`（重跑）：**用例 656（list 656）· 墙钟 12.8min · unexpected 5 · flaky 3 · skipped 21 · 结论 MEASURED**；
+  复跑判级 **真红 0 · 负载抖动 5 · 悬而未决 0**；flake=8 触线未超（阈值 8），退出码 0。
+  ⚠ 首轮收口池（`tasks/w4a/pool-final.log`）红在 **GATE-1 serial-cascade 假阳性**：`analysis/subset-drilldown.spec.ts` 首例首次失败 → retry #1 整组转绿，
+  但初轮 10 条被记成 skip，台账 31 ≠ `stats.skipped` 21 ⇒ skip 硬下限拦退出码。重跑干净（21/21），该文件不在任何一轮的真红集合里。
+  **建议并入 GATE 后续**：serial 组 retry 转绿时，初轮 cascade skip 不应计入 skip 台账（跳过的用例在 retry 里其实跑过）。
 

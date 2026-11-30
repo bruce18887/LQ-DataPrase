@@ -22,11 +22,11 @@ describe('阈值就是实测标定', () => {
     expect(THRESHOLDS.perSpecMs).toBe(4_500)
     expect(THRESHOLDS.specs).toBe(720)
     // 2026-11-30 抬到 8（C1，依据引用修完 A/B 后的实测轮）：基线 c8302689 与
-    // 同日收口轮两轮 flake 都是 6 —— 基线=flaky 3 + 负载抖动 3；A/B 修复后的
-    // 收口轮=flaky 1 + 负载抖动 5（多出 analysis/chart-filter-switches 与
-    // analysis/serial-subset-panel 两条，随负载漂移）。三个反复出现的抖动文件：
-    // exports/exports.spec.ts、exports/grouped-export.spec.ts、settings/settings.spec.ts。
-    // 8 = 实测 6 + 2 余量；回退条件见 nightly-gates.mjs 的注释（那三个文件治掉 ⇒ 回压 6）。
+    // 同日 Wave 1 收口轮两轮 flake 都是 6 —— 基线=flaky 3 + 负载抖动 3；A/B 修复后的
+    // 两轮收口为 flake 6（flaky 1 + 抖动 5）与 flake 8（flaky 3 + 抖动 5，触线未超）。
+    // 三个反复出现的抖动文件：exports/exports.spec.ts、exports/grouped-export.spec.ts、
+    // settings/settings.spec.ts；另两条随负载漂移的 analysis 文件见 nightly-gates 注释。
+    // 回退条件见 nightly-gates.mjs（那三个文件治掉 ⇒ 回压 6）。
     expect(THRESHOLDS.flakes).toBe(8)
     expect(THRESHOLDS.efficiencyFloorFactor).toBe(0.7)
   })

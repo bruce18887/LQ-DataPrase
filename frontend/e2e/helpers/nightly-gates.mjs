@@ -21,12 +21,14 @@ export const THRESHOLDS = {
   specs: 720,
   // 2026-11-30 抬到 8（依据引用修完 A/B 之后的实测轮）：
   //   基线 c8302689 与同日 Wave 1 收口轮：flake 6 = flaky 3 + 判负载抖动 3；
-  //   A/B 修复后的收口轮（--slots=4）：flake 6 = flaky 1 + 判负载抖动 5
-  //   （多出 analysis/chart-filter-switches、analysis/serial-subset-panel 两条，随负载漂移）。
+  //   A/B 修复后的两轮收口（--slots=4）：flake 6（flaky 1 + 负载抖动 5）与
+  //   flake 8（flaky 3 + 负载抖动 5，触线未超）；多出的抖动文件随负载漂移
+  //   （analysis/chart-filter-switches、analysis/serial-subset-panel 等）。
   //   三个反复出现的抖动文件：exports/exports.spec.ts、exports/grouped-export.spec.ts、
   //   settings/settings.spec.ts。
   //   复现：仓库根 `node scripts/e2e_pool.mjs --slots=4`，读池自己打印的「复跑判级」行。
-  //   回退条件：那三个文件一旦被治掉，阈值回压到 6 —— 别让这条线变成抖动永久豁免。
+  //   回退条件：那三个文件一旦被治掉，阈值回压到 6 —— 别让这条线变成抖动永久豁免；
+  //   若 8 再次触线，先治抖动文件，不再继续抬线。
   flakes: 8,              // = Playwright flaky + 复跑判为负载抖动的文件数
   efficiencyFloorFactor: 0.7,   // Σ通过时长/墙钟 ≥ 0.7×N，否则「并行在空转」
 }
