@@ -2894,3 +2894,19 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
   它给的**后续硬约束**：`SingleParamTab.vue` 已 **599/600** ⇒ UI-7 必须先拆后接；`BatchDataTab.vue` 581 只剩 19 行 ⇒ UI-3 同判；
   `useTabFileParams.spec.ts` 594 ⇒ 任何新判据开新档或先抽公共夹具。派发前要拿落点文件行数列进 brief。
 - lessons 已追加（`0c52c757`）：预设必须同时进 watch source、释放必须交出「谁来加载」，并订正 2026-11-29 那条的错误行号锚点。
+- ANALYSIS-6 `a3e792bc`（排除规则超大整数）：`10**1000` 过去在 `math.isfinite` 处抛 OverflowError 变 500，现 400；
+  还挖出**第二条 500 路径**——serials 校验只看了 `float`，`10**1000` 过校验后死在 `pd.to_numeric(errors='coerce')`（coerce 不吞这个）。
+  每条拒绝都断「状态码 + code + 守卫文案」三件，避免「靠旁路防线过关」的老坑；变异（去掉 bool 闸）确实红在归因句上。复跑 53 OK。
+- ANALYSIS-2 `f887fa12`（相关性位置配对 + 参数类型）：`.loc[common_idx]` 在重复标签下会**扩行**造出幻影点（`(1.0,2.0)`：一行 Q 是 NaN、一行 P 是 NaN），
+  Site 列那条直接 IndexError⇒500；改用 wafer 侧谓词按位置切片、`n=len(paired)`。计划 Step-1 的 `series_data==[]` 与 `n==1` 两条**在它自己的夹具上根本不红**。
+  变异分离度干净（回退配对⇒5 红、去掉守卫⇒2 红）。但它盘出**六个同族端点仍会 500**（serial_distribution/qqplot/site_stats/zonal_yield/wafer_map/param_trend，
+  multi_lot 连形状守卫都没有）⇒ 已并入 ANALYSIS-5 的第二笔提交。
+- ANALYSIS-4 `e3977d8d`（Fail 普查分子分母同口径）：分子改成与分母同一个 `finite` 数组；三种错法各有用例分别红（去掉 `& finite`⇒7 红、分母用 len(df)⇒5 红、
+  标签当行号⇒1 错）。计划 Step-1 夹具是**空判据**（无 bin 列时 `total_fail_count` 本来就 0），补 `SW_Bin` 与控制断言。协调者复跑 41 OK。
+- ANALYSIS-4 路由出来的**本批范围外同族缺陷（记待办，别飘）**：
+  ①`limits.py:207-265` bin_stats 与 compute_pass_yield 对 NaN bin 行的分母不一致（value_counts 丢键 ⇒ 百分比只加到 66.7%，NaN 行算 fail，
+    而 `_scan_limit_cells` 刻意不算）；②`limits.py:309-337 calculate_fail_test_item_statistics` 全 inf 列仍报 `percentage 100.0`，
+    六个端点经 `.keys()` 消费 ⇒ 普查说 0、它们说是 fail 项；③`statistics/site_yield.py:190-224` 把 NaN/空读值算成 **pass**、inf 算 fail（方向相反的同一类）；
+  ④`statistics/uph.py:153` 注释写「positive, finite」代码却是 `.notna() & >0` ⇒ inf Test_Time 让 UPH 变 0（一行 `np.isfinite`）。
+- **要签知的产品可见变化**（ANALYSIS-4）：browse 表头 `Fail N` 与仪表板 `Total Fail` 不再计越界 inf 单元，但 `_scan_limit_cells` 仍把那些格涂红
+  ⇒ 可能出现「红格 + Fail 0」。与既有 `valid_count`/`only_item_fail_count` 口径一致，但界面会让人困惑。
