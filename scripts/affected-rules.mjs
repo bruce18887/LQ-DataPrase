@@ -112,6 +112,8 @@ export const RULES = [
     'none:退化阈值与判级纯函数已由 e2eNightlyGates.spec.ts 钉住；用 `--report-only <既有产物>` 验算，别为确认公式跑全量']],
   ['frontend/e2e/helpers/pool-core', ['unit',
     'none:端口/分区/崩池判定已由 e2ePoolCore.spec.ts 钉住；改完请另跑一次 `--slots=2 --dry-run` 与小集合真跑，端口抢占只有实跑才现形']],
+  ['frontend/e2e/helpers/nightly-orchestration', ['unit',
+    'none:夜跑判级与原子锁纯函数已由 e2eNightlyOrchestration.spec.ts 钉住；IO 壳改完自证 `--dry-run` 与 `--report-only` 的末行 RESULT:，别为确认判级跑整轮']],
   ['scripts/affected-rules.mjs', ['unit',
     'none:本判定内核由 e2eAffectedDecide.spec.ts 钉住（双向：假阳性降级 + 真承重仍升级）']],
   ['scripts/prepush-history-check.mjs', ['unit',

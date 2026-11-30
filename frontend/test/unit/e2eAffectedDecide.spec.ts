@@ -128,9 +128,12 @@ describe('假阳性：不是被测对象的落盘物，不得升级全量', () =
       'frontend/e2e/helpers/nightly-gates.mjs',
       'frontend/e2e/helpers/nightly-gates.d.mts',
       'frontend/e2e/helpers/pool-core.mjs',
+      'frontend/e2e/helpers/nightly-orchestration.mjs',
     ])
     expect(r.global).toBe(false)
     expect(r.unit).toBe(true)
+    // 夜跑判级内核同理：跑整轮要 10+ 分钟，判级只需 vitest + 两个不写盘的复盘档
+    expect(staysFast(['frontend/e2e/helpers/nightly-orchestration.mjs']).notes.join()).toMatch(/RESULT/)
     // pool-core 的端口抢占只有实跑才现形 ⇒ note 必须把这条喊出来，不能静默放行
     expect(staysFast(['frontend/e2e/helpers/pool-core.mjs']).notes.join()).toMatch(/dry-run/)
   })
