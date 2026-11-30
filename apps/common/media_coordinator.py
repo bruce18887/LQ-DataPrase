@@ -11,7 +11,12 @@
   MEDIA_ROOT 整个搬走——锁必须留在不随数据搬的位置才一直是同一把。
 * 锁文件在 MEDIA_ROOT 之外，`backup_media` 的 tar 永远不会把锁本身拍进归档。
 
-平台原语（本机 2026-11-30 实测，见 tasks/w2/ops6_probe.py 输出）：
+平台原语（本机 2026-11-30 实测；当时的探针输出只留在 gitignored 的 tasks/ 日志里，
+按 ``docs/reference/testing-gates.md`` §4 的取证判据改由入库测试现证——跨进程互斥与
+「持有者被杀即释放」见 ``test/backend/test_media_coordinator.py`` 的
+``test_lock_released_when_holding_process_dies``，锁序形状见
+``test/backend/test_media_guard_sites.py``。跑法
+``python -X utf8 manage.py test test.backend.test_media_coordinator test.backend.test_media_guard_sites``）：
 * Windows：``msvcrt.locking(LK_NBLCK)`` 只试一次，被占用抛 ``OSError``(errno 13)。
   锁随句柄关闭释放——**进程崩溃/被杀后 OS 自动放锁**（实测 kill 持有进程后立即可取），
   所以不存在“死进程永久占锁”。锁零字节文件的第 0 字节实测可行，但仍沿用
@@ -23,8 +28,11 @@
 重入按线程计（``threading.local`` 深度）：同线程嵌套 ``media_guard`` 不重复取 OS 锁。
 ``backup_all`` 持外层锁再调 ``backup_media``（自身也取锁）靠这一点不成自锁。
 
-**锁序纪律（Wave 2 的 DATA-2/3/5/7 复用本锁时必须遵守，形状由
-``test/backend/test_media_coordinator.py`` 钉住）：**
+**锁序纪律（Wave 2 的 DATA-2/3/5/7 复用本锁时必须遵守；形状由
+``test/backend/test_media_guard_sites.py`` 对 ``apps/**/*.py`` 逐站点静态审计钉住——
+``with media_guard`` 站点账本、guard↔atomic 双向嵌套、guard 段内的导入锁、
+最终名写操作必须在锁内或登记带理由的白名单；行为面由
+``test/backend/test_media_coordinator.py`` 现证）：**
 1. ``media_guard`` 段内**绝不获取** ``import_owner_lock``/``import_path_lock``
    （已持有的可以继续持有——上传路径是 owner→path→media 的嵌套方向；反方向
    media→owner 与它构成死锁环）。
@@ -46,6 +54,13 @@
    （SFTP 下载因此改为 ``*.part`` 暂存 + 锁内 ``os.replace`` 原子发布）。
 4. 备份命令持锁期间从不取导入锁，只取 media + 文件 IO + 只读快照 —— 这是第 1 条
    成立的前提，新增入口时别破坏它。
+
+   诚实边界（别让判据的「绿」被读成「全保」）：**未接锁的写者今天仍然存在**——
+   ``prune_jobs`` 的 rmtree、``consolidate_uploads``/``migrate_user_paths`` 的删/移、
+   作业产物直写最终路径（OPS-6 复审 C2，由 jobs 属主收口）。它们逐条登记在
+   ``test/backend/test_media_guard_sites.py`` 的 UNGUARDED_WRITES 账本里（「已知未接锁」）；
+   接锁后账本必须同步缩条。静态审计也看不见 guard 段所调 helper **内部**的
+   atomic/裸写（跨过程盲区，同文件模块头有清单）。
 
 超时契约：等待超过 ``timeout`` 抛 :class:`MediaLockTimeout`——它是 ``ServerBusy``
 的子类，DRF 全局处理器据此答 **503 / code ``server_busy`` / detail.reason
@@ -158,7 +173,9 @@ def _open_lock_file(path):
     try:
         if fh.seek(0, os.SEEK_END) == 0:
             # 沿用 import_coordinator 的「空文件先写一字节」纪律（其 39-43 行）：
-            # 本机实测零字节文件也能锁（tasks/w2/ops6_probe.py 用例 1），一字节让
+            # 本机实测零字节文件也能锁（当初的探针输出只留在 gitignored 的
+            # tasks/ 日志、不入库；锁文件的创建与占用/释放行为现由
+            # ``test/backend/test_media_coordinator.py`` 现证），一字节让
             # 两平台的 LK_NBLCK/flock 都锁在真实字节上，对怪异文件系统免疫。
             #
             # **但把这次首字节写入包进 try**：并发首次创建时，若另一进程已抢先写完
