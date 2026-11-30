@@ -74,7 +74,12 @@ class ParamStatActions(SpcActions):
             return error_response('param_not_found')
         # Reject serial/site columns as data param — they are grouping keys, not values
         # serial_col 可选：前端选择器覆盖自动检测（Serial_No > Dut_No > PART_ID）
-        serial_col_req = get_param(request, 'serial_col') or None
+        # 形状闸先于「在不在列里」：list/dict 直接在 `not in df.columns` 处
+        # TypeError → 500，而 1/True 会从下面那条分支拿到同码不同因的 400。
+        serial_col_req, shape_err = guard_param(request, 'serial_col')
+        if shape_err is not None:
+            return shape_err
+        serial_col_req = serial_col_req or None
         if serial_col_req and serial_col_req not in df.columns:
             return error_response('serial_col_not_found',
                                   f'指定的序列列 {serial_col_req} 不存在')
@@ -218,16 +223,26 @@ class ParamStatActions(SpcActions):
             "test_time_col": "Test_Time",      # optional override
             "manual_test_time_sec": 8.5         # optional per-unit time (seconds)
         }
+
+        ``test_time_col`` 是列名（非字符串 → 400 ``param_not_found``）；
+        ``manual_test_time_sec`` 接受字符串或**有限**数值（API 示例就是 8.5），
+        容器 / bool / 非有限数 → 400 ``param_not_found``。``'abc'`` 这类解析
+        失败的字符串仍交服务层降级告警（200），契约见 tests_batch4_contract。
         """
         df, datafile, metadata, err = _load_df_from_request(request)
         if err:
             return error_response(err)
 
-        test_time_col = get_param(request, 'test_time_col')
+        test_time_col, shape_err = guard_param(request, 'test_time_col')
+        if shape_err is not None:
+            return shape_err
         # 不在视图层做 float()：服务层 compute_uph 对无效的 manual_test_time_sec
         # 有 try/except 降级告警（"手动测试时间无效，已忽略"），视图层裸转换
         # 会让 {"manual_test_time_sec": "abc"} 在容错生效前就 500（防御写错了层）
-        manual_test_time_sec = get_param(request, 'manual_test_time_sec')
+        manual_test_time_sec, shape_err = guard_param(
+            request, 'manual_test_time_sec', allow_numbers=True)
+        if shape_err is not None:
+            return shape_err
         result = compute_uph(df, metadata, test_time_col=test_time_col,
                              manual_test_time_sec=manual_test_time_sec)
 

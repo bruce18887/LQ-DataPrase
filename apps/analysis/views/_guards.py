@@ -22,6 +22,7 @@ sanitize 之前先 `split_params` —— 那会改变 `need_at_least_2_params` �
 """
 from apps.common.errors import error_response
 from apps.common.params import get_param
+import math
 
 ALL_MISSING_MESSAGE = '请求的参数均不在该文件中，请重新选择文件或参数'
 
@@ -30,6 +31,10 @@ ALL_MISSING_MESSAGE = '请求的参数均不在该文件中，请重新选择文
 #: ``param_not_found``（serial_distribution 那处连 detail 都不给），只比状态码和码就
 #: 分不清是哪道防线出的判决 —— 判据因此钉这句（lessons 2026-11-15 现象① 的同一条论证）。
 PARAM_SHAPE_MESSAGE = '{} 必须是字符串（列名）'
+#: ``allow_numbers=True`` 档（时长类参数，如 ``manual_test_time_sec``）的句子。
+#: 数值是合法形态（API 文档示例就是 8.5），但必须**有限**：query 里的
+#: ``"Infinity"`` 是字符串、服务层 ``float()`` 却会得到无限时长。
+NUMERIC_PARAM_SHAPE_MESSAGE = '{} 必须是字符串或有限数值'
 
 
 def split_params(df, params):
@@ -40,7 +45,7 @@ def split_params(df, params):
     return valid, missing
 
 
-def guard_param(request, key='param'):
+def guard_param(request, key='param', allow_numbers=False):
     """读「单个列名」参数并做形状闸，返回 ``(value, error_or_None)``。
 
     本模块已有 ``split_params`` / ``guard_all_missing`` 管**多参数**列表，这一支管
@@ -69,11 +74,43 @@ def guard_param(request, key='param'):
     码沿用既有的 ``param_not_found``（前端 ``utils/error.ts`` 已映射为「参数不存在」）：
     非字符串的 ``param`` 必然不是该文件里的列名，与「列不存在」是同一档客户端动作
     （重新选参数）。新增一个码要同时改前端映射，属独立改动。
+
+    ``allow_numbers=True`` 是给**时长类**参数（``manual_test_time_sec``）开的档：
+    它的合法形态本来就有数值（API 文档示例 ``8.5``，前端签名 ``number``），
+    把 str-only 规则原样套上去会把合法值 400 掉。该档放行字符串与**有限**数值；
+    容器 / bool / NaN / ±inf 仍 400，且字符串里能 ``float()`` 成非有限数的
+    （``"Infinity"`` / ``"1e999"``）也 400 —— 它们形状是字符串，但服务层的
+    ``float()`` 会把它变成无限时长（UPH 静默归零），是「传了个不能用的东西」。
+    ``'abc'`` 这类解析失败的字符串仍放行，交服务层既有的降级告警（200）。
+
+    调用点（2026-11-30 收口同族三处）：``serial_distribution`` 的 ``serial_col``、
+    ``uph`` 的 ``test_time_col``（str-only）与 ``manual_test_time_sec``
+    （allow_numbers）。判据 ``test/backend/test_param_shape_guard_cols.py``。
     """
     value = get_param(request, key)
     if value is None or isinstance(value, str):
+        if allow_numbers and _parses_to_nonfinite(value):
+            return value, error_response(
+                'param_not_found', NUMERIC_PARAM_SHAPE_MESSAGE.format(key))
         return value, None
-    return value, error_response('param_not_found', PARAM_SHAPE_MESSAGE.format(key))
+    if (allow_numbers and isinstance(value, (int, float))
+            and not isinstance(value, bool) and math.isfinite(value)):
+        return value, None
+    message = (NUMERIC_PARAM_SHAPE_MESSAGE if allow_numbers
+               else PARAM_SHAPE_MESSAGE)
+    return value, error_response('param_not_found', message.format(key))
+
+
+def _parses_to_nonfinite(value):
+    """字符串「确实是个数、但不是有限数」（``Infinity`` / ``nan`` / ``1e999``）。
+
+    列名与 ``'abc'`` 这类解析失败的字符串返回 False —— 放行，让服务层按既有
+    语义处理；只有能 ``float()`` 成 ±inf/NaN 的字符串才是时长参数的形状错误。
+    """
+    try:
+        return not math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def all_missing_params(params, missing):
