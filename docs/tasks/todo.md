@@ -2885,3 +2885,12 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
   去重报告与有限坐标过滤是两个基数；不改去重 payload（约 10 处整字典断言），文案与基数一起交给 Wave 4 处理。
   另一处**跨代理信号**：ANALYSIS-1 跑受影响档时发现 `test/backend/test_media_coordinator.py`（OPS-6 未入库文件）
   带 `subprocess(..., text=True)` 却没给 `encoding=`，被 `test_subprocess_capture_hygiene` 拦住 ⇒ OPS-6 落地后必须确认它修掉了。
+- ANALYSIS-3 `95a37adb`（非有限能力指数归 null 且不评级）：协调者复跑 48 OK（我第一次核跑红是**我自己编了不存在的 label** `apps.analysis.tests_spc_api`）。
+  计划四处被实测否证：`bucket_size=2` 会 ValueError（合法 [20,1000]）、`_finite_or_none` 撞上单侧规格的 `cp=None` 会 TypeError、
+  Step-3 的 `update(cp=cp, **indices)` 会让原始 inf 盖回置空值、Step-2 期望的「A/D」实际 bug 只出 A。
+  另有一条既有用例**把 bug 钉成了契约**（`cp==inf` + 'A级 (优秀)'），按原意保留其断言、把指数期望移进新用例。前端 SPC 页无需补 null 守卫（类型早就是 `number|null`）；
+  要路由：`useHistogram.ts:131` 的 `r.cpk.toFixed(4)` 假定非 null ⇒ 交 UI 波。
+- UI-2 合并复审 **Ready to merge: Yes**：两条风险在每个入口都关上、计划 Step-4 的字面谓词被独立变异档 `m5` 双向否证、`flaky 1` 追到是「提交前那一版写法」而不是用例设计。
+  它给的**后续硬约束**：`SingleParamTab.vue` 已 **599/600** ⇒ UI-7 必须先拆后接；`BatchDataTab.vue` 581 只剩 19 行 ⇒ UI-3 同判；
+  `useTabFileParams.spec.ts` 594 ⇒ 任何新判据开新档或先抽公共夹具。派发前要拿落点文件行数列进 brief。
+- lessons 已追加（`0c52c757`）：预设必须同时进 watch source、释放必须交出「谁来加载」，并订正 2026-11-29 那条的错误行号锚点。
