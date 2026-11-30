@@ -20,7 +20,7 @@
         </el-button>
         <template v-if="grouped">
           <!-- Task 6：工具条这族三颗一起收成图标按钮（四要素锚 `FileRowActions.vue`），
-               字形与 CollapsibleSection 的 收起▲/展开▼ 同族。**不用 Expand/Fold**——
+               字形与 CollapsibleSection 的「收起=上尖 / 展开=下尖」同族。**不用 Expand/Fold**——
                那是侧栏菜单的线条符号，计划要求先目视确认才上。
                旁边「切成扁平/按目录分组」「导出 CSV」「下载并解析」是 Global Constraint 3
                的 D 档文字，本批不动，所以这一排会混着两种按钮形态——这是计划选的结果。 -->
@@ -318,10 +318,10 @@ const CheckCell = markRaw(defineComponent({
     return () => {
       const data = cellProps.params.data
       if (isGroupRow(data)) {
-        // Task 6：`▶/▼` 是字体依赖的几何字符（本仓字体栈没有 Segoe UI Symbol 那一类，
-        // 换机器就可能是豆腐块），改成真 SVG。包 `h(ElIcon, …)` 而不是裸 `h(CaretRight)`：
-        // 既保住 `.srt-twisty` 那条既有样式（`color: --text-2` + `font-size` 经 currentColor/
-        // 1em 下发给 svg），也和同文件工具条那两颗展开折叠按钮同形。
+        // Task 6：折叠/展开两颗尖括号字形是字体依赖的几何字符（本仓字体栈没有
+        // Segoe UI Symbol 那一类，换机器就可能是豆腐块），改成真 SVG。包 `h(ElIcon, …)`
+        // 而不是裸 `h(CaretRight)`：既保住 `.srt-twisty` 那条既有样式（color / font-size
+        // 经 currentColor 与 1em 下发给 svg），也和同文件工具条那两颗展开折叠按钮同形。
         // ⚠ 这里必须**显式 import ElIcon**：`h()` 给字符串不吃全局注册，
         // `h('el-icon')` 会渲染成一个空的原生标签（先例 `UphCard.vue:35/116`）。
         return h(ElIcon, { class: 'srt-twisty', 'aria-hidden': 'true' }, () =>
