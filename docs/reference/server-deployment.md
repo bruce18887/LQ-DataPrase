@@ -124,6 +124,17 @@ fontconfig 没索引到，**继续往列表里加名字是没用的**。
    控制，无论走哪档都一样）。提升也不会改它的口令（用的是它原有口令），提升完按 §7
    第 4 条走一次登录验收。
 
+**两道确认现在两个入口都跑**（2026-11-30 AUTH-6）：判据与拒启文案住在
+`apps/common/bootstrap_guard.py`，`standalone._bootstrap`（打包版/Electron）与
+`manage.py runserver` 的项目级影子命令（`apps/common/management/commands/runserver.py`）
+读同一份，所以两个入口不可能再各说各话。对本指南的 1.0 拓扑而言这意味着：
+§9 与 `deploy/lqdp.service` 用的那条 `python manage.py runserver 127.0.0.1:8000 --noreload`
+在**绑非回环地址**或**跑在服务器档**（`REQUIRE_BOOTSTRAP_ADMIN_PASSWORD`）时，同样会在起服务前
+退出并打印 `[bootstrap] Refusing to start (bind …)`；绑回环的单用户开发机行为不变（第 1 条的
+扫描与第 2 条的 opt-in 都按同一条 `_requires_explicit_password` 门控制）。
+runserver 这条入口不建号也不提升角色，所以第 2 条在它还有一层含义：那个闸门只在
+`standalone._bootstrap` 建号时才可能撞上。
+
 ## 3. 启动
 
 ### 3.1 环境文件

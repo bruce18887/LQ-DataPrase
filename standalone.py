@@ -26,33 +26,29 @@ import os
 import sys
 from pathlib import Path
 
-# Loopback bind targets. Anything else means the API is reachable from the
-# network, which the built-in default credential cannot survive. The server
-# profile adds REQUIRE_BOOTSTRAP_ADMIN_PASSWORD on top, so the check is
-# profile-based as well (see ``_requires_explicit_password``).
-_LOOPBACK_HOSTS = ('127.0.0.1', 'localhost', '::1')
-
-# Built-in first-run credential. Kept because the desktop UX assumes a
-# one-click first login; ``_bootstrap`` refuses to use it whenever the process
-# is network-visible or the settings profile forbids it.
-_DEFAULT_BOOTSTRAP_PASSWORD = 'admin123'
-
-
-def _requires_explicit_password(bind_host):
-    """True when the built-in first-run credential must not be used.
-
-    Two independent reasons: the process is reachable from the network
-    (non-loopback ``--host``), or the settings profile says so. The server
-    profile (``config.settings.server``) sets
-    ``REQUIRE_BOOTSTRAP_ADMIN_PASSWORD`` because the 1.0 topology binds only to
-    loopback behind nginx — a host check alone would never fire there.
-    """
-    from django.conf import settings
-
-    return (
-        getattr(settings, 'REQUIRE_BOOTSTRAP_ADMIN_PASSWORD', False)
-        or bind_host not in _LOOPBACK_HOSTS
-    )
+# 启动期互锁的唯一实现住在 apps.common.bootstrap_guard，而不是这里 —— 因为
+# ``manage.py runserver`` 是**第二条**起服务的通路（现网 LAN/公网那台机器、systemd 单元、
+# 每个开发者的机器都走它），而它从不经过本文件的 ``_bootstrap``。判据写在 standalone 里
+# 就等于只护住打包版。2026-11-30 拍板 AUTH-6，接线见
+# ``apps/common/management/commands/runserver.py``。
+#
+# 下面那些下划线别名是**本模块的公开面**：``test/backend/test_accounts_bootstrap*.py`` 与
+# ``test_server_settings_profile.py`` 按 ``standalone._DEFAULT_BOOTSTRAP_PASSWORD`` /
+# ``standalone._ensure_bootstrap_admin`` 引用它们，而 lessons R6③ 要求 monkey-patch 打在
+# **消费模块**的绑定上 —— 所以 ``_ensure_bootstrap_admin`` 调的是这些模块级名字，
+# 不是直接 import 进来的函数体。同一个函数对象，不是第二份实现（同源判据见
+# ``test_runserver_bootstrap_guard.SharedImplementationTests``）。
+# ``_refuse_default_password_admins`` 本文件已不再直接调用（那一步连同「判据 → 扫描」的顺序
+# 一起并进 ``_enforce_bootstrap_interlocks``），保留别名是为了 §2.1 里那个名字的 patch 位点
+# 与文档口径不断。
+from apps.common.bootstrap_guard import (
+    DEFAULT_BOOTSTRAP_PASSWORD as _DEFAULT_BOOTSTRAP_PASSWORD,
+    LOOPBACK_HOSTS as _LOOPBACK_HOSTS,
+    bootstrap_password_from_env as _bootstrap_password_from_env,
+    enforce_bootstrap_interlocks as _enforce_bootstrap_interlocks,
+    refuse_default_password_admins as _refuse_default_password_admins,
+    requires_explicit_password as _requires_explicit_password,
+)
 
 
 def _setup_path():
@@ -97,40 +93,6 @@ def _promote_superusers():
     return promoted
 
 
-def _refuse_default_password_admins(bind_host='127.0.0.1') -> None:
-    """Refuse to start while an *enabled* administrator still uses the built-in password.
-
-    The create-branch interlock in ``_ensure_bootstrap_admin`` only guards the
-    password it is about to set. A database that was first booted by the desktop
-    profile already contains an ``admin`` row built with
-    ``_DEFAULT_BOOTSTRAP_PASSWORD`` — that credential is public, so switching
-    the same database to the server profile used to start a network-reachable
-    superuser without ever hitting the interlock. Checked before the
-    "an administrator exists, nothing to do" early return for exactly that reason.
-
-    ``bind_host`` is only used in the refusal message: the scan fires whenever
-    ``_requires_explicit_password(bind_host)`` is true, which covers BOTH the
-    server profile and a desktop profile bound to a non-loopback host. Naming
-    the host (and the concrete ``manage.py changepassword`` recovery) keeps the
-    message truthful on either path (1.0 review A2 correction).
-    """
-    from django.contrib.auth import get_user_model
-    from django.db.models import Q
-
-    User = get_user_model()
-    admins = User.objects.filter(is_active=True).filter(
-        Q(role='administrator') | Q(is_superuser=True)
-    )
-    for admin in admins:
-        if admin.check_password(_DEFAULT_BOOTSTRAP_PASSWORD):
-            raise SystemExit(
-                f'[bootstrap] Refusing to start (bind {bind_host}): enabled '
-                f'administrator {admin.username!r} still uses the built-in '
-                f'default password. Run "manage.py changepassword '
-                f'{admin.username}" before starting again.'
-            )
-
-
 def _ensure_bootstrap_admin(bind_host='127.0.0.1'):
     """Make sure an active administrator exists without colliding on a username.
 
@@ -165,11 +127,12 @@ def _ensure_bootstrap_admin(bind_host='127.0.0.1'):
 
     User = get_user_model()
     requires_explicit = _requires_explicit_password(bind_host)
-    if requires_explicit:
-        # 顺序判据：必须跑在下面「已有启用管理员 → 直接返回」之前。桌面档首启建出来的
-        # 那个默认口令管理员本身就是「已有启用管理员」，写在早退之后等于永远不咬人
-        # （1.0 审查风险 A2；判据见 test_accounts_bootstrap_interlock）。
-        _refuse_default_password_admins(bind_host)
+    # 顺序判据：A2 扫描必须跑在下面「已有启用管理员 → 直接返回」之前。桌面档首启建出来的
+    # 那个默认口令管理员本身就是「已有启用管理员」，写在早退之后等于永远不咬人
+    # （1.0 审查风险 A2；判据见 test_accounts_bootstrap_interlock）。
+    # 「旗标/主机判据 → 扫描」这一步住在 bootstrap_guard 里，runserver 那条入口调的是
+    # 同一个函数（AUTH-6）；这里把已经算好的判据传进去，一次启动因此只读一遍 settings。
+    _enforce_bootstrap_interlocks(bind_host, requires_explicit)
 
     has_active_admin = User.objects.filter(is_active=True).filter(
         Q(role='administrator') | Q(is_superuser=True)
@@ -177,7 +140,7 @@ def _ensure_bootstrap_admin(bind_host='127.0.0.1'):
     if has_active_admin:
         return None
 
-    password = os.environ.get('LQDP_BOOTSTRAP_ADMIN_PASSWORD') or _DEFAULT_BOOTSTRAP_PASSWORD
+    password = _bootstrap_password_from_env()
     username = os.environ.get('LQDP_BOOTSTRAP_ADMIN_USER') or 'admin'
 
     existing = User.objects.filter(username=username).first()

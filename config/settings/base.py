@@ -86,6 +86,15 @@ INSTALLED_APPS = [
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
+    # ``apps.common`` 必须排在 ``django.contrib.staticfiles`` **之前**，这不是整理顺序：
+    # ``get_commands()`` 按 INSTALLED_APPS 逆序逐个覆盖同名命令，赢家是列表里最靠前那个带
+    # 该命令的 app。staticfiles 自带一份 runserver（--nostatic / --insecure / StaticFilesHandler），
+    # 所以 apps.common 排它后面时 ``apps/common/management/commands/runserver.py`` 那个影子类
+    # 永远不会被解析到 —— AUTH-6 的启动互锁就会静默失效。判据钉在
+    # ``test/backend/test_runserver_bootstrap_guard.RunserverCommandResolutionTests``。
+    # 移位对模板/静态解析是惰性的：实测没有任何 app 目录带 templates/ 或 static/（这两类
+    #  precedence 才会受列表顺序影响），本仓的前端产物走 STATICFILES_DIRS 与 DIRS 挂载。
+    'apps.common',
     'django.contrib.staticfiles',
     'rest_framework',
     'rest_framework_simplejwt',
@@ -96,7 +105,6 @@ INSTALLED_APPS = [
     'corsheaders',
     'django_filters',
     'drf_spectacular',
-    'apps.common',
     'apps.accounts',
     'apps.datafiles',
     'apps.analysis',
@@ -139,7 +147,10 @@ CORS_ALLOW_ALL_ORIGINS = True
 # packaged app loads and must be validated against a real installer build.
 # Mitigations that ARE in place: the backend binds 127.0.0.1 by default, and
 # ``standalone._bootstrap`` refuses a non-loopback bind with the default
-# credential. Residual risk: a malicious web page can still reach the loopback
+# credential. Since 2026-11-30 (AUTH-6) the same two checks also run on
+# ``manage.py runserver`` via ``apps/common/management/commands/runserver.py``, so
+# the non-packaged entry point cannot drift away from the packaged one.
+# Residual risk: a malicious web page can still reach the loopback
 # API -- it just cannot authenticate without a token.
 
 ROOT_URLCONF = 'config.urls'
