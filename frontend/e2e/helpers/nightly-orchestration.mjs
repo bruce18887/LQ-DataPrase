@@ -5,8 +5,9 @@
 //
 // 为什么非要搬出来（1.0 复审 G2/J13/J15）：原判据活在壳的顺序流程里，
 // 「漏看 T3 退出码」「锁的 existsSync→写 两步被并发穿过」「崩池轮按 rep.voidInfra 判而池写的是 verdict」
-// 三处都能悄悄跑绿，改一次顺序没人发现。2026-11-30 再加一条同族的：`--report-only` 按**文件名**判产物形状
-// ⇒ 产物改个名字就换一套解析器、退化成 `specs=0 不判 DEGRADED`（见 `detectReportShape`）。
+// 三处都能悄悄跑绿，改一次顺序没人发现。2026-11-30 再加两条同族的：`--report-only` 按**文件名**判产物形状
+// ⇒ 产物改个名字就换一套解析器、退化成 `specs=0 不判 DEGRADED`（见 `detectReportShape`）；
+// 以及形状认得出但零用例证据的产物同样被打印成"没毛病"（见 `describeEvidenceGap`）。
 
 // 退化阈值与 VOID 判据只在 nightly-gates.mjs 一份，这里不写第二个数。
 import { isVoided } from './nightly-gates.mjs'
@@ -119,6 +120,60 @@ export function describeReportShapes() {
   const one = (name, markers) =>
     `${name} = ${Object.entries(markers).map(([k, t]) => `${k}:${t}`).join(' + ')}`
   return [one('池 merged.json', MERGED_MARKERS), one('Playwright results.json', RESULTS_MARKERS)].join(' ｜ ')
+}
+
+/**
+ * Playwright `stats` 里代表「这条用例有过结局」的计数桶。`startTime / duration` 是**计时**字段，
+ * 一轮什么都没跑也照样非零，拿它们当证据就等于「什么都没判，却判成了有证据」。
+ * 这里只列字段名、不含任何阈值：本判据问的是「零 vs 非零」，「够不够多」仍只在 nightly-gates.mjs 判。
+ */
+export const STATS_COUNT_KEYS = ['expected', 'unexpected', 'flaky', 'skipped', 'orphaned']
+
+/** 套件树里的 spec 条目数 —— 与壳的 `parseReport()` 同口径（一条 file::title 记 1，递归 `suites`）。 */
+function countSpecEntries(suites) {
+  let n = 0
+  const walk = (node) => {
+    if (Array.isArray(node?.specs)) n += node.specs.length
+    for (const c of Array.isArray(node?.suites) ? node.suites : []) walk(c)
+  }
+  for (const s of Array.isArray(suites) ? suites : []) walk(s)
+  return n
+}
+
+/**
+ * 「形状认得出」与「这份产物带不带用例证据」是两个问题（2026-11-30 GATE-2 余项 ②）：
+ * 一份 `suites: []` + 一个 stats 对象的 Playwright 报告**合法地**判成 results，内容里却一条用例都没跑，
+ * 旧通路接着打印「specs=0 · 不判 DEGRADED · hard=0」并以 0 退出 —— 一条判据都没跑，输出与干净轮同形。
+ * 这与 unknown 是同一族「把这一维没判说成零违反」，区别只在形状这次是对的，所以 `detectReportShape` 拦不住。
+ *
+ * 池侧对同一形状早有地板（`pool-core.classifySlotHealth` 的 `specs === 0 ⇒ INFRA`、`planGuard` 的
+ * 「0 计划 = 没有计划」，理由原话是「一轮什么都没测不能算一次测量」），`--report-only` 这条通路没有 ⇒ 补在这里。
+ * **不复用那两个函数**：它们判的是池自己派生出来的**逐 slot 计数**（`{specs, unexpected, refusedCount}`），
+ * 这里判的是落盘产物的**原始树**（Playwright 的 `suites/stats`，或池 merged 顶层的 `specs`），输入不同；
+ * 而且判定核去依赖池内核，会把复盘通路绑死在池的演进上（池那份正被别的工作改动）。
+ *
+ * 返回 '' = 带证据；返回字符串 = 缺哪一样（给壳的拒判行用，别让操作者猜）。
+ *
+ * @param {unknown} json 已经 `JSON.parse` 过的产物（本函数不碰 fs）
+ * @param {'merged' | 'results' | 'unknown'} shape `detectReportShape()` 的结果
+ * @returns {string} '' = 有证据可判
+ */
+export function describeEvidenceGap(json, shape) {
+  if (json === null || typeof json !== 'object' || Array.isArray(json)) return '产物不是对象'
+  const j = /** @type {Record<string, any>} */ (json)
+  if (shape === 'merged') {
+    // 池恒定写 specs:number（见 MERGED_MARKERS），0 只出现在崩池轮/空跑轮 ⇒ 与 classifySlotHealth 同判
+    return Number.isFinite(j.specs) && j.specs > 0 ? '' : `specs=${JSON.stringify(j.specs)}`
+  }
+  if (shape !== 'results') return '形状未定' // unknown 由调用方先拒；在这里兜底等于把 unknown 读成"有证据"
+  if (countSpecEntries(j.suites) === 0) return '套件树里没有 spec 条目'
+  const counts = STATS_COUNT_KEYS.map((k) => (Number.isFinite(j.stats?.[k]) ? j.stats[k] : 0))
+  return counts.some((v) => v > 0) ? '' : `${STATS_COUNT_KEYS.join('/')} 全为 0`
+}
+
+/** 证据闸的布尔面（壳的分支用它）；缺哪一样由 `describeEvidenceGap()` 说给人看。 */
+export function hasCaseEvidence(json, shape) {
+  return describeEvidenceGap(json, shape) === ''
 }
 
 /** 锁文件的内容就是它的身份证：释放与回收都靠这行 token 判归属。 */

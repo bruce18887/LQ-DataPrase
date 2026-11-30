@@ -6,6 +6,8 @@
  *   node scripts/e2e_nightly.mjs              # 前置通过则跑，否则 SKIPPED（exit 0）
  *   node scripts/e2e_nightly.mjs --dry-run    # 只跑前置检查并打印计划
  *   node scripts/e2e_nightly.mjs --allow-dirty # 跳过「工作区必须干净」这一门
+ *   node scripts/e2e_nightly.mjs --report-only <产物路径>  # 只复盘既有产物；**路径是必填项**，
+ *                                                        # 缺了或写成旗标会拒判退非零，不会去跑一轮
  *
  * 硬约束（为什么这么设计见 docs/superpowers/specs/ 同名设计文档）：
  * - 杀进程 / git 写操作 / 改 docs/tasks/* 一律不做：本脚本会在无人值守时被独立
@@ -17,6 +19,9 @@
  * - --report-only 只读盘、同样什么都不写，但**产物形状按内容判**（`detectReportShape`）：认不出就打印
  *   「拒判」并以非零退出。悄悄退回某个默认解析器 = 把一场真有硬门槛的轮次读成「不判 DEGRADED · hard=0」
  *   （1.0 复审 J15 同族，旧写法按 `/merged.json` 文件名后缀判，产物改个名字就能关掉整条退化判据）。
+ *   这条旗标还有另两条同族的口子由本批关掉：**漏写路径就当旗标不存在**（旧入口找的是"旗标后面那个参数"，
+ *   缺了就整块跳过、直接落进真跑一轮）与**形状合法但零用例证据**（`suites:[]` 被打印成"没毛病"）。
+ *   两者现在都与「认不出形状」走同一族拒判：报清缺了什么 + `hard=-` + 非零退出，绝不落进真跑也不判绿。
  * - 结论由 nightlyResult() 定（判据在 frontend/e2e/helpers/nightly-orchestration.mjs，被 T2 钉住）：
  *   unit/T1/T3 三个退出码 + VOID + 硬门槛全都要参与，缺一项就是假绿。
  * - 收尾**必须**打印一行 `RESULT: <verdict> · unit=… t1=… t3=… hard=…`（判绿取末尾结论行，不取 `$?`），
@@ -39,8 +44,10 @@ import {
 // 本文件只剩 subprocess 与落盘，判据那份能被 vitest 钉住。
 // releaseLock 也要走它：释放只看 lockHeld 就直接 rm，证明的是"我拿过"，不是"现在还是我的"。
 // detectReportShape 同理：--report-only 拿什么形状当输入是判据，不是文件名的事（见那段注释）。
+// describeEvidenceGap/hasCaseEvidence 是它的另一半：形状认得出，不代表这份产物里有用例可判。
 import {
   acquireLock, nightlyResult, releaseLock, detectReportShape, describeReportShapes,
+  describeEvidenceGap, hasCaseEvidence,
 } from '../frontend/e2e/helpers/nightly-orchestration.mjs'
 // 端口基址只有一份来源：池用它分配，夜间轮用它探测占用（两处各写一遍必然漂，
 // 而漂了的后果是「探测永远说端口空闲」—— 见 portsBusy 的注释）。
@@ -97,9 +104,32 @@ function printConclusion(verdict, st = {}, note = '') {
 
 // 只复盘既有产物，不开浏览器：改阈值/改单价口径时用这条验证，
 // 不该为确认一个公式再花 40 分钟跑全量。
-const REPORT_ONLY = args.find((a, i) => args[i - 1] === '--report-only')
+//
+// 入口只看**旗标在不在**，不看它后面有没有跟东西（2026-11-30 GATE-2 余项 ①）。旧写法
+// `args.find((a, i) => args[i - 1] === '--report-only')` 找的是「旗标后面那个参数」：漏写路径时它求值成
+// undefined ⇒ 整个 if 块被跳过 ⇒ 直接落进真跑那一轮（扫端口、取锁、跑池 10–25min、往时间序列写行）。
+// 也就是说一条打错的自证命令就能在共享机器上起一场无人值守全量 —— 与本仓「门禁绝不多做被要求之外的事」
+// 正相反。红证（scratch 树实跑，仓库产物目录不在其 ROOT 下）：tasks/w1/gate2f-red-cli-nopath-scratch.txt
+// 打印的是 `SKIPPED: 端口被占用…` 并写出 latest.json/LATEST.md，exit 0 —— 它真的去走那一轮了。
+// 等号式 `--report-only=path` 一起认：本仓记过同族陷阱（`--files=` 的等号式不被识别 ⇒ 真起门禁），
+// 不认它就是把同一个坑留给下一次。
+const REPORT_ONLY = args.find((a) => a === '--report-only' || a.startsWith('--report-only='))
 if (REPORT_ONLY) {
-  const reportPath = path.resolve(REPORT_ONLY)
+  const rawPath = REPORT_ONLY.startsWith('--report-only=')
+    ? REPORT_ONLY.slice('--report-only='.length)
+    : args[args.indexOf(REPORT_ONLY) + 1]
+  if (!rawPath || rawPath.startsWith('-')) {
+    // 缺路径 ⇒ 拒判 + 非零，**绝不"当没这个旗标"落进真跑**。下一个参数是旗标时也拒（旧写法会把
+    // `--allow-dirty` 吞成文件名，报一句"文件不存在"，理由与事实不符）。
+    console.log('用法：node scripts/e2e_nightly.mjs --report-only <产物路径>'
+      + '（池的 merged.json 或 Playwright 的 results.json）')
+    console.log(`拒判：--report-only ${rawPath ? `后面跟的是另一个旗标「${rawPath}」，不是产物路径` : '没给产物路径'}`
+      + ' —— 缺路径就当复盘没被要求，会把一条打错的命令变成一场真跑（本轮就是来关它的）')
+    printConclusion('REPORT-ONLY', {}, '缺产物路径 ⇒ 一条判据都没跑（不是零违反），'
+      + '未取锁、未建产物目录、未起轮次，四档退出码未采 ⇒ 不判绿')
+    process.exit(1)
+  }
+  const reportPath = path.resolve(rawPath)
   const relPath = path.relative(ROOT, reportPath) || reportPath
   // 产物形状按**解析出来的内容**判，不按文件名后缀（1.0 复审 J15 同族）：旧写法
   // `reportPath.endsWith('/merged.json') ? parseMerged : parseReport` 让「给产物换个名字」这一只手就能
@@ -121,6 +151,18 @@ if (REPORT_ONLY) {
     console.log(`拒判：认不出 ${relPath} 的产物形状${readIssue ? `（${readIssue}）` : '（两侧判别字段都不齐）'}`
       + ` —— 只认 ${describeReportShapes()}`)
     printConclusion('REPORT-ONLY', {}, '形状认不出 ⇒ 一条判据都没跑（不是零违反），四档退出码未采 ⇒ 不判绿')
+    process.exit(1)
+  }
+  // 形状认得出 ≠ 这份产物带证据（2026-11-30 GATE-2 余项 ②）：`suites: []` + 一个 stats 对象会**正确地**
+  // 判成 results，然后旧通路打印「specs=0 · 不判 DEGRADED · hard=0」并退 0（红证 tasks/w1/gate2f-red-cli-empty-*.txt）。
+  // 判据是纯函数 hasCaseEvidence()/describeEvidenceGap()，与池侧 `specs === 0 ⇒ INFRA`（pool-core.classifySlotHealth）
+  // 和 `planGuard` 的 0 计划拒起同一条口径，只是这条通路此前没有那道地板。措辞刻意与 unknown 那条分开：
+  // unknown 的动作是「你拿错文件了」，零证据的动作是「这一轮池崩了 / 选择器一条没匹配到 ⇒ 重跑才是结论」。
+  if (!hasCaseEvidence(parsed, shape)) {
+    console.log(`拒判：${relPath} 形状=${shape} 但零用例证据（${describeEvidenceGap(parsed, shape)}）`
+      + ` —— 只认 ${describeReportShapes()}`)
+    printConclusion('REPORT-ONLY', {}, `形状=${shape} 但零用例证据 ⇒ 一条判据都没跑，不是零违反`
+      + '（崩池轮或选择器没匹配到用例 ⇒ 重跑才是结论），四档退出码未采 ⇒ 不判绿')
     process.exit(1)
   }
   const rep = shape === 'merged' ? parseMerged(reportPath) : parseReport(reportPath)
