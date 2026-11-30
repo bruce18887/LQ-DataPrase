@@ -61,7 +61,8 @@ test.describe('批次报表 /batch', { tag: ['@batch'] }, () => {
       .locator('.el-card__header', { hasText: '📊 阶段明细表' })
       .first()
       .locator('button')
-    if ((await detailHeaderBtn.textContent().catch(() => ''))?.includes('展开')) {
+    // 判据取 aria-expanded，不再读按钮文案（图标化后「展开」二字进了 aria-label）
+    if ((await detailHeaderBtn.getAttribute('aria-expanded')) === 'false') {
       await detailHeaderBtn.click()
     }
 

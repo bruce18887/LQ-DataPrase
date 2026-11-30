@@ -1,0 +1,189 @@
+/**
+ * T2：图标基础设施与全站复用组件状态字形的静态绊线（计划 2026-11-30 Task 1）。
+ *
+ * 层选 T2 而不是 T1/jsdom：判据全是「源码里那个字形还在不在、那个出口开没开」，
+ * 用 `fs` + 正则读文件就能钉死，不需要挂载组件（testing-gates §2；同族先例
+ * `adminUserFormWiring.spec.ts` 的 `codeOf`、`lineLimit.spec.ts` 的扫描器）。
+ * 形状断言之外的真实渲染由 e2e（收起/展开、关闭图表、删除排除规则）在 T3 兜。
+ *
+ * 为什么不只断「文件里没有那些字符」：`components/common/CpkBadge.vue:9-10` 的 JSDoc
+ * 正拿 `A✓ / B● / C◆ / D▼` 解释双编码，`ChartDock.vue` 的文件头注释写着 `⠿` 与 `×`。
+ * 那些是**说明**，不是 UI 出口（实测补充第 5 行原话）。整文件字符扫描会把它们一并判红，
+ * 于是下一位要么删掉有用的注释、要么给闸开豁免——两条都是坏结果。所以这里先把注释剥掉
+ * 再扫；`×` 另走「原文案片段」断言，因为 `SingleFileTable.vue:53` 的 `500 × 20` 是数学乘号，
+ * 剥完注释仍在，属审计 §1 注② 明确排除的那 15 个误报源。
+ *
+ * 跑：`cd frontend && npx vitest run test/unit/iconComponents.spec.ts`
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+const read = (rel: string) => {
+  const url = new URL(rel, import.meta.url)
+  if (!existsSync(url)) throw new Error(`缺少文件 ${rel}`)
+  return readFileSync(url, 'utf8')
+}
+
+/**
+ * 剥掉「不参与渲染」的部分：`<!-- -->`、`/* *\/`（含 JSDoc）、行首 `//`、`<style>` 区。
+ * `//` 只在行首或空白后才算注释——否则 `https://` 会被拦腰截断。
+ */
+function uiCodeOf(text: string): string {
+  return text
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<style[\s\S]*?<\/style>/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^\s*|[^:])\/\/[^\n]*/g, '$1')
+}
+
+/** Task 1 要清掉的状态字形（`×` 走片段断言，见文件头注）。 */
+const FAKE_GLYPHS = ['⛔', '▲', '▼', '✓', '●', '◆', '⠿', '🔴', '⚠️', 'ℹ️', '✅']
+
+const ICON_DIR = '../../src/components/icons/'
+const ICON_FILES = ['Grip.vue', 'TierMark.vue', 'CpkGauge.vue']
+
+describe('src/components/icons/ 三个自制图标（EP 无对等语义位）', () => {
+  it.each(ICON_FILES)('%s 存在且遵守 24 栅格 stroke 规范', (file) => {
+    const code = read(ICON_DIR + file)
+    for (const attr of [
+      'viewBox="0 0 24 24"',
+      'fill="none"',
+      'stroke="currentColor"',
+      'stroke-width="2"',
+      'aria-hidden="true"',
+    ]) {
+      expect(code, `${file} 缺 ${attr}`).toContain(attr)
+    }
+    // 双主题硬约束：除了 currentColor 不许出现任何字面色值
+    expect(code, `${file} 写死了颜色`).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
+    expect(code, `${file} 不许用 rgb/hsl 字面量`).not.toMatch(/\brgba?\(|\bhsla?\(/)
+  })
+
+  it('尺寸走 1em 出口，不新写 px（锚 WeightActionButton.vue:31-34 的既有做法）', () => {
+    for (const file of ICON_FILES) {
+      expect(read(ICON_DIR + file), `${file} 不该出现 px 字号`).not.toMatch(/\d+px/)
+    }
+  })
+
+  it('TierMark 一个 shape prop 收 5 种档位标记，不拆成 5 个文件', () => {
+    const code = read(ICON_DIR + 'TierMark.vue')
+    expect(code).toMatch(/defineProps/)
+    for (const shape of ['circle', 'diamond', 'tri-up', 'tri-down', 'check']) {
+      expect(code, `TierMark 缺 shape '${shape}'`).toContain(`'${shape}'`)
+    }
+    // Task 3 的 CPK 档位图例是在 render 函数里 h() 出来的：形状必须是 **prop**
+    // （defineProps 声明的 shape），不能只靠插槽或 class，否则 `h(TierMark, { shape })` 挂不上。
+    expect(code, 'TierMark 的 shape 必须是 defineProps 声明的 prop').toContain('defineProps<')
+    expect(code, 'shape 的类型是导出的 TierShape union（消费方共用，不重抄）').toMatch(
+      /\bshape\??\s*:\s*TierShape/,
+    )
+    expect(code, 'TierShape 必须 export，三处消费方共用同一个 union').toContain(
+      'export type TierShape',
+    )
+  })
+
+  it('Grip 画 2×3 共 6 颗圆点（布莱尔 ⠿ 的替身，点数即握柄识别度）', () => {
+    const code = read(ICON_DIR + 'Grip.vue')
+    expect((code.match(/<circle/g) || []).length, 'Grip 应该是 6 颗点').toBe(6)
+  })
+})
+
+describe('共享组件的假状态字形换成真 SVG', () => {
+  const targets = [
+    '../../src/components/common/ErrorBanner.vue',
+    '../../src/components/common/CircularProgress.vue',
+    '../../src/components/common/CpkBadge.vue',
+    '../../src/components/common/YieldBadge.vue',
+    '../../src/pages/dashboard/components/AlertBanner.vue',
+    '../../src/pages/dashboard/components/batch/QaValidationBar.vue',
+    '../../src/pages/analysis/components/ChartPanel.vue',
+    '../../src/pages/analysis/components/ChartDock.vue',
+  ]
+  it.each(targets)('%s 剥掉注释后不再含假字形', (rel) => {
+    const code = uiCodeOf(read(rel))
+    for (const glyph of FAKE_GLYPHS) {
+      expect(code, `${rel} 仍留着 ${glyph}`).not.toContain(glyph)
+    }
+  })
+
+  const fragments: [string, string[]][] = [
+    ['../../src/components/common/CollapsibleSection.vue', ['收起 ▲', '展开 ▼']],
+    ['../../src/pages/data/components/SingleFileTable.vue', ["'✓ 当前'", '✓']],
+    ['../../src/pages/analysis/components/ExclusionRulesPanel.vue', ['>×<']],
+    ['../../src/pages/analysis/components/ChartPanel.vue', ['>⠿<', '>×<']],
+    ['../../src/pages/analysis/components/ChartDock.vue', ['拖 ⠿']],
+  ]
+  it.each(fragments)('%s 的原文案片段已消失', (rel, olds) => {
+    const code = uiCodeOf(read(rel))
+    for (const old of olds) expect(code, `${rel} 仍在渲染「${old}」`).not.toContain(old)
+  })
+
+  it('CpkBadge / YieldBadge 经 TierMark 出口画档位（三处共用出口的前两支）', () => {
+    for (const rel of [
+      '../../src/components/common/CpkBadge.vue',
+      '../../src/components/common/YieldBadge.vue',
+    ]) {
+      const code = read(rel)
+      expect(code, `${rel} 没走 <TierMark`).toContain('<TierMark')
+      // 本仓没有配 `@` 别名（vite.config.ts / tsconfig 都查过），图标一律相对路径 import
+      expect(code, `${rel} 没 import TierMark`).toContain('icons/TierMark.vue')
+    }
+  })
+
+  it('被换掉的图标一律 currentColor 语义：EP 件按名 import，不全局注册', () => {
+    const banner = read('../../src/pages/dashboard/components/AlertBanner.vue')
+    for (const name of ['CircleCloseFilled', 'WarnTriangleFilled', 'InfoFilled']) {
+      expect(banner, `AlertBanner 缺 ${name}`).toContain(name)
+    }
+    expect(banner).toContain('@element-plus/icons-vue')
+    const qa = read('../../src/pages/dashboard/components/batch/QaValidationBar.vue')
+    for (const name of ['CircleCheckFilled', 'WarnTriangleFilled']) {
+      expect(qa, `QaValidationBar 缺 ${name}`).toContain(name)
+    }
+    const err = read('../../src/components/common/ErrorBanner.vue')
+    expect(err).toContain('CircleCloseFilled')
+    const prog = read('../../src/components/common/CircularProgress.vue')
+    expect(prog, 'CircularProgress 完成态应换成 Check').toContain('Check')
+    const single = read('../../src/pages/data/components/SingleFileTable.vue')
+    expect(single, "SingleFileTable 应换成 CircleCheck 并保留「当前」").toContain('CircleCheck')
+    expect(single).toContain('当前')
+    const panel = read('../../src/pages/analysis/components/ChartPanel.vue')
+    expect(panel, 'ChartPanel 握柄应换成 <Grip />').toContain('<Grip')
+    expect(panel).toContain('components/icons/Grip.vue')
+    expect(panel, 'ChartPanel 关闭钮应换成 Close').toContain('Close')
+  })
+})
+
+describe('向后兼容与不越界', () => {
+  it('CollapsibleSection 收起/展开按钮仍带 aria-label，aria-expanded 不动', () => {
+    const code = read('../../src/components/common/CollapsibleSection.vue')
+    const header = code.match(/<button[\s\S]*?>/)?.[0] ?? ''
+    expect(header, 'cs-header 按钮丢了 aria-label').toContain('aria-label')
+    expect(header).toContain('aria-expanded')
+    // 文案移入 aria-label 与 title（tooltip），按名断言才不会随视觉删字而失效
+    expect(header).toContain('title')
+    expect(header, '收起/展开文案要进可访问名').toMatch(/open\s*\?\s*'收起'\s*:\s*'展开'/)
+  })
+
+  it('title 字符串 prop 仍是主口径（Task 3 之前的调用点一律照旧渲染）', () => {
+    const code = read('../../src/components/common/CollapsibleSection.vue')
+    expect(code, 'title 仍是必填字符串 prop，未改的调用点不能变哑').toMatch(
+      /title:\s*string/,
+    )
+    expect(code, 'title 仍要落到 cs-title 的默认渲染').toContain('{{ title }}')
+  })
+
+  it('给 Task 3 开好 #title 出口（字符串属性装不下组件）', () => {
+    const code = read('../../src/components/common/CollapsibleSection.vue')
+    expect(code, '缺 #title 插槽出口').toMatch(/<slot\s+name=["']title["']/)
+  })
+
+  it('ChartPanel:36 的 ⤢/⤡ 由 Task 9 处理，本批一字不动（2026-09-06 定稿字形）', () => {
+    const code = read('../../src/pages/analysis/components/ChartPanel.vue')
+    expect(code).toContain("{{ maximized ? '⤡' : '⤢' }}")
+  })
+
+  it('Topbar 的 › 是排版分隔符，不是图标', () => {
+    expect(read('../../src/components/layout/Topbar.vue')).toContain('›')
+  })
+})

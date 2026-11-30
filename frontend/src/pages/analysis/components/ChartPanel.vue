@@ -22,7 +22,7 @@
         title="按住拖拽以重新排列图表"
         @pointerdown="onGripDown"
         @keydown="onGripKey"
-      >⠿</span>
+      ><Grip /></span>
       <span class="chart-h__title" :class="{ 'subset-panel__title': subsetId != null }">{{ title }}</span>
       <span class="chart-h__grow" />
       <!-- controls 在 grow 之后 = 标题栏右上角（齿轮设置 / 箱线图控件） -->
@@ -41,7 +41,7 @@
         :title="subsetId != null ? '关闭子集面板' : '关闭'"
         :aria-label="subsetId != null ? '关闭子集面板' : '关闭图表'"
         @click="emit('close')"
-      >×</button>
+      ><el-icon aria-hidden="true"><Close /></el-icon></button>
     </div>
     <div class="chart-b"><slot /></div>
   </div>
@@ -49,6 +49,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { Close } from '@element-plus/icons-vue'
+import Grip from '../../../components/icons/Grip.vue'
 import type { DockKey } from '../composables/useChartDock'
 
 const props = withDefaults(defineProps<{
@@ -129,7 +131,9 @@ function onGripKey(ev: KeyboardEvent) {
 }
 .chart-h__grip {
   cursor: grab;
-  color: var(--text-3, #9ca3af);
+  /* --text-3 在白底实测 2.54:1（lessons.md:642 记的第三次复发），换成吃 currentColor
+     的细描边 SVG 后更吃不住，按 Global Constraints 6 走 --text-2（两主题都有定义）。 */
+  color: var(--text-2);
   padding: 0 4px;
   font-size: var(--p-fs-base);
   line-height: 1;
@@ -141,7 +145,7 @@ function onGripKey(ev: KeyboardEvent) {
 .chart-h__controls { display: inline-flex; align-items: center; gap: 8px; margin-left: 4px; }
 .chart-h__grow { flex: 1; }
 .chart-h__btn {
-  border: 0; background: transparent; cursor: pointer; color: var(--text-3, #9ca3af);
+  border: 0; background: transparent; cursor: pointer; color: var(--text-2);
   font-size: var(--p-fs-base); line-height: 1; padding: 2px 6px; border-radius: 3px;
 }
 .chart-h__btn:hover { color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, transparent); }

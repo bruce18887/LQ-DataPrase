@@ -9,7 +9,7 @@
     data-testid="qa-banner"
   >
     <div class="banner-head" role="button" tabindex="0" @click="open = !open" @keydown.enter="open = !open">
-      <span class="b-icon">{{ tone === 'success' ? '✅' : '⚠️' }}</span>
+      <el-icon class="b-icon" aria-hidden="true"><component :is="icon" /></el-icon>
       <span class="b-title">{{ title }}</span>
       <span class="b-toggle">{{ open ? '收起明细' : '展开明细' }} <span class="b-caret">{{ open ? '▴' : '▾' }}</span></span>
     </div>
@@ -24,6 +24,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import { CircleCheckFilled, WarnTriangleFilled } from '@element-plus/icons-vue'
 
 const props = defineProps<{
   checks: { check: string; expected: string; actual: string; status: string }[]
@@ -40,6 +41,9 @@ const passCount = computed(() => props.checks.filter(isOk).length)
 const tone = computed<'success' | 'warning'>(() =>
   passCount.value === props.checks.length ? 'success' : 'warning'
 )
+
+// 通过/差异两支图标（组件对象走 `<component :is>`，同 AlertBanner）
+const icon = computed(() => (tone.value === 'success' ? CircleCheckFilled : WarnTriangleFilled))
 
 const title = computed(() =>
   tone.value === 'success'
@@ -75,8 +79,9 @@ const title = computed(() =>
   font-weight: 700;
   font-size: var(--p-fs-small);
 }
-.qa-banner--success .b-title { color: var(--success); }
-.qa-banner--warning .b-title { color: var(--warn); }
+/* 图标化后语义色靠 currentColor 继承，级别色同时打到 b-title 与 b-icon（只用 token） */
+.qa-banner--success .b-title, .qa-banner--success .b-icon { color: var(--success); }
+.qa-banner--warning .b-title, .qa-banner--warning .b-icon { color: var(--warn); }
 
 .b-toggle {
   margin-left: auto;

@@ -9,7 +9,7 @@
 <template>
   <div class="chart-dock" :class="{ 'is-dragging': !!drag }">
     <div class="chart-dock__bar">
-      <span class="chart-dock__hint">拖 ⠿ 手柄重排图表 · 拖分隔条改单图高宽 · 拖底部横条改整体高度（双击复原）</span>
+      <span class="chart-dock__hint">拖动手柄可重排图表 · 拖分隔条改单图高宽 · 拖底部横条改整体高度（双击复原）</span>
       <span class="chart-dock__spacer" />
       <el-button size="small" text bg @click="onReset">重置布局</el-button>
     </div>

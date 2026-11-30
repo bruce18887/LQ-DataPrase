@@ -18,9 +18,36 @@ import Card from '@/components/common/Card.vue'
 import { Search } from '@element-plus/icons-vue'   // 图标同理：谁用谁 import
 ```
 
-入口不再全局注册 EP 图标——`main.ts` 里那个把该包 586 个导出注册成全局组件的循环已删
+入口不再全局注册 EP 图标——`main.ts` 里那个把该包 293 个导出注册成全局组件的循环已删
 （实测 37 个用 `<el-icon>` 的 `.vue` 逐个自带显式 import，模板里 6 处 `<component :is>`
 传的都是组件对象，0 处依赖全局图标名）。
+
+**导出数是 293，别再抄成 586**（上一版本文件写的 586 是照抄别处的数字；2026-11-30 实测：
+`node -e "import('@element-plus/icons-vue').then(m=>console.log(Object.keys(m).length))"`
+在 `@element-plus/icons-vue@2.3.2` 上得 293）。
+
+## 自制图标在 `../icons/`（EP 无对等语义位才自制）
+
+`@element-plus/icons-vue` 覆盖不到的语义才自己画，落在
+[`frontend/src/components/icons/`](../icons/)，PascalCase 单文件，**同样谁用谁 import、
+同样不做 barrel**（本文件上面那节讲的桶文件教训对图标目录同样成立）：
+
+```typescript
+import Grip from '../icons/Grip.vue'
+import TierMark, { type TierShape } from '../icons/TierMark.vue'
+```
+
+统一规范（对齐 `pages/weight/` 那套已定稿的内联 SVG）：
+`viewBox="0 0 24 24"` + `fill="none"` + `stroke="currentColor"` + `stroke-width="2"`
++ `stroke-linecap/linejoin="round"` + `aria-hidden="true"`。三条不许破：
+
+- **一律 `currentColor`**，组件内不写字面色值——light/night 两套主题由调用方的
+  `color` 决定，写死色就是主题化的洞（规则见 `docs/reference/ui-design-guide.md`）。
+- **尺寸吃字号**（`width/height: 1em`），别在图标里写 px；要收尺寸由调用方的 CSS 收。
+- **档位/状态类标记只画形状，不带颜色**：颜色是调用方（徽标/图例）的语义色职责。
+
+判据由 `test/unit/iconComponents.spec.ts`（T2）钉着：规范属性、形状 union、
+以及「原来那些 `⛔ ▲ ▼ ✓ ● ◆ × ⠿ 🔴 ⚠️ ℹ️ ✅` 假字形不许复活」。
 
 ## 主题
 

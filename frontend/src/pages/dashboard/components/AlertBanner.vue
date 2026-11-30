@@ -8,7 +8,7 @@
     data-testid="alert-banner"
   >
     <div class="banner-head" role="button" tabindex="0" @click="open = !open" @keydown.enter="open = !open">
-      <span class="b-icon">{{ icon }}</span>
+      <el-icon class="b-icon" aria-hidden="true"><component :is="icon" /></el-icon>
       <span class="b-title">{{ summaryTitle }}</span>
       <span class="b-toggle">{{ open ? '收起明细' : '展开明细' }} <span class="b-caret">{{ open ? '▴' : '▾' }}</span></span>
     </div>
@@ -24,6 +24,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import { CircleCloseFilled, InfoFilled, WarnTriangleFilled } from '@element-plus/icons-vue'
 
 const props = defineProps<{
   alerts: any[]
@@ -38,7 +39,15 @@ const topLevel = computed<'error' | 'warning' | 'info'>(() => {
   return 'info'
 })
 
-const icon = computed(() => (topLevel.value === 'error' ? '🔴' : topLevel.value === 'warning' ? '⚠️' : 'ℹ️'))
+// 级别 → 图标（error 用 CircleCloseFilled 与 ErrorBanner 同形；⚠/ℹ 走 EP 对等位）。
+// 三支都是组件对象，模板里 `<component :is>` 挂上去吃 currentColor（同 Sidebar 的写法）。
+const icon = computed(() =>
+  topLevel.value === 'error'
+    ? CircleCloseFilled
+    : topLevel.value === 'warning'
+      ? WarnTriangleFilled
+      : InfoFilled,
+)
 
 const summaryTitle = computed(() => {
   const total = props.alerts.length
@@ -78,9 +87,11 @@ const summaryTitle = computed(() => {
   font-weight: 700;
   font-size: var(--p-fs-small);
 }
-.alert-banner--warning .b-title { color: var(--warn); }
-.alert-banner--error .b-title { color: var(--error); }
-.alert-banner--info .b-title { color: var(--info); }
+/* 图标化后语义色要跟着走：原先 🔴/⚠️/ℹ️ 自带颜色，换成 SVG 后靠 currentColor 继承，
+   所以把级别色同时打到 b-title 与 b-icon 上（仍只用语义 token，两主题都由 design-tokens 供）。 */
+.alert-banner--warning .b-title, .alert-banner--warning .b-icon { color: var(--warn); }
+.alert-banner--error .b-title, .alert-banner--error .b-icon { color: var(--error); }
+.alert-banner--info .b-title, .alert-banner--info .b-icon { color: var(--info); }
 
 .b-toggle {
   margin-left: auto;

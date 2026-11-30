@@ -11,7 +11,8 @@ import { gotoApp } from '../helpers/nav'
  *  - Dashboard「📦 批次良率」tab（.batch-yield-tab）→ BatchYieldTab
  *  - StageFilterBar.vue：.stage-chip 胶囊（全部 + 各 stage：名/良率%/总数），点击全局过滤
  *  - PhaseSummaryTree.vue：.el-card「📋 阶段汇总」内 el-table 树形（stage 父行 → 版本子行）
- *  - CollapsibleSection.vue：.el-card__header 内 button（「展开 ▼/收起 ▲」），body v-if
+ *  - CollapsibleSection.vue：.el-card__header 内 button（caret 图标 + aria-expanded，
+ *    「展开/收起」文案在 aria-label 里），body v-if
  *  - 「📊 阶段明细表」卡：phases 表（阶段列 fixed → 主表体 td.el-table-fixed-column--left）
  *
  * API：
@@ -136,7 +137,8 @@ test.describe('批次阶段解析 UI（胶囊过滤/树形汇总/回退）', { t
         .locator('.el-card__header', { hasText: '📊 阶段明细表' })
         .first()
         .locator('button')
-      if ((await detailBtn.textContent())?.includes('展开')) {
+      // 判据取 aria-expanded，不再读按钮文案（图标化后「展开」二字进了 aria-label）
+      if ((await detailBtn.getAttribute('aria-expanded')) === 'false') {
         await detailBtn.click()
       }
       const phaseTable = page
@@ -183,7 +185,8 @@ test.describe('批次阶段解析 UI（胶囊过滤/树形汇总/回退）', { t
       // ── 7.7 Bin 分布卡：Site 良率 GAP pills / Bin×Site / UPH 均按「所选单阶段」显示 ──
       const binHeader = page.locator('.el-card__header', { hasText: '📋 Bin 分布' }).first()
       const binToggle = binHeader.locator('button')
-      if ((await binToggle.textContent())?.includes('展开')) {
+      // 判据取 aria-expanded，不再读按钮文案（图标化后「展开」二字进了 aria-label）
+      if ((await binToggle.getAttribute('aria-expanded')) === 'false') {
         await binToggle.click()
       }
       // 阶段过滤为 UIS（1 个文件，选择器必选 UIS1.0）：记录 Bin×Site 单文件 Total

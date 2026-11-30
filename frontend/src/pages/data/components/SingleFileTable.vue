@@ -124,7 +124,10 @@
             type="primary"
             @click="emit('file-selected', row.id)"
           >
-            {{ row.id === activeFileId ? '✓ 当前' : '浏览数据' }}
+            <template v-if="row.id === activeFileId">
+              <el-icon aria-hidden="true"><CircleCheck /></el-icon> 当前
+            </template>
+            <template v-else>浏览数据</template>
           </el-button>
           <el-button
             size="small"
@@ -155,7 +158,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Plus, Delete } from '@element-plus/icons-vue'
+import { CircleCheck, Delete, Plus } from '@element-plus/icons-vue'
 import type { DataFile } from '../../../types'
 import { truncateMiddle } from '../../../utils/format'
 import { useTagEditing } from '../composables/useTagEditing'

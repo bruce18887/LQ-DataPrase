@@ -32,19 +32,15 @@ async function waitBatchYieldCharts(page: import('@playwright/test').Page, timeo
 }
 
 /**
- * 展开 CollapsibleSection 折叠卡（标题含 title 文本、按钮文案为「展开 ▼」时点击）。
- * 幂等：已展开（文案为「收起 ▲」）时跳过。
+ * 展开 CollapsibleSection 折叠卡（幂等：已展开则跳过）。
+ * 判据取 aria-expanded，不读按钮文案 —— 2026-11-30 图标化把「收起/展开」从可见
+ * 文本移进了 aria-label，`textContent()` 从此恒空，旧的 includes('展开') 不会红、
+ * 只会永远不点，把这条前置变成静默空转。
  */
 async function expandCollapsedSection(page: import('@playwright/test').Page, title: string) {
-  const btn = page
-    .locator('.el-card__header', { hasText: title })
-    .first()
-    .locator('button')
+  const btn = page.locator('.el-card__header', { hasText: title }).first().locator('button')
   if (await btn.isVisible().catch(() => false)) {
-    const text = (await btn.textContent()) || ''
-    if (text.includes('展开')) {
-      await btn.click()
-    }
+    if ((await btn.getAttribute('aria-expanded')) === 'false') await btn.click()
   }
 }
 
