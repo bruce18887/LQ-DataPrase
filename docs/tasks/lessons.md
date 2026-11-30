@@ -1346,3 +1346,7 @@
   写 `r.method()` 会 TypeError。
 - **测试坑三**：验证「点级高亮」的框必须**不包含**同 serial 的低值点（本次 y 下边界 0.45 会把 y=1.0 也框进去，
   收到 4 点是框内命中而非 bug）；把下边界收窄到 0.30 才测出整列展开。
+- **测试坑四**：在临时 worktree 里跑全量池，若没把仓库根 `Data/` 联进来，`batch/data/exports/settings` 会成片
+  `ENOENT ... Data/SampleData/...` 假红（本次 7 个真红全是这个）；先
+  `New-Item -ItemType Junction -Path <worktree>\Data -Target <main>\Data`，**删 worktree 前先 `rmdir` 这个联接**
+  （别让 `git worktree remove` 顺联接删掉主仓 714MB 私有种子）。
