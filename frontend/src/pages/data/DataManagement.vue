@@ -11,7 +11,7 @@
           :class="['tab-btn', { active: activeTab === tab.key }]"
           @click="selectTab(tab.key)"
         >
-          <span class="tab-icon">{{ tab.icon }}</span>
+          <el-icon class="tab-icon" aria-hidden="true"><component :is="tab.icon" /></el-icon>
           <span class="tab-label">{{ tab.label }}</span>
           <span v-if="tab.key === 'files' && fileTotal" class="tab-badge">{{ fileTotal }}</span>
           <span v-if="tab.key === 'batch' && batchTotal" class="tab-badge">{{ batchTotal }}</span>
@@ -119,6 +119,7 @@
 import { ref, shallowRef, computed, onActivated, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { List, Box, Search, Download, Folder, Histogram, Memo } from '@element-plus/icons-vue'
 import api from '../../api'
 import { useFilesStore } from '../../stores/files'
 import { useAnalysisStore } from '../../stores/analysis'
@@ -244,14 +245,17 @@ function selectTab(key: string) {
   activeTab.value = key
 }
 
+// 页签图标走 Sidebar 同款范式（Global Constraint 4）：数组存组件、渲染点 `<component :is>`。
+// 旧写法 `icon: '📋'` 是字符串，装不下组件（实测补充第 1 行）；图标位 aria-hidden，
+// 可访问名由 .tab-label 的纯中文正文承担，e2e 的按名断言不带图标名。
 const tabs = [
-  { key: 'files', label: '文件列表', icon: '📋' },
-  { key: 'batch', label: '组合管理', icon: '📦' },
-  { key: 'view', label: '查看数据', icon: '🔍' },
-  { key: 'export', label: '导出工具', icon: '📥' },
-  { key: 'compare', label: '文件对比', icon: '📁' },
-  { key: 'gage', label: 'Gage Summary', icon: '📊' },
-  { key: 'buyoff', label: 'Buyoff Form', icon: '📝' },
+  { key: 'files', label: '文件列表', icon: List },
+  { key: 'batch', label: '组合管理', icon: Box },
+  { key: 'view', label: '查看数据', icon: Search },
+  { key: 'export', label: '导出工具', icon: Download },
+  { key: 'compare', label: '文件对比', icon: Folder },
+  { key: 'gage', label: 'Gage Summary', icon: Histogram },
+  { key: 'buyoff', label: 'Buyoff Form', icon: Memo },
 ]
 
 async function loadFiles() {
@@ -468,6 +472,16 @@ onActivated(loadFiles)
 
 .tab-icon {
   font-size: var(--p-fs-base);
+  /* 页签正文是 --text-3（浅色底 2.54:1，2026-11-29 实测），emoji 位图不吃色看不出来，
+     换成吃 currentColor 的 SVG 后会一起淡下去，故图标位单独提到 --text-2
+     （Global Constraint 6，与 Sidebar .menu-icon 同一口径）。间距不新写规则：
+     .tab-btn 本就是 gap: 6px，全站那条 .el-tabs__item .el-icon 出口留给 el-tabs 用。 */
+  color: var(--text-2);
+}
+
+/* 激活态图标跟正文一起转品牌色，否则停在 --text-2 上看不出选中（双主题同一出口） */
+.tab-btn.active .tab-icon {
+  color: var(--brand);
 }
 
 .tab-badge {

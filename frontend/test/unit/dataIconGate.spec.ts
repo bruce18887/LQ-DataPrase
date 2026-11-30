@@ -103,6 +103,30 @@ function epNamedImports(code: string): string[] | null {
   return all.flatMap((m) => m[1].split(',').map((s) => s.trim()).filter(Boolean))
 }
 
+/**
+ * 某文件 `<style>` 区的**规则**文本（CSS 注释剥掉）。判「有没有这条规则」时必须用它：
+ * 指路注释里提到某个选择器名或色值，会让裸字符串判据自己咬自己。
+ */
+function styleOf(rel: string): string {
+  return (read(rel).match(/<style[\s\S]*?<\/style>/g)?.join('\n') ?? '').replace(
+    /\/\*[\s\S]*?\*\//g,
+    '',
+  )
+}
+
+/**
+ * 取一条 CSS 规则里 `color: var(--text…)` 的**强弱序号**（序号越小对比越高）：
+ * `design-tokens.css:63` light 实测 `--text` slate-800 > `--text-2` slate-500 > `--text-3`
+ * slate-400，`:107` night 同序；无后缀的 `--text` 记 1。没有该形状的声明返回 null——
+ * 硬编码色值不算走 token。判据要的是**关系**而不是某个字面值（Task 3 评审 M-2 同源：
+ * 钉死 `--text-3` 会让「按 2026-11-29 教训把它提到 --text-2」这个正确下一步红在错误的理由上）。
+ */
+function textTier(rule: string): number | null {
+  const m = /(?<![-\w])color:\s*var\(--text(?:-(\d+))?\)/.exec(rule)
+  if (!m) return null
+  return m[1] ? Number(m[1]) : 1
+}
+
 const BATCH = '../../src/pages/data/components/BatchDataTab.vue'
 const TOOLBAR = '../../src/pages/data/components/FileListToolbar.vue'
 const FILETABLE = '../../src/pages/data/components/FileListTable.vue'
@@ -120,9 +144,10 @@ const RANGE = '../../src/pages/analysis/components/RangeComparisonTable.vue'
 const SITE = '../../src/pages/analysis/components/SiteStatsTable.vue'
 const QQ = '../../src/pages/analysis/components/QQPlotStatsTable.vue'
 const BOX = '../../src/pages/analysis/components/distribution/BoxPlotStatsTable.vue'
+const DMGT = '../../src/pages/data/DataManagement.vue'
 
 const TARGETS = [BATCH, TOOLBAR, FILETABLE, BANNER, DIRCARD, CORRS, ACTIONS, EMPTY, GAGE, BUYOFF,
-  CHARTCFG, EXPORTTAB, CONFIGPANEL, RANGE, SITE, QQ, BOX] as const
+  CHARTCFG, EXPORTTAB, CONFIGPANEL, RANGE, SITE, QQ, BOX, DMGT] as const
 
 /** 卡头/区块标题站点：块正文含 label ⇒ 块内必须有该图标（第 5 列是块标签名，默认 div） */
 const HEAD_SITES: ReadonlyArray<readonly [string, string, string, string, string?]> = [
@@ -312,6 +337,7 @@ describe('图标按名 import，不写空判据', () => {
     [SITE]: ['Position'],
     [QQ]: ['TrendCharts'],
     [BOX]: ['Histogram'],
+    [DMGT]: ['List', 'Box', 'Search', 'Download', 'Folder', 'Histogram', 'Memo'],
   }
   for (const [rel, icons] of Object.entries(REQUIRED)) {
     it(`${rel.split('/').pop()} 具名 import 了 ${icons.join('/')}`, () => {
@@ -322,10 +348,100 @@ describe('图标按名 import，不写空判据', () => {
   }
 })
 
+/**
+ * Task 5：DataManagement 的七个页签。这里是**自定义 `<button role="tab">` + v-for**，
+ * 不是 `el-tab-pane`，所以走 Sidebar 范式（Global Constraint 4 的导航/页签那一支）：
+ * 数组里存 `icon: Component`，渲染点 `<component :is="tab.icon" />`。
+ *
+ * **与 `settingsIconGate.spec.ts:55`「间接引用不放过」的口径差异（刻意，附理由）**：
+ * 那份闸钉的是 `el-tab-pane` 的逐 pane `<template #label>`——每块自己那份必须写着图标名。
+ * 本页签是 v-for 出来的，渲染点只可能有一处间接引用；配对责任因此落在**数组条目**上，
+ * 下面 `TABS` 那条按 key 逐个钉 `label` + `icon`，错位照样红（七个 key 七条独立判据，
+ * 不是 `toBeGreaterThan(0)`）。渲染点则单独钉形状。
+ */
+const TABS: ReadonlyArray<readonly [string, string, string]> = [
+  ['files', '文件列表', 'List'],
+  ['batch', '组合管理', 'Box'],
+  ['view', '查看数据', 'Search'],
+  ['export', '导出工具', 'Download'],
+  ['compare', '文件对比', 'Folder'],
+  ['gage', 'Gage Summary', 'Histogram'],
+  ['buyoff', 'Buyoff Form', 'Memo'],
+]
+
+describe('DataManagement 页签：icon 进数组，渲染点走 <component :is>', () => {
+  const code = () => uiCodeOf(read(DMGT))
+
+  for (const [key, label, icon] of TABS) {
+    it(`tabs 里 ${key} 这一条是 label='${label}' + icon=${icon}`, () => {
+      const entry = new RegExp(
+        `\\{\\s*key:\\s*'${key}',\\s*label:\\s*'${label}',\\s*icon:\\s*${icon}\\s*\\}`,
+      )
+      expect(entry.test(code()), `「${label}」页签的 icon 不是 ${icon}（或条目形状被改）`).toBe(true)
+    })
+  }
+
+  it('七条页签定义齐全且没有 emoji 字符串（少一条就是整块被删，不是被改造）', () => {
+    const defs = [...code().matchAll(/\{\s*key:\s*'(\w+)',\s*label:\s*'([^']*)',\s*icon:\s*([^,}]+)[^}]*\}/g)]
+    expect(defs.map((m) => m[1])).toEqual(TABS.map((t) => t[0]))
+    for (const m of defs) {
+      expect(BAD_GLYPH.test(m[2]), `页签 ${m[1]} 的 label 里还挂着假字形 ${m[2]}`).toBe(false)
+      expect(m[3].trim()).toMatch(/^[A-Z][A-Za-z]+$/)
+    }
+  })
+
+  it('渲染点是 <component :is="tab.icon">，不再有 {{ tab.icon }} 插值', () => {
+    const c = code()
+    expect(c, '渲染点仍把 tab.icon 当文本插值输出').not.toContain('{{ tab.icon }}')
+    const btn = /<button\b[\s\S]*?role="tab"[\s\S]*?<\/button>/.exec(c)
+    expect(btn, '找不到 role="tab" 那颗页签按钮').not.toBeNull()
+    expect(btn![0]).toMatch(/<component\b[^>]*:is="tab\.icon"/)
+  })
+
+  it('图标位吃 aria-hidden，页签可访问名只剩中文正文', () => {
+    const btn = /<button\b[\s\S]*?role="tab"[\s\S]*?<\/button>/.exec(code())![0]
+    const slot = /<el-icon\b[^>]*>[\s\S]*?<\/el-icon>/.exec(btn)
+    expect(slot, '页签图标位不再是 el-icon 出口').not.toBeNull()
+    expect(slot![0]).toMatch(/aria-hidden="true"/)
+    expect(btn).toMatch(/class="tab-label"[^>]*>\{\{ tab\.label \}\}/)
+  })
+
+  it('七支图标全部具名 import，不走全局注册', () => {
+    const names = epNamedImports(code())
+    expect(names, 'DataManagement 没有任何 @element-plus/icons-vue 具名 import').not.toBeNull()
+    for (const [, , icon] of TABS) expect(names!, `没 import ${icon}`).toContain(icon)
+  })
+
+  it('页签间距不新抄一份（全站唯一出口在 utilities.css:275）', () => {
+    // lessons R4「同一份信息写两处必然漂」：Task 3 已把这条上提，这里再加 scoped 副本就是回退。
+    // 判据剥掉 CSS 注释再查**规则**，不查裸字符串——指路注释里提到那个选择器名是合法的
+    // （本轮实测 RED 撞出来的：注释里写了 `.el-tabs__item .el-icon` 就自己判红）。
+    const style = styleOf(DMGT)
+    expect(style).not.toMatch(/\.el-tabs__item\s+\.el-icon\s*\{/)
+    expect(style).not.toMatch(/\.tab-icon\s*\{[^}]*margin-right/)
+    expect(read('../../src/styles/utilities.css')).toMatch(/\.el-tabs__item\s+\.el-icon\s*\{[^}]*margin-right:\s*6px/)
+  })
+
+  it('页签图标位不比 --text-2 弱，激活态仍吃 --brand', () => {
+    // 双主题（Global Constraint 6）：emoji 是位图不吃色，换成 currentColor 后
+    // .tab-btn 的 --text-3 会直接把图标拖到 2.54:1（Task 3 同源坑，实测过）。
+    const style = styleOf(DMGT)
+    const iconRule = /\.tab-icon\s*\{([^}]*)\}/.exec(style)?.[1] ?? ''
+    expect(iconRule, '.tab-icon 规则不在了').not.toBe('')
+    const tier = textTier(iconRule)
+    expect(tier, '.tab-icon 没有走 var(--text*) 语义色').not.toBeNull()
+    expect(tier!, '.tab-icon 弱于 --text-2').toBeLessThanOrEqual(2)
+    expect(style, '激活态页签图标丢了 --brand（会跟正文脱节）').toMatch(
+      /\.tab-btn\.active\s+\.tab-icon\s*\{[^}]*var\(--brand\)/,
+    )
+    expect(iconRule).not.toMatch(/#[0-9a-fA-F]{3,8}/)
+  })
+})
+
 describe('双主题红线', () => {
   it('本批文件不引入硬编码色值（图标一律吃 currentColor）', () => {
     for (const rel of TARGETS) {
-      const style = read(rel).match(/<style[\s\S]*?<\/style>/g)?.join('\n') ?? ''
+      const style = styleOf(rel)
       const added = style.match(/color:\s*#[0-9a-fA-F]{3,8}/g) ?? []
       expect(added, `${rel} 的 style 里出现硬编码 color: ${added.join(', ')}`).toEqual([])
     }
