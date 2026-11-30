@@ -2997,3 +2997,6 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
 - 仍只红在基线既有硬门槛 **`flake 6 > 5`**（flaky 3 + 判负载抖动 3）：与 `c8302689` 基线同因，非本波引入。抬不抬 `flakes` 由你定，我没动。
 - UI-1 浏览器档变异红（欠账最后一条）：`tasks/w1close/ui1-mut.log`（变异期望 unexpected≥1）与 `ui1-restored.log`（还原期望 unexpected 0），
   还原用 sha256 前后比对自证。
+- UI-1 浏览器档变异红**已现证**：把 `const errorData = await normalizeErrorData(error)` 换成 `status === 403 && false ? …` 跑 `--slots=1` ⇒
+  `用例 5 · unexpected 2 · flaky 0 · 结论 MEASURED`；还原后同一条 ⇒ `unexpected 0`；还原用 sha256 前后比对 + `git status --porcelain` 空树自证。
+  **Wave 1 至此正式收口**（三门档 + 变异红 + 台账/lessons/计划回写待办齐）。
