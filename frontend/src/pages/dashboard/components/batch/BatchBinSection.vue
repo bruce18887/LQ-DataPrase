@@ -2,7 +2,9 @@
   <!-- Bin 分布卡（指南 §11.3 ⑦）：全套对齐单文件定稿——
        Pareto + Site 柱线双列 + Bin×Site 表格/热力图页签 + UPH 紧凑行；
        阶段下拉在卡头（范围随胶囊过滤收窄），单阶段现算口径不变。 -->
-  <CollapsibleSection title="📋 Bin 分布" default-open @toggle="onBinSectionToggle">
+  <CollapsibleSection title="Bin 分布" default-open @toggle="onBinSectionToggle">
+    <!-- 图标走 #title 出口；title 摘掉 emoji 后仍是这颗折叠按钮的可访问名 -->
+    <template #title><el-icon aria-hidden="true"><List /></el-icon> Bin 分布</template>
     <template #header-extra>
       <span class="bin-scope" :class="{ 'bin-scope--filtered': !!scope }">
         <el-icon class="bin-scope-icon"><Filter /></el-icon>
@@ -48,7 +50,8 @@
 
     <!-- UPH 紧凑明细行 -->
     <div class="bin-sub-title">
-      ⚡ UPH 效率明细 <span class="cb-phase">（{{ selectedPhase || '-' }}）</span>
+      <el-icon aria-hidden="true"><Lightning /></el-icon> UPH 效率明细
+      <span class="cb-phase">（{{ selectedPhase || '-' }}）</span>
     </div>
     <UphCard v-if="phaseUph" embedded :uph-data="phaseUph" />
     <el-empty v-else :image-size="60" description="该阶段无 UPH 数据" class="bin-subpanel-empty" />
@@ -57,7 +60,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onActivated } from 'vue'
-import { Filter } from '@element-plus/icons-vue'
+import { Filter, Lightning, List } from '@element-plus/icons-vue'
 import { aggregateSiteYield, aggregateBinSiteTable } from '../../../../utils/batchAggregation'
 import CollapsibleSection from '../../../../components/common/CollapsibleSection.vue'
 import SiteYieldAnalysis from '../SiteYieldAnalysis.vue'

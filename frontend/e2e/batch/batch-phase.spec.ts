@@ -8,12 +8,12 @@ import { gotoApp } from '../helpers/nav'
  * 批次阶段解析 UI（阶段胶囊过滤 + 树形汇总 + 短文件名回退）端到端用例。
  *
  * 组件依据（src/pages/dashboard/components/）：
- *  - Dashboard「📦 批次良率」tab（.batch-yield-tab）→ BatchYieldTab
+ *  - Dashboard「批次良率」tab（.batch-yield-tab）→ BatchYieldTab
  *  - StageFilterBar.vue：.stage-chip 胶囊（全部 + 各 stage：名/良率%/总数），点击全局过滤
- *  - PhaseSummaryTree.vue：.el-card「📋 阶段汇总」内 el-table 树形（stage 父行 → 版本子行）
+ *  - PhaseSummaryTree.vue：.el-card「阶段汇总」内 el-table 树形（stage 父行 → 版本子行）
  *  - CollapsibleSection.vue：.el-card__header 内 button（caret 图标 + aria-expanded，
  *    「展开/收起」文案在 aria-label 里），body v-if
- *  - 「📊 阶段明细表」卡：phases 表（阶段列 fixed → 主表体 td.el-table-fixed-column--left）
+ *  - 「阶段明细表」卡：phases 表（阶段列 fixed → 主表体 td.el-table-fixed-column--left）
  *
  * API：
  *  - POST /api/v1/batch-dirs/import/ {dir_name} — 注册磁盘批次目录
@@ -119,7 +119,7 @@ test.describe('批次阶段解析 UI（胶囊过滤/树形汇总/回退）', { t
       // ── 5) 阶段汇总树：父行 CP/UIS/FT/其他，展开 UIS 见版本子行 ──
       const summaryTable = page
         .locator('.el-card')
-        .filter({ hasText: '📋 阶段汇总' })
+        .filter({ hasText: '阶段汇总' })
         .locator('.el-table')
       await expect(summaryTable).toBeVisible({ timeout: 15_000 })
       // 注意：EP 树形表的隐藏子行仍在 DOM（display:none），统计可见行需 :visible
@@ -134,7 +134,7 @@ test.describe('批次阶段解析 UI（胶囊过滤/树形汇总/回退）', { t
 
       // ── 6) 阶段明细表（默认展开，若被收起则先展开）：CP1 → UIS1.0 → FT1 顺序 + HW 短文件名回退 ──
       const detailBtn = page
-        .locator('.el-card__header', { hasText: '📊 阶段明细表' })
+        .locator('.el-card__header', { hasText: '阶段明细表' })
         .first()
         .locator('button')
       // 判据取 aria-expanded，不再读按钮文案（图标化后「展开」二字进了 aria-label）
@@ -143,7 +143,7 @@ test.describe('批次阶段解析 UI（胶囊过滤/树形汇总/回退）', { t
       }
       const phaseTable = page
         .locator('.el-card')
-        .filter({ hasText: '📊 阶段明细表' })
+        .filter({ hasText: '阶段明细表' })
         .locator('.el-table')
       await expect(phaseTable).toBeVisible({ timeout: 15_000 })
       const phaseRows = phaseTable.locator('tbody tr')
@@ -170,7 +170,7 @@ test.describe('批次阶段解析 UI（胶囊过滤/树形汇总/回退）', { t
       await expect(page.locator('.stage-chip.is-active').filter({ hasText: 'UIS' })).toHaveCount(1)
 
       // ── 7.5 总览条（阶段汇总卡内紧凑 KPI）：随阶段过滤联动 ──
-      const summaryCard = page.locator('.el-card').filter({ hasText: '📋 阶段汇总' }).first()
+      const summaryCard = page.locator('.el-card').filter({ hasText: '阶段汇总' }).first()
       const strip = summaryCard.locator('.summary-strip')
       await expect(strip).toBeVisible()
       // 阶段过滤态：标签切换为「良率」，值 = UIS 阶段良率（与胶囊 91.13% 一致）
@@ -183,7 +183,7 @@ test.describe('批次阶段解析 UI（胶囊过滤/树形汇总/回退）', { t
       await expect(page.locator('.qa-banner')).toHaveCount(0)
 
       // ── 7.7 Bin 分布卡：Site 良率 GAP pills / Bin×Site / UPH 均按「所选单阶段」显示 ──
-      const binHeader = page.locator('.el-card__header', { hasText: '📋 Bin 分布' }).first()
+      const binHeader = page.locator('.el-card__header', { hasText: 'Bin 分布' }).first()
       const binToggle = binHeader.locator('button')
       // 判据取 aria-expanded，不再读按钮文案（图标化后「展开」二字进了 aria-label）
       if ((await binToggle.getAttribute('aria-expanded')) === 'false') {

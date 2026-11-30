@@ -4,7 +4,9 @@
        gauge 仪表盘与最高/最低统计列已删除（overallYield 由总览条承载）。 -->
   <div class="panel-card">
     <div class="panel-head">
-      <h3>🟢 Site 良率</h3>
+      <!-- 🟢 → Position：站点位置语义的全站唯一分配（实测修正：原分析说的 🏭/自制 Wafer 不成立）。
+           卡头图标位一律 aria-hidden，可访问名由正文承担。 -->
+      <h3><el-icon aria-hidden="true"><Position /></el-icon> Site 良率</h3>
       <div v-if="siteYieldData.length" class="yield-pills">
         <span class="yield-pill yield-pill--max" title="最高 Site 良率">
           最高 {{ siteYieldStats.maxSite }} · {{ siteYieldStats.max }}%
@@ -26,6 +28,8 @@
 
 <script setup lang="ts">
 import { chartFontSize } from '../../../theme/typography'
+// Site 语义 = Position（与 SiteYield 矩阵、Task 4 的 Site统计同形，一站一形）
+import { Position } from '@element-plus/icons-vue'
 import { ref, computed, watch, nextTick, onMounted, onActivated, onBeforeUnmount } from 'vue'
 import { initEchartsWhenReady, observeContainerResize, type EchartsHandle } from '../../../utils/echarts-init'
 import { useThemeStore } from '../../../stores/theme'

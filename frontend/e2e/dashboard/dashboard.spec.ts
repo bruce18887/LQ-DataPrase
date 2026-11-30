@@ -6,26 +6,28 @@ import { captureDownload } from '../helpers/download'
 /**
  * 等待批次良率 tab 中复用单文件分析组件的图表集渲染。
  * 批次报表现复用：Site 良率分布 & Yield 分析 / Bin × Site 交叉表 + 柱状图 / UPH 效率分析，
- * 外加保留的「良率趋势」。旧的「🔴 Bin 分布（全批次汇总）」环形图与独立「Site 通过率」图已移除。
+ * 外加保留的「良率趋势」。旧的「Bin 分布（全批次汇总）」环形图与独立「Site 通过率」图已移除。
  */
 async function waitBatchYieldCharts(page: import('@playwright/test').Page, timeout = 15_000) {
   // 复用组件渲染多个 ECharts 容器（Site 柱状/Yield 仪表盘 + Bin×Site 柱状图 + 良率趋势等）
   await waitForCharts(page, 1, timeout)
 
   // Bin 分布卡（CollapsibleSection）默认折叠：先展开，复用组件才挂载
-  await expandCollapsedSection(page, '📋 Bin 分布')
+  await expandCollapsedSection(page, 'Bin 分布')
 
   // 复用的单文件组件 section 标题（2026-08-30 重设计后：Site 卡头 / 分区小标题 / 趋势分隔线）
   const siteYieldTitle = page.getByText(/Site 良率/).first()
   const binSiteTitle = page.getByText(/Bin .* Site 交叉表/).first()
   const uphTitle = page.getByText(/UPH 效率明细/).first()
-  const yieldTitle = page.getByText('📈 良率趋势', { exact: true })
+  const yieldTitle = page.getByText('良率趋势', { exact: true })
   await expect(siteYieldTitle).toBeVisible()
   await expect(binSiteTitle).toBeVisible()
   await expect(uphTitle).toBeVisible()
   await expect(yieldTitle).toBeVisible()
-  // 旧的环形「Bin 分布（全批次汇总）」标题不应再存在
-  await expect(page.getByText('🔴 Bin 分布（全批次汇总）')).toHaveCount(0)
+  // 旧的环形汇总图（标题带「全批次汇总」）不应再出现。守卫钉的是那个**语义锚点**，
+  // 不是它前面的装饰字符：2026-12-01 图标化把那颗红点换成 SVG 后，按 emoji 取名会随
+  // 视觉改动一起悬空，而「全批次汇总」这个口径本身才是被移除的东西。
+  await expect(page.getByText(/全批次汇总/)).toHaveCount(0)
   const yieldContainer = yieldTitle.locator('xpath=ancestor::*[contains(@class,"section-card")][1]//div[contains(@class,"chart-container")]')
   await expect(yieldContainer).toBeVisible()
   return { yieldContainer }
@@ -53,7 +55,7 @@ async function expandCollapsedSection(page: import('@playwright/test').Page, tit
  *  - 总览条：data-testid="overview-strip"（取代 KPI 大卡）
  *  - Section 卡头 <h3>：「Bin 构成」等；Site 柱线图 aria-label=Site良率柱线组合图
  *  - Bin×Site 交叉表：卡内「表格 / 热力图」页签，表格 data-testid=bin-site-table
- *  - UPH 紧凑明细行：卡头「⚡ UPH 效率明细」，公式 ? 悬停 .uph-metric-label__help
+ *  - UPH 紧凑明细行：卡头「UPH 效率明细」，公式 ? 悬停 .uph-metric-label__help
  */
 
 // describe 只挂模块 tag，优先级由各用例标题的 @pN 前缀承担（避免用例在多个 P 项目重复执行）
@@ -276,9 +278,9 @@ test.describe('仪表板', { tag: ['@dashboard'] }, () => {
   /**
    * §3 回归：批次良率 Bin 分布卡下应堆叠 4 个子 section。
    * 1) Bin 分布（per-phase 表格 + 饼图 + Top Fail 柱图）
-   * 2) 🟢 Site 良率分布 & Yield 分析
-   * 3) 📊 Bin × Site 交叉表 & 柱状图
-   * 4) ⚡ UPH 效率分析
+   * 2) Site 良率分布 & Yield 分析
+   * 3) Bin × Site 交叉表 & 柱状图
+   * 4) UPH 效率分析
    * 必须 4 个图表容器都有尺寸 > 0（无 ECharts 0 尺寸警告）。
    */
   test('@p2 §3 批次良率 Bin 分布卡 4 子 section 全部渲染', async ({ page }) => {
@@ -325,15 +327,15 @@ test.describe('仪表板', { tag: ['@dashboard'] }, () => {
       return
     }
 
-    // 1) 标题为「📋 Bin 分布」的卡片内，按出现顺序找到 4 个子区块
+    // 1) 标题为「Bin 分布」的卡片内，按出现顺序找到 4 个子区块
     const binCard = page
       .locator('.section-card')
-      .filter({ has: page.locator('.el-card__header', { hasText: '📋 Bin 分布' }) })
+      .filter({ has: page.locator('.el-card__header', { hasText: 'Bin 分布' }) })
       .first()
-    await expect(binCard, '应存在「📋 Bin 分布」主卡片').toBeVisible()
+    await expect(binCard, '应存在「Bin 分布」主卡片').toBeVisible()
 
     // Bin 分布卡默认折叠（CollapsibleSection）——先展开，子区块才挂载
-    await expandCollapsedSection(page, '📋 Bin 分布')
+    await expandCollapsedSection(page, 'Bin 分布')
 
     // 4 个子区块（重设计后：Pareto 盒 + Site 卡 + Bin×Site 分区 + UPH 分区）
     await expect(binCard.locator('.cb-title', { hasText: /Bin 构成/ })).toBeVisible()

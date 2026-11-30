@@ -2,7 +2,7 @@
   <div class="batch-yield-tab">
     <!-- 页头一行（指南 §11.3）：标题 + 批次下拉 + 元信息 + 加载/导出按钮 -->
     <header class="batch-head">
-      <h1 class="batch-title"><span aria-hidden="true">📦</span> 批次良率</h1>
+      <h1 class="batch-title"><el-icon aria-hidden="true"><Box /></el-icon> 批次良率</h1>
       <div class="batch-selector">
         <el-select
           :model-value="selectedBatch"
@@ -20,9 +20,18 @@
         </el-select>
       </div>
       <span class="batch-meta">{{ fileCountText }} · 更新: {{ updateTime }}</span>
-      <el-button :loading="loading" :disabled="!selectedBatch" @click="loadBatchData">🔍 加载批次报表</el-button>
-      <el-button v-if="batchData" type="primary" :loading="exporting" @click="exportExcel">📄 导出 Excel</el-button>
-      <el-button v-if="batchData" :loading="exporting" @click="exportHtmlReport(selectedBatch)">📥 导出 HTML</el-button>
+      <!-- 工具条 CTA 范式（Global Constraint 4）：图标 + 留文字。文案必须进 <span>
+           才吃得到 EP 自带的 `.el-button [class*=el-icon]+span{margin-left:6px}`——
+           .el-button 是 inline-flex，模板里的裸空格会被折成匿名项而消失。 -->
+      <el-button :loading="loading" :disabled="!selectedBatch" @click="loadBatchData">
+        <el-icon aria-hidden="true"><Search /></el-icon><span>加载批次报表</span>
+      </el-button>
+      <el-button v-if="batchData" type="primary" :loading="exporting" @click="exportExcel">
+        <el-icon aria-hidden="true"><Document /></el-icon><span>导出 Excel</span>
+      </el-button>
+      <el-button v-if="batchData" :loading="exporting" @click="exportHtmlReport(selectedBatch)">
+        <el-icon aria-hidden="true"><Download /></el-icon><span>导出 HTML</span>
+      </el-button>
     </header>
 
     <template v-if="batchData">
@@ -38,19 +47,24 @@
 
       <!-- 3. 阶段汇总卡：总览条 + 树形表 + 良率趋势同卡合并 -->
       <el-card v-if="filteredStages.length" shadow="never" class="section-card">
-        <template #header>📋 阶段汇总 <span class="card-desc">总览条 + 树形表 + 良率趋势</span></template>
+        <template #header><el-icon aria-hidden="true"><List /></el-icon> 阶段汇总 <span class="card-desc">总览条 + 树形表 + 良率趋势</span></template>
         <PhaseSummaryTree
           :stages="filteredStages"
           :phases="filteredSummary"
           :kpi="summaryKpi"
           :stage-filtered="!!stageFilter"
         />
-        <div v-if="filteredPhases.length" class="trend-divider">📈 良率趋势</div>
+        <div v-if="filteredPhases.length" class="trend-divider">
+          <el-icon aria-hidden="true"><TrendCharts /></el-icon> 良率趋势
+        </div>
         <YieldTrendChart v-if="filteredPhases.length" ref="yieldTrendChartRef" :phases="filteredPhases" />
       </el-card>
 
       <!-- 5. Phase Detail Table（默认展开，可手动收起；max-height 提升以多显示行） -->
-      <CollapsibleSection title="📊 阶段明细表" default-open>
+      <!-- 图标走 Task 1 新开的 `#title` 出口；`title` prop 摘掉 emoji 后仍是这颗按钮的
+           可访问名（`${title} 收起/展开`），读屏与按名断言因此拿到的都是干净文案。 -->
+      <CollapsibleSection title="阶段明细表" default-open>
+        <template #title><el-icon aria-hidden="true"><Histogram /></el-icon> 阶段明细表</template>
         <el-table :data="filteredPhases" size="small" max-height="560" class="detail-table" :row-key="(row: any) => row.filename">
           <el-table-column type="expand">
             <template #default="{ row }">
@@ -130,7 +144,8 @@
       </CollapsibleSection>
 
       <!-- 6. Site Yield Matrix（每 Site 合并单列：良率徽章 + Pass/Total 小字） -->
-      <CollapsibleSection title="🏭 各 Site 良率矩阵" default-open>
+      <CollapsibleSection title="各 Site 良率矩阵" default-open>
+        <template #title><el-icon aria-hidden="true"><Position /></el-icon> 各 Site 良率矩阵</template>
         <el-table :data="filteredSiteMatrix" size="small" max-height="350" class="matrix-table">
           <el-table-column prop="phase" label="阶段" min-width="80" fixed show-overflow-tooltip />
           <template v-for="site in batchData.sorted_sites" :key="site">
@@ -173,6 +188,17 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, onMounted, onActivated, onBeforeUnmount, watch } from 'vue'
 import { batchApi } from '../../../api/batch'
+// 卡头/按钮图标（映射总表第 88 行 🔍📄📥 → Search/Document/Download；📦→Box、📋→List、📈→TrendCharts）
+import {
+  Box,
+  Document,
+  Download,
+  Histogram,
+  List,
+  Position,
+  Search,
+  TrendCharts,
+} from '@element-plus/icons-vue'
 import { useBatchExport } from '../composables/useBatchExport'
 import { useFilesStore } from '../../../stores/files'
 import StageFilterBar from './batch/StageFilterBar.vue'

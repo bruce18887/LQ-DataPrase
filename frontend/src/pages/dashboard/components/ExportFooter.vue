@@ -1,15 +1,22 @@
 <template>
   <div class="dash-footer">
+    <!-- 工具条 CTA：加图标不删文字（Global Constraint 4）。文案进 <span> 才吃得到 EP 自带的
+         `.el-button [class*=el-icon]+span{margin-left:6px}`；「保存 HTML 报表」整串保留，
+         e2e（dashboard.spec.ts:83）按这个名字点它。 -->
     <el-button type="primary" size="large" :loading="exporting" @click="exportHtml">
-      <span>📥</span> 保存 HTML 报表
+      <el-icon aria-hidden="true"><Download /></el-icon><span>保存 HTML 报表</span>
     </el-button>
     <JobProgressChip :percent="progress" :active="exporting" :queue-position="queuePosition" />
-    <p class="dash-footer-note">📅 最后更新: {{ updateTime }} | LiqunData ATE 数据分析软件</p>
+    <p class="dash-footer-note">
+      <el-icon aria-hidden="true"><Calendar /></el-icon> 最后更新: {{ updateTime }} | LiqunData ATE 数据分析软件
+    </p>
   </div>
 </template>
 
 <script setup lang="ts">
 import JobProgressChip from '../../../components/common/JobProgressChip.vue'
+// 📥 → Download（映射总表第 88 行）、📅 → Calendar（Task 3 brief）
+import { Calendar, Download } from '@element-plus/icons-vue'
 import { useJobExport } from '../../../composables/useJobExport'
 
 const props = defineProps<{

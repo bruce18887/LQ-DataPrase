@@ -251,11 +251,9 @@ onMounted(() => {
   justify-content: flex-start;
 }
 
-/* 页签是 flex，图标与正文之间没有可依赖的空格 ⇒ 显式留 6px（与 EP 按钮的图标间距同值）。
-   只写几何，颜色继续吃 .el-tabs__item 的 --text-2 / 激活态的 --brand（双主题同一出口）。 */
-:deep(.el-tabs__item .el-icon) {
-  margin-right: 6px;
-}
+/* 页签图标与正文之间的 6px 由全站唯一出口 `.el-tabs__item .el-icon` 承担
+   （styles/utilities.css）。这里不再抄一份 scoped 副本——Task 3 的仪表板页签
+   与 Task 5 的数据管理页签共用同一条规则，写两处必然漂。 */
 
 :deep(.el-tabs__item.is-active) {
   color: var(--brand);

@@ -58,7 +58,7 @@ test.describe('批次报表 /batch', { tag: ['@batch'] }, () => {
 
     // 阶段明细表在 CollapsibleSection 中默认折叠 —— 先展开
     const detailHeaderBtn = page
-      .locator('.el-card__header', { hasText: '📊 阶段明细表' })
+      .locator('.el-card__header', { hasText: '阶段明细表' })
       .first()
       .locator('button')
     // 判据取 aria-expanded，不再读按钮文案（图标化后「展开」二字进了 aria-label）
@@ -67,7 +67,7 @@ test.describe('批次报表 /batch', { tag: ['@batch'] }, () => {
     }
 
     // 阶段明细表可见
-    const phaseTable = page.locator('.el-card').filter({ hasText: '📊 阶段明细表' }).locator('.el-table')
+    const phaseTable = page.locator('.el-card').filter({ hasText: '阶段明细表' }).locator('.el-table')
     await expect(phaseTable).toBeVisible({ timeout: 15_000 })
 
     // 验证表格有 expand 列（展开按钮）
