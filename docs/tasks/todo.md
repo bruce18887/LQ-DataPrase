@@ -3000,3 +3000,9 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
 - UI-1 浏览器档变异红**已现证**：把 `const errorData = await normalizeErrorData(error)` 换成 `status === 403 && false ? …` 跑 `--slots=1` ⇒
   `用例 5 · unexpected 2 · flaky 0 · 结论 MEASURED`；还原后同一条 ⇒ `unexpected 0`；还原用 sha256 前后比对 + `git status --porcelain` 空树自证。
   **Wave 1 至此正式收口**（三门档 + 变异红 + 台账/lessons/计划回写待办齐）。
+- ANALYSIS-7 `843b42b6`（I-MR 轴域有效数字舍入）：`round10` ⇒ `roundSignificant(value, 12)` + `safeStep` + 末道有限性闸（不有限就返回 null 让 ECharts 自适应）。
+  边界矩阵实测：`[1e-12..]` 从 `0/0/0` 变 `5e-13/3.5e-12/5e-13`、`[1e306..]` 从 `Infinity` 变有界、`MAX_VALUE/2` 变 null 自适应；
+  真实量级（含 `[7,7,7]`、单值、全零、负均值、MR 的 `minZero`）**逐格值不变** ⇒ 无刻度/视觉回归。
+  两次变异分离干净：退回收位 ⇒ 4 红（含微小负值那条，旧的静默把 `-3e-12` 抹成 `-0`）、只删闸 ⇒ 1 红。协调者复跑 31 OK。
+  它留两条既有问题不越界：`chart-bar.ts:79-83` 的 `toFixed(4)` 让 1e-12 量级的**刻度标签**仍显示 0（共享格式化器，所有图都用）；
+  恒定小量级列的 `Math.max(|min|*0.1, 1)` 下限会让窗口居中在 [-1,1]（可见而非裁切）。**Wave 3 的 ANALYSIS-1..7 至此全部落地。**
