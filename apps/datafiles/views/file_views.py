@@ -6,7 +6,7 @@ from datetime import datetime, time as dtime
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
-from rest_framework import status, viewsets
+from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.filters import OrderingFilter
@@ -75,7 +75,24 @@ class DataFilePagination(PageNumberPagination):
     max_page_size = 10000
 
 
-class DataFileViewSet(viewsets.ModelViewSet):
+class DataFileViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
+    """文件清单/详情/软删的读写面（DATA-1 follow-up 1 起不含 create/update）。
+
+    行只由上传/ZIP/SFTP/combine 链路创建与刷新（`_helpers._register_file` 的
+    `objects.create` 与 `import_coordinator._refresh_in_transaction` 的
+    `QuerySet.update`），这里**故意不提供** `create`/`update` 属性：DRF
+    `SimpleRouter.get_method_map` 按 hasattr 过滤绑定（routers.py:226），
+    POST /files/ 与 PUT /files/<id>/ 因此在路由层就没有 handler，dispatch 落
+    `http_method_not_allowed` → 405（十列只读化后裸 POST 本会 IntegrityError 500）。
+    不用 `http_method_names` 砍 post：`APIView.dispatch` 在查 @action 映射**之前**
+    先按它拦（views.py:517），会连累 bulk_delete/list_tags/set_tags 三个
+    detail/list @action（前端 datafiles.ts:230/297/300 在用）。
+    """
     serializer_class = DataFileSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = DataFilePagination
@@ -183,8 +200,18 @@ class DataFileViewSet(viewsets.ModelViewSet):
             return DataFileListSerializer
         return DataFileSerializer
 
-    def perform_create(self, serializer):
-        serializer.save(owner=self.request.user)
+    def partial_update(self, request, *args, **kwargs):
+        """PATCH-only：`update` 属性不存在 ⇒ 详情路由不绑 PUT（405）。
+
+        复用 `UpdateModelMixin.update` 的正文而不是自写一份，只把
+        `partial=True` 钉死；`get_method_map` 见类上没有 `update` 就把 PUT
+        从映射里摘掉，动词层面的拒绝发生在 URL 绑定期，不依赖序列化器兜底。
+        """
+        return mixins.UpdateModelMixin.update(
+            self, request, *args, partial=True, **kwargs)
+
+    def perform_update(self, serializer):
+        serializer.save()
 
     def destroy(self, request, *args, **kwargs):
         datafile = self.get_object()

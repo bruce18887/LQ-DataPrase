@@ -9,7 +9,10 @@ metadata、status）仍能被手搓的 PATCH 改写：库里就此与盘上文�
 1. 走真实上传拿到**解析器写下的**那些值，再整份伪造 PATCH，断库断响应体；
 2. `tags` / `is_hidden` 这两条合法 PATCH 仍可写（防止过度上锁把功能锁死）；
 3. 两个序列化器的可写字段集合（`field.read_only` 这个事实，而非 Meta 里那句声明）
-   不含任何派生列——`DataFileListSerializer` 今天只服务 GET，锁它就是防将来复用。
+   **恰好等于** `{tags, is_hidden}`——`DataFileListSerializer` 今天只服务 GET，
+   锁它就是防将来复用（DATA-1 follow-up 2：补齐 list 类的对称只读集）；
+4. 路由半边（DATA-1 follow-up 1）：`/api/v1/files/` 上 POST/PUT 一律 405，
+   合法动词与三个 POST @action 不受波及（见 `DataFileMethodWhitelistTests`）。
 
 单独建模块而不是塞进 `test_combination_integrity.py`：那个文件已 524 行，
 DATA-2 还要往里加用例，600 行闸（`frontend/test/unit/lineLimit.spec.ts` 逐文件数）
@@ -147,6 +150,15 @@ class DataFileDerivedFieldWhitelistTests(APITestCase):
                 # 白名单的另一半：这两列必须仍可写，否则文件管理页的
                 # 隐藏开关与标签编辑会一起被锁死。
                 self.assertTrue({'tags', 'is_hidden'} <= writable)
+                # 精确集合而非「包含」：list 类没有任何写路由（follow-up 1 之后
+                # 连 POST/PUT 都是 405），这条内省断言是它唯一的牙齿——
+                # 只写「不含派生列」的话，filename/file_type/batch_name 之类
+                # 重新变可写也不会红（DATA-1 follow-up 2）。
+                self.assertEqual(
+                    writable, {'tags', 'is_hidden'},
+                    f'{serializer_cls.__name__} 的可写集合不再恰好是 '
+                    f'{{tags, is_hidden}}：多出了 {sorted(writable - {"tags", "is_hidden"})}',
+                )
 
     def test_forged_derived_values_do_not_reach_the_listing_endpoint(self):
         """清单读的是同一批列：PATCH 之后 /files/ 的行仍与盘上文件一致。
@@ -175,3 +187,136 @@ class DataFileDerivedFieldWhitelistTests(APITestCase):
         self.assertEqual(listing['program_name'], row.program_name)
         self.assertEqual(listing['declared_row_count'], row.declared_row_count)
         self.assertEqual(listing['status'], 'error')
+
+
+class DataFileMethodWhitelistTests(APITestCase):
+    """DATA-1 follow-up 1：`/api/v1/files/` 不再接受手搓建行（POST/PUT → 405）。
+
+    十列只读化之后，裸 POST 已填不进 `file_size`（null=False 且无模型默认值），
+    `perform_create` 会 IntegrityError → 500：真正的行伪造面一直在 create 这半边，
+    D1 原文只关了 PATCH。修法必须是**路由层**撤掉 create/update 绑定
+    （ViewSet 不再提供 `create`/`update` 属性 ⇒ `SimpleRouter.get_method_map`
+    按 hasattr 过滤后不绑 POST/PUT ⇒ dispatch 落 `http_method_not_allowed`），
+    而**不是** brief 设想的 `http_method_names` 砍 post：DRF 3.18.3 的
+    `APIView.dispatch`（views.py:517）在查 @action 映射**之前**先按
+    http_method_names 拦，本 viewset 还挂着三个合法 POST @action
+    （bulk_delete/list_tags/set_tags，前端 datafiles.ts:230/297/300 在用），
+    照 brief 抄会让它们一起 405 —— `test_post_actions_stay_alive` 就是这条的绊线。
+    """
+
+    def setUp(self):
+        # 与字段白名单类同规：夹具只落本用例自己的临时 MEDIA_ROOT，绝不碰 Data/。
+        self.media = tempfile.mkdtemp(prefix='data1-method-whitelist-')
+        self.addCleanup(shutil.rmtree, self.media, ignore_errors=True)
+        override = override_settings(MEDIA_ROOT=self.media)
+        override.enable()
+        self.addCleanup(override.disable)
+        User = get_user_model()
+        self.owner = User.objects.create_user('method_owner', password='x')
+        self.client.force_authenticate(self.owner)
+
+    def _row(self, name='method.csv', **overrides):
+        """内部 ORM 种一行（派生列只有解析链路/内部路径有权写）。"""
+        fields = dict(
+            owner=self.owner, filename=name,
+            file_path=f'data/{self.owner.username}/single/{name}',
+            file_size=1234, format_type='CTA8290D', status='ready',
+            row_count=9, col_count=3, product_code='BPDREAL',
+        )
+        fields.update(overrides)
+        return DataFile.objects.create(**fields)
+
+    def test_post_collection_is_method_not_allowed_and_creates_no_row(self):
+        before = DataFile.objects.count()
+        resp = self.client.post('/api/v1/files/', {
+            'filename': 'forged.csv', **FORGED_PAYLOAD,
+        }, format='json')
+        self.assertEqual(resp.status_code, 405, resp.content)
+        self.assertEqual(resp.data['code'], 'method_not_allowed')
+        # 405 必须是「一行都没落」而不是「先落行再报错」。
+        self.assertEqual(DataFile.objects.count(), before)
+        self.assertFalse(DataFile.objects.filter(filename='forged.csv').exists())
+
+    def test_put_single_field_is_method_not_allowed(self):
+        # R6④ 形态一：PUT 单字段。
+        row = self._row()
+        resp = self.client.put(
+            f'/api/v1/files/{row.id}/', {'is_hidden': True}, format='json')
+        self.assertEqual(resp.status_code, 405, resp.content)
+        row.refresh_from_db()
+        self.assertFalse(row.is_hidden)
+
+    def test_put_full_payload_is_method_not_allowed(self):
+        # R6④ 形态三：PUT 全字段——写侧白名单关不掉整行覆盖，路由层才关得掉。
+        row = self._row()
+        body = {
+            'filename': 'rewritten.csv', 'file_type': 'batch',
+            'batch_name': 'B', 'sub_batch': 'S', 'batch_no': 'N7',
+            'tags': ['evil'], 'is_hidden': True, **FORGED_PAYLOAD,
+        }
+        resp = self.client.put(f'/api/v1/files/{row.id}/', body, format='json')
+        self.assertEqual(resp.status_code, 405, resp.content)
+        row.refresh_from_db()
+        self.assertEqual(row.filename, 'method.csv')
+        self.assertEqual(row.tags or [], [])
+        self.assertFalse(row.is_hidden)
+
+    def test_put_missing_id_is_method_not_allowed(self):
+        # R6④ 形态四：PUT 不存在 id——动词被绑定期就拒，先于 get_object，
+        # 所以形状是 405 而不是 404。哪天有人把 update 挂回来，这条会先红。
+        resp = self.client.put(
+            '/api/v1/files/99999999/', {'is_hidden': True}, format='json')
+        self.assertEqual(resp.status_code, 405, resp.content)
+
+    def test_legitimate_verbs_still_behave(self):
+        # R6④ 形态二（PATCH 单字段）+ 放行动词逐条实测：收动词不能顺手收窄合法面。
+        row = self._row()
+        listing = self.client.get('/api/v1/files/')
+        self.assertEqual(listing.status_code, 200, listing.content)
+        self.assertEqual(listing.data['count'], 1)
+        detail = self.client.get(f'/api/v1/files/{row.id}/')
+        self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertEqual(detail.data['filename'], 'method.csv')
+        # 前端唯一的 PATCH 写流（datafiles.ts setHidden）。
+        resp = self.client.patch(
+            f'/api/v1/files/{row.id}/', {'is_hidden': True}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        row.refresh_from_db()
+        self.assertTrue(row.is_hidden)
+        # tags 经 PATCH 仍可写，且走 normalize_tags。
+        resp = self.client.patch(
+            f'/api/v1/files/{row.id}/', {'tags': [' keep ']}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        row.refresh_from_db()
+        self.assertEqual(row.tags, ['keep'])
+        resp = self.client.delete(f'/api/v1/files/{row.id}/')
+        self.assertEqual(resp.status_code, 204, resp.content)
+        self.assertFalse(DataFile.objects.filter(pk=row.pk).exists())
+
+    def test_post_actions_stay_alive(self):
+        """三个 POST @action 是连带损伤判据（http_method_names 方案的绊线）。"""
+        row = self._row('tags.csv')
+        victim = self._row('victim.csv')
+        resp = self.client.post(
+            f'/api/v1/files/{row.id}/set_tags/',
+            {'tags': ['a', 'a ', ' b']}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        row.refresh_from_db()
+        self.assertEqual(row.tags, ['a', 'b'])
+        resp = self.client.post('/api/v1/files/list_tags/', {}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertIn('a', resp.data['tags'])
+        resp = self.client.post(
+            '/api/v1/files/bulk_delete/', {'ids': [victim.id]}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data['deleted'], 1)
+        self.assertFalse(DataFile.objects.filter(pk=victim.pk).exists())
+
+    def test_upload_path_still_creates_rows(self):
+        """「行只能由上传链路建」的正面半边：POST /upload/ 仍 201 并真落行。"""
+        resp = self.client.post('/api/v1/upload/', {
+            'file': SimpleUploadedFile('upload_still_works.csv', MIN_CSV),
+        }, format='multipart')
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertTrue(
+            DataFile.objects.filter(filename='upload_still_works.csv').exists())

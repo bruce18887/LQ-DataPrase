@@ -201,7 +201,18 @@ class DataFileListSerializer(serializers.ModelSerializer):
         # 锁的是同一整套派生列，不是只有计数三列——留一半等于把 risk D1 的其余
         # 九列重新打开（`test_serializers_expose_no_parser_owned_field_as_writable`
         # 钉的就是这件事）。
+        # DATA-1 follow-up 2：只读集与详情类**逐字对齐**（外加身份/时间列）。
+        # follow-up 1 之后 /files/ 连 POST/PUT 都是 405，这个类彻底没有写路由，
+        # 上面那条「精确可写集合 == {tags, is_hidden}」的内省断言是唯一有牙齿的
+        # 防线——断的是 field.read_only 事实，不是 Meta 声明。
         read_only_fields = [
+            # 身份与时间列（同详情类）：owner/filename 由注册链路写，
+            # created_at/updated_at 是 auto_now 族。
+            'id', 'owner', 'filename', 'batch_no', 'created_at', 'updated_at',
+            # 这三列只由专用流程改写（combine/uncombine、批次导入/删除），
+            # 口径与 `DataFileSerializer` 一致。
+            'file_type', 'batch_name', 'sub_batch',
+            # 解析器独占的派生列（DATA-1 / risk D1）。
             'declared_row_count', 'row_count', 'col_count',
             'file_size', 'format_type', 'program_name', 'product_code',
             'source_mtime', 'metadata', 'status',
