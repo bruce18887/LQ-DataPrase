@@ -65,6 +65,90 @@ describe('I-MR 坐标与轴域', () => {
   })
 })
 
+/**
+ * ANALYSIS-7：轴域算式的量级边界。旧实现用 `Math.round(v * 1e10) / 1e10` 收尾巴噪声，
+ * 在 1e-12 量级把非零步长压成 0（轴坍到零线上），在 1e306 量级让乘法溢出成 Infinity
+ * （ECharts 拿到非有限 domain）。这里只钉「轴域是否仍然有效」，不钉具体刻度值。
+ */
+describe('I-MR 轴域在极端量级下仍然有效', () => {
+  it('微小有限值给出非零步长与有限上下界', () => {
+    const bounds = calculateImrAxisBounds([1e-12, 2e-12, 3e-12], [])!
+    expect(bounds.step).toBeGreaterThan(0)
+    expect(Number.isFinite(bounds.step)).toBe(true)
+    expect(Number.isFinite(bounds.min)).toBe(true)
+    expect(Number.isFinite(bounds.max)).toBe(true)
+    expect(bounds.min).toBeLessThan(1e-12)
+    expect(bounds.max).toBeGreaterThan(3e-12)
+    expect(bounds.max - bounds.min).toBeGreaterThan(0)
+  })
+
+  it('巨大有限值不溢出成 Infinity', () => {
+    const bounds = calculateImrAxisBounds([1e306, 2e306, 3e306], [])!
+    expect(Number.isFinite(bounds.min)).toBe(true)
+    expect(Number.isFinite(bounds.max)).toBe(true)
+    expect(Number.isFinite(bounds.step)).toBe(true)
+    expect(bounds.min).toBeLessThan(1e306)
+    expect(bounds.max).toBeGreaterThan(3e306)
+    expect(bounds.step).toBeGreaterThan(0)
+  })
+
+  it('连 5% 余量都已溢出到不可表示时返回 null，交回 ECharts 自动定标', () => {
+    expect(calculateImrAxisBounds([Number.MAX_VALUE / 2, Number.MAX_VALUE], [])).toBeNull()
+    expect(calculateImrAxisBounds([-Number.MAX_VALUE, -Number.MAX_VALUE / 2], [])).toBeNull()
+  })
+
+  it('微小负均值不被压回 0（承 2026-11-29「SPC 图表的静默裁切」：负值合法，别裁）', () => {
+    const bounds = calculateImrAxisBounds([-3e-12, -1e-12], [-4e-12, -2e-12, -1e-13])!
+    expect(bounds.min).toBeLessThan(0)
+    expect(bounds.step).toBeGreaterThan(0)
+    expect(bounds.min).toBeLessThanOrEqual(-4e-12)
+    expect(bounds.max).toBeGreaterThanOrEqual(-1e-13)
+    expect(bounds.min).toBeLessThan(bounds.max)
+  })
+
+  it('单值、恒定列、全零列都不退化成单点轴域', () => {
+    const single = calculateImrAxisBounds([42], [])!
+    expect(single.min).toBeLessThan(42)
+    expect(single.max).toBeGreaterThan(42)
+    expect(single.step).toBeGreaterThan(0)
+    const zeros = calculateImrAxisBounds([0, 0, 0], [])!
+    expect(zeros.min).toBeLessThan(0)
+    expect(zeros.max).toBeGreaterThan(0)
+    expect(zeros.step).toBeGreaterThan(0)
+    const hugeConstant = calculateImrAxisBounds([5e300, 5e300], [])!
+    expect(Number.isFinite(hugeConstant.max)).toBe(true)
+    expect(hugeConstant.min).toBeLessThan(hugeConstant.max)
+  })
+
+  it('空输入返回 null，非有限输入被过滤而不是污染轴域', () => {
+    expect(calculateImrAxisBounds([], [])).toBeNull()
+    expect(calculateImrAxisBounds([Number.NaN], [Number.POSITIVE_INFINITY])).toBeNull()
+    const mixed = calculateImrAxisBounds([1, 2, Number.NaN, Number.POSITIVE_INFINITY], [])!
+    expect(Number.isFinite(mixed.min)).toBe(true)
+    expect(Number.isFinite(mixed.max)).toBe(true)
+    expect(mixed.min).toBeLessThanOrEqual(1)
+    expect(mixed.max).toBeGreaterThanOrEqual(2)
+  })
+
+  it('minZero 只把 MR 下界抬到 0 起，不带进 I 轴', () => {
+    const mr = calculateImrAxisBounds([0, 0.2, 0.4], [0, 0.3, 0.6], { minZero: true })!
+    expect(mr.min).toBe(0)
+    expect(mr.step).toBeGreaterThan(0)
+    const i = calculateImrAxisBounds([-0.4, -0.2, 0], [-0.6, -0.3, 0])!
+    expect(i.min).toBeLessThan(0)
+    expect(i.min).toBeLessThanOrEqual(-0.6)
+  })
+
+  it('option 的 I 轴在负值列上仍是有限且带负下限', () => {
+    const option = buildImrChartOption(imrFixture(), fakeImrTheme())
+    const iAxis = axisOf(option, 0)
+    expect(Number.isFinite(iAxis.min)).toBe(true)
+    expect(Number.isFinite(iAxis.max)).toBe(true)
+    expect(iAxis.min).toBeLessThan(0)
+    expect(axisOf(option, 1).min).toBe(0)
+  })
+})
+
 describe('I-MR 控制线与降采样可读性', () => {
   it('三条控制线保留，但中心线不再挤占右缘标签', () => {
     const option = buildImrChartOption(stableImrFixture(), fakeImrTheme())

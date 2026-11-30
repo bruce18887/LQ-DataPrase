@@ -15,8 +15,15 @@ export function buildImrChartProjection(response: SpcImrResponse) {
   }
 }
 
-function round10(value: number): number {
-  return Math.round(value * 1e10) / 1e10
+/**
+ * 收尾噪声按**有效数字**削，不按固定小数位。
+ * 旧的 `Math.round(value * 1e10) / 1e10` 两头都会坏：|v| < 5e-11 时非零步长被压成 0
+ * （1e-12 量级的列整条轴坍到零线上，负下限也被抹成 -0）；|v| > ~1.8e298 时 `v * 1e10`
+ * 先溢出成 Infinity，轴域变成非有限值。`toPrecision` 只削相对尾数，量级无关。
+ */
+function roundSignificant(value: number, digits = 12): number {
+  if (value === 0 || !Number.isFinite(value)) return value
+  return Number(value.toPrecision(digits))
 }
 
 /** 1 / 2 / 2.5 / 5 × 10^k：与 Minitab 默认刻度的疏密接近。 */
@@ -59,7 +66,16 @@ export function calculateImrAxisBounds(
   let niceMax = Math.ceil(high / step) * step
   if (minZero) niceMin = Math.max(0, niceMin)
   if (niceMin === niceMax) niceMax = niceMin + step
-  return { min: round10(niceMin), max: round10(niceMax), step: round10(step) }
+  const safeStep = Number.isFinite(step) && step > 0 ? step : null
+  if (safeStep === null) return null
+  const bounds = {
+    min: roundSignificant(niceMin),
+    max: roundSignificant(niceMax),
+    step: roundSignificant(safeStep),
+  }
+  // 溢出行（high/low 本身已是 ±Infinity 的极端列）交回 ECharts 自动定标，别把非有限 domain 塞进 option。
+  if (!Number.isFinite(bounds.min) || !Number.isFinite(bounds.max) || !Number.isFinite(bounds.step)) return null
+  return bounds
 }
 
 export function calculateImrXBounds(rows: readonly number[]) {
