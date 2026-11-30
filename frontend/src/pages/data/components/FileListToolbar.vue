@@ -1,7 +1,7 @@
 <template>
   <div class="list-toolbar">
     <div class="toolbar-left">
-      <span class="section-title">📋 文件列表</span>
+      <span class="section-title"><el-icon aria-hidden="true"><List /></el-icon> 文件列表</span>
       <span class="section-count">{{ total }} 个文件</span>
       <!-- 磁盘占用：复用 .section-count 的外观（同一族 chip，不新增字号声明，
            过 e2e/global/fonts.spec.ts 那条禁硬编码 px 的闸），浮层用 el-descriptions
@@ -126,7 +126,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Search, Delete, Upload, Tools, Collection } from '@element-plus/icons-vue'
+import { Search, Delete, Upload, Tools, Collection, List } from '@element-plus/icons-vue'
 import type { FileUsage } from '../../../api/datafiles'
 import type { DataCombination } from '../../../types'
 import {

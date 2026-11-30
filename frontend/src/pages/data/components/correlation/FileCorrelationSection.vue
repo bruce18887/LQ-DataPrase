@@ -3,7 +3,7 @@
     <div class="section-card">
       <div class="card-header">
         <div class="card-title-group">
-          <span class="card-icon">📁</span>
+          <span class="card-icon" aria-hidden="true"><el-icon><Folder /></el-icon></span>
           <span class="card-title">文件相关性对比</span>
           <span class="card-subtitle">按序列号对齐两文件，逐测试项对比 ATE/Bench（Data A VS Data B）</span>
         </div>
@@ -98,6 +98,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Folder } from '@element-plus/icons-vue'
 import FileCorrelationControls from './FileCorrelationControls.vue'
 import FileCorrelationSummary from './FileCorrelationSummary.vue'
 import FileCorrelationTable from './FileCorrelationTable.vue'

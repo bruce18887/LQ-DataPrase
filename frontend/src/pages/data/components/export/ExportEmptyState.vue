@@ -1,10 +1,14 @@
 <template>
   <div class="export-empty">
-    <div class="empty-icon">📥</div>
+    <div class="empty-icon" aria-hidden="true"><el-icon><Download /></el-icon></div>
     <div class="empty-title">选择文件后即可导出参数分布图</div>
     <div class="empty-desc">请先在上方「当前文件」选择器里选择一个数据文件，再配置参数与图表。</div>
   </div>
 </template>
+
+<script setup lang="ts">
+import { Download } from '@element-plus/icons-vue'
+</script>
 
 <style scoped>
 .export-empty {

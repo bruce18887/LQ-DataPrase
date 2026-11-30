@@ -1,7 +1,7 @@
 <template>
   <el-card shadow="hover" :body-style="{ padding: '8px' }">
     <div class="table-header">
-      📊 范围对比
+      <el-icon aria-hidden="true"><Histogram /></el-icon> 范围对比
       <!-- 单位每个参数只有一个（后端 unit 字段，各行同值），放表头比占一整列窄 49px：
            左栏只有 ~385px，125% 缩放时那 49px 正是 Gap/Unit 被裁掉的原因 -->
       <span v-if="unitLabel" class="table-header__unit">（{{ unitLabel }}）</span>
@@ -28,6 +28,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { Histogram } from '@element-plus/icons-vue'
 
 interface RangeRow {
   label: string

@@ -1,6 +1,6 @@
 <template>
   <el-card v-if="result" shadow="hover" :body-style="{ padding: '8px' }">
-    <div class="table-header">📈 QQ图统计</div>
+    <div class="table-header"><el-icon aria-hidden="true"><TrendCharts /></el-icon> QQ图统计</div>
     <el-table
       :data="tableData"
       size="small"
@@ -18,6 +18,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { TrendCharts } from '@element-plus/icons-vue'
 
 interface QQPlotResult {
   r_squared: number | null

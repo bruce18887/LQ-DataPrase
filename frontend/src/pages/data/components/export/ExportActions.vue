@@ -22,12 +22,12 @@
 
       <el-tooltip :disabled="hasParams" content="请先选择要导出的参数" placement="top">
         <el-button type="primary" :disabled="!hasParams" :loading="exporting" @click="$emit('export-batch', 'xlsx')">
-          📊 批量导出 Excel
+          <el-icon aria-hidden="true"><Histogram /></el-icon> 批量导出 Excel
         </el-button>
       </el-tooltip>
       <el-tooltip :disabled="hasParams" content="请先选择要导出的参数" placement="top">
         <el-button :disabled="!hasParams" :loading="exporting" @click="$emit('export-batch', 'pptx')">
-          📽️ 批量导出 PPT
+          <el-icon aria-hidden="true"><Film /></el-icon> 批量导出 PPT
         </el-button>
       </el-tooltip>
       <JobProgressChip :percent="batchProgress ?? 0" :active="!!batchActive" :queue-position="batchQueuePosition ?? 0" />
@@ -37,6 +37,7 @@
 
 <script setup lang="ts">
 import JobProgressChip from '../../../../components/common/JobProgressChip.vue'
+import { Histogram, Film } from '@element-plus/icons-vue'
 
 interface Props {
   sigma: number

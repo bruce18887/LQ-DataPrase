@@ -1,7 +1,7 @@
 <template>
   <div class="batch-group unregistered">
     <div class="batch-header">
-      <span class="batch-name">📁 {{ dir.name }}</span>
+      <span class="batch-name"><el-icon aria-hidden="true"><Folder /></el-icon> {{ dir.name }}</span>
       <span class="batch-count">{{ dir.file_count }} 个文件</span>
       <span class="batch-size">{{ formatSize(dir.total_size) }}</span>
       <div style="flex:1" />
@@ -31,7 +31,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Upload, Delete } from '@element-plus/icons-vue'
+import { Upload, Delete, Folder } from '@element-plus/icons-vue'
 import type { BatchDirInfo } from '../../../api/datafiles'
 import { formatSize } from '../../../utils/format'
 import BatchImportOptionsDialog from './BatchImportOptionsDialog.vue'

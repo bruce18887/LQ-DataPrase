@@ -46,7 +46,7 @@
             <span v-if="row.status !== 'ready'" class="file-error" title="解析失败或未就绪">
               <el-icon :size="13"><WarningFilled /></el-icon>
             </span>
-            <span class="file-icon">📄</span>
+            <span class="file-icon" aria-hidden="true"><el-icon><Document /></el-icon></span>
             <span
               class="file-name"
               :class="{ 'file-name-wrap': wrapFilename }"
@@ -196,7 +196,7 @@
 
 <script setup lang="ts">
 import { ref, toRef, onMounted } from 'vue'
-import { Plus, WarningFilled } from '@element-plus/icons-vue'
+import { Plus, WarningFilled, Document } from '@element-plus/icons-vue'
 import type { ElTable } from 'element-plus'
 import { truncateMiddle, formatSize, formatTime } from '../../../utils/format'
 import { getFilenameWrap } from '../../../utils/filenameWrap'

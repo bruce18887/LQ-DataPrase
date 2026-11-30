@@ -1,7 +1,7 @@
 <template>
   <el-card shadow="hover" :body-style="{ padding: '8px' }" data-site-stats>
     <div class="table-header">
-      <span>📱 Site统计</span>
+      <span><el-icon aria-hidden="true"><Position /></el-icon> Site统计</span>
       <ChartSettingsPopover
         title="SITE 统计设置"
         popper-class="dp-site-stats-popper"
@@ -78,6 +78,7 @@
 
 <script setup lang="ts">
 import ChartSettingsPopover from './ChartSettingsPopover.vue'
+import { Position } from '@element-plus/icons-vue'
 
 interface SiteStatRow {
   Site: string | number
