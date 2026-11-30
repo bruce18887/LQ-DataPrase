@@ -237,15 +237,35 @@ class BootstrapInterlockTests(unittest.TestCase):
         "print('BOOTSTRAPPED')\n"
     )
 
-    def _run_server(self, **extra):
-        """在临时 ``LQDP_SERVER_BASE_DIR`` 里跑服务器档的 ``_bootstrap``。
+    # 库里**已经**有一个用内置默认口令的管理员（桌面档首启留下的形状），再换服务器档
+    # 起。默认口令取自 ``standalone._DEFAULT_BOOTSTRAP_PASSWORD`` 而不是写第二份字面量：
+    # 那个常量随源码分发已经公开，这里只钉「互锁认不认得它」。
+    SEEDED_SERVER_PROBE = (
+        'import django, sys\n'
+        'django.setup()\n'
+        'from django.core.management import call_command\n'
+        "call_command('migrate', '--run-syncdb', verbosity=0)\n"
+        'from django.conf import settings as s\n'
+        'print("DBPATH", s.DATABASES["default"]["NAME"])\n'
+        'import standalone\n'
+        'from apps.accounts.models import User\n'
+        'User.objects.create_user("admin", "admin@localhost",\n'
+        '    standalone._DEFAULT_BOOTSTRAP_PASSWORD,\n'
+        "    role='administrator', is_superuser=True, is_staff=True)\n"
+        'try:\n'
+        "    standalone._bootstrap('127.0.0.1')\n"
+        "except SystemExit as exc:\n"
+        "    print('REFUSED', exc)\n"
+        "    sys.exit(0)\n"
+        "print('BOOTSTRAPPED')\n"
+    )
 
-        与 ``_run`` 同样自证库落在临时目录内：互锁只在「库里还没有 superuser」
-        时触发，读错库会让红/绿随本机真实账号数漂移。
+    def _assert_db_isolated(self, base_dir, out):
+        """探针读库必须落在本次的临时目录里（取证先自证读的是哪份库）。
+
+        互锁只在「库里还没有可用管理员」这类形态下触发，读错库会让红/绿随本机
+        真实账号数漂移，还会写进真实数据目录。
         """
-        base_dir = tempfile.mkdtemp(prefix='lqdp_interlock_server_')
-        env = base_env(LQDP_SERVER_BASE_DIR=base_dir, **extra)
-        code, out = run_python(self.SERVER_PROBE, env=env)
         for line in out.splitlines():
             if line.startswith('DBPATH '):
                 resolved = line.split(' ', 1)[1].strip()
@@ -253,6 +273,17 @@ class BootstrapInterlockTests(unittest.TestCase):
                     os.path.realpath(resolved).lower()
                     .startswith(os.path.realpath(base_dir).lower()),
                     f'探针跑到了临时目录之外的库上：{resolved} —— 会污染真实数据目录')
+
+    def _run_server(self, probe=None, **extra):
+        """在临时 ``LQDP_SERVER_BASE_DIR`` 里跑服务器档的 ``_bootstrap``。
+
+        与 ``_run`` 同样自证库落在临时目录内：互锁只在「库里还没有 superuser」
+        时触发，读错库会让红/绿随本机真实账号数漂移。
+        """
+        base_dir = tempfile.mkdtemp(prefix='lqdp_interlock_server_')
+        env = base_env(LQDP_SERVER_BASE_DIR=base_dir, **extra)
+        code, out = run_python(probe or self.SERVER_PROBE, env=env)
+        self._assert_db_isolated(base_dir, out)
         return code, out
 
     def test_server_profile_refuses_default_password_even_on_loopback(self):
@@ -268,6 +299,23 @@ class BootstrapInterlockTests(unittest.TestCase):
         self.assertEqual(code, 0, f'设了口令就该放行：\n{out}')
         self.assertIn('BOOTSTRAPPED', out)
         self.assertNotIn('REFUSED', out)
+
+    def test_server_profile_refuses_preexisting_default_password_admin(self):
+        """库里**已有**默认口令管理员时，服务器档必须拒启（1.0 审查风险 A2）。
+
+        上面两条造的库都是空的，只能钉「新建」那条支路；真实事故形状是「这台机器
+        先跑过桌面档（默认口令建号）→ 同一份 LQDP_SERVER_BASE_DIR 换服务器档部署」。
+        旧互锁看不见既有的那一行，等于把公开已知的凭据直接挂上 nginx。
+
+        走子进程而不是 ``override_settings``：本文件的存在理由就是「旗标由
+        ``config.settings.server`` 在导入期给」，只有真档位跑一遍才证明线上那台
+        机器真的会拒。
+        """
+        code, out = self._run_server(probe=self.SEEDED_SERVER_PROBE)
+        self.assertEqual(code, 0, f'既有默认口令管理员未被拒绝：\n{out}')
+        self.assertIn('REFUSED', out)
+        self.assertIn('built-in default password', out)
+        self.assertNotIn('BOOTSTRAPPED', out)
 
     def _run(self, **extra):
         """在**独立数据目录**里跑 ``_bootstrap``，并自证读的就是那份库。
@@ -289,13 +337,7 @@ class BootstrapInterlockTests(unittest.TestCase):
                        **extra)
         env.pop('LQDP_SERVER_BASE_DIR', None)
         code, out = run_python(self.PROBE, env=env)
-        for line in out.splitlines():
-            if line.startswith('DBPATH '):
-                resolved = line.split(' ', 1)[1].strip()
-                self.assertTrue(
-                    os.path.realpath(resolved).lower()
-                    .startswith(os.path.realpath(base_dir).lower()),
-                    f'探针跑到了临时目录之外的库上：{resolved} —— 会污染真实数据目录')
+        self._assert_db_isolated(base_dir, out)
         return code, out
 
     def test_refuses_default_password_when_not_loopback(self):

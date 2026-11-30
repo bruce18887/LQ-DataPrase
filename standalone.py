@@ -97,6 +97,33 @@ def _promote_superusers():
     return promoted
 
 
+def _refuse_default_password_admins() -> None:
+    """Refuse to start while an *enabled* administrator still uses the built-in password.
+
+    The create-branch interlock in ``_ensure_bootstrap_admin`` only guards the
+    password it is about to set. A database that was first booted by the desktop
+    profile already contains an ``admin`` row built with
+    ``_DEFAULT_BOOTSTRAP_PASSWORD`` — that credential is public, so switching
+    the same database to the server profile used to start a network-reachable
+    superuser without ever hitting the interlock. Checked before the
+    "an administrator exists, nothing to do" early return for exactly that reason.
+    """
+    from django.contrib.auth import get_user_model
+    from django.db.models import Q
+
+    User = get_user_model()
+    admins = User.objects.filter(is_active=True).filter(
+        Q(role='administrator') | Q(is_superuser=True)
+    )
+    for admin in admins:
+        if admin.check_password(_DEFAULT_BOOTSTRAP_PASSWORD):
+            raise SystemExit(
+                f'[bootstrap] Refusing to start: enabled administrator '
+                f'{admin.username!r} still uses the built-in default password. '
+                'Change it before starting the server profile.'
+            )
+
+
 def _ensure_bootstrap_admin(bind_host='127.0.0.1'):
     """Make sure an active administrator exists without colliding on a username.
 
@@ -108,13 +135,15 @@ def _ensure_bootstrap_admin(bind_host='127.0.0.1'):
     the unique constraint — the packaged app refused to start.
 
     Rules:
+      * the profile or bind host requires an explicit password and an enabled
+        administrator still uses the built-in default one -> refuse to start;
       * an enabled administrator (``is_active`` and role='administrator' or
         ``is_superuser``) already exists -> do nothing;
-      * the configured username exists -> promote that row in place and keep
-        its password (the operator already owns that credential), unless that
-        password is still the built-in default while the profile or bind host
-        requires an explicit password, in which case the same interlock as the
-        create branch applies;
+      * the configured username exists -> only promote that row in place (and
+        keep its password: the operator already owns that credential) when the
+        operator confirmed it via ``LQDP_ALLOW_BOOTSTRAP_PROMOTE_EXISTING=1``;
+        the same explicit-password interlock as the create branch still applies
+        on top of that confirmation;
       * the username is free -> create the superuser, keeping the explicit-
         password interlock.
 
@@ -125,6 +154,13 @@ def _ensure_bootstrap_admin(bind_host='127.0.0.1'):
     from django.db.models import Q
 
     User = get_user_model()
+    requires_explicit = _requires_explicit_password(bind_host)
+    if requires_explicit:
+        # 顺序判据：必须跑在下面「已有启用管理员 → 直接返回」之前。桌面档首启建出来的
+        # 那个默认口令管理员本身就是「已有启用管理员」，写在早退之后等于永远不咬人
+        # （1.0 审查风险 A2；判据见 test_accounts_bootstrap_interlock）。
+        _refuse_default_password_admins()
+
     has_active_admin = User.objects.filter(is_active=True).filter(
         Q(role='administrator') | Q(is_superuser=True)
     ).exists()
@@ -136,18 +172,29 @@ def _ensure_bootstrap_admin(bind_host='127.0.0.1'):
 
     existing = User.objects.filter(username=username).first()
     if existing is not None:
-        if _requires_explicit_password(bind_host) and existing.check_password(
+        if requires_explicit and existing.check_password(
             _DEFAULT_BOOTSTRAP_PASSWORD
         ):
             # Same interlock as the create branch below, applied to the row we
             # are about to promote: a first-run account built with the shipped
             # default password must not become a network-visible superuser
             # with a publicly known credential. Promotion never sets a
-            # password, so this is the last chance to refuse.
+            # password, so this is the last chance to refuse. Ordered ahead of
+            # the opt-in gate: confirming that an account *should* be an
+            # administrator does not waive a known credential.
             raise SystemExit(
                 f'[bootstrap] Refusing to promote existing user {username!r} with '
                 f'built-in default password while binding {bind_host}. Change that '
                 f'account password, or bind one of {", ".join(_LOOPBACK_HOSTS)}.'
+            )
+        if os.environ.get('LQDP_ALLOW_BOOTSTRAP_PROMOTE_EXISTING') != '1':
+            # 1.0 审查风险 A3：把一个已经存在的账号升成超管，等于把服务器上的数据
+            # 交给一个我们并不认识其归属的凭据。默认关，操作者确认后才放行。
+            raise SystemExit(
+                f'[bootstrap] Refusing to promote existing user {username!r} '
+                'without explicit operator confirmation. Set '
+                'LQDP_ALLOW_BOOTSTRAP_PROMOTE_EXISTING=1 only after verifying '
+                'that this account should become administrator.'
             )
         existing.role = 'administrator'
         existing.is_superuser = True
@@ -161,7 +208,7 @@ def _ensure_bootstrap_admin(bind_host='127.0.0.1'):
         )
         return username
 
-    if password == _DEFAULT_BOOTSTRAP_PASSWORD and _requires_explicit_password(bind_host):
+    if password == _DEFAULT_BOOTSTRAP_PASSWORD and requires_explicit:
         # Hard interlock: a network-visible service, or the server profile
         # behind nginx, must not ship with the publicly known first-run credential.
         hint = (

@@ -14,6 +14,9 @@ pin the three fixes:
   * ``seed_users`` repairs mismatched role/flags/activation on existing users
     and never resets their passwords.
 
+  启动期的两条 fail-closed 互锁（A2 已有默认口令管理员 / A3 同名普通账号静默提升）
+  在 ``test.backend.test_accounts_bootstrap_interlock``，本文件 460 行、不往这里加。
+
 Run directly:  python test/backend/test_accounts_bootstrap.py
 (Runs against an isolated test DB via DiscoverRunner — dev db.sqlite3 is
 never touched.)
@@ -161,11 +164,14 @@ class EnsureBootstrapAdminTests(TestCase):
         旧实现这里直接 ``create_superuser('admin')`` → IntegrityError，
         打包版首次启动就死。口令是既有账号的，不得被环境变量里的占位口令覆盖；
         否则「提升」等于给这个账号换了个已知口令的后门。
+        提升本身要操作者显式确认（``LQDP_ALLOW_BOOTSTRAP_PROMOTE_EXISTING=1``，
+        判据在 ``test_accounts_bootstrap_interlock.BootstrapInterlockTests``）。
         """
         colliding = User.objects.create_user(
             'admin', 'admin@localhost', 'old-pass-9999')
 
-        with mock.patch.dict(os.environ, self.ENV):
+        env = {**self.ENV, 'LQDP_ALLOW_BOOTSTRAP_PROMOTE_EXISTING': '1'}
+        with mock.patch.dict(os.environ, env):
             promoted = _ensure_bootstrap_admin('127.0.0.1')
 
         self.assertEqual(promoted, 'admin')
@@ -223,11 +229,15 @@ class EnsureBootstrapAdminTests(TestCase):
         self.assertFalse(User.objects.filter(username='admin').exists())
 
     def test_promotes_colliding_username_with_custom_password_when_not_loopback(self):
-        """非回环 + 同名账号已改用真实口令：互锁不该误伤，提升照旧且不动其口令。"""
+        """非回环 + 同名账号已改用真实口令：互锁不该误伤，提升照旧且不动其口令。
+
+        仍需显式 opt-in：这里放行的是「口令不是公开已知的」那一道，不是提升确认。
+        """
         colliding = User.objects.create_user(
             'admin', 'admin@localhost', 'old-pass-9999')
 
-        with mock.patch.dict(os.environ, self.ENV):
+        env = {**self.ENV, 'LQDP_ALLOW_BOOTSTRAP_PROMOTE_EXISTING': '1'}
+        with mock.patch.dict(os.environ, env):
             promoted = _ensure_bootstrap_admin('0.0.0.0')
 
         self.assertEqual(promoted, 'admin')
