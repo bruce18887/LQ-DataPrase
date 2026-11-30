@@ -1307,3 +1307,9 @@
 - **根因**：`Model.save()` 外层包着 `transaction.mark_for_rollback_on_error()`，异常一冒出来就把当前事务标成 needs_rollback；`TestCase` 每条用例跑在自己的 atomic 块里，所以 except 只是"接住了异常"，块已经废了。生产登录是 autocommit（`ATOMIC_REQUESTS` 关），处理本身没问题。
 - **规则**：测「捕获写库异常后还要继续查库」的用例必须用 `TransactionTestCase`，并在用例里自证环境（本次留了 `assertFalse(in_atomic_block)`）；仓内同根因的既有样板是 `apps/common/tests_audit_writer.py` 的 `WriterAutocommitShapeTests`。判读顺序：红得像"修复本身坏了"时先怀疑测试事务边界，别去改产品代码。
 - **同批第二条**：DRF 里"声明了但不在 `Meta.fields`"的字段是在**首次访问 `.fields`** 时抛 `AssertionError`，不是构造期——写注释别说"构造期"；而 `SerializerMethodField` 天生 `read_only=True`，压根进不了 `validated_data`，拿它验"非具体字段漏进 update_fields"会验不到东西（MUTATION 1b 全绿就是证据）。
+## 2026-11-30 跨页预设的第二条：预设值必须同时是 watch source，释放时还必须交出「谁来加载」
+
+- **补 2026-11-29 那条**（那条只说了「只写目标值不够，要带候选面是否已刷新的判据」，并且它的回查锚点 `useTabFileParams.ts:121-149` 一直落在 `loadParams` 里、指的其实是 `:222-279` 的预设权威窗口——写锚点要指符号而不是行号）。
+- **规则一**：一次性预设若只写进 store、不进 watcher 的源列表，**同 id 的预设根本不会触发回调**（既有源一个都没变），窗口从不开启。所以新增预设字段必须同步加进 watch source（`useTabFileParams.ts:243` 那个列表就是契约本身），否则写入被静默忽略。
+- **规则二**：释放预设时不能只看「列表为空」，还要看**这轮加载有没有人认领**——参数列表可能被另一条通路（在飞请求 / 已排的防抖定时器）马上加载，此时释放分支再补一发就是重复请求。判据写法见 `paramsWillBeLoaded()`（`useTabFileParams.ts:232-237`；已知它还没看 `refreshTimer`，那条排在 UI-7）。
+- **被实测否证的写法**：计划正文 Step 4 的 `wasSameIdPreset = oldId === id && oldPreset === presetId` 两个方向都错——写预设那一拍 `oldPreset` 恒为 null（永不触发），换 id 那一拍却又过宽（自己的请求还在飞就补发）。变异档 `m5-planliteral.ts` 同时红在 F4 判据与 F2 判据上。**照抄计划伪代码前，先问这条谓词在哪一拍为真。**
