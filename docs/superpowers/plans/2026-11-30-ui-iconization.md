@@ -418,6 +418,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - Create（gitignored，**不入库**）：`tasks/ui-icon-proposal.html` 或一次性视觉页
 
 - [ ] **Step 1（必做）:** 写 RED：`ChartPanel.vue:36` 与 `SpcChartFrame.vue:19` 不再含 `⤢`/`⤡` 文本字形，改为 `<ExpandGlyph/>`/`<CollapseGlyph/>`；两支图标符合规范五要素。
+  ⚠ **本步要连带改两处既有判据，否则 Task 3 的闸会反过来咬它**：`frontend/test/unit/iconComponents.spec.ts:245` 现在**正向钉住** `ChartPanel.vue:36` 的 `{{ maximized ? '⤡' : '⤢' }}`（Task 1 留的「字形不动」哨兵），换成 SVG 后这条必红。同批把它改成钉「此处必须是 `<ExpandGlyph/>`/`<CollapseGlyph/>`」，别删断言。
 - [ ] **Step 2（必做）:** 落码。**形状严格照 `⤢`/`⤡` 现有外观画**（成对镜像的对角双箭头）——2026-09-06 已定稿「字形不动」，本步只是摆脱字体回退（`e2e/global/fonts.spec.ts:24` 的栈里没有 Segoe UI Symbol）。改完目视：最大化/还原两态在 light + night 下都认得出是同一对。
 - [ ] **Step 3（必做）:** 同改命中的 e2e 断言（grep `⤢`/`⤡`/`最大化`/`还原`，注意 `aria-label`/`title` 要留住，否则按名断言红）。
 - [ ] **Step 4（提案）:** 出 `Wafer`/`BoxPlot`/`Scatter`/`QQPlot`/`SpcChart`/`Site3D`/`Gage`/`Preset` 八支 SVG 稿，做**三屏对照**（现状 EP 图标 / 借用 / 自制），light + night 各截图，落 gitignored `tasks/`，交出去等拍板。**不接任何挂载点、不入库。**
@@ -436,8 +437,8 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 
 - [ ] **Step 1: 扩 range。** 现行正则 `[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]` **拦不住** 原分析点名的 Unicode 字形档（审计 §6）：`⏱` U+23F1、`●` U+25CF、`◆` U+25C6、`›` U+203A、`⤢⤡` U+2922/2923、变体选择符 U+FE0F。**三角块必须整段 `U+25B0–U+25BF` 覆盖，不能只写 `▲▼` U+25B2/25BC**——`CollapsibleSection.vue:9` 用的是 `▲▼`(25B2/25BC)，而 `AlertBanner.vue:13`、`QaValidationBar.vue:14` 用的是 `▴▾`(25B4/25BE)，只列前者会漏掉后者（Task 1 实测就是这个漏法）。**同理必须整段覆盖布莱尔块 `U+2800–U+28FF`**（`⠿`=U+28BF，Task 1 已换成自制 `Grip`，但它是全计划点名的最高豆腐风险字形，闸里不写这段等于白设）与箭头块 `U+2190–U+21FF`（`→`/`›` 一类）。另加 `─` 等 U+2500–257F 制表块（本仓 `── 分节线 ──` 注释大量使用，Step 3 的注释剥离做扎实了才谈得上禁它）。
   ⚠ **`×` U+00D7 不在这几段里，是故意的**：实测 15 处 `×` 是「行数 × 列数」一类数学乘号，只有 `ChartPanel.vue:44`、`ExclusionRulesPanel.vue:92` 两处是 UI 图标且 Task 1 已换成 `Close`。整段禁 U+00D7 会误伤数学用法，所以它进 Step 2 的白名单而不是禁则集——闸靠「UI 出口已无 ×」成立，不靠 ban 码点。
-- [ ] **Step 2: 白名单。** 必须显式放行并写明理由：
-  - `×` U+00D7 —— 数学乘号，实测 15 处（`BinSiteCrossTable`、`BatchFilesTable` 等），不是图标。
+  ⚠ **别把任何一个前批的 range 串照抄成全局判据。** Task 1/2/3 各留了一份本域闸（`iconComponents.spec.ts`、`settingsIconGate.spec.ts:46`、`dashboardIconGate.spec.ts:50-51`），三份的禁则集**不一致**：`settingsIconGate` 只有 `U+25B0–U+25BF`（看不见 `● ◆`），`dashboardIconGate` 收到 `U+25A0–U+25FF` + 布莱尔 + 箭头块。本 task 要**取并集**并把三份都改成引同一个内核，否则全局闸上线了、三扇本域门还在各守各的窄口径。
+- [ ] **Step 2: 白名单。** 必须显式放行并写明理由：  - `×` U+00D7 —— 数学乘号，实测 15 处（`BinSiteCrossTable`、`BatchFilesTable` 等），不是图标。
   - 测试/工具目录、`*.md`、`docs/**`。
   - **不许**给产品码里的 emoji 开逐文件豁免口子——本批 Task 1–9 已清完；真有清不掉的（如导出内容里的字面量），进白名单必须注明「为什么它是数据不是 UI」。
 - [ ] **Step 3: 剥离规则。** 现在 `codeOf()` 只滤行首注释（`^\s*(//|/\*|\*|<!--)`），不滤行尾注释也不滤 `<style>`。本仓注释极爱用 `⚠`（`src/**/*.ts` 里 18 处全是注释性）——不补齐就是未来的误报面。实测当前 `src/**/*.vue` 的 style 块/行尾注释里 emoji-range 字符为 **0**，所以现在补剥离开关是干净的。
