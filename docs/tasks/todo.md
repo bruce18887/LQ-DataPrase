@@ -2876,3 +2876,12 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
   （故把 apps.common 提前、影子类继承 staticfiles 的 Command 保住 `--nostatic/--insecure`），挂点要在 `run()`（`inner_run()` 每次热重载都跑）。
   行为矩阵逐格断言两个入口一致。**副作用要公告**：开发档 `manage.py runserver 0.0.0.0:<port>` 配 `admin123` 现在会拒绝启动（A2 本意）。
   待办一条：冻结包里 Django 发现不到该影子命令 ⇒ RELEASE-1 顺手把 `apps.common.management.commands.runserver` 加进 `lq_dataprase.spec`。协调者复跑 105 OK。
+- UI-2 `68fe5e14`（协调者代提交，实施代理断在第 108 次工具调用、最后那档池没跑完）：协调者在最终字节上重跑
+  池 `用例 5 · unexpected 0 · flaky 0 · MEASURED`、单测 `42 passed`；实施期留下的变异对照档是 `unexpected 1`（证明新 e2e 判据不空转）。
+- ANALYSIS-1 `f060f33a`（有限坐标口径）：**计划 S1 前提一半是错的**——points/geometry 早在 `wafer_map.py:180` 过滤过，
+  真漏的只有 `stats` 与 `_fail_item_index`；S7 的 `zonal_yield` 才是唯一没套掩码的消费者（inf 进 geometry ⇒ wafer 整块被 clean_data 抹成 null）。
+  实施把谓词拆成 `coordinate_axes`+`coordinate_finiteness` 让三个消费者共用一次 to_numeric；位置vs索引用「同一条用例里两种取法都跑一遍」钉死。
+  协调者复跑 90 OK。**要路由的前端后果**：`utils/dedupe.ts:23` 那句「共 {rows_after} die」现在会比 `stats.total`（标「总 die」）大——
+  去重报告与有限坐标过滤是两个基数；不改去重 payload（约 10 处整字典断言），文案与基数一起交给 Wave 4 处理。
+  另一处**跨代理信号**：ANALYSIS-1 跑受影响档时发现 `test/backend/test_media_coordinator.py`（OPS-6 未入库文件）
+  带 `subprocess(..., text=True)` 却没给 `encoding=`，被 `test_subprocess_capture_hygiene` 拦住 ⇒ OPS-6 落地后必须确认它修掉了。
