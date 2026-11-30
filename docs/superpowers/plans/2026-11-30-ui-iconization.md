@@ -39,6 +39,8 @@
     cd frontend && npx vitest run && npm run lint:e2e && npm run build
     ```
     再跑本 task 点名的 e2e 文件：`node scripts/e2e_pool.mjs --slots=2 -- <spec 路径...>`（**一条 bash 只跑一个 playwright 档位**，testing-gates §1；跑前 `netstat -ano | grep LISTENING` 确认端口空闲；判绿取日志末行 `RESULT:`，不取 `$?`）。
+    ⚠ **spec 路径必须写成裸 `e2e/<模块>/<文件>.spec.ts`，不是 `frontend/e2e/...`**（Task 1 实测：`e2e_pool.mjs:58` 的 `bare()` 只剥 `^e2e/`，带 `frontend/` 前缀会让 `--list` 数出 0 计划、fail-closed 拒起跑）。命令从仓库根跑。
+    端口撞车时换 `E2E_PORT`/`E2E_FRONTEND_PORT`，**别杀占端口的进程**——本机 22112 是无关的 ASUS 服务，不是残留 slot。
 11. **每批收口**（批A=Task 1–5、批B=Task 6–8、批C=Task 9、批D=Task 10）跑一次 `cd frontend && npm run test:e2e:affected`。改动跨 >6 个 e2e 模块会被判成全量（testing-gates §3），属预期。
 12. **禁止动作**：`git push`、改 `frontend/playwright.config.ts` 的 `workers`、`git clean -fdx`、任何触及 `Data/` 的清理（本机私有真实样例，删了不能从 git 恢复）、往 `prepush` 豁免表加条目。
 13. **不越批扩面**：只做本 task Files 列出的文件。发现别处该改的，写进 report 的「下一批候选」，不动手。
@@ -164,8 +166,8 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - Modify: `frontend/src/components/common/CircularProgress.vue:24`
 - Modify: `frontend/src/components/common/CpkBadge.vue:35`
 - Modify: `frontend/src/components/common/YieldBadge.vue:47`（**审计修正：`:12` 是 JSDoc，真正渲染在 `:47`**）
-- Modify: `frontend/src/pages/dashboard/components/AlertBanner.vue:41`
-- Modify: `frontend/src/pages/dashboard/components/batch/QaValidationBar.vue:12`
+- Modify: `frontend/src/pages/dashboard/components/AlertBanner.vue:41`（**外加 `:13` 的 `▴`/`▾` 折叠指示**）
+- Modify: `frontend/src/pages/dashboard/components/batch/QaValidationBar.vue:12`（**外加 `:14` 的 `▴`/`▾`**）
 - Modify: `frontend/src/pages/data/components/SingleFileTable.vue:127`
 - Modify: `frontend/src/pages/analysis/components/ExclusionRulesPanel.vue:92`
 - Modify: `frontend/src/pages/analysis/components/ChartPanel.vue:25,44`
@@ -244,7 +246,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - [ ] **Step 7: 验证 + 提交**
   ```bash
   cd frontend && npx vitest run && npm run lint:e2e && npm run build
-  cd . && node scripts/e2e_pool.mjs --slots=2 -- frontend/e2e/settings
+  cd . && node scripts/e2e_pool.mjs --slots=2 -- e2e/settings
   ```
   判绿取末行 `RESULT:`。
 
@@ -272,7 +274,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - [ ] **Step 3:** 逐处替换。`ExportFooter.vue:7` 的「保存 HTML 报表」**文字必须保留**（`dashboard.spec.ts:83` 依赖）。`TestItemOverviewSection:138` 的 `🔥` → `WarningFilled`（不是 `Lightning`，同页 `⚡` UPH 已占）。`UphCard:9` 的 `⚡` → `Lightning`。`BatchYieldTab` 三颗按钮 → `Search`/`Document`/`Download` + 留文字（工具条 CTA 范式）。
 - [ ] **Step 4:** 同批改 e2e 断言（摘 emoji 前缀，文字不动）。
 - [ ] **Step 5:** 双主题目视 dashboard 首屏 + 批次页签。
-- [ ] **Step 6:** 验证 + 提交：`npx vitest run && npm run build` → `node scripts/e2e_pool.mjs --slots=2 -- frontend/e2e/dashboard frontend/e2e/batch`。
+- [ ] **Step 6:** 验证 + 提交：`npx vitest run && npm run build` → `node scripts/e2e_pool.mjs --slots=2 -- e2e/dashboard frontend/e2e/batch`。
 
 ---
 
@@ -303,7 +305,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - [ ] **Step 3:** 替换。`ExportActions` 两颗批量导出按钮 → `Histogram`/`Film` + **留文字**。`ExportEmptyState:3` 的大号 `📥` → `Download`，尺寸/留白参照 `components/common/Empty.vue:4–16` 与 `pages/weight/components/WeightEmptyState.vue`，**不许退回 emoji**。
 - [ ] **Step 4:** `FileListTable.vue` 改完立刻跑 `npx vitest run test/unit/lineLimit.spec.ts`。
 - [ ] **Step 5:** 双主题目视 `/data` 列表、导出工具条、空态。
-- [ ] **Step 6:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- frontend/e2e/data frontend/e2e/exports`。
+- [ ] **Step 6:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/data frontend/e2e/exports`。
 
 ---
 
@@ -317,7 +319,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - [ ] **Step 2:** 写 RED：T2 静态断言 `DataManagement.vue` 的 tab 定义数组里不得出现 emoji 字符串，且渲染点必须使用 `<component :is=`。
 - [ ] **Step 3:** 改 `:248–254` 为 `icon: <EP 组件>`，`:14` 改 `<component :is="tab.icon" />`，保持页签可访问名为纯中文文字（**别把图标名混进 name**）。
 - [ ] **Step 4:** 同批改 e2e 按名断言；双主题目视 7 个页签。
-- [ ] **Step 5:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- frontend/e2e/data`。
+- [ ] **Step 5:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/data`。
 
 ---
 
@@ -343,7 +345,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - [ ] **Step 4:** `WeightFilterChips.vue` 是原生 `<button>`：保持原生元素（别为了套 `el-button` 改 DOM 语义），只把文字换成图标 + `aria-label` + `title`，尺寸沿用该类现有样式。
 - [ ] **Step 5:** 同改三处 e2e：`correlation-inline.spec.ts:59`、`file-correlation.spec.ts:405,413`、`weight-plot.spec.ts:122,125`——**优先靠保留 `aria-label` 让 `getByRole(name)` 原样绿**；若 Playwright 的可访问名算不出来，才换 `getByTestId`，并在 report 里写明为什么。
 - [ ] **Step 6:** 四层判据验收（Task 10 那条）：四要素齐、点下去仍触发原动作、状态翻转图标跟着翻。
-- [ ] **Step 7:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- frontend/e2e/analysis/correlation-inline.spec.ts frontend/e2e/data/file-correlation.spec.ts frontend/e2e/weight/weight-plot.spec.ts`。
+- [ ] **Step 7:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/analysis/correlation-inline.spec.ts frontend/e2e/data/file-correlation.spec.ts frontend/e2e/weight/weight-plot.spec.ts`。
 
 ---
 
@@ -370,7 +372,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
   - 行内可逆动作图标 only：`重命名`→`EditPen`、`删除分类`/`删除条件`/`清除全部`/`清除已结束`→`Delete`（`link size=small` → `text circle size=small`）、`◀`/`▶`→`ArrowLeft`/`ArrowRight`。
 - [ ] **Step 3:** 同改 combination 三个 spec 的 exact 串（`删除批次`/`解除组合`/`确认删除组合` 属 D 档留文字 → 断言不动即绿；若因图标导致可访问名变化，收紧为原 exact 串仍匹配）。
 - [ ] **Step 4:** 双主题目视 + 四层判据。
-- [ ] **Step 5:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- frontend/e2e/data/combination-data.spec.ts frontend/e2e/data/combination-final-fixes.spec.ts frontend/e2e/data/combination-management.spec.ts`。
+- [ ] **Step 5:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/data/combination-data.spec.ts frontend/e2e/data/combination-final-fixes.spec.ts frontend/e2e/data/combination-management.spec.ts`。
 
 ---
 
@@ -396,7 +398,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - [ ] **Step 4:** `SearchResultsTable.vue:41` 的 `下载` → `Download`。**只改工具条那颗**；`SftpFileTable` 行内的「`Download` + 下载」保持原样——`e2e/sftp/reconnect.spec.ts:237,290,332–355`、`search.spec.ts:314,316`、`sftp.spec.ts:229,379` 共 12 处按名钉的是行内那颗。
 - [ ] **Step 5:** 同改 e2e：`重试` 两处必须同批（e2e 直接按名点它）。`重置`/`查询` 若图标化后仍留文字，按名断言原样绿——先跑，红了才改，别预防性放宽断言。
 - [ ] **Step 6:** 双主题目视 admin 两页 + settings 两面板 + sftp 结果表。
-- [ ] **Step 7:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- frontend/e2e/analysis/chart-error-state.spec.ts frontend/e2e/analysis/subset-drilldown.spec.ts frontend/e2e/admin/audit.spec.ts frontend/e2e/admin/admin.spec.ts`。
+- [ ] **Step 7:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/analysis/chart-error-state.spec.ts frontend/e2e/analysis/subset-drilldown.spec.ts frontend/e2e/admin/audit.spec.ts frontend/e2e/admin/admin.spec.ts`。
 
 ---
 
@@ -431,7 +433,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - Modify: `frontend/test/unit/adminUserFormWiring.spec.ts:23,98`（两条逐文件 emoji 断言改引同一个内核，**保留断言语义与历史注释**，别删）
 - Test: `frontend/test/unit/noEmojiGate.spec.ts` 自身要**先自证扫描器抓得住**（形状同 `test/backend/test_subprocess_capture_hygiene.py` 的做法：先构造一个必红的样本，再对全仓下断言）
 
-- [ ] **Step 1: 扩 range。** 现行正则 `[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]` **拦不住** 原分析点名的 Unicode 字形档（审计 §6）：`⏱` U+23F1、`●` U+25CF、`◆` U+25C6、`▲▼` U+25B2/25BC、`›` U+203A、`⤢⤡` U+2922/2923、变体选择符 U+FE0F。把它们并入禁则集。
+- [ ] **Step 1: 扩 range。** 现行正则 `[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]` **拦不住** 原分析点名的 Unicode 字形档（审计 §6）：`⏱` U+23F1、`●` U+25CF、`◆` U+25C6、`›` U+203A、`⤢⤡` U+2922/2923、变体选择符 U+FE0F。**三角块必须整段 `U+25B0–U+25BF` 覆盖，不能只写 `▲▼` U+25B2/25BC**——`CollapsibleSection.vue:9` 用的是 `▲▼`(25B2/25BC)，而 `AlertBanner.vue:13`、`QaValidationBar.vue:14` 用的是 `▴▾`(25B4/25BE)，只列前者会漏掉后者（Task 1 实测就是这个漏法）。另加 `─` 等 U+2500–257F 制表块（本仓 `── 分节线 ──` 注释大量使用，Step 3 的注释剥离做扎实了才谈得上禁它）。
 - [ ] **Step 2: 白名单。** 必须显式放行并写明理由：
   - `×` U+00D7 —— 数学乘号，实测 15 处（`BinSiteCrossTable`、`BatchFilesTable` 等），不是图标。
   - 测试/工具目录、`*.md`、`docs/**`。
