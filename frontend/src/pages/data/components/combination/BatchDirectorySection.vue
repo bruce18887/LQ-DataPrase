@@ -30,6 +30,7 @@
           :active-file-id="activeFileId"
           @file-selected="emit('file-selected', $event)"
           @import-success="onBatchChanged"
+          @changed="onBatchChanged"
         />
       </el-collapse-item>
     </el-collapse>
@@ -50,7 +51,12 @@ defineProps<{
 
 const emit = defineEmits<{
   'file-selected': [id: number]
-  'import-success': []
+  /**
+   * 来源批次这边有一次落地生效的变化（导入 / 删目录 / 删批次 / 删子批次 / 移出 / 新建批次组合）。
+   * 事件名从 `import-success` 换成 `changed`：F3 之后它不再只代表「导入成功」，而父级
+   * （`CombinationDataTab`）要的是「该重拉一份组合快照了」这个语义。
+   */
+  'changed': []
   'combination-created': [combination: DataCombination]
 }>()
 
@@ -70,9 +76,10 @@ async function loadDirs() {
   }
 }
 
+/** 子组件那边写成功了：先把自己这份「未关联批次组合」名单重拉，再往父级冒泡 */
 async function onBatchChanged() {
   await loadDirs()
-  emit('import-success')
+  emit('changed')
 }
 
 async function createCombination(dir: BatchDirInfo) {
@@ -86,7 +93,7 @@ async function createCombination(dir: BatchDirInfo) {
     ElMessage.success(`已为批次「${dir.name}」创建批次组合`)
     emit('combination-created', data)
     await loadDirs()
-    emit('import-success')
+    emit('changed')
   } catch {
     // 错误 toast 由 axios 拦截器统一处理
   } finally {

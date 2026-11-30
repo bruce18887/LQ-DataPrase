@@ -312,4 +312,73 @@ test.describe('组合管理', { tag: ['@p2', '@data'] }, () => {
       }
     })
   }
+
+  /**
+   * UI-3 / F3：组合管理页**内嵌**的「来源批次目录」是子组件，此前四条写路径只 bump 全局
+   * `filesVersion`，而组合区（管理表 + 当前组合文件区）没有 watch 它 —— 于是从批次目录里
+   * 把成员移出后，上方的「文件数」格还停在旧数、右侧文件区继续列着已经不属于该组合的文件，
+   * 删掉整个批次后组合行也不消失。判据取三处同源 DOM：管理表那行的文件数格、当前组合文件区
+   * 的行数、以及批次消失后组合行的去向。
+   *
+   * 只钉「接线证明」这一条：四条写流程共用同一个出口（`useBatchMutations` 的 `onChanged`），
+   * 在浏览器里把四条各点一遍属重复成本（分层口径见 docs/reference/testing-gates.md）。
+   * 本用例不新增可视样式，双主题由上面那条 `light/night` 循环覆盖同一批元素。
+   */
+  test('内嵌来源批次执行移出/删除后，组合成员数与文件区立即刷新', async ({ page }) => {
+    test.skip(!fs.existsSync(PRIMARY_SAMPLE_FILE), '样例数据缺失，跳过')
+    await gotoApp(page, '/data')
+    const paths = await uploadSingles(page, 'f3', 2)
+    const names = paths.map((p) => path.basename(p))
+    const batchName = `E2E_F3_${Date.now()}`
+    const comboRow = page.getByTestId('combination-manage-table').locator('.el-table__row')
+      .filter({ hasText: batchName })
+    const filesPanel = page.getByTestId('combination-files')
+    try {
+      for (const name of names) {
+        await rowByName(page, name).locator('.el-checkbox').first().click()
+      }
+      await page.getByTestId('file-combine').click()
+      await page.getByTestId('combine-kind-batch').click()
+      await page.getByTestId('combine-new-name').fill(batchName)
+      await page.getByTestId('combine-submit').click()
+      // 组合成功后自动切到组合管理并选中该批次组合（基线 = 2 个成员）
+      await expect(page.getByTestId('combination-current-name')).toHaveText(batchName)
+      await expect(comboRow.locator('.combination-file-count')).toHaveText('2')
+      await expect(filesPanel.locator('.batch-file-row')).toHaveCount(2)
+
+      const section = page.getByTestId('batch-directory-section')
+      const collapse = section.locator('.el-collapse-item__header')
+      if ((await collapse.getAttribute('aria-expanded')) !== 'true') await collapse.click()
+      const header = page.getByTestId(`batch-header-${batchName}`)
+      await expect(header).toBeVisible()
+      await header.click()
+      const batchRows = page.getByTestId(`batch-files-${batchName}`).locator('.batch-file-row')
+      // 先等列表落地再勾行：整份替换行数组会清掉内建 selection 列的勾选
+      await expect(batchRows).toHaveCount(2)
+      await batchRows.first().locator('.el-checkbox').click()
+      const moved = page.waitForRequest((r) =>
+        r.method() === 'POST' && r.url().endsWith('/files/uncombine/'))
+      await page.getByTestId(`batch-files-${batchName}`).locator('.batch-selection-bar button').click()
+      await page.locator('.el-message-box').getByRole('button', { name: '移出', exact: true }).click()
+      await moved
+      // 子树自己会重拉（这条本来就绿），承重的是下面两行父级状态
+      await expect(batchRows).toHaveCount(1)
+      await expect(comboRow.locator('.combination-file-count')).toHaveText('1')
+      await expect(filesPanel.locator('.batch-file-row')).toHaveCount(1)
+
+      // 第二幕：删掉整个批次 ⇒ 组合行不能留在表上（同一个冒泡出口）
+      await page.getByTestId(`batch-group-${batchName}`)
+        .getByRole('button', { name: '删除批次', exact: true }).click()
+      const deleted = page.waitForRequest((r) =>
+        r.method() === 'DELETE' && r.url().includes('/api/v1/batch-dirs/'))
+      await page.locator('.el-message-box').getByRole('button', { name: '删除', exact: true }).click()
+      await deleted
+      await expect(page.getByTestId('combination-manage-table')).not.toContainText(batchName)
+      await expect(filesPanel).toHaveCount(0)
+    } finally {
+      for (const filePath of paths) cleanupQuiet(filePath)
+      await deleteBatchViaApi(page, batchName)
+      await deleteFilesByNameQuiet(page, 'e2e_f3_')
+    }
+  })
 })

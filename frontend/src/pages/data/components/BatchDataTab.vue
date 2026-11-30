@@ -175,6 +175,8 @@ const emit = defineEmits<{
   'file-selected': [id: number]
   'total-change': [total: number]
   'import-success': []
+  /** 批次侧发生了一次真正落地的写（删/移出）：父级组合区要据此重拉快照（F3） */
+  'changed': []
 }>()
 
 const filesStore = useFilesStore()
@@ -288,7 +290,12 @@ const { deleteDir, deleteBatch, deleteSubBatch, uncombineSelected, uncombineOne 
   clearSelection: (name) => {
     selectedIds.value = { ...selectedIds.value, [name]: [] }
   },
-  onChanged: () => filesStore.notifyFilesChanged(),
+  onChanged: () => {
+    // 全局失效 + 向父级（组合管理区）冒泡：F3 的根因是这里只做了前一半，
+    // 于是从内嵌批次目录移出/删掉成员后，上方的组合成员数与文件区还拿着旧快照。
+    filesStore.notifyFilesChanged()
+    emit('changed')
+  },
 })
 
 // ── 外部刷新 ────────────────────────────────────────────────────────

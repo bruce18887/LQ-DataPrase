@@ -54,7 +54,7 @@
       ref="batchDirectoryRef"
       :active-file-id="activeFileId"
       @file-selected="emit('file-selected', $event)"
-      @import-success="loadAll"
+      @changed="loadAll"
       @combination-created="addCreatedCombination"
     />
 
@@ -85,6 +85,7 @@ import { filterLabCombinations, isBatchCombination } from '../../../../utils/com
 import CombinationToolbar from './CombinationToolbar.vue'
 import CombinationStatBand from './CombinationStatBand.vue'
 import { summarizeCombinations } from './combinationStats'
+import { FILES_PAGE_SIZE, refreshCombinationSnapshot } from './combinationSnapshot'
 import CombinationEditDialog from './CombinationEditDialog.vue'
 import CombinationFileGroups from './CombinationFileGroups.vue'
 import CombinationManagePanel from './CombinationManagePanel.vue'
@@ -154,34 +155,30 @@ watch(() => props.active, (active) => {
   if (active) loadAll()
 })
 
+/**
+ * 组合 + 全量文件的快照装载收在 `combinationSnapshot.ts`（原子提交、序号守卫、activeId
+ * 校正都在那里，判据是 `test/unit/combinationSnapshot.spec.ts` 的矩阵）。这里只留接线：
+ * `loadSeq` 仍然是本组件的并发序号 —— 只有调用方知道「是不是我这一趟」。
+ */
 async function loadAll() {
   const my = ++loadSeq
   try {
-    const [comboResp, fileResp] = await Promise.all([
-      combinationsApi.list(),
-      datafilesApi.listFiles({ page: 1, page_size: 100, include_hidden: 1, ordering: 'id' }),
-    ])
-    if (my !== loadSeq) return
-    combinations.value = Array.isArray(comboResp.data) ? comboResp.data : []
-    const firstBody = fileResp.data as DataFile[] | { results?: DataFile[]; next?: string | null }
-    const loaded = Array.isArray(firstBody) ? [...firstBody] : [...(firstBody.results ?? [])]
-    let next = Array.isArray(firstBody) ? null : (firstBody.next ?? null)
-    while (next) {
-      const response = await datafilesApi.listFiles({
-        page: Number(new URL(next, window.location.origin).searchParams.get('page')) || undefined,
-        page_size: 100, include_hidden: 1, ordering: 'id',
-      })
-      if (my !== loadSeq) return
-      const body = response.data as { results?: DataFile[]; next?: string | null }
-      loaded.push(...(body.results ?? []))
-      next = body.next ?? null
-    }
-    files.value = loaded
-    if (activeId.value != null && !combinations.value.some((item) => item.id === activeId.value)) {
-      activeId.value = null
-    }
+    await refreshCombinationSnapshot(
+      {
+        listCombinations: () => combinationsApi.list(),
+        listFilesPage: (page) => datafilesApi.listFiles({
+          page,
+          page_size: FILES_PAGE_SIZE,
+          include_hidden: 1,
+          ordering: 'id',
+        }),
+      },
+      { combinations, files, activeId },
+      () => my !== loadSeq,
+    )
   } catch {
-    // 请求失败由 axios 统一管线提示；保留上一次成功数据，避免页面闪空。
+    // 任一页失败 ⇒ 三份状态一起保持上一份成功快照（F5：界面上不许出现「新组合 + 旧文件」）。
+    // 请求失败的提示由 axios 统一管线负责，这里不闪空、不自造第二条 toast。
   }
 }
 

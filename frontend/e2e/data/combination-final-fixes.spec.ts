@@ -420,4 +420,148 @@ test.describe('组合管理终审回归', { tag: ['@p2', '@data'] }, () => {
       if (combinationId !== null) await deleteCombination(page, combinationId)
     }
   })
+
+  /**
+   * UI-3 / F5：组合页把文件列表**分页拉全**之后才换快照。
+   *
+   * 搬进 `combinationSnapshot.ts` 之前，`combinations.value` 在翻页**之前**就被赋值了，
+   * 于是「第 2 页拿不到」会把界面停在混合态：组合列表与统计带按新数据画，右侧文件区还是
+   * 上一个组合的成员 —— 两份数据不同源，看起来却完全正常。真库里凑 >100 个文件既慢又只能
+   * 测一种失败位置，所以这里只钉「组件确实走的是那条原子提交」，矩阵在
+   * `test/unit/combinationSnapshot.spec.ts` 跑（分层口径见 docs/reference/testing-gates.md）。
+   * 等到「第 2 页真的被请求过」再断言：混合快照在那一刻早已成形，不是「还没轮到它落地」。
+   */
+  test('组合快照：分页中途失败时保留上一份完整快照，不出现新组合+旧文件', async ({ page }) => {
+    await gotoApp(page, '/data')
+    const prefix = `cf_atomic_${Date.now().toString().slice(-10)}`
+    const comboName = `${prefix}_combo`
+    const keptFile = `${prefix}_kept.csv`
+    const sentinelCombo = `${prefix}_sentinel`
+    const sentinelFile = `${prefix}_sentinel.csv`
+    let combinationId: number | null = null
+    let mixed = false
+    const isSnapshotRequest = (url: URL) => url.pathname === '/api/v1/combinations/'
+      || (url.pathname === '/api/v1/files/' && url.searchParams.get('page_size') === '100')
+    try {
+      combinationId = await createCombination(page, comboName)
+      await uploadFile(page, keptFile, combinationId)
+      await gotoApp(page, '/data')
+      await openCombinationTab(page)
+      await selectCombination(page, comboName)
+      const table = page.getByTestId('combination-manage-table')
+      const filesPanel = page.getByTestId('combination-files')
+      await expect(table).toContainText(comboName)
+      await expect(filesPanel).toContainText(keptFile)
+
+      await page.route(isSnapshotRequest, async (route) => {
+        const request = new URL(route.request().url())
+        if (!mixed) {
+          await route.continue()
+          return
+        }
+        if (request.pathname === '/api/v1/combinations/') {
+          await route.fulfill({ json: [{
+            id: 987654, name: sentinelCombo, kind: 'lab', batch_name: '', description: '',
+            file_count: 1, batched_file_count: 0, unbatched_file_count: 1,
+            created_at: '', updated_at: '',
+          }] })
+          return
+        }
+        if (request.searchParams.get('page') === '2') {
+          await route.abort()
+          return
+        }
+        await route.fulfill({ json: {
+          count: 2, previous: null, next: `/api/v1/files/?page=2&page_size=100`,
+          results: [{
+            id: 987655, filename: sentinelFile, format_type: 'csv', file_type: 'single',
+            batch_name: '', row_count: 2, col_count: 2, program_name: '', status: 'ready',
+            created_at: '', combination_id: 987654, combination_name: sentinelCombo,
+          }],
+        } })
+      })
+
+      await page.locator('.tabs-nav .tab-btn').filter({ hasText: '文件列表' }).click()
+      await expect(page.getByTestId('file-combination-filter')).toBeVisible()
+      mixed = true
+      const pageTwo = page.waitForRequest((request) => {
+        const url = new URL(request.url())
+        return url.pathname === '/api/v1/files/' && url.searchParams.get('page') === '2'
+      })
+      await page.locator('.tabs-nav .tab-btn').filter({ hasText: '组合管理' }).click()
+      await pageTwo
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
+
+      await expect(table).toContainText(comboName)
+      await expect(table).not.toContainText(sentinelCombo)
+      await expect(filesPanel).toContainText(keptFile)
+      await expect(filesPanel).not.toContainText(sentinelFile)
+    } finally {
+      mixed = false
+      await page.unroute(isSnapshotRequest).catch(() => {})
+      await deleteFilesByNameQuiet(page, prefix)
+      if (combinationId !== null) await deleteCombination(page, combinationId)
+    }
+  })
+
+  for (const theme of ['light', 'night'] as const) {
+    /**
+     * UI-3 / F10：文件列表按组合 A 筛选、随后把 A 删掉 ⇒ 筛选必须自己归零。
+     *
+     * 此前 `loadCombinations()` 只换候选项、不动 `combinationFilter`：option 已不存在时
+     * `el-select-v2` 退回把**裸 id 当标签**显示（`useSelect.mjs:501` 的
+     * `selectedLabel = getValueKey(modelValue)`），列表继续按那个不存在的 id 过滤 ⇒
+     * 用户看到「筛出一片空，还清不掉」。判据取两端：控件回到「全部组合」占位且不再显示裸 id，
+     * 未分组对照行与被删组合的成员行都重新出现（筛选真被清掉才会同时出现这两行）。
+     *
+     * 双主题各跑一遍：被改动的是**可见控件**的状态（占位 vs 裸 id），两主题都得成立。
+     * 选行走键盘（面板 teleport 到 body，点行会挑中正在退场的别的面板，见 helpers/combination.ts）。
+     */
+    test(`${theme}：删除被筛选引用的组合后，文件列表筛选自动清空`, async ({ page }) => {
+      await page.addInitScript((value) => localStorage.setItem('theme', value), theme)
+      await gotoApp(page, '/data')
+      const prefix = `cf_invalid_${Date.now().toString().slice(-8)}`
+      const comboName = `${prefix}_combo`
+      const grouped = `${prefix}_grouped.csv`
+      const control = `${prefix}_control.csv`
+      let combinationId: number | null = null
+      try {
+        combinationId = await createCombination(page, comboName)
+        await uploadFile(page, grouped, combinationId)
+        await uploadFile(page, control, null)
+        await gotoApp(page, '/data')
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+        const filter = page.getByTestId('file-combination-filter')
+        const row = (name: string) =>
+          page.locator('.file-list-tab .el-table__row').filter({ hasText: name })
+        await expect(row(control)).toBeVisible()
+        await filter.click()
+        await filter.getByRole('combobox').fill(comboName)
+        await page.keyboard.press('ArrowDown')
+        await page.keyboard.press('Enter')
+        await page.keyboard.press('Escape')
+        // 筛选确实生效了（服务端过滤：对照行整行消失，而不是被本地藏起来）
+        await expect(row(grouped)).toBeVisible()
+        await expect(row(control)).toHaveCount(0)
+
+        await openCombinationTab(page)
+        await selectCombination(page, comboName)
+        await page.getByTestId('combination-delete').click()
+        await page.getByRole('button', { name: '确认删除组合', exact: true }).click()
+        await expect(page.getByTestId('combination-manage-table')).not.toContainText(comboName)
+
+        await page.locator('.tabs-nav .tab-btn').filter({ hasText: '文件列表' }).click()
+        await expect(filter).toContainText('全部组合')
+        await expect(filter).not.toContainText(String(combinationId))
+        await expect(row(control)).toBeVisible()
+        // 删组合不删文件：成员回到未分组，与对照行同屏才是「筛选已失效并被清掉」
+        await expect(row(grouped)).toBeVisible()
+      } finally {
+        await deleteFilesByNameQuiet(page, prefix)
+        if (combinationId !== null) await deleteCombination(page, combinationId)
+      }
+    })
+  }
 })
