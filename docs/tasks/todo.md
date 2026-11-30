@@ -2956,3 +2956,10 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
 - 绊线账本里**刻意登记但未修**的裸写者（C2 归属或新发现）：`prune_jobs._remove_dir` rmtree、`consolidate_uploads.handle` os.remove ×2、
   `migrate_user_paths._merge_tree` shutil.move。另注意绊线本身看不见 `open(final,'wb')` 这类形状
   ⇒ **C2 修 `runner._write_out` 时必须顺手把该 op 类加进账本**，否则作业产物仍是静态盲区。
+- ANALYSIS-5 第二笔 `1aaa83e9`（六+一个同族端点守卫对齐）：单一实现落在 `apps/analysis/views/_guards.py:guard_param`
+  （不是 draft 说的 `_helpers`——那三个 view 本来就 import `_guards`），七个端点 serial_distribution/qqplot/site_stats/zonal_yield/param_trend/wafer_map/multi_lot
+  全部「先闸后判」，复用既有码 `param_not_found` ⇒ **前端零改动**。变异 M1 摘闸 ⇒ 86 红（其中 21 条正是 500 unhashable）、
+  M3 只解绑 wafer_map ⇒ 12 红且全带 `endpoint='wafer_map'`。协调者复跑 6 OK。
+  它纠了 draft 一处错判据：`param_trend`/`multi_lot` 对**不存在的字符串**参数合法返回 200 空信封，硬要 400 等于改既有行为 ⇒ 改成逐端点策略列。
+- **同族未关的两条（记待办）**：`param_actions.py:77 serial_col` 与 `uph` 的 `test_time_col`/`manual_test_time_sec` 仍是「list ⇒ 500」，
+  一行 `guard_param` 就能关但要有自己的判据；`multi_lot` 仍走裸 `int(fid)` + `pk__in=file_ids` ⇒ `file_ids=[10**1000]` 是 S9 同形 500。
