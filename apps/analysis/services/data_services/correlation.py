@@ -1,16 +1,20 @@
 """Correlation scatter computation."""
 
 import numpy as np
+import pandas as pd
 
 from apps.analysis.services.statistics import (
     get_1d_from,
     get_site_column,
     compute_range_statistics,
     site_sort_key,
-    filter_finite,
 )
 from apps.analysis.services.statistics.distributions import t_sf
-from apps.analysis.services.statistics.helpers import dedupe_by_coordinate
+from apps.analysis.services.statistics.helpers import (
+    coordinate_axes,
+    coordinate_finiteness,
+    dedupe_by_coordinate,
+)
 from apps.analysis.services.statistics.outliers import detect_outliers_iqr
 from apps.analysis.services.statistics.downsample import (
     bucket_minmax_indices,
@@ -27,19 +31,32 @@ def compute_correlation_scatter(df, param_x, param_y, metadata=None,
     ``series_data`` (one series per site if a site column exists, otherwise
     a single "Data" series), and ``dedupe`` (coordinate dedupe info: CP
     retests keep only the last record per die, so n/r/points are die-based).
+
+    The two axes are aligned **positionally** (row order), never by ``df.index``
+    label: the deduped frame can still carry duplicate labels, and label-based
+    joins would cross-pair rows (a phantom die) or raise.
     """
     # 视图筛选（bin1/仅 fail 项等）发生在调用前，这里只做坐标去重：
     # 重测记录会把同一个 die 数两次、把 r 拉向重测样本。
     df, dedupe = dedupe_by_coordinate(df)
-    # 向量化去 inf/nan（原实现逐值 lambda，68k 行文件 ~300ms 的元凶之一）。
-    # filter_finite 同时完成 str/bool 列 coerce：裸 `.astype(float)` 在 pandas 3.0
-    # 的 str 列（真实文件存在 `Start_T`）上抛 ValueError → 500；视图层守卫
-    # 400 之外，服务层对任何直连调用也要容错（R3②）。
-    x_series = filter_finite(get_1d_from(df, param_x))
-    y_series = filter_finite(get_1d_from(df, param_y))
-    common_idx = x_series.index.intersection(y_series.index)
-    x_vals = x_series.loc[common_idx]
-    y_vals = y_series.loc[common_idx]
+    # 两轴对齐必须**位置化**（ANALYSIS-2/S3）：去重只是保留原始 index，而解析器
+    # 给的行号标签可以重复。老写法让两个 ``filter_finite`` 各自丢非有限行，再用
+    # ``index.intersection`` + ``.loc[标签]`` 对齐——同一标签命中多行时 A 行的 x 会
+    # 配到 B 行的 y（凭空造出一个不存在的 die），且 ``n``（交集长度）与点数
+    # （.loc 展开后的长度）各说各话；带 Site 列时两侧长度不等直接
+    # ``IndexError`` → 500（lessons 2026-11-28「位置 ≠ 索引」同源）。
+    # 有限性判据复用晶圆侧同一份谓词：coordinate_axes/coordinate_finiteness
+    # 内部即 ``pd.to_numeric(errors='coerce').astype(float)`` + ``np.isfinite``，
+    # 一并覆盖 str/bool/可空整型列的 coerce（R4①，服务层对直连调用也要容错 R3②）。
+    x_raw, y_raw = coordinate_axes(df, param_x, param_y)
+    pair_mask = coordinate_finiteness(x_raw, y_raw)
+    paired = pd.DataFrame({'x': x_raw[pair_mask], 'y': y_raw[pair_mask]})
+    site_col = get_site_column(df)
+    if site_col:
+        # 站点同样按位置切片：行序与两轴严格一致，去重/非有限过滤都不会错位
+        paired['_site'] = get_1d_from(df, site_col).to_numpy()[pair_mask]
+    x_vals = paired['x']
+    y_vals = paired['y']
 
     # Detect outliers for both axes, respecting spec limits (RDL)
     x_spec_limits = None
@@ -77,10 +94,10 @@ def compute_correlation_scatter(df, param_x, param_y, metadata=None,
         keep = bucket_minmax_indices(x_arr, y_arr)
         return [pts[i] for i in keep]
 
-    site_col = get_site_column(df)
     series_data = []
     if site_col:
-        site_idx = get_1d_from(df, site_col).loc[common_idx]
+        # paired 的行序即对齐后的样本序：站点分组直接取列，不再 `.loc[common_idx]`
+        site_idx = paired['_site']
         x_arr = x_vals.values
         y_arr = y_vals.values
         # site_sort_key 而非 key=str：纯数字站点按数值排序，否则字符串序会把
@@ -98,7 +115,9 @@ def compute_correlation_scatter(df, param_x, param_y, metadata=None,
         if pts:
             series_data.append({'name': 'Data', 'data': pts})
 
-    n = len(common_idx)
+    # n 与点数同源：都是位置化配对后剩下的行数（老写法取交集长度，重复标签下
+    # 与 series 点数不一致，KPI 与图上的点对不上）。
+    n = len(paired)
     pearson_r = 0.0
     p_value = None
     if n > 2:

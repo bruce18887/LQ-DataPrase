@@ -37,7 +37,14 @@ class CorrelationScatterActions:
 
         param_x = get_param(request, 'param_x')
         param_y = get_param(request, 'param_y')
-        if not param_x or not param_y:
+        # 类型守卫必须在 `in df.columns` **之前**（S10）：list/dict 走到那一步会抛
+        # ``TypeError: unhashable type`` → 500；int/bool 则会穿到下一分支报
+        # ``param_not_found``——同一类「参数形状不对」的失败两套码（lessons R3①②）。
+        # 写法与 ``services/data_services/exclusions.py``、``views/spc_actions.py``
+        # 的 ``isinstance(param, str)`` 同形；机器码沿用既有那一个（前端
+        # ``utils/error.ts`` 已映射 ``param_x_and_param_y_required``，改名等于改契约）。
+        if (not isinstance(param_x, str) or not isinstance(param_y, str)
+                or not param_x or not param_y):
             return error_response('param_x_and_param_y_required')
 
         if param_x not in df.columns or param_y not in df.columns:

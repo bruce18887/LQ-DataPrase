@@ -263,3 +263,70 @@ class ZonalYieldApiTests(_PatchedViewMixin, SimpleTestCase):
 
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(sum(z['total'] for z in response.data['zones']), 1)
+
+
+class CorrelationParamTypeGuardTests(_PatchedViewMixin, SimpleTestCase):
+    """S10：``param_x``/``param_y`` 传非字符串 → 400 同码，而不是 500。
+
+    守卫缺失时的两条分叉（实测）：``['P']`` / ``{'P': 1}`` 走到
+    ``param_x not in df.columns`` 抛 ``TypeError: unhashable type`` → 500；
+    ``1`` / ``True`` 穿到下一分支报 ``param_not_found``——同一类「参数形状不对」
+    的失败两套码（lessons R3①②）。``isinstance(param, str)`` 的写法与
+    ``services/data_services/exclusions.py``、``views/spc_actions.py`` 同形；
+    机器码沿用既有的 ``param_x_and_param_y_required``（前端 ``utils/error.ts``
+    已有该键，改名等于改契约）。
+    """
+
+    def _post_correlation(self, param_x, param_y):
+        from apps.analysis.views import AnalysisViewSet
+
+        df = pd.DataFrame({'P': [1.0, 2.0, 3.0], 'Q': [4.0, 5.0, 6.0],
+                           'Site': ['1', '2', '1']})
+        factory, force_authenticate = self._patch(df)
+        request = self._post(
+            factory, force_authenticate, '/api/v1/analysis/correlation/',
+            {'file_id': 1, 'param_x': param_x, 'param_y': param_y})
+        response = AnalysisViewSet.as_view({'post': 'correlation'})(request)
+        response.render()
+        return response
+
+    def test_non_string_param_x_returns_400_not_500(self):
+        for bad in (['P'], {'P': 1}, ('P',), 1, 1.5, True):
+            with self.subTest(param_x=bad):
+                response = self._post_correlation(bad, 'Q')
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertEqual(response.data.get('code'),
+                                 'param_x_and_param_y_required')
+
+    def test_non_string_param_y_returns_400_not_500(self):
+        for bad in (['Q'], {'Q': 1}, 1, True):
+            with self.subTest(param_y=bad):
+                response = self._post_correlation('P', bad)
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertEqual(response.data.get('code'),
+                                 'param_x_and_param_y_required')
+
+    def test_missing_or_blank_params_keep_the_existing_code(self):
+        # 形状守卫不得改掉「没传参数」这条既有分支
+        for blank in ('', None):
+            with self.subTest(param_x=blank):
+                response = self._post_correlation(blank, 'Q')
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertEqual(response.data.get('code'),
+                                 'param_x_and_param_y_required')
+
+    def test_string_params_still_compute(self):
+        # 正向哨兵：加守卫不能把正常请求一起挡掉
+        response = self._post_correlation('P', 'Q')
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.data['n'], 3)
+        self.assertEqual([s['name'] for s in response.data['series_data']],
+                         ['Site 1', 'Site 2'])
+
+    def test_unknown_string_param_still_reports_param_not_found(self):
+        # 类型守卫在前，但「字符串且不在列里」的既有档位不得被并进来
+        response = self._post_correlation('__bogus__', 'Q')
+
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertEqual(response.data.get('code'), 'param_not_found')
