@@ -434,7 +434,8 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - Modify: `frontend/test/unit/adminUserFormWiring.spec.ts:23,98`（两条逐文件 emoji 断言改引同一个内核，**保留断言语义与历史注释**，别删）
 - Test: `frontend/test/unit/noEmojiGate.spec.ts` 自身要**先自证扫描器抓得住**（形状同 `test/backend/test_subprocess_capture_hygiene.py` 的做法：先构造一个必红的样本，再对全仓下断言）
 
-- [ ] **Step 1: 扩 range。** 现行正则 `[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]` **拦不住** 原分析点名的 Unicode 字形档（审计 §6）：`⏱` U+23F1、`●` U+25CF、`◆` U+25C6、`›` U+203A、`⤢⤡` U+2922/2923、变体选择符 U+FE0F。**三角块必须整段 `U+25B0–U+25BF` 覆盖，不能只写 `▲▼` U+25B2/25BC**——`CollapsibleSection.vue:9` 用的是 `▲▼`(25B2/25BC)，而 `AlertBanner.vue:13`、`QaValidationBar.vue:14` 用的是 `▴▾`(25B4/25BE)，只列前者会漏掉后者（Task 1 实测就是这个漏法）。另加 `─` 等 U+2500–257F 制表块（本仓 `── 分节线 ──` 注释大量使用，Step 3 的注释剥离做扎实了才谈得上禁它）。
+- [ ] **Step 1: 扩 range。** 现行正则 `[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]` **拦不住** 原分析点名的 Unicode 字形档（审计 §6）：`⏱` U+23F1、`●` U+25CF、`◆` U+25C6、`›` U+203A、`⤢⤡` U+2922/2923、变体选择符 U+FE0F。**三角块必须整段 `U+25B0–U+25BF` 覆盖，不能只写 `▲▼` U+25B2/25BC**——`CollapsibleSection.vue:9` 用的是 `▲▼`(25B2/25BC)，而 `AlertBanner.vue:13`、`QaValidationBar.vue:14` 用的是 `▴▾`(25B4/25BE)，只列前者会漏掉后者（Task 1 实测就是这个漏法）。**同理必须整段覆盖布莱尔块 `U+2800–U+28FF`**（`⠿`=U+28BF，Task 1 已换成自制 `Grip`，但它是全计划点名的最高豆腐风险字形，闸里不写这段等于白设）与箭头块 `U+2190–U+21FF`（`→`/`›` 一类）。另加 `─` 等 U+2500–257F 制表块（本仓 `── 分节线 ──` 注释大量使用，Step 3 的注释剥离做扎实了才谈得上禁它）。
+  ⚠ **`×` U+00D7 不在这几段里，是故意的**：实测 15 处 `×` 是「行数 × 列数」一类数学乘号，只有 `ChartPanel.vue:44`、`ExclusionRulesPanel.vue:92` 两处是 UI 图标且 Task 1 已换成 `Close`。整段禁 U+00D7 会误伤数学用法，所以它进 Step 2 的白名单而不是禁则集——闸靠「UI 出口已无 ×」成立，不靠 ban 码点。
 - [ ] **Step 2: 白名单。** 必须显式放行并写明理由：
   - `×` U+00D7 —— 数学乘号，实测 15 处（`BinSiteCrossTable`、`BatchFilesTable` 等），不是图标。
   - 测试/工具目录、`*.md`、`docs/**`。
