@@ -2949,3 +2949,10 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
   （`beforeEach` 里 `mockReset` + `mockImplementation(throw)` 会把**已被 catch 的** rejection 记成测试级未处理错误）。
   四条新 e2e 判据**从未跑过**，收口档由我跑：`combination-management.spec.ts:326`（F3）、`combination-final-fixes.spec.ts:434`（F5 接线）、`:510` ×2（F10 双主题）。
   留给后续：`BatchDirectorySection` 同时用 `changed` 与 `import-success` 两个事件名表达同一件事；`addCreatedCombination` 是绕过新快照模块的非原子局部写（紧跟 loadAll，今天不构成混快照窗口）。
+- OPS-6 C1 修复 `81baa35c`：新增 `test/backend/test_media_guard_sites.py`（AST 绊线：13 个 guard 节点 / 7 模块逐模块点名 + 精确账本、
+  5 个 media_publish 锁定调用点、8 处受保护最终名写、锁序嵌套 0 违例，并自证扫描器抓得住嵌套/扁平双项 with/装饰器三种形状）。
+  **per-site 变异现在会红 4 条并点名模块**（`apps/datafiles/views/combine_views.py: 实测 1，账本 2` + `新增裸写 (…, 'post', 'shutil.move')`）；
+  协调者复跑 55 OK。`media_coordinator.py` 头部两条 gitignored 证据引用改成可复现的 tracked 现证，覆盖边界写成明示而非暗示全覆盖。
+- 绊线账本里**刻意登记但未修**的裸写者（C2 归属或新发现）：`prune_jobs._remove_dir` rmtree、`consolidate_uploads.handle` os.remove ×2、
+  `migrate_user_paths._merge_tree` shutil.move。另注意绊线本身看不见 `open(final,'wb')` 这类形状
+  ⇒ **C2 修 `runner._write_out` 时必须顺手把该 op 类加进账本**，否则作业产物仍是静态盲区。
