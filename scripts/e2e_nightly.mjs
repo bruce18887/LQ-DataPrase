@@ -16,6 +16,9 @@
  * - --dry-run 什么都不动：不取锁、不建产物目录、不写时间序列（Step 6 的自证判据）。
  * - 结论由 nightlyResult() 定（判据在 frontend/e2e/helpers/nightly-orchestration.mjs，被 T2 钉住）：
  *   unit/T1/T3 三个退出码 + VOID + 硬门槛全都要参与，缺一项就是假绿。
+ * - 收尾**必须**打印一行 `RESULT: <verdict> · unit=… t1=… t3=… hard=…`（判绿取末尾结论行，不取 `$?`），
+ *   且 unit/T1/T3 三档的全文都进同一份 run.log —— 只留 T1/T3 时，一条只因 unit 红的 FAILED 事后无从归因。
+ * - 锁：`wx` 独占取，陈旧锁用 rename 原子回收（不 rm），释放前读回 token 验属主（releaseLock）。
  * - CI=1 强制自起自收：reuseExistingServer=false 才不会复用上一轮遗留的旧包（假绿）。
  */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -27,7 +30,8 @@ import {
 } from '../frontend/e2e/helpers/nightly-gates.mjs'
 // 结论判据与锁的原子获取都是纯函数（同 e2e_affected.mjs ↔ affected-rules.mjs 的分工）：
 // 本文件只剩 subprocess 与落盘，判据那份能被 vitest 钉住。
-import { acquireLock, nightlyResult } from '../frontend/e2e/helpers/nightly-orchestration.mjs'
+// releaseLock 也要走它：释放只看 lockHeld 就直接 rm，证明的是"我拿过"，不是"现在还是我的"。
+import { acquireLock, nightlyResult, releaseLock } from '../frontend/e2e/helpers/nightly-orchestration.mjs'
 // 端口基址只有一份来源：池用它分配，夜间轮用它探测占用（两处各写一遍必然漂，
 // 而漂了的后果是「探测永远说端口空闲」—— 见 portsBusy 的注释）。
 import { SLOT_BACKEND_BASE, SLOT_FRONTEND_BASE } from '../frontend/e2e/helpers/pool-core.mjs'
@@ -61,6 +65,25 @@ const args = process.argv.slice(2)
 const DRY = args.includes('--dry-run')
 const ALLOW_DIRTY = args.includes('--allow-dirty')
 
+/**
+ * 末尾结论行 —— 这个脚本**最后打印的一行**，判绿取它，不取 `$?`
+ * （docs/reference/testing-gates.md §1/§8 的 `RESULT:` 纪律；lessons 里那条
+ * 「三处假绿的共同形状都是沉默的缺席」也指这个：档没跑、例没跑、结论没打，日志里都不会有一行说这件事）。
+ *
+ * 没跑的那一档打 `-` 而不是 0：0 会被读成「这一步过了」，而它其实一步都没走。
+ * 干跑与复盘必须带着自己的标记（DRY-RUN / REPORT-ONLY）出现，绝不能冒充一次真绿。
+ *
+ * @param {string} verdict @param {{unit?:number|null,t1?:number|null,t3?:number|null,hard?:number|null}} [st]
+ * @param {string} [note]
+ */
+function printConclusion(verdict, st = {}, note = '') {
+  const n = (v) => (v == null ? '-' : String(v))
+  console.log(
+    `RESULT: ${verdict} · unit=${n(st.unit)} t1=${n(st.t1)} t3=${n(st.t3)} hard=${n(st.hard)}`
+      + (note ? ` · ${note}` : ''),
+  )
+}
+
 // 只复盘既有产物，不开浏览器：改阈值/改单价口径时用这条验证，
 // 不该为确认一个公式再花 40 分钟跑全量。
 const REPORT_ONLY = args.find((a, i) => args[i - 1] === '--report-only')
@@ -86,6 +109,9 @@ if (REPORT_ONLY) {
   if (isVoided(rep)) console.log(`判 VOID(infra)：连接级错误占 ${(rep.infraShare * 100).toFixed(1)}%，本轮指标不可信`)
   else console.log(b.length ? `判 DEGRADED：${b.map((x) => x.message).join('；')}` : '不判 DEGRADED')
   for (const [f, ms] of rep.top.slice(0, 5)) console.log(`  ${(ms / 1000).toFixed(0).padStart(5)}s  ${f}`)
+  // 复盘只复盘产物：四档退出码这一步压根没采，所以结论行报的是「产物的硬门槛」，并写明不判绿
+  printConclusion('REPORT-ONLY', { hard: b.filter((x) => x.hard).length },
+    '只复盘 merged.json，四档退出码未采 ⇒ 不判绿')
   process.exit(0)
 }
 
@@ -245,6 +271,8 @@ if (!skip && !DRY) {
   if (!lockHeld) skip = `锁 ${path.relative(ROOT, LOCK)} 已被占用 —— 已有轮次在跑（超 4h 的陈旧锁才会被回收）`
 }
 const series = []
+// 四档退出码 + 硬门槛条数，只为末尾那行 RESULT: 存在（缺档留 null ⇒ 打印成 `-`）。
+const stages = { unit: null, t1: null, t3: null, hard: null }
 
 if (skip) {
   console.log(`SKIPPED: ${skip}`)
@@ -259,17 +287,23 @@ if (skip) {
       series.push({ date: today, stamp, result: 'SKIPPED', reason: 'python 无 pytest' })
     } else {
       const unit = run('npm run test:unit')
+      stages.unit = unit.status
       const labels = backendLabels()
       const t1 = run(`python manage.py test ${labels.join(' ')}`, { PYTHONIOENCODING: 'utf-8' }, ROOT)
+      stages.t1 = t1.status
       // T3 走 slot 池：1 进程 = 1 worker = 1 slot，每 slot 独立库副本 + 独立 data_dir + 独立端口对。
       // CI / 端口 / slot 目录等全部由池注入，不在这里拼。
       const t3 = run(`node scripts/e2e_pool.mjs --slots=${SLOTS}`, { LQDP_E2E_OUTDIR: outDir }, ROOT)
+      stages.t3 = t3.status
       // 无头作业必须自己留下可归因的现场：webServer 的 stdout/stderr 只在进程内，
       // 不落盘就永远不知道「30 分钟处大面积连不上」是谁把服务杀了（2026-10-13 首跑的教训）。
+      // **unit 也要落盘**（GATE-2 复审缺陷 ④）：旧壳只写 T1/T3 两段，于是"只因 unit 红"的轮次
+      // 留下一句 FAILED 和一份没有 unit 的日志，事后完全无法归因。三段都写全文，不截断。
       if (!DRY) {
         fs.writeFileSync(
           path.join(outDir, 'run.log'),
-          `===== python manage.py test（exit=${t1.status}）=====\n${t1.output}\n` +
+          `===== npm run test:unit（exit=${unit.status}）=====\n${unit.output}\n` +
+            `===== python manage.py test（exit=${t1.status}）=====\n${t1.output}\n` +
             `===== npx playwright test（exit=${t3.status}）=====\n${t3.output}\n`,
         )
         console.log(`日志: ${path.relative(ROOT, path.join(outDir, 'run.log'))}`)
@@ -284,6 +318,7 @@ if (skip) {
         const slotsUsed = rep.slotsPlanned ?? rep.slots ?? SLOTS
         const breaches = breach(rep, slotsUsed)
         const hard = breaches.filter((b) => b.hard)
+        stages.hard = hard.length
         const red = blockingReds(rep)
         console.log(
           `T3: ${rep.specs} 例 / ${(rep.wallMs / 60000).toFixed(1)}min / ${slotsUsed} slot | 单价 ${(rep.perSpecMs / 1000).toFixed(2)}s/例 · 效率 ${(rep.efficiency ?? 0).toFixed(2)} | unexpected=${rep.stats?.unexpected} flaky=${rep.stats?.flaky} skipped=${rep.stats?.skipped}` +
@@ -334,15 +369,17 @@ if (skip) {
       }
     }
   } finally {
-    // 只摘自己拿到的锁：DRY 与被别人占用的轮次都没持有它，无条件 rmSync 会把正在跑的那轮的现场清掉
-    //（旧壳在 DRY 下也是先 writeFileSync 再 rmSync —— 一次 --dry-run 就能顶掉别人的锁）。
-    if (lockHeld) fs.rmSync(LOCK, { force: true })
+    // 只摘**此刻仍属于本轮**的那把锁（GATE-2 复审缺陷 ①的另一半）：`lockHeld` 只证明"我拿到过"，
+    // 不证明"现在还是我的"——超过 4h 的轮次会被下一轮按陈旧锁回收，那时 rmSync 摘的是别人的现场。
+    // DRY 与被别人占用的轮次连 lockHeld 都是 false，一步都不碰。
+    if (lockHeld) releaseLock({ fs, lockPath: LOCK })
   }
 }
 
 // DRY 只出计划，不写时间序列（否则假轮次会污染退化判断的曲线）。
 if (DRY) {
   console.log('(dry-run：未执行、未取锁、未建产物目录，latest.json/LATEST.md 未动)')
+  printConclusion('DRY-RUN', {}, '未执行任何一档 ⇒ 不判绿')
   process.exit(0)
 }
 
@@ -401,5 +438,8 @@ ${rows}
 )
 
 const s = series[0]
+// 最后一行必须是结论行：无人值守的夜里没人翻整份 run.log，`tail -20` 抓到什么就算什么
+//（docs/reference/testing-gates.md §1/§8「判绿取末尾结论行」；lessons 的「沉默的缺席」就是缺这一行）。
+printConclusion(s?.result ?? 'FAILED', stages)
 // VOID-INFRA 也要非零退出：环境塌方是"这轮没结论、需要有人重跑"，不是"没事"。
 process.exit(s?.result === 'FAILED' || s?.result === 'VOID-INFRA' ? 1 : 0)
