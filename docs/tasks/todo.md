@@ -2726,3 +2726,31 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
 - 全量池暴露并修掉两个真实回归：图框最大化图标 `--text-3` 在白底对比度 2.54 → 改 `--text-2`；新增功能卡后介绍书首页硬编码能力数 542 → 543，且 `dist/intro` 需在文案改动后重建。
 - 风险与边界：SPC 吸顶工具栏 `top:-16px` 依赖 `.content-area` 的 16px 顶部内边距，改全局内边距时需同步；未改后端接口与 SPC 口径。
 
+
+# 任务：1.0 审查风险总修复（2026-11-30，分支 fix/1.0-review-remediation）
+
+计划：docs/superpowers/plans/2026-11-30-1.0-review-remediation-master.md + 六份子计划（46 任务）。
+
+## Wave 0 基线与决策闸
+
+- 分支 fix/1.0-review-remediation，基线 SHA c8302689（master 尖），主工作树（用户拍板，非独立 worktree）。
+- 决策 A3 已确认：bootstrap 遇同名普通账号必须显式 LQDP_ALLOW_BOOTSTRAP_PROMOTE_EXISTING=1 才提升，默认关闭。
+- 决策 F12 已确认：keep-alive 隐藏页暂停轮询、页面激活后续传/下载，不改全局作业中心。
+- 接受项不动：普通用户任意 SFTP 主机、单进程服务器、作业超时不强杀 worker、D5 未签认、SQLite BUSY_SNAPSHOT 残余、代码签名/自动更新。
+- 基线证据（跑在未改码的树上）：tasks/w0/baseline-backend.log、tasks/w0/baseline-pool.log。
+
+## 执行纪律
+
+- 单子代理一任务、串行派发；每任务「失败测试→最小实现→定向绿测→独立 commit」，红绿两份日志分开落 tasks/w1..w6/。
+- 每波收口跑 npm run test:e2e:affected（命中全局清单那几档即当波次全量池证据）。
+- 逐任务遵守：600 行闸（lineLimit.spec.ts，不加豁免）、前端双主题 light/night、后端契约同步前端类型与 null 语义、Data/ 绝不碰、禁止 --no-verify/amend/ git add -A、origin 是公开仓不 push。
+
+## 进度
+
+- [ ] Wave 1：GATE-1 GATE-2 GATE-3 AUTH-1 AUTH-2 UI-1
+- [ ] Wave 2：OPS-6 DATA-1..9
+- [ ] Wave 3：ANALYSIS-1..7 OPS-5
+- [ ] Wave 4：UI-2..9
+- [ ] Wave 5：OPS-1..4 OPS-7 OPS-8
+- [ ] Wave 6：RELEASE-1..4 + 全局收口
+
