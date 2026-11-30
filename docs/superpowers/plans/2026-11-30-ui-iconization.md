@@ -40,6 +40,7 @@
     ```
     再跑本 task 点名的 e2e 文件：`node scripts/e2e_pool.mjs --slots=2 -- <spec 路径...>`（**一条 bash 只跑一个 playwright 档位**，testing-gates §1；跑前 `netstat -ano | grep LISTENING` 确认端口空闲；判绿取日志末行 `RESULT:`，不取 `$?`）。
     ⚠ **spec 路径必须写成裸 `e2e/<模块>/<文件>.spec.ts`，不是 `frontend/e2e/...`**（Task 1 实测：`e2e_pool.mjs:58` 的 `bare()` 只剥 `^e2e/`，带 `frontend/` 前缀会让 `--list` 数出 0 计划、fail-closed 拒起跑）。命令从仓库根跑。
+    ⚠ **而且必须是逐个摊开的 spec 文件路径，不能给目录**（Task 2 实测，2026-12-01）：`node scripts/e2e_pool.mjs --slots=2 -- e2e/settings` 里 `bare()` 把 `e2e/settings` 剥成 `settings`，`listPlan` 按 `sp.file` 精确集合对账数不出任何计划 → 同样 fail-closed。摊目录的 `expandPoolFiles()` 住在 `scripts/affected-rules.mjs:483`，**只有 `e2e_affected.mjs:109` 用它**，池自己不摊。要跑整个模块档就二选一：把该模块的 spec 文件逐条列出，或者用 `npm run test:e2e:affected`。
     端口撞车时换 `E2E_PORT`/`E2E_FRONTEND_PORT`，**别杀占端口的进程**——本机 22112 是无关的 ASUS 服务，不是残留 slot。
 11. **每批收口**（批A=Task 1–5、批B=Task 6–8、批C=Task 9、批D=Task 10）跑一次 `cd frontend && npm run test:e2e:affected`。改动跨 >6 个 e2e 模块会被判成全量（testing-gates §3），属预期。
 12. **禁止动作**：`git push`、改 `frontend/playwright.config.ts` 的 `workers`、`git clean -fdx`、任何触及 `Data/` 的清理（本机私有真实样例，删了不能从 git 恢复）、往 `prepush` 豁免表加条目。
@@ -274,7 +275,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - [ ] **Step 3:** 逐处替换。`ExportFooter.vue:7` 的「保存 HTML 报表」**文字必须保留**（`dashboard.spec.ts:83` 依赖）。`TestItemOverviewSection:138` 的 `🔥` → `WarningFilled`（不是 `Lightning`，同页 `⚡` UPH 已占）。`UphCard:9` 的 `⚡` → `Lightning`。`BatchYieldTab` 三颗按钮 → `Search`/`Document`/`Download` + 留文字（工具条 CTA 范式）。
 - [ ] **Step 4:** 同批改 e2e 断言（摘 emoji 前缀，文字不动）。
 - [ ] **Step 5:** 双主题目视 dashboard 首屏 + 批次页签。
-- [ ] **Step 6:** 验证 + 提交：`npx vitest run && npm run build` → `node scripts/e2e_pool.mjs --slots=2 -- e2e/dashboard e2e/batch`。
+- [ ] **Step 6:** 验证 + 提交：`npx vitest run && npm run build` → `node scripts/e2e_pool.mjs --slots=2 -- e2e/batch/batch-phase.spec.ts e2e/batch/batch.spec.ts e2e/dashboard/dashboard.spec.ts`（**逐个摊开，别给目录**，见 Global Constraint 10）。
 
 ---
 
@@ -305,7 +306,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - [ ] **Step 3:** 替换。`ExportActions` 两颗批量导出按钮 → `Histogram`/`Film` + **留文字**。`ExportEmptyState:3` 的大号 `📥` → `Download`，尺寸/留白参照 `components/common/Empty.vue:4–16` 与 `pages/weight/components/WeightEmptyState.vue`，**不许退回 emoji**。
 - [ ] **Step 4:** `FileListTable.vue` 改完立刻跑 `npx vitest run test/unit/lineLimit.spec.ts`。
 - [ ] **Step 5:** 双主题目视 `/data` 列表、导出工具条、空态。
-- [ ] **Step 6:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/data e2e/exports`。
+- [ ] **Step 6:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- <本批改到的每一个 spec 文件，逐个摊开>`（池不吃目录，见 Global Constraint 10；跨整个 `e2e/data` 档时改用 `npm run test:e2e:affected`）。
 
 ---
 
@@ -319,7 +320,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - [ ] **Step 2:** 写 RED：T2 静态断言 `DataManagement.vue` 的 tab 定义数组里不得出现 emoji 字符串，且渲染点必须使用 `<component :is=`。
 - [ ] **Step 3:** 改 `:248–254` 为 `icon: <EP 组件>`，`:14` 改 `<component :is="tab.icon" />`，保持页签可访问名为纯中文文字（**别把图标名混进 name**）。
 - [ ] **Step 4:** 同批改 e2e 按名断言；双主题目视 7 个页签。
-- [ ] **Step 5:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- e2e/data`。
+- [ ] **Step 5:** 验证 + 提交：`node scripts/e2e_pool.mjs --slots=2 -- <本批命中的 data spec，逐个摊开>`（池不吃目录，见 Global Constraint 10）。
 
 ---
 
