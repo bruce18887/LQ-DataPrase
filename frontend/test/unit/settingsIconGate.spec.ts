@@ -45,6 +45,38 @@ function uiCodeOf(text: string): string {
 const BAD_GLYPH =
   /[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{25B0}-\u{25BF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{2B00}-\u{2BFF}\u{2139}\u{FE0F}]/u
 
+/**
+ * 图标位的两种同等合规写法（Global Constraint 4 的导航/页签范式 + Task 2 brief Step 3）：
+ * 字面标签 `<DataBoard />`，或动态 `<component :is="DataBoard" />`。闸只钉「图标名出现在
+ * 这个插槽/标题自己身上」这一件事，不钉标签形态——本仓动态写法实测只有带冒号的一种
+ * （`grep -rn '<component is=' frontend/src` 零命中；带冒号的见 `Sidebar.vue:47`、
+ * `Topbar.vue:9`、`UserKpiChips.vue:28`），所以不额外放行无冒号形态。
+ *
+ * **但 `:is` 的表达式必须直接写着图标名**：`:is="tab.icon"` 这种间接引用不放过，否则七个
+ * 页签会同时绿灯、下面的配对断言再也查不出错位（见「按页签配对」那条）。
+ */
+function iconForm(icon: string): RegExp {
+  return new RegExp(`<${icon}\\s*/>|<component\\b[^>]*:is="\\s*${icon}\\s*"`)
+}
+
+/** 取 `name="…"` 那个 el-tab-pane 的匹配块（[1] 属性串、[2] 内部 HTML）；找不到返回 undefined */
+function tabPaneOf(code: string, name: string) {
+  return [...code.matchAll(/<el-tab-pane\b([^>]*)>([\s\S]*?)<\/el-tab-pane>/g)].find(
+    (p) => /\bname="([^"]+)"/.exec(p[1])?.[1] === name,
+  )
+}
+
+/** 取某页签 `<template #label>` 的插槽体；找不到返回 undefined */
+function labelSlotOf(code: string, name: string): string | undefined {
+  const pane = tabPaneOf(code, name)
+  return pane ? /<template\s+#label>([\s\S]*?)<\/template>/.exec(pane[2])?.[1] : undefined
+}
+
+/** 剥掉标签后折叠空白 = 该片段实际朗读出来的文案 */
+function visibleText(fragment: string): string {
+  return fragment.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
 const PAGE = '../../src/pages/settings/SettingsPage.vue'
 const PATHS = '../../src/pages/settings/components/SystemPathsSettings.vue'
 const TPL = '../../src/pages/settings/components/ExportTemplateSettings.vue'
@@ -86,25 +118,48 @@ describe('SettingsPage 七个页签走 <template #label> + el-icon', () => {
   })
 
   it.each(TABS)('%s：字符串 label 属性已摘除，图标与同文案走 #label 插槽', (name, label, icon) => {
-    const pane = panes.find((p) => /\bname="([^"]+)"/.exec(p[1])?.[1] === name)
+    const pane = tabPaneOf(code, name)
     expect(pane, `缺 name="${name}" 的 el-tab-pane`).toBeTruthy()
     expect(pane![1], `name="${name}" 仍是 label="…" 字符串属性（装不下组件）`).not.toMatch(
       /\blabel\s*=/,
     )
-    const slot = /<template\s+#label>([\s\S]*?)<\/template>/.exec(pane![2])
-    expect(slot, `name="${name}" 缺 <template #label> 插槽`).toBeTruthy()
-    const body = slot![1]
+    const body = labelSlotOf(code, name)
+    expect(body, `name="${name}" 缺 <template #label> 插槽`).toBeTruthy()
     // 图标位必须 aria-hidden：可访问名只由正文承担，否则 e2e 的按名断言跟着变形
     expect(body, `name="${name}" 的图标不是带 aria-hidden 的 <el-icon>`).toMatch(
       /<el-icon[^>]*aria-hidden="true"[^>]*>/,
     )
-    expect(body, `name="${name}" 的图标应为 <${icon} />（映射总表第 114 行）`).toContain(
-      `<${icon} />`,
-    )
     expect(
-      body.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
-      `name="${name}" 的可见文案要与原 label 同口径`,
-    ).toBe(label)
+      body!,
+      `name="${name}" 的图标应为 <${icon} /> 或 <component :is="${icon}" />（映射总表第 114 行）`,
+    ).toMatch(iconForm(icon))
+    expect(visibleText(body!), `name="${name}" 的可见文案要与原 label 同口径`).toBe(label)
+  })
+
+  /**
+   * 配对性质（不是「文件里出现过这个图标名就算过」）：每个页签的插槽体只许含**自己那一格**
+   * 的图标名，别的页签的图标名一颗都不许出现。cpk 页签渲染成 `DataBoard` 这种错位，在字形闸、
+   * 文案闸、结构闸上都看不出来，只有这条 i≠j 拦得住。
+   *
+   * 这条同时是 `iconForm` 的 leash：一旦有人为了让 `<component :is="tab.icon" />` 过闸而把
+   * 匹配放宽成「`:is=` 随便指哪个组件」，i≠j 立刻全线红——放宽的前提是图标名仍写在**自己**
+   * 那一格里，这是本闸不肯让的最后一寸。
+   */
+  it('图标名按页签一一配对（错位的图标不得出现在别人的插槽体里）', () => {
+    const bodies = TABS.map(([name]) => labelSlotOf(code, name))
+    expect(
+      bodies.every(Boolean),
+      '有页签取不到 #label 插槽体（结构变了，这条要跟着改，别让它空跑）',
+    ).toBe(true)
+    for (let i = 0; i < TABS.length; i += 1) {
+      for (let j = 0; j < TABS.length; j += 1) {
+        if (i === j) continue
+        expect(
+          bodies[i]!,
+          `name="${TABS[i][0]}" 的插槽体里出现了别页的图标 ${TABS[j][2]}——图标与文案的配对错位`,
+        ).not.toMatch(iconForm(TABS[j][2]))
+      }
+    }
   })
 })
 
@@ -176,10 +231,11 @@ describe('按钮与区块标题的目标态', () => {
     expect(title![1], `${rel} 的标题图标不是带 aria-hidden 的 <el-icon>`).toMatch(
       /<el-icon[^>]*aria-hidden="true"[^>]*>/,
     )
-    expect(title![1], `${rel} 的标题图标应为 <${icon} />`).toContain(`<${icon} />`)
-    expect(title![1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(), `${rel} 标题文案漂移`).toBe(
-      label,
-    )
+    expect(
+      title![1],
+      `${rel} 的标题图标应为 <${icon} /> 或 <component :is="${icon}" />`,
+    ).toMatch(iconForm(icon))
+    expect(visibleText(title![1]), `${rel} 标题文案漂移`).toBe(label)
     const names = /import\s*\{([^}]*)\}\s*from\s*'@element-plus\/icons-vue'/s.exec(code)
     expect(names, `${rel} 没有 @element-plus/icons-vue 的具名 import`).toBeTruthy()
     expect(
