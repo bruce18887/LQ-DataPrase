@@ -23,6 +23,7 @@ from .search_views import SftpSearchMixin
 from .models import SftpConfig
 from . import pool
 from .local_paths import remove_partial, resolve_local_path
+from .staging import fetch_media_file  # 写 *.part + 锁内改名（OPS-6 C2）
 from .listing import page_entries, parse_pagination
 from .downloads import (
     batch_download_dir,
@@ -326,7 +327,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
             upload_dir = _user_upload_dir(request.user, 'single')
             file_path = resolve_local_path(upload_dir, os.path.basename(remote_path))
 
-            sftp.get(remote_path, file_path)
+            fetch_media_file(sftp, remote_path, file_path, 'sftp download')
             file_size = os.path.getsize(file_path)
             # 下载到应用数据区即注册：数据管理列表可见，避免修复中心误报孤儿
             datafile = register_import_row(request.user, file_path, 'single')
@@ -458,7 +459,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
                 try:
                     file_path = resolve_local_path(
                         upload_dir, os.path.basename(remote_path))
-                    sftp.get(remote_path, file_path)
+                    fetch_media_file(sftp, remote_path, file_path, 'sftp batch')
                     # 与单文件下载同语义：下载即注册（single）
                     register_import_row(request.user, file_path, 'single')
                     saved.append({
@@ -518,7 +519,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
             # Handle collision
             file_path = resolve_local_path(upload_dir, filename)
 
-            sftp.get(remote_path, file_path)
+            fetch_media_file(sftp, remote_path, file_path, 'sftp parse')
 
             datafile = register_import_row(request.user, file_path, 'single')
             return Response({
@@ -566,7 +567,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
                     # 注册出指向同一路径的重复 DB 行。
                     file_path = resolve_local_path(batch_dir, filename)
 
-                    sftp.get(remote_path, file_path)
+                    fetch_media_file(sftp, remote_path, file_path, 'sftp batch parse')
 
                     datafile = register_import_row(
                         request.user, file_path, 'batch', batch_name,
