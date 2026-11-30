@@ -338,6 +338,16 @@ describe('mergeRunStats', () => {
     expect(mergeRunStats([]).efficiency).toBe(0)
     expect(mergeRunStats([]).specs).toBe(0)
   })
+  it('汇总 skips 与 setupSpecs —— GATE-1 的 plannedSpecs 与 skip 对账全靠这两个（缺字段按 0/空算）', () => {
+    const merged = mergeRunStats([
+      { specs: 10, stats: { expected: 9 }, setupSpecs: 2, skips: [{ file: 'a.spec.ts', title: 'x' }] },
+      { specs: 10, stats: { expected: 8 }, skips: [{ file: 'b.spec.ts', title: 'y' }, { file: 'a.spec.ts', title: 'z' }] },
+    ])
+    expect(merged.setupSpecs).toBe(2)
+    expect(merged.skips).toEqual([
+      { file: 'a.spec.ts', title: 'x' }, { file: 'b.spec.ts', title: 'y' }, { file: 'a.spec.ts', title: 'z' },
+    ])
+  })
 })
 
 describe('poolGateOutcome（池的退化闸口）', () => {
@@ -443,5 +453,36 @@ describe('poolExitCode（池的退出码决策）', () => {
     expect(poolExitCode({
       verdict: 'MEASURED', recheck: null, gate: gateOk, codes: [0, 0], unexpected: 0,
     })).toBe(0)
+  })
+
+  // GATE-1（2026-11-30 计划）：复跑绿/默认值不得遮蔽「未被解释的 slot 退出码、用例数缺口、白名单外 skip」
+  it('复跑存在但有未解释 slot 退出码时必须红', () => {
+    expect(poolExitCode({
+      verdict: 'MEASURED', recheck: recheckGreen, gate: gateOk,
+      codes: [0, 1], unexpected: 2, unexplainedCodes: [1],
+    })).toBe(1)
+  })
+
+  it('执行数小于计划数时必须红', () => {
+    expect(poolExitCode({
+      verdict: 'MEASURED', recheck: recheckGreen, gate: gateOk,
+      codes: [0], unexpected: 2, unexplainedCodes: [],
+      plannedSpecs: 600, executedSpecs: 599,
+    })).toBe(1)
+  })
+
+  it('计划数相等且所有非零退出均被复跑解释时才放行', () => {
+    expect(poolExitCode({
+      verdict: 'MEASURED', recheck: recheckGreen, gate: gateOk,
+      codes: [0, 1], unexpected: 2, unexplainedCodes: [],
+      plannedSpecs: 600, executedSpecs: 600,
+    })).toBe(0)
+  })
+
+  it('白名单外 skip 未清零 ⇒ 拦在「抖动放行」之前', () => {
+    expect(poolExitCode({
+      verdict: 'MEASURED', recheck: recheckGreen, gate: gateOk,
+      codes: [0, 0], unexpected: 0, unexplainedSkips: 1,
+    })).toBe(1)
   })
 })

@@ -42,6 +42,15 @@ export interface SlotReport {
   passMs?: number
   wallMs?: number
   stats?: SlotStats
+  /** spec 条目即用例：file::title 是 expected-skips.json 的登记键 */
+  skips?: SkipEntry[]
+  /** tests 全部 projectId === 'setup' 的 spec 条目数（plannedSpecs 的扣减项） */
+  setupSpecs?: number
+}
+
+export interface SkipEntry {
+  file: string
+  title: string
 }
 
 export interface MergedStats {
@@ -51,6 +60,10 @@ export interface MergedStats {
   /** 并发 ⇒ 最长 slot 的跨度，不是求和 */
   wallMs: number
   stats: Required<SlotStats>
+  /** 各 slot setupSpecs 之和（plannedSpecs 的扣减项） */
+  setupSpecs: number
+  /** 各 slot skip 条目汇总（对账 expected-skips.json 用） */
+  skips: SkipEntry[]
   /** 只计通过用例；秒失败的 duration≈0，计入分母会让崩池轮算出更好看的数字 */
   perSpecMs: number
   /** Σ通过时长 / 墙钟 ≈ 实际达到的并行度 */
@@ -190,7 +203,15 @@ export interface PoolExitInput {
   codes?: number[]
   /** `merged.stats.unexpected`（无复跑判级时的原始红数） */
   unexpected?: number
+  /** 未被「红文件全部复跑判绿」解释的非零 slot 退出码（GATE-1） */
+  unexplainedCodes?: number[]
+  /** 计划用例数 = merged.stats.expected − merged.setupSpecs；与 stats.expected 一同缺失时编排器直接抛 */
+  plannedSpecs?: number | null
+  /** 执行用例数 = merged.specs */
+  executedSpecs?: number | null
+  /** 不在 expected-skips.json 白名单内的 skip 条数 */
+  unexplainedSkips?: number
 }
 
-/** 池的退出码：崩池 3 / 真红或硬门槛 1 / 复跑只判出抖动 0 / 其余按原始信号判 */
+/** 池的退出码：崩池 3 / 真红、硬门槛、未解释项、执行数<计划数 1 / 复跑只判出抖动 0 / 其余按原始信号判 */
 export declare function poolExitCode(input: PoolExitInput): 0 | 1 | 3

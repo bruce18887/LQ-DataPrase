@@ -256,17 +256,20 @@ export function roundVerdict(slotReports) {
  * 单价只统计通过用例：秒失败的 duration≈0，计入分母会让崩池轮算出比健康轮更好看的数字。
  */
 export function mergeRunStats(reports) {
-  let specs = 0, passCount = 0, passMs = 0, wallMs = 0
+  let specs = 0, passCount = 0, passMs = 0, wallMs = 0, setupSpecs = 0
+  const skips = []
   const stats = { expected: 0, unexpected: 0, flaky: 0, skipped: 0 }
   for (const r of reports) {
     specs += r.specs ?? 0
     passCount += r.passCount ?? 0
     passMs += r.passMs ?? 0
     wallMs = Math.max(wallMs, r.wallMs ?? 0)
+    setupSpecs += r.setupSpecs ?? 0
+    for (const s of r.skips ?? []) skips.push(s)
     for (const k of Object.keys(stats)) stats[k] += r.stats?.[k] ?? 0
   }
   return {
-    specs, passCount, passMs, wallMs, stats,
+    specs, passCount, passMs, wallMs, stats, setupSpecs, skips,
     perSpecMs: passCount ? passMs / passCount : 0,
     efficiency: wallMs ? passMs / wallMs : 0,
     slots: reports.length,
@@ -291,14 +294,22 @@ export function poolGateOutcome(rep, slots, { fullRun }) {
  * 池的退出码决策。抽成纯函数是为了能被 T2 钉住 —— 决策链原来只活在
  * `scripts/e2e_pool.mjs` 的 IO 壳里，顺序把判据关掉（复跑绿遮蔽硬门槛）没人发现。
  *
- * 优先级：崩池(3) > 复跑判出真红(1) > 硬门槛(1) > 复跑只判出抖动(0) > 原始信号。
+ * 优先级：崩池(3) > 复跑判出真红(1) > 硬门槛(1) > 未解释的 slot 退出码 / 白名单外 skip(1)
+ *        > 执行数 < 计划数(1) > 复跑只判出抖动(0) > 原始信号。
  * 硬门槛排在「抖动放行」**之前**：红文件复跑转绿只能解释 unexpected 那部分，
  * 解释不了墙钟 / 用例数 / flake 累计超标（`flakeTotal` 本来就含 `loadFlakes`）。
+ * GATE-1（2026-11-30）：复跑绿同样解释不了「非零退出但没有红文件佐证」的 slot、
+ * 白名单外的 skip、以及 specs 少于 stats.expected 对账出的计划数 —— 三条都拦在放行之前。
  */
-export function poolExitCode({ verdict, recheck, gate, codes = [], unexpected = 0 }) {
+export function poolExitCode({
+  verdict, recheck, gate, codes = [], unexpected = 0,
+  unexplainedCodes = [], plannedSpecs, executedSpecs, unexplainedSkips = 0,
+}) {
   if (verdict !== 'MEASURED') return 3
   if (recheck?.countsBlock) return 1
   if (gate?.exitCode) return 1
+  if (unexplainedCodes.length || unexplainedSkips > 0) return 1
+  if (plannedSpecs != null && executedSpecs != null && executedSpecs < plannedSpecs) return 1
   if (recheck) return 0
   return codes.some((c) => c !== 0) ? 1 : (unexpected > 0 ? 1 : 0)
 }

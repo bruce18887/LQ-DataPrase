@@ -237,8 +237,9 @@ function statsOf(jsonPath) {
   if (!fs.existsSync(jsonPath)) return null
   let j
   try { j = JSON.parse(fs.readFileSync(jsonPath, 'utf-8')) } catch { return null }
-  let specs = 0, passCount = 0, passMs = 0, refusedCount = 0
+  let specs = 0, passCount = 0, passMs = 0, refusedCount = 0, setupSpecs = 0
   const files = {}
+  const skips = []
   const redSet = new Set()
   const countRefused = (t) => {
     for (const r of t.results ?? []) for (const e of r.errors ?? []) {
@@ -249,10 +250,16 @@ function statsOf(jsonPath) {
     for (const x of s.suites ?? []) walk(x)
     for (const sp of s.specs ?? []) {
       const tests = realTests(sp)
-      if (!tests.length) continue          // 纯 setup project 的 spec 整条不计
+      if (!tests.length) {
+        // 纯 setup project 的 spec：不进用例数，但单独计数（plannedSpecs 的扣减项）
+        if ((sp.tests ?? []).length && sp.tests.every((t) => t.projectId === 'setup')) setupSpecs++
+        continue
+      }
       specs++
       for (const t of tests) {
         countRefused(t)
+        // skip 对账（GATE-1）：spec 条目即用例，file::title 就是 expected-skips.json 的登记键
+        if ((t.results ?? []).some((r) => r.status === 'skipped')) skips.push({ file: sp.file, title: sp.title })
         for (const r of t.results ?? []) if (r.status === 'passed') {
           passCount++; passMs += r.duration
           files[sp.file] = (files[sp.file] ?? 0) + r.duration
@@ -265,7 +272,19 @@ function statsOf(jsonPath) {
     }
   }
   for (const s of j.suites ?? []) walk(s)
-  return { specs, passCount, passMs, wallMs: j.stats?.duration ?? 0, stats: j.stats ?? {}, files, refusedCount, redFiles: [...redSet] }
+  return { specs, passCount, passMs, wallMs: j.stats?.duration ?? 0, stats: j.stats ?? {}, files, refusedCount, redFiles: [...redSet], skips, setupSpecs }
+}
+
+/** skip 白名单（frontend/e2e/helpers/expected-skips.json）：{file,title} 精确匹配，禁止通配符。
+ *  文件缺失/坏 JSON 直接抛 ⇒ 整轮 fail-closed，宁可红也不静默放过。 */
+function loadExpectedSkips() {
+  const raw = JSON.parse(fs.readFileSync(
+    path.join(ROOT, 'frontend', 'e2e', 'helpers', 'expected-skips.json'), 'utf-8'))
+  return new Set(raw.map((s) => `${s.file}::${s.title}`))
+}
+
+function collectSkips(reports) {
+  return reports.flatMap((r) => r.skips ?? [])
 }
 
 /**
@@ -442,6 +461,28 @@ async function main() {
       recheck = { redFiles, results, ...classifyReds(redFiles, results) }
     }
   }
+  // GATE-1 对账（纯函数判据在 pool-core.poolExitCode，这里只算输入）：
+  // ① 非零 slot 退出码必须被「该 slot 的红文件全部被复跑判成负载抖动」解释，否则记为未解释；
+  // ② 计划用例数取 Playwright 自己的 stats.expected（扣掉纯 setup spec），少于它的执行数即整轮不可信；
+  //    stats.expected 缺失一律抛（fail-closed）：mergeRunStats 会把缺 stats 的 slot 补 0，
+  //    所以这里逐 slot 把关，而不是只看合并值。
+  // ③ skip 必须落在 expected-skips.json 白名单内（file::title 精确匹配，新增必须显式登记）。
+  if (reports.some((r) => r.stats?.expected == null)) {
+    throw new Error('Playwright JSON 缺少 stats.expected，无法对账计划用例数')
+  }
+  const explainedFiles = new Set(recheck?.loadFlakes ?? [])
+  const unexplainedCodes = codes.flatMap((code, i) => {
+    if (code === 0) return []
+    const red = perSlot[i]?.redFiles ?? []
+    if (red.length && red.every((f) => explainedFiles.has(f))) return []
+    return [code]
+  })
+  const expectedRaw = merged.stats?.expected
+  if (expectedRaw == null) throw new Error('Playwright JSON 缺少 stats.expected，无法对账计划用例数')
+  const plannedSpecs = expectedRaw - (merged.setupSpecs ?? 0)
+  const executedSpecs = merged.specs
+  const allowedSkips = loadExpectedSkips() // {file,title} 精确匹配
+  const unexplainedSkips = collectSkips(reports).filter((s) => !allowedSkips.has(`${s.file}::${s.title}`))
   merged.files = reports.reduce((acc, r) => {
     for (const [f, ms] of Object.entries(r.files)) acc[f] = (acc[f] ?? 0) + ms
     return acc
@@ -485,12 +526,19 @@ async function main() {
     if (recheck.loadFlakes.length) log(`  判为负载抖动（记 flaky，不拦门禁）：${recheck.loadFlakes.join(' ')}`)
     if (recheck.unresolved.length) log(`  悬而未决（复跑崩池或没跑上，保守算红）：${recheck.unresolved.join(' ')}`)
   }
+  if (unexplainedCodes.length || unexplainedSkips.length) {
+    log(`未解释项：slot 退出码 ${unexplainedCodes.length} 个 · 白名单外 skip ${unexplainedSkips.length} 条`
+      + (unexplainedSkips.length ? `（前 5 条：${unexplainedSkips.slice(0, 5).map((s) => `${s.file}::${s.title}`).join(' | ')}，需登记进 expected-skips.json）` : ''))
+  }
   log(`merged.json → ${path.join(outDir, 'merged.json')}`)
   // INFRA 轮不清现场：崩过一次就知道清掉日志有多误事（证据本身已在 slot 目录之外）
   if (ARGS.keepSlots || verdict !== 'MEASURED') log(`slot 镜像保留在 ${path.join(SLOTS_ROOT, RUN_ID)}`)
   else manifests.forEach((m) => fs.rmSync(m.dataDir, { recursive: true, force: true }))
-  // 决策链住在 pool-core.mjs（纯函数，T2 钉住）：崩池 > 真红 > 硬门槛 > 只剩抖动
-  return poolExitCode({ verdict, recheck, gate, codes, unexpected: merged.stats.unexpected })
+  // 决策链住在 pool-core.mjs（纯函数，T2 钉住）：崩池 > 真红 > 硬门槛 > 未解释项 > 抖动放行
+  return poolExitCode({
+    verdict, recheck, gate, codes, unexpected: merged.stats.unexpected,
+    unexplainedCodes, plannedSpecs, executedSpecs, unexplainedSkips: unexplainedSkips.length,
+  })
 }
 
 main().then((code) => process.exit(code)).catch((e) => { console.error('[pool] 失败:', e.message); process.exit(1) })

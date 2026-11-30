@@ -1,0 +1,90 @@
+[
+  {
+    "file": "analysis/correlation-inline.spec.ts",
+    "title": "抽样注记：已画点数 < n 时显示「抽样 N/M 点」"
+  },
+  {
+    "file": "analysis/toolbar-sticky.spec.ts",
+    "title": "数据筛选行不冻结：滚到底后滚出视口（与冻结行分离）"
+  },
+  {
+    "file": "analysis/toolbar-sticky.spec.ts",
+    "title": "文件+参数行 sticky：滚动到底仍贴住滚动容器顶部，参数选择器在其内"
+  },
+  {
+    "file": "batch/batch.spec.ts",
+    "title": "@p2 总览条：阶段汇总卡顶部紧凑 KPI（替代原 4 卡片）"
+  },
+  {
+    "file": "batch/batch.spec.ts",
+    "title": "@p2 阶段明细表：展开行显示详细信息（替代 tooltip）"
+  },
+  {
+    "file": "dashboard/dashboard.spec.ts",
+    "title": "@p2 §3 批次良率 Bin 分布卡 4 子 section 全部渲染"
+  },
+  {
+    "file": "dashboard/dashboard.spec.ts",
+    "title": "@p2 批次良率 复用分析图表非空渲染"
+  },
+  {
+    "file": "dashboard/dashboard.spec.ts",
+    "title": "@p2 测试项总览点击行跳转分析页并选中参数"
+  },
+  {
+    "file": "data/data.spec.ts",
+    "title": "@p1 点击 header 展开：单个批次文件 tag 出现，header aria-expanded 切换"
+  },
+  {
+    "file": "data/data.spec.ts",
+    "title": "@p1 默认折叠：进入页面后所有已导入批次不展示文件 tag"
+  },
+  {
+    "file": "data/data.spec.ts",
+    "title": "@p2 全部展开/折叠：toggle-all 按钮一次切换所有批次"
+  },
+  {
+    "file": "data/data.spec.ts",
+    "title": "@p2 课题2 batch-dirs 已注册批次带 files 列表（不依赖分页）"
+  },
+  {
+    "file": "data/data.spec.ts",
+    "title": "@p2 键盘可达性：header 用 Enter / Space 也能切换展开"
+  },
+  {
+    "file": "data/file-list-sort-filter.spec.ts",
+    "title": "@p2 表头筛选-产品下拉：请求带 product_code，列表只剩该产品"
+  },
+  {
+    "file": "data/renderer-memory.spec.ts",
+    "title": "@p2 [ETS88_FT] 1 块 / 满缓存 / 4 标签的堆与 long task"
+  },
+  {
+    "file": "exports/exports.spec.ts",
+    "title": "按槽位工位过滤并生成下载 xlsx"
+  },
+  {
+    "file": "exports/html-report.spec.ts",
+    "title": "@p2 批次报告可导出且含内联图表"
+  },
+  {
+    "file": "global/type-snapshot.spec.ts",
+    "title": "字号快照 @tool"
+  },
+  {
+    "file": "sftp/sftp.spec.ts",
+    "title": "填表连接成功后出现文件列表/断开按钮"
+  },
+  {
+    "file": "sftp/sftp.spec.ts",
+    "title": "连接后点击目录下载，进度条出现并完成"
+  },
+  {
+    "file": "sftp/sftp.spec.ts",
+    "title": "连接成功后下载并解析首个文件，/files/ 中出现该文件"
+  },
+  {
+    "file": "sftp/sftp.spec.ts",
+    "title": "连接成功后下载首个文件，/files/ 中出现该文件"
+  }
+]
