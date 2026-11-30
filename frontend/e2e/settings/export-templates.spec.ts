@@ -24,9 +24,13 @@ async function gotoExportTab(page: import('@playwright/test').Page) {
   await page.getByRole('tab', { name: '导出模板' }).click()
 }
 
-/** 点页级「恢复默认」并在确认框里确定：只改本地表单态，不发 PUT ⇒ 不污染远端设置。 */
+/**
+ * 点页级「恢复默认」并在确认框里确定：只改本地表单态，不发 PUT ⇒ 不污染远端设置。
+ * 必须经 settings-actions 收窄：本卡自己就有 10 颗同名行内按钮（`template-reset-<key>`），
+ * el-tab-pane 常驻 DOM ⇒ 不按容器收窄是 strict mode 多命中。
+ */
 async function resetViaPageButton(page: import('@playwright/test').Page) {
-  await page.getByRole('button', { name: '恢复默认' }).click()
+  await page.getByTestId('settings-actions').getByRole('button', { name: '恢复默认' }).click()
   const box = page.locator('.el-message-box')
   await expect(box).toBeVisible()
   await box.locator('.el-message-box__btns .el-button--primary').click()

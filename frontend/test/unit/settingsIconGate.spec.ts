@@ -138,6 +138,20 @@ function buttonLabels(code: string): string[] {
 }
 
 describe('按钮与区块标题的目标态', () => {
+  /**
+   * 页级动作条必须有稳定锚点：摘掉 emoji 后 `getByRole('button',{name:'恢复默认'})`
+   * 会同时命中「导出模板」卡里 10 颗同名行内按钮（Task 8 还要给它们加图标），
+   * e2e 因此只能按容器收窄。这条钉住锚点存在，收窄的断言就不会哪天悬空。
+   */
+  it('页级动作条带 data-testid="settings-actions"，且两颗按钮都在它里面', () => {
+    const code = uiCodeOf(read(PAGE))
+    const bar = /<div class="settings-actions" data-testid="settings-actions">([\s\S]*?)<\/div>/.exec(
+      code,
+    )
+    expect(bar, '缺 settings-actions 动作条锚点（e2e 靠它区分页级与行内同名按钮）').toBeTruthy()
+    expect(buttonLabels(bar![1])).toEqual(['保存设置', '恢复默认'])
+  })
+
   it('SettingsPage 两颗按钮：保存设置只剩文字、恢复默认带 RefreshLeft', () => {
     expect(buttonLabels(uiCodeOf(read(PAGE)))).toEqual(['保存设置', '恢复默认'])
   })

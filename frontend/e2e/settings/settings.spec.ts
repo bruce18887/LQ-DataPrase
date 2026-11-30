@@ -119,9 +119,12 @@ test.describe('@p1 系统设置页', { tag: ['@p1', '@settings'] }, () => {
       await expect(page.getByRole('tab', { name: tab.label })).toBeVisible()
     }
 
-    // 操作按钮（全局，不随 tab 切换）
-    await expect(page.getByRole('button', { name: '保存设置' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '恢复默认' })).toBeVisible()
+    // 页级按钮（全局，不随 tab 切换）。收窄到 settings-actions：「导出模板」卡里有 10 颗
+    // 同名行内「恢复默认」，el-tab-pane 常驻 DOM ⇒ 不按容器收窄就是 strict mode 多命中。
+    await expect(page.getByTestId('settings-actions').getByRole('button', { name: '保存设置' })).toBeVisible()
+    await expect(
+      page.getByTestId('settings-actions').getByRole('button', { name: '恢复默认' }),
+    ).toBeVisible()
   })
 
   test('死设置控件不再出现（曾「存了没人读」，2026-09-19 批 3 摘除）', async ({ page }) => {
@@ -345,7 +348,7 @@ test.describe('@p2 恢复默认', { tag: ['@p2', '@settings'] }, () => {
       await expect(dpiInput, '前置：账号应先停在非默认值 200').toHaveValue('200', { timeout: 15_000 })
 
       // 触发 ElMessageBox.confirm（teleport 到 body，.el-message-box）
-      await page.getByRole('button', { name: '恢复默认' }).click()
+      await page.getByTestId('settings-actions').getByRole('button', { name: '恢复默认' }).click()
       const messageBox = page.locator('.el-message-box')
       await expect(messageBox).toBeVisible()
       await expect(messageBox.getByText('确定恢复所有设置为默认值吗？')).toBeVisible()

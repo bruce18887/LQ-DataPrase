@@ -36,7 +36,10 @@
       </el-tab-pane>
     </el-tabs>
 
-    <div class="settings-actions">
+    <!-- data-testid 是 e2e 的收窄锚点：摘掉 emoji 后「恢复默认」这颗页级按钮与
+         「导出模板」卡里 10 颗同名行内按钮同处一个 DOM（el-tab-pane 常驻），
+         按名断言必须靠它区分页级与行内。 -->
+    <div class="settings-actions" data-testid="settings-actions">
       <!-- 脏追踪（Task 6b）：没有改动就不发 PUT，按钮同时置灰。
            disabled 视觉走 Element Plus 自己的 --el-button-disabled-*（本仓 light/night
            两块都定义了 --el-color-primary-light-5/7，见 styles/element-plus-theme.css:35-38
