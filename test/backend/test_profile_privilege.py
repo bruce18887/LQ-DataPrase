@@ -13,11 +13,17 @@ DRF silently ignores read-only fields in the payload, so the assertions are
 The last test is the over-fix guard: administrators must still be able to
 change roles through ``UserManagementViewSet``.
 """
+from datetime import timedelta
+
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
+from apps.accounts.serializers import UserProfileSerializer
 
 PROFILE_URL = '/api/v1/auth/profile/'
 
@@ -78,6 +84,67 @@ class ProfilePrivilegeEscalationTests(TestCase):
         self.plain.refresh_from_db()
         self.assertEqual(self.plain.display_name, 'Joseph')
         self.assertEqual(self.plain.email, 'joseph@example.com')
+
+    def test_profile_update_only_writes_display_fields(self):
+        """AUTH-2 写形判据：profile PUT 的 UPDATE 只许带展示列。
+
+        ``serializer.save()`` 走的是**全行** UPDATE——SET 里连 ``password`` /
+        ``is_active`` / ``valid_until`` / ``must_change_password`` / ``role`` 都
+        在写：一个陈旧的内存 user 会把管理员并发的停用/改期悄悄盖回去（风险 A1）。
+        收窄成 ``save(update_fields=...)`` 后 SET 只剩本次变更的展示列。
+        """
+        resp = self.client.put(
+            PROFILE_URL,
+            {'display_name': 'Joseph', 'email': 'joseph@example.com'},
+            format='json',
+        )
+        self.assertEqual(resp.status_code, 200)
+        # 重新认证后请求，确保捕获到的是 profile PUT 的 UPDATE。
+        self.client.force_authenticate(user=self.plain)
+        with CaptureQueriesContext(connection) as queries:
+            resp = self.client.put(
+                PROFILE_URL,
+                {'display_name': 'Joseph 2'},
+                format='json',
+            )
+        self.assertEqual(resp.status_code, 200)
+        update_sql = [
+            q['sql'] for q in queries.captured_queries
+            if q['sql'].lstrip().upper().startswith('UPDATE')
+        ]
+        self.assertEqual(len(update_sql), 1)
+        sql = update_sql[0].lower()
+        self.assertIn('"display_name" =', sql)
+        self.assertNotIn('"password" =', sql)
+        self.assertNotIn('"is_active" =', sql)
+        self.assertNotIn('"valid_until" =', sql)
+        self.assertNotIn('"must_change_password" =', sql)
+        self.assertNotIn('"role" =', sql)
+
+    def test_profile_update_does_not_resurrect_concurrent_security_changes(self):
+        """并发回归（A1 本体）：拿着陈旧内存 user 的 profile 写不许复活安全字段。
+
+        钉的是视图收窄后那套「setattr + save(update_fields=...)」写形的语义：
+        改期/停用先落库，随后的展示列写只碰展示列。换回全行 ``save()`` 时
+        ``is_active``/``valid_until``/``must_change_password`` 会被陈旧值盖回去，
+        这里三条断言一起红。
+        """
+        stale_user = User.objects.get(pk=self.plain.pk)
+        past = timezone.now() - timedelta(days=1)
+        User.objects.filter(pk=self.plain.pk).update(
+            is_active=False, valid_until=past, must_change_password=True,
+        )
+        serializer = UserProfileSerializer(
+            stale_user, data={'display_name': 'Joseph'}, partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        for attr, value in serializer.validated_data.items():
+            setattr(stale_user, attr, value)
+        stale_user.save(update_fields=list(serializer.validated_data))
+        self.plain.refresh_from_db()
+        self.assertFalse(self.plain.is_active)
+        self.assertEqual(self.plain.valid_until, past)
+        self.assertTrue(self.plain.must_change_password)
 
     def test_get_still_returns_role_for_frontend_menus(self):
         """Response contract unchanged: the SPA re-fetches profile on refresh

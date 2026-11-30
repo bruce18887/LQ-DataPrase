@@ -287,7 +287,15 @@ class UserProfileView(APIView):
             request.user, data=request.data, partial=True
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        # AUTH-2：不用 serializer.save()（ModelSerializer.update 末尾是不带
+        # update_fields 的全行 save，SET 里连 password/is_active/valid_until/
+        # must_change_password/role 都在写）——陈旧内存对象会把管理员并发的
+        # 停用/改期盖回去（风险 A1）。这里只回写本次校验通过的展示列；
+        # 空变更集 ⇒ update_fields=[] ⇒ Django 直接早退，整请求零写。
+        # 响应仍交 serializer.data，载荷形状与收窄前逐字段一致。
+        for attr, value in serializer.validated_data.items():
+            setattr(request.user, attr, value)
+        request.user.save(update_fields=list(serializer.validated_data))
         return Response(serializer.data)
 
 
