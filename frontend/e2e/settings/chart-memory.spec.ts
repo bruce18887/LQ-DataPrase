@@ -133,7 +133,7 @@ test.describe('@p1 图表布局账号记忆', { tag: ['@p1', '@settings'] }, () 
       await putSettings(page, { analysis_chart_memory: false, analysis_chart_state: {} })
       seedId = await uploadSeedFile(page, seedName)
       await gotoApp(page, '/settings')
-      await page.getByRole('tab', { name: '📊 显示设置' }).click()
+      await page.getByRole('tab', { name: '显示设置' }).click()
       const memorySwitch = page.getByTestId('chart-memory-switch')
       await expect(memorySwitch).toBeVisible()
       await expect(memorySwitch).not.toHaveClass(/is-checked/)
@@ -141,7 +141,7 @@ test.describe('@p1 图表布局账号记忆', { tag: ['@p1', '@settings'] }, () 
       await expect(memorySwitch).toHaveClass(/is-checked/)
       const [resp] = await Promise.all([
         page.waitForResponse((r) => /\/auth\/settings\//.test(r.url()) && r.request().method() === 'PUT'),
-        page.getByRole('button', { name: '💾 保存设置' }).click(),
+        page.getByRole('button', { name: '保存设置' }).click(),
       ])
       expect(resp.status()).toBe(200)
 

@@ -4,7 +4,7 @@ import { captureDownload } from '../helpers/download'
 import { SEEDED_FILES } from '../fixtures/test-data'
 
 /**
- * 导出文件名模板（系统设置 → 📄 导出文件名）。
+ * 导出文件名模板（系统设置 → 导出文件名）。
  *
  * 注意：admin storageState 共享 + 设置持久化，任何修改模板的用例必须
  * 在 finally 中恢复默认模板，避免污染后续用例。
@@ -21,12 +21,12 @@ const TEMPLATE_KEYS = [
  */
 async function gotoExportTab(page: import('@playwright/test').Page) {
   await gotoApp(page, '/settings')
-  await page.getByRole('tab', { name: '📄 导出模板' }).click()
+  await page.getByRole('tab', { name: '导出模板' }).click()
 }
 
-/** 点页级「🔄 恢复默认」并在确认框里确定：只改本地表单态，不发 PUT ⇒ 不污染远端设置。 */
+/** 点页级「恢复默认」并在确认框里确定：只改本地表单态，不发 PUT ⇒ 不污染远端设置。 */
 async function resetViaPageButton(page: import('@playwright/test').Page) {
-  await page.getByRole('button', { name: '🔄 恢复默认' }).click()
+  await page.getByRole('button', { name: '恢复默认' }).click()
   const box = page.locator('.el-message-box')
   await expect(box).toBeVisible()
   await box.locator('.el-message-box__btns .el-button--primary').click()
@@ -60,7 +60,7 @@ async function restoreTemplates(page: import('@playwright/test').Page) {
 test.describe('@p1 导出文件名模板', { tag: ['@p1', '@settings'] }, () => {
   test('渲染：卡片 + 10 行模板输入 + 插入变量/恢复默认可见', async ({ page }) => {
     await gotoExportTab(page)
-    await expect(page.getByText('📄 导出文件名')).toBeVisible()
+    await expect(page.getByText('导出文件名')).toBeVisible()
 
     for (const key of TEMPLATE_KEYS) {
       await expect(page.getByTestId(`template-input-${key}`)).toBeVisible()
@@ -81,13 +81,13 @@ test.describe('@p1 导出文件名模板', { tag: ['@p1', '@settings'] }, () => 
       page.waitForResponse(
         (resp) => /\/auth\/settings\//.test(resp.url()) && resp.request().method() === 'PUT',
       ),
-      page.getByRole('button', { name: '💾 保存设置' }).click(),
+      page.getByRole('button', { name: '保存设置' }).click(),
     ])
     expect(response.status()).toBe(200)
     await expect(page.locator('.el-message').filter({ hasText: /保存|成功/ })).toBeVisible()
 
     await page.reload()
-    await page.getByRole('tab', { name: '📄 导出模板' }).click()
+    await page.getByRole('tab', { name: '导出模板' }).click()
     await expect(page.getByTestId('template-input-to_excel')).toHaveValue('{filename}_{datetime}')
 
     await restoreTemplates(page)
@@ -138,7 +138,7 @@ test.describe('@p2 导出文件名模板交互', { tag: ['@p2', '@settings'] }, 
       await gotoExportTab(page)
       const input = page.getByTestId('template-input-to_excel')
       await input.fill('{filename}_{datetime}')
-      await page.getByRole('button', { name: '💾 保存设置' }).click()
+      await page.getByRole('button', { name: '保存设置' }).click()
       await expect(page.locator('.el-message').filter({ hasText: /保存|成功/ })).toBeVisible()
 
       // 数据页导出
@@ -170,7 +170,7 @@ test.describe('@p2 导出文件名模板交互', { tag: ['@p2', '@settings'] }, 
   test('页级「恢复默认」后再敲模板，不会把模块级 defaults 改写脏', async ({ page }) => {
     // 回归：SettingsPage 的 loadSettings/resetDefaults 曾用 `{ ...defaults }` 浅拷贝，
     // 而本组件的输入框当时是 `v-model="templates[key]"`（就地改 props 对象）⇒
-    // 点一次「🔄 恢复默认」后 settings 的内层 templates 与模块级 defaults 是**同一个对象**，
+    // 点一次「恢复默认」后 settings 的内层 templates 与模块级 defaults 是**同一个对象**，
     // 此后每敲一次输入框都在改写 defaults 本身 ⇒ 再点「恢复默认」恢复的是上一次敲进去的值。
     // 判据不硬编码默认串：该输入的 placeholder 就是 metaOf(key).default，
     // 「值 = placeholder」即「恢复到了真默认」。

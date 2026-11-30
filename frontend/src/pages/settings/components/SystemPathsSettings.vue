@@ -77,7 +77,7 @@
 
       <div v-if="canEdit" class="paths-actions">
         <el-button type="primary" :loading="saving" @click="savePaths">
-          💾 保存路径
+          保存路径
         </el-button>
         <span class="paths-hint">修改路径后需重启应用生效；数据库与上传数据将迁移到新数据目录</span>
       </div>
@@ -186,7 +186,8 @@ async function promptRestart() {
     await ElMessageBox.confirm(
       '路径修改需重启应用后生效，是否立即重启？',
       '重启应用',
-      { confirmButtonText: '🔁 立即重启', cancelButtonText: '稍后再说', type: 'warning' }
+      // confirmButtonText 是字符串，进不了组件 ⇒ 只摘 emoji 前缀（实测补充第 3 行）
+      { confirmButtonText: '立即重启', cancelButtonText: '稍后再说', type: 'warning' }
     )
     if (window.electronAPI) {
       await window.electronAPI.restartApp()

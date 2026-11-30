@@ -6,7 +6,7 @@ import { uiLogin } from '../helpers/auth'
 import { ACCOUNTS, DATA_DIR, PROJECT_ROOT } from '../fixtures/test-data'
 
 /**
- * 系统存储路径（系统设置 → 📁 存储路径，GET/PUT /api/v1/system/paths/）。
+ * 系统存储路径（系统设置 → 存储路径，GET/PUT /api/v1/system/paths/）。
  *
  * 注意：
  * - 路径修改不重启后端，e2e 只验证「写入配置 + restart_required 提示」链路，
@@ -46,7 +46,7 @@ test.describe.configure({ mode: 'serial' })
 test.describe('@p2 系统存储路径', { tag: ['@p2', '@settings'] }, () => {
   test('管理员：显示路径区块与可编辑控件', async ({ page }) => {
     await gotoApp(page, '/settings')
-    await page.getByRole('tab', { name: '📁 存储路径' }).click()
+    await page.getByRole('tab', { name: '存储路径' }).click()
 
     // 只读展示行
     await expect(page.getByText('数据库文件')).toBeVisible()
@@ -55,7 +55,7 @@ test.describe('@p2 系统存储路径', { tag: ['@p2', '@settings'] }, () => {
     // 管理员可编辑：两个目录输入框 + 保存按钮
     const rows = page.locator('tr').filter({ hasText: '临时文件目录' })
     await expect(rows.getByRole('textbox')).toBeVisible()
-    await expect(page.getByRole('button', { name: '💾 保存路径' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '保存路径' })).toBeVisible()
   })
 
   test('管理员：修改临时文件目录 → 保存 → 重启确认框（配置可恢复）', async ({ page }) => {
@@ -63,7 +63,7 @@ test.describe('@p2 系统存储路径', { tag: ['@p2', '@settings'] }, () => {
     const snapshot = await getPaths(page)
 
     try {
-      await page.getByRole('tab', { name: '📁 存储路径' }).click()
+      await page.getByRole('tab', { name: '存储路径' }).click()
 
       // 修改临时文件目录为系统临时目录下的子目录
       const newTempDir = path.join(os.tmpdir(), `lqdp-e2e-tmp-${Date.now()}`)
@@ -75,7 +75,7 @@ test.describe('@p2 系统存储路径', { tag: ['@p2', '@settings'] }, () => {
         page.waitForResponse(
           (resp) => resp.url().includes(PATHS_API) && resp.request().method() === 'PUT'
         ),
-        page.getByRole('button', { name: '💾 保存路径' }).click(),
+        page.getByRole('button', { name: '保存路径' }).click(),
       ])
       expect(response.ok()).toBeTruthy()
 
@@ -92,7 +92,7 @@ test.describe('@p2 系统存储路径', { tag: ['@p2', '@settings'] }, () => {
 
   test('管理员：默认值展示（数据目录=锚点仓库根、临时区=<数据根>/temp）', async ({ page }) => {
     await gotoApp(page, '/settings')
-    await page.getByRole('tab', { name: '📁 存储路径' }).click()
+    await page.getByRole('tab', { name: '存储路径' }).click()
 
     // 后端跑 config.settings.e2e_slot，它不改 BASE_DIR ⇒ API 报的 data_dir 仍是仓库根
     // （那是锚点，不是数据落盘面 —— 库与 media 的真实位置由同一响应的 db_path/media_path 给出）。
@@ -145,7 +145,7 @@ test.describe('@p2 系统存储路径', { tag: ['@p2', '@settings'] }, () => {
     for (const theme of ['light', 'night'] as const) {
       await page.addInitScript((t) => localStorage.setItem('theme', t), theme)
       await gotoApp(page, '/settings')
-      await page.getByRole('tab', { name: '📁 存储路径' }).click()
+      await page.getByRole('tab', { name: '存储路径' }).click()
 
       const notice = page.getByTestId('paths-hidden-notice')
       await expect(notice, `${theme}: 提示应渲染`).toBeVisible()
@@ -156,7 +156,7 @@ test.describe('@p2 系统存储路径', { tag: ['@p2', '@settings'] }, () => {
         // 表格整块撤掉（不给一个「全是空值」的路径表）。按 class 而不是按「数据库文件」
         // 这类字样断言缺席 —— 提示语本身就写着这些字样，用文本断言会自己打自己。
         await expect(page.locator('.paths-descriptions')).toHaveCount(0)
-        await expect(page.getByRole('button', { name: '💾 保存路径' })).toHaveCount(0)
+        await expect(page.getByRole('button', { name: '保存路径' })).toHaveCount(0)
         // 403 是预期分支：不该再弹一条全局错误 toast 让用户以为设置页坏了
         await expect(page.locator('.el-message')).toHaveCount(0)
       }
@@ -170,7 +170,7 @@ test.describe('@p2 系统存储路径', { tag: ['@p2', '@settings'] }, () => {
     const snapshot = await getPaths(page)
 
     try {
-      await page.getByRole('tab', { name: '📁 存储路径' }).click()
+      await page.getByRole('tab', { name: '存储路径' }).click()
 
       const tempRow = page.locator('tr').filter({ hasText: '临时文件目录' })
       await tempRow.getByRole('textbox').fill('relative/path')
@@ -179,7 +179,7 @@ test.describe('@p2 系统存储路径', { tag: ['@p2', '@settings'] }, () => {
         page.waitForResponse(
           (resp) => resp.url().includes(PATHS_API) && resp.request().method() === 'PUT'
         ),
-        page.getByRole('button', { name: '💾 保存路径' }).click(),
+        page.getByRole('button', { name: '保存路径' }).click(),
       ])
       expect(response.status()).toBe(400)
 
@@ -202,11 +202,11 @@ test.describe('@p2 系统存储路径（非管理员）', { tag: ['@p2', '@setti
     // 等待登录 POST 完成并跳转（loginAs 先例），避免 goto 打断在途登录
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 15_000 })
     await gotoApp(page, '/settings')
-    await page.getByRole('tab', { name: '📁 存储路径' }).click()
+    await page.getByRole('tab', { name: '存储路径' }).click()
 
     await expect(page.getByText('数据库文件')).toBeVisible()
     // 无「保存路径」按钮、无输入框
-    await expect(page.getByRole('button', { name: '💾 保存路径' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '保存路径' })).toHaveCount(0)
     const tempRow = page.locator('tr').filter({ hasText: '临时文件目录' })
     await expect(tempRow.getByRole('textbox')).toHaveCount(0)
     await expect(page.getByText(/仅管理员可修改/)).toBeVisible()
