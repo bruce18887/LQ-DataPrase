@@ -5,7 +5,7 @@ from typing import Dict, Any
 import numpy as np
 import pandas as pd
 
-from .helpers import get_site_column, ensure_numeric, get_1d_from
+from .helpers import get_site_column, ensure_numeric, get_1d_from, finite_values
 
 
 # Per-unit test-time column candidates, in priority order, across supported formats.
@@ -148,9 +148,16 @@ def compute_uph(df: pd.DataFrame, metadata: Dict, test_time_col=None,
         per_unit_seconds = raw
 
     # Keep only rows with a positive, finite test time aligned with a valid site.
+    # 「finite」是判据的一部分，不是修辞（A4）：旧写法只有 `.notna() & (> 0)`，
+    # 而 `inf > 0` 为真 ⇒ 一个 inf 的 Test_Time 会让 mean 变 inf、UPH 静默归零。
+    # 谓词与红格/普查/晶圆共用 helpers.finite_values（唯一实现）。
+    finite_positive = pd.Series(
+        finite_values(per_unit_seconds.to_numpy(dtype=float)),
+        index=per_unit_seconds.index,
+    ) & (per_unit_seconds > 0)
     # 用 site_labels（而非 site_series）判有效：字符串站点标签下 site_series 全 NaN，
     # 旧写法会把所有行滤掉 → UPH 直接不可用。
-    valid_mask = per_unit_seconds.notna() & (per_unit_seconds > 0)
+    valid_mask = finite_positive
     if site_labels is not None:
         valid_mask = valid_mask & site_labels.notna()
     per_unit_valid = per_unit_seconds[valid_mask]
