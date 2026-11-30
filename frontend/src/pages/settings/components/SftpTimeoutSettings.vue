@@ -1,7 +1,7 @@
 <template>
   <el-card class="settings-section">
     <template #header>
-      <span class="section-title"><el-icon aria-hidden="true"><Timer /></el-icon>SFTP 下载超时</span>
+      <span class="section-title"><el-icon aria-hidden="true"><Timer /></el-icon> SFTP 下载超时</span>
     </template>
     <el-form label-width="160px" class="sftp-timeout-form">
       <el-form-item label="超时时间（秒）">

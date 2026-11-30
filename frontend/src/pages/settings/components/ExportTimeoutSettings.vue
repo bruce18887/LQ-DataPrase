@@ -1,7 +1,7 @@
 <template>
   <el-card class="settings-section">
     <template #header>
-      <span class="section-title"><el-icon aria-hidden="true"><Timer /></el-icon>导出超时</span>
+      <span class="section-title"><el-icon aria-hidden="true"><Timer /></el-icon> 导出超时</span>
     </template>
     <el-form label-width="160px" class="export-timeout-form">
       <el-form-item label="超时时间（秒）">

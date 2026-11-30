@@ -1,7 +1,7 @@
 <template>
   <el-card class="settings-section">
     <template #header>
-      <span class="section-title"><el-icon aria-hidden="true"><Document /></el-icon>导出文件名</span>
+      <span class="section-title"><el-icon aria-hidden="true"><Document /></el-icon> 导出文件名</span>
     </template>
     <el-form label-width="160px" class="export-template-form">
       <div
