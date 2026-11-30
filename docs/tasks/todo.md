@@ -2932,3 +2932,14 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
   ⇒ 顺序错了那天 03:30 一个备份都没有；`deploy/README.md` 这次根本没被改。
   复审还确认：POSIX 争用 errno 集合是 Linux 专属（macOS 是 35）、standalone `backup_db` 不吃 media 锁在 DATA-9 之后会开一个小错配窗口、
   跨进程证据要改成让 `media_guard` 本体进子进程（原测试是自己复刻一份 raw 锁，锁换了测试照样绿）。
+- DATA-4 `fa5cbc86`（幂等注册 + 下载计数）：协调者复跑 46 OK。**计划两处前提是错的**：
+  ①「保留 owner 锁由调用方持有」对六个 `register_import_row` 调用点全不成立（`import_owner_lock` 在 `apps/sftp/downloads.py`、`views.py`、`browse_views.py` 里根本没 import）
+    ⇒ 照 Step-3 的 `lock_target=False` 写会把注册变成完全无锁；②`import_or_refresh_file` 早就是那把共享幂等内核，不必再造第二个模块。
+  幂等键 = `(owner, file_type, batch_name, import_path_key(file_path))`；二次调用是**文档化的 refresh**（只 UPDATE 计数/格式列，`metadata` 不写，用 QuerySet.update 探针钉）。
+  它自查出两条自己第一版的**死判据**（owner 锁探针之所以预先绿，是 `import_owner_lock` 内部会拿 `.owner-import` 上的路径锁 ⇒ 断言要盯真正的文件路径）。
+  **给 DATA-5/6/7 的交接**：唯一索引**刻意没加**并写了理由（存量重复会让 AddConstraint 硬失败、且 `normcase` 会把写库那台机器的语义焊进 DB）⇒ 归 DATA-6 与键的大小写语义一起定；
+  `_scan_orphaned_disk` 现在只用 `normpath` 不用 `normcase`，**它自己就在制造大小写变体的重复导入** ⇒ DATA-6 要改成 `import_path_key`；
+  同路径不同 `file_type/batch_name` 仍是两行（已钉成 DATA-5 的已知边界）；G7 侧「下载完成但登记失败」的文件刻意留在盘上等 DATA-6 扫。
+  并发用例的诚实边界：两线程两连接能复现「两个读者都看不到已有行」，**复现不了跨进程**（那靠 OS 文件锁 + 建后回读）。
+- SFTP  lane 两笔修复已派：I2（`_publish_part` 只 catch `MediaLockTimeout` ⇒ `os.replace` 撞 PermissionError 会断 SSE 流并漏 `.part`，
+  且 `_scan_orphaned_disk` 因 `x.csv.part` 过不了 `_is_data_csv` 而看不见它）与 `apps/sftp/views.py` 直接写最终文件名那条（OPS-6 C2 同族）。
