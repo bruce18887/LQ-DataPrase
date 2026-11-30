@@ -3,6 +3,12 @@
     <!-- Tabs -->
     <div class="tabs-wrapper">
       <div class="tabs-nav">
+        <!-- 页签范式照 Sidebar.vue:37–64（数组存组件 + `<component :is>`），但**刻意不写它的
+             `:aria-label`**（Global Constraint 4 的偏离，已记账）：那里写是因为折叠态 .menu-label
+             走 v-show，正文被移出无障碍树；这里 .tab-label 常驻，正文自己就是可访问名，且 Chromium
+             实测 name = 「文件列表 12」（正文 + .tab-badge 计数）。补一条裸 `:aria-label="tab.label"`
+             反而把计数从可访问名里挤掉。前提是图标位 aria-hidden（EP 图标本身零 title/aria-*）。
+             该性质由 test/unit/dataIconGate.spec.ts「页签不补 aria-label」那条钉住，勿改成显式 label。 -->
         <button
           v-for="tab in tabs"
           :key="tab.key"

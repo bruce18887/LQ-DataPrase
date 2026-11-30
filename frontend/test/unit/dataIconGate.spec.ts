@@ -48,8 +48,9 @@ function uiCodeOf(text: string): string {
  * 「`⇒ → ›` 等排版箭头不在此列」）。这不是偷懒，是本域实测的唯一撞车点：17 个目标文件剥注释后
  * 在该段只有一个命中——`GageSummary.vue:9` 的正文「每个槽位对应其工位编号（S1→Site 1 …
  * S8→Site 8）」，那是 Global Constraint 3 不许动的说明文字，不是图标位。把它算进禁则只有两种
- * 收场：改文案（越界）或给整条判据开豁免（把洞留给 Task 10）。下面「箭头段的处置是刻意的」
- * 那条把这个判断钉在测试里，Task 10 要收 arrows 必须连正文那条 `→` 一起处理。
+ * 收场：改文案（越界）或给整条判据开豁免（把洞留给 Task 10）。**主控已裁定该豁免成立并已把
+ * `U+2190–U+21FF` 从 Task 10 的禁则里拿掉**，判据见下面「箭头段的处置是刻意的」那条——它钉的是
+ * **码位归属**（装饰箭头 `◀ ▶` 仍在 `U+25A0–U+25FF` 里被禁），不再钉那句产品文案。
  * `─`（U+2500–257F 箱线块）同理是排版分隔线，由注释剥离规则处理。
  */
 const BAD_GLYPH =
@@ -145,6 +146,12 @@ const SITE = '../../src/pages/analysis/components/SiteStatsTable.vue'
 const QQ = '../../src/pages/analysis/components/QQPlotStatsTable.vue'
 const BOX = '../../src/pages/analysis/components/distribution/BoxPlotStatsTable.vue'
 const DMGT = '../../src/pages/data/DataManagement.vue'
+const EXPORTS_SPEC = '../../e2e/exports/exports.spec.ts'
+
+/** 把中文文案安全地拼进 RegExp（本批 label 只有空格，但闸不该赌调用方不写 `(`）。 */
+function reEscape(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
 
 const TARGETS = [BATCH, TOOLBAR, FILETABLE, BANNER, DIRCARD, CORRS, ACTIONS, EMPTY, GAGE, BUYOFF,
   CHARTCFG, EXPORTTAB, CONFIGPANEL, RANGE, SITE, QQ, BOX, DMGT] as const
@@ -193,12 +200,23 @@ describe('data / analysis 域 UI 出口零假字形', () => {
     }
   })
 
-  it('箭头段的处置是刻意的：禁 ⤢⤡（U+2900–297F），放 →（U+2190–21FF 排版箭头）', () => {
-    // 见 BAD_GLYPH 上方注释。Task 10 若要收 arrows，必须先处理 `GageSummary.vue:9` 正文那条
-    // 「S1→Site 1」；本批不改说明文字（Global Constraint 3）。
-    expect(BAD_GLYPH.test('\u{2922}')).toBe(true)
-    expect(BAD_GLYPH.test('→')).toBe(false)
-    expect(uiCodeOf(read(GAGE))).toContain('S1→Site 1')
+  it('箭头段的处置是刻意的：装饰箭头照禁（U+25A0–25FF），排版箭头 → 走豁免（主控裁定）', () => {
+    // 主控裁定（2026-11-30 批 fix round 1）：**`U+2190–U+21FF` 的豁免留在本域禁则之外**，
+    // Task 10 的禁则也已经把该段拿掉（plan 已同步）。理由——本域该段唯一命中是
+    // `GageSummary.vue:9` 的说明文字「每个槽位对应其工位编号（S1→Site 1 … S8→Site 8）」，
+    // 那是 Global Constraint 3 不许动的正文排版符号，不是图标位。而**装饰**箭头本来就落在
+    // `U+25A0–U+25FF`（`◀ ▶ ● ◆`），照旧在禁则里，豁免没有给它们开口子。
+    //
+    // 这里**不再断言产品文案**（旧版有一条 `toContain('S1→Site 1')`）：拿一句说明文字给码位区间
+    // 当证据，等于把字形闸钉在一次与图标无关的文案改动上——本轮实测过，只把「S1→Site 1」改成
+    // 「S1 → Site 1」，整条闸就为「文案变了」而不是「留着假字形」而红（同族坑：
+    // `iconComponents.spec.ts:245` 为 ⤢/⤡ 埋的哨兵，Task 9 评审已点名）。要改这个取舍，
+    // 改上面 BAD_GLYPH 的 range，别改文案。
+    expect(BAD_GLYPH.test('\u2922'), '⤢ U+2922 必须在禁则内（Task 9 的目标字形）').toBe(true)
+    expect(BAD_GLYPH.test('\u2921'), '⤡ U+2921 必须在禁则内（Task 9 的目标字形）').toBe(true)
+    expect(BAD_GLYPH.test('\u25C0'), '◀ 装饰箭头必须留在禁则内').toBe(true)
+    expect(BAD_GLYPH.test('\u25B6'), '▶ 装饰箭头必须留在禁则内').toBe(true)
+    expect(BAD_GLYPH.test('\u2192'), '→ 排版箭头按主控裁定豁免（本域只有说明文字）').toBe(false)
   })
 })
 
@@ -406,6 +424,49 @@ describe('DataManagement 页签：icon 进数组，渲染点走 <component :is>'
     expect(btn).toMatch(/class="tab-label"[^>]*>\{\{ tab\.label \}\}/)
   })
 
+  /**
+   * 计划 Global Constraint 4 / Task 5 Step 1 的导航/页签形状锚在 `Sidebar.vue:37–64`，那里写着
+   * `:aria-label="item.label"`（`:42`）。**本页签刻意不写它**，理由不是漏了，是写了会退化：
+   * Sidebar 非写不可，是因为折叠态的 `.menu-label` 走 `v-show`，`display:none` 把正文移出无障碍树；
+   * 这里 `.tab-label` 无条件渲染，正文自己就是可访问名，而 Chromium 实测 name 里还挂着计数。
+   *
+   * 性质本身用真 Chromium 验过（fix round 1 探针 `~/.sdd-probe/accname3.mjs`，逐标签复刻 :6–18）：
+   *   aria-hidden 图标 + `文件列表` + `12`  →  `getByRole('tab',{name:'文件列表 12',exact:true})` = 1
+   *   同结构去掉 aria-hidden 且图标带 title/aria-label → name 变 `List 组合管理 3`（图标名漏进来了）
+   *   同结构但保留 aria-hidden → name 恰为 `查看数据`（同一个具名 svg，不再泄漏）
+   * 所以补一条裸 `:aria-label="tab.label"` 会把计数从可访问名里挤掉。下面每一条钉的是**这个性质**，
+   * 不是复述这段注释：正文被藏 / 名字被覆盖 / 计数被静音 / 生成内容掺字，任一种都会红。
+   */
+  it('页签不补 aria-label：可访问名由常驻正文 + 计数合成，且没有第二个命名来源', () => {
+    const c = code()
+    const btn = /<button\b[\s\S]*?role="tab"[\s\S]*?<\/button>/.exec(c)
+    expect(btn, '找不到 role="tab" 那颗页签按钮').not.toBeNull()
+    const open = /<button\b[^>]*role="tab"[^>]*>/.exec(c)![0]
+    // ① 宿主上不得出现抢名的属性：aria-label/aria-labelledby 会整条顶掉「正文 + 计数」
+    expect(open, '页签按钮被加了 aria-label/aria-labelledby —— .tab-badge 的计数会从可访问名里掉出去')
+      .not.toMatch(/aria-(?:label|labelledby|describedby)|\btitle=|\balt=/)
+    // ② 按钮内部也不得出现第二个命名来源（图标位一旦具名就会掺进 name，见上面第三行实测）
+    expect(btn![0], '页签内部出现了 alt=/aria-label=/<title> —— 图标名会漏进可访问名')
+      .not.toMatch(/\b(?:alt|title|aria-label|aria-labelledby)=|<title>/)
+    // ③ 正文必须无条件渲染：`.tab-label` 一旦被 v-if/v-show 藏起来，name 就没人承担了
+    //    （那才是 Sidebar 需要 aria-label 的形状，届时这条判据必须连裁定一起改）
+    const labelTag = /<span\b[^>]*class="tab-label"[^>]*>/.exec(btn![0])
+    expect(labelTag, '页签正文站点 .tab-label 不在了（可访问名没有来源）').not.toBeNull()
+    expect(labelTag![0], '.tab-label 被 v-if/v-show 条件化 → 可访问名不再由常驻正文承担')
+      .not.toMatch(/\bv-(?:if|show)\b/)
+    expect(btn![0]).toMatch(/class="tab-label"[^>]*>\{\{\s*tab\.label\s*\}\}<\/span>/)
+    // ④ 计数仍是无障碍可见的正文：name 里那个「12」就是它，静音它等于悄悄改掉裁定
+    const badges = [...btn![0].matchAll(/<span\b[^>]*class="tab-badge"[^>]*>/g)]
+    expect(badges.length, '页签计数站点 .tab-badge 不在了').toBeGreaterThan(0)
+    for (const m of badges) {
+      expect(m[0], '.tab-badge 被 aria-hidden → 「文件列表 12」退化成「文件列表」').not.toMatch(/aria-hidden/)
+    }
+    // ⑤ Chromium 会把 ::before/::after 的生成内容折进 name —— 这条性质不许靠 CSS 造字维持
+    expect(styleOf(DMGT), '.tab-btn 族用 content: 造字会掺进可访问名').not.toMatch(
+      /\.tab-(?:btn|label|badge)[^{\n]*::(?:before|after)/,
+    )
+  })
+
   it('七支图标全部具名 import，不走全局注册', () => {
     const names = epNamedImports(code())
     expect(names, 'DataManagement 没有任何 @element-plus/icons-vue 具名 import').not.toBeNull()
@@ -458,13 +519,25 @@ describe('e2e 断言不再按假字形取名（Global Constraint 2 同批改）'
     })
   }
 
-  it('按钮锚点是「摘掉 emoji 前缀后的原文案」，不是放宽成正则', () => {
-    // 变异检验：把断言放宽成 /./ 或加 .first() 绕不过这条——它钉的是 name 字面串还在。
-    const src = read('../../e2e/exports/exports.spec.ts')
+  it('按钮锚点仍是「原文案进 name」的具名形状，放宽成正则或 .first() 就红', () => {
+    // 本条是「本批零 e2e 改动」这个决定唯一的守门人，所以它必须真能测出放宽（Task 3 评审 I-1
+    // 同源，定稿形状见 `dashboardIconGate.spec.ts:432`）。旧写法 `src.toContain('批量导出 Excel')`
+    // **测不出删除**：那五个字同时出现在 :386 的 test 标题和 :452 的注释里，本轮把 :364/:464
+    // 两处真锚点整个换成宽松匹配 `/Excel/`，旧判据照样 86 passed（report §Fix 轮 1 有实录）。
+    // 修法同 Task 3：钉**断言形状**（`getByRole('button', { name: /文案/` 那种具名取值），
+    // 不钉那串字。注释先剥掉——被注释掉的那行不是活守卫。
+    const src = uiCodeOf(read(EXPORTS_SPEC))
     for (const label of ['批量导出 Excel', '批量导出 PPT', '分析共同测试项', '生成 Buyoff Form',
-      '生成 Gage Summary', '批量导出参数分布图']) {
-      expect(src, `exports.spec.ts 丢了「${label}」这个锚点`).toContain(label)
+      '生成 Gage Summary']) {
+      expect(src,
+        `exports.spec.ts 里再没有把「${label}」整串当 name 字面量用的 getByRole 断言（放宽=放行改名）`)
+        .toMatch(new RegExp(`getByRole\\(\\s*'button',\\s*\\{\\s*name:\\s*/${reEscape(label)}/`))
     }
-    expect(src).not.toMatch(/getByRole\([^)]*\)\.first\(\)\.click\(\)\s*\/\/\s*放宽/)
+    // 卡头那颗走 getByText：同样要求「整串文案是取值参数」，不是「文件里提过这个词」
+    expect(src, '「批量导出参数分布图」不再以 getByText 字面量形态被点名')
+      .toMatch(/getByText\(\s*'批量导出参数分布图'/)
+    // 反向：不许用 `.first()` 绕开按名取元素（本文件历史上 getByRole().first() 零命中）
+    expect(src, '出现 getByRole(...).first() —— 用位次代替文案，改名即假绿')
+      .not.toMatch(/getByRole\([^)]*\)\.first\(\)/)
   })
 })
