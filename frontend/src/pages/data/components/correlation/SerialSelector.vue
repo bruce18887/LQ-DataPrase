@@ -29,17 +29,37 @@
       </template>
     </el-select-v2>
     <div class="seri-actions">
-      <el-button size="small" link type="primary" :disabled="options.length === 0" @click="selectAll">
-        全选
-      </el-button>
-      <el-button size="small" link type="primary" :disabled="modelValue.length === 0" @click="clearAll">
-        清空
-      </el-button>
+      <!-- Task 6：与查看数据/导出工具那三处 footer 同族同批改，四要素锚 `FileRowActions.vue`。
+           `file-correlation.spec.ts` 按 `getByRole('button',{name:'全选'/'清空'})` 取这两颗——
+           名字由 aria-label 提供，所以断言原样绿；改 aria-label 必须同批改那条 spec。 -->
+      <el-tooltip content="全选" placement="top">
+        <el-button
+          text
+          circle
+          size="small"
+          aria-label="全选"
+          data-testid="serial-action-select-all"
+          :disabled="options.length === 0"
+          @click="selectAll"
+        ><el-icon><Select /></el-icon></el-button>
+      </el-tooltip>
+      <el-tooltip content="清空" placement="top">
+        <el-button
+          text
+          circle
+          size="small"
+          aria-label="清空"
+          data-testid="serial-action-clear"
+          :disabled="modelValue.length === 0"
+          @click="clearAll"
+        ><el-icon><Remove /></el-icon></el-button>
+      </el-tooltip>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { Select, Remove } from '@element-plus/icons-vue'
 import { useSelectFilter } from '../../composables/useSelectFilter'
 import { usePopperOptionCopy } from '../../composables/usePopperOptionCopy'
 

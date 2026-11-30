@@ -34,13 +34,37 @@
           <div v-if="kw && matches.length > 0" class="match-hint">匹配 {{ matches.length }} 项，按 Enter 全选</div>
         </template>
       </el-select-v2>
-      <el-button size="small" :disabled="params.length === 0" @click="selectAll">全选</el-button>
-      <el-button size="small" :disabled="modelValue.length === 0" @click="clearAll">清空</el-button>
+      <!-- Task 6：两颗改图标按钮，与另外三处 selector footer 同族同批（四要素锚 FileRowActions）。
+           `exports.spec.ts` 走的是「输入关键词 → Enter 全选匹配」那条路，不点这两颗，
+           所以这里的契约是 aria-label 与 tooltip 同文案，而不是某个按钮名字面量。 -->
+      <el-tooltip content="全选" placement="top">
+        <el-button
+          text
+          circle
+          size="small"
+          aria-label="全选"
+          data-testid="param-action-select-all"
+          :disabled="params.length === 0"
+          @click="selectAll"
+        ><el-icon><Select /></el-icon></el-button>
+      </el-tooltip>
+      <el-tooltip content="清空" placement="top">
+        <el-button
+          text
+          circle
+          size="small"
+          aria-label="清空"
+          data-testid="param-action-clear"
+          :disabled="modelValue.length === 0"
+          @click="clearAll"
+        ><el-icon><Remove /></el-icon></el-button>
+      </el-tooltip>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { Select, Remove } from '@element-plus/icons-vue'
 import { useSelectFilter } from '../../composables/useSelectFilter'
 import { usePopperOptionCopy } from '../../composables/usePopperOptionCopy'
 

@@ -25,12 +25,31 @@
              而这两个动作只在看列表时才用得到 -->
         <div class="col-footer">
           <div class="col-actions">
-            <el-button size="small" link type="primary" :disabled="cols.length === 0" @click="selectAll">
-              全选
-            </el-button>
-            <el-button size="small" link type="primary" :disabled="modelValue.length === 0" @click="clearAll">
-              清空
-            </el-button>
+            <!-- Task 6：footer 两颗改图标按钮，四要素同 `FileRowActions.vue`。
+                 `.col-actions` 这个类名与它「只活在 popper 里」的位置都是 e2e 锚点
+                 （`view-data.spec.ts` 断常驻区 `.col-actions` 计数为 0），别顺手改。 -->
+            <el-tooltip content="全选" placement="top">
+              <el-button
+                text
+                circle
+                size="small"
+                aria-label="全选"
+                data-testid="col-action-select-all"
+                :disabled="cols.length === 0"
+                @click="selectAll"
+              ><el-icon><Select /></el-icon></el-button>
+            </el-tooltip>
+            <el-tooltip content="清空" placement="top">
+              <el-button
+                text
+                circle
+                size="small"
+                aria-label="清空"
+                data-testid="col-action-clear"
+                :disabled="modelValue.length === 0"
+                @click="clearAll"
+              ><el-icon><Remove /></el-icon></el-button>
+            </el-tooltip>
           </div>
           <div v-if="kw && matches.length > 0" class="match-hint">匹配 {{ matches.length }} 项，按 Enter 全选</div>
         </div>
@@ -40,6 +59,7 @@
 </template>
 
 <script setup lang="ts">
+import { Select, Remove } from '@element-plus/icons-vue'
 import { useSelectFilter } from '../../composables/useSelectFilter'
 import { usePopperOptionCopy } from '../../composables/usePopperOptionCopy'
 

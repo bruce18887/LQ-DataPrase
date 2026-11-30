@@ -19,12 +19,33 @@
           {{ grouped ? '切成扁平' : '按目录分组' }}
         </el-button>
         <template v-if="grouped">
-          <el-button size="small" text bg :disabled="!groupDirs.length" @click="expandAll">全部展开</el-button>
-          <el-button size="small" text bg :disabled="!groupDirs.length" @click="collapseAll">全部折叠</el-button>
+          <!-- Task 6：工具条这族三颗一起收成图标按钮（四要素锚 `FileRowActions.vue`），
+               字形与 CollapsibleSection 的 收起▲/展开▼ 同族。**不用 Expand/Fold**——
+               那是侧栏菜单的线条符号，计划要求先目视确认才上。
+               旁边「切成扁平/按目录分组」「导出 CSV」「下载并解析」是 Global Constraint 3
+               的 D 档文字，本批不动，所以这一排会混着两种按钮形态——这是计划选的结果。 -->
+          <el-tooltip content="全部展开" placement="top">
+            <el-button size="small" text circle aria-label="全部展开" data-testid="sftp-results-expand-all"
+                       :disabled="!groupDirs.length" @click="expandAll"
+            ><el-icon><CaretBottom /></el-icon></el-button>
+          </el-tooltip>
+          <el-tooltip content="全部折叠" placement="top">
+            <el-button size="small" text circle aria-label="全部折叠" data-testid="sftp-results-collapse-all"
+                       :disabled="!groupDirs.length" @click="collapseAll"
+            ><el-icon><CaretTop /></el-icon></el-button>
+          </el-tooltip>
         </template>
-        <el-button size="small" text bg :disabled="!rows.length" @click="toggleSelectAll">
-          {{ selectedPaths.length ? `取消勾选 (${selectedPaths.length})` : '全选' }}
-        </el-button>
+        <!-- 全选那颗原来靠正文 `取消勾选 (N)` 报计数，图标化后正文必须空（四要素口径），
+             计数改由紧邻的可见徽标承担——计划点名「N 不许只塞 tooltip」。徽标与 tooltip
+             文案各说各的：`aria-label` 与 `:content` 绑同一段表达式，翻转时两处一起改名。 -->
+        <el-tooltip :content="selectedPaths.length ? '取消勾选' : '全选'" placement="top">
+          <el-button size="small" text circle :aria-label="selectedPaths.length ? '取消勾选' : '全选'"
+                     data-testid="sftp-results-select-all" :disabled="!rows.length" @click="toggleSelectAll"
+          ><el-icon><Select /></el-icon></el-button>
+        </el-tooltip>
+        <span v-if="selectedPaths.length" class="srt-sel-count" data-testid="sftp-results-sel-count">
+          {{ selectedPaths.length }}
+        </span>
         <el-button size="small" text bg data-testid="sftp-results-export" :disabled="!rows.length" @click="emit('export')">
           导出 CSV
         </el-button>
@@ -162,6 +183,8 @@ function isGroupRow(row: unknown): row is SearchGroupRow {
 <script setup lang="ts">
 import { computed, defineComponent, h, markRaw, ref, watch, type VNode } from 'vue'
 import { AgGridVue } from 'ag-grid-vue3'
+import { ElIcon } from 'element-plus'
+import { CaretBottom, CaretRight, CaretTop, Select } from '@element-plus/icons-vue'
 import { ModuleRegistry, AllCommunityModule, type ColDef } from 'ag-grid-community'
 import 'ag-grid-community/styles/ag-grid.css'
 import 'ag-grid-community/styles/ag-theme-quartz.css'
@@ -295,7 +318,14 @@ const CheckCell = markRaw(defineComponent({
     return () => {
       const data = cellProps.params.data
       if (isGroupRow(data)) {
-        return h('span', { class: 'srt-twisty' }, collapsed.value.has(data.__dir) ? '▶' : '▼')
+        // Task 6：`▶/▼` 是字体依赖的几何字符（本仓字体栈没有 Segoe UI Symbol 那一类，
+        // 换机器就可能是豆腐块），改成真 SVG。包 `h(ElIcon, …)` 而不是裸 `h(CaretRight)`：
+        // 既保住 `.srt-twisty` 那条既有样式（`color: --text-2` + `font-size` 经 currentColor/
+        // 1em 下发给 svg），也和同文件工具条那两颗展开折叠按钮同形。
+        // ⚠ 这里必须**显式 import ElIcon**：`h()` 给字符串不吃全局注册，
+        // `h('el-icon')` 会渲染成一个空的原生标签（先例 `UphCard.vue:35/116`）。
+        return h(ElIcon, { class: 'srt-twisty', 'aria-hidden': 'true' }, () =>
+          collapsed.value.has(data.__dir) ? h(CaretRight) : h(CaretBottom))
       }
       const path: string = data?.path ?? ''
       return h('input', {
@@ -449,6 +479,14 @@ function onRowClicked(e: any): void {
 .srt-engine { font-size: var(--p-fs-micro); color: var(--text-3); }
 .srt-actions { display: flex; align-items: center; gap: var(--p-space-1); margin-left: auto; flex-wrap: wrap; }
 .srt-actions :deep(.el-button) { font-size: var(--p-fs-dense); }
+/* 勾选计数徽标：原先挂在「取消勾选 (N)」那颗按钮的正文里，收成图标后它得自己说话
+   （计划点名计数不许只活在 tooltip 里）。色用 --text-2，不降到 --text-3（2026-11-29 实测
+   --text-3 白底对比度 2.54）。 */
+.srt-sel-count {
+  font-size: var(--p-fs-micro); font-weight: var(--p-fw-semibold); color: var(--text-2);
+  font-variant-numeric: tabular-nums; padding: 0 var(--p-space-1);
+  border-radius: var(--p-radius-xs); background: var(--bg-3);
+}
 .srt-tip-anchor { display: inline-flex; }
 
 /* AG Grid 的 `.ag-root-wrapper` 靠 `height: 100%` 撑开，而百分比高度要祖先有**确定**高度才解得出来。

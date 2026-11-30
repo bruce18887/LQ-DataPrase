@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Select, Remove } from '@element-plus/icons-vue'
 import { groupColor, DASH_BY_WITHIN_GROUP, type WeightGroupDto } from '../weightChartOption'
 
 const props = defineProps<{
@@ -59,8 +60,26 @@ function svgDash(within: number): string | undefined {
       <h3>测试项</h3>
       <span class="count">已选 {{ visible.length }} / {{ groups.length }}</span>
       <span class="grow" />
-      <button type="button" class="text-action" @click="selectAll">全选</button>
-      <button type="button" class="text-action muted" @click="clearAll">清空</button>
+      <!-- Task 6：这两颗是**原生 `<button class="text-action">`**（基线扫描只数了 el-button，
+           原分析漏记）。保持原生元素——为了套 `el-button` 的四要素去换 DOM 语义是本末倒置，
+           尺寸继续由 `.text-action` 现有的 `padding`/`font-size` 出口给（不新写 px），
+           同文案走原生 `title`，可访问名走 `aria-label`。 -->
+      <button
+        type="button"
+        class="text-action"
+        aria-label="全选"
+        title="全选"
+        data-testid="weight-action-select-all"
+        @click="selectAll"
+      ><el-icon><Select /></el-icon></button>
+      <button
+        type="button"
+        class="text-action muted"
+        aria-label="清空"
+        title="清空"
+        data-testid="weight-action-clear"
+        @click="clearAll"
+      ><el-icon><Remove /></el-icon></button>
     </div>
 
     <div class="weight-chips" role="group" aria-label="测试项开关">
@@ -172,6 +191,11 @@ function svgDash(within: number): string | undefined {
   font-size: var(--p-fs-micro);
   font-weight: 600;
   cursor: pointer;
+  /* Task 6 后按钮里只剩图标：给个 1em 的行盒，图标不会把按钮高度压成 0，
+     尺寸本身仍由本类的 font-size 出口下发（不新写 px）。 */
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
 }
 
 .text-action.muted {
