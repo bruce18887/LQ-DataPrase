@@ -44,6 +44,7 @@ vi.mock('element-plus', () => ({
 }))
 
 import api from '../../src/api'
+import { describeExportError } from '../../src/pages/weight/composables/weightErrorText'
 
 /** 响应拦截器的 rejected 处理器（axios 1.20 把它挂在 `handlers[0]` 上，
  *  `interceptors.response.rejected` 这个属性不存在）。 */
@@ -192,6 +193,43 @@ describe('生命周期 403 的二进制错误体解码', () => {
 
     await expect(rejectHandler()(err)).rejects.toBe(err)
     expect(env.toast).toHaveBeenCalledWith('Request failed with status code 503')
+  })
+
+  // --- 2026-11-30 spec 评审的两个钉（Finding 1 / Finding 2）。---
+
+  it('非 JSON 的 blob 体不被换成字符串：weight 导出 lane 的 Blob 判型与中文兜底仍在', async () => {
+    stubLocation()
+    const blob = new Blob(['<html>500</html>'], { type: 'text/html' })
+    const err = httpError(500, blob, { responseType: 'blob', url: '/weight/export/' })
+
+    await expect(rejectHandler()(err)).rejects.toBe(err)
+    // 承重的是可观察契约（回归形状即 weightErrorText.spec.ts 单独测不到的那半截）：
+    // 拦截器跑完后 describeExportError 仍走 `instanceof Blob` 分支给中文兜底。
+    // 写回若少了「解出对象才回写」这道闸，data 会被换成解码字符串 → 判型失效 →
+    // 页面显示 `Request failed with status code 500`，而不是改前的「导出失败，请稍后重试」。
+    await expect(describeExportError(err)).resolves.toBe('导出失败，请稍后重试')
+    expect((err.response as { data: unknown }).data).toBe(blob)
+  })
+
+  it('blob.text() 被拒（磁盘后备体被驱逐）：交回原始错误继续未解码路径，不跳转不抛新错', async () => {
+    const location = stubLocation()
+    const poison = new Blob([JSON.stringify({ code: 'account_expired' })], {
+      type: 'application/json',
+    })
+    // Chrome 上磁盘后备 Blob 的临时文件被系统清掉时 text() 会 reject；node 无此形状，桩出来。
+    poison.text = () => Promise.reject(new Error('blob temporary file evicted'))
+    const err = httpError(403, poison, { responseType: 'blob', url: '/jobs/export_excel/' })
+
+    // 修复前：await data.text() 抛在拒绝处理器里面 → 调用方拿到的是那个读体错误而不是
+    // AxiosError → formatError 误诊「无法连接服务器，请检查网络」，生命周期判定一起丢。
+    await expect(rejectHandler()(err)).rejects.toBe(err)
+    expect(err.response).toBeDefined()
+    expect((err.response as { data: unknown }).data).toBe(poison)
+    // 解不出 code 就不是生命周期状态：不清会话、不导航，普通 403 按 message 提示。
+    expect(env.clearSession).not.toHaveBeenCalled()
+    expect(env.invalidateProfile).not.toHaveBeenCalled()
+    expect(location.href).toBe('')
+    expect(env.toast).toHaveBeenCalledWith('Request failed with status code 403')
   })
 
   it('401 带 arraybuffer 体仍进刷新管线（无 refresh token → 直接登出），不被生命周期分支截走', async () => {

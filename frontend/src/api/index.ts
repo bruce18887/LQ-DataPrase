@@ -199,25 +199,36 @@ function forceLogout(reason?: 'expired') {
  * `useBrowserExport` 的源文件下载…）因此绕过生命周期路由，用户只看到一条通用失败
  * （风险 F1，spec 2026-11-28 §3.4 的客户端半边）。
  *
- * 解码结果**写回 `error.response.data`**：这样下游三条通路一起被修好，不必各自再解一遍 —
+ * 解出**对象**才写回 `error.response.data`：这样下游三条通路一起被修好，不必各自再解一遍 —
  * 本拦截器的生命周期判定、`formatError` 的文案、以及调用方自己读
  * `err.response.data.code` 的地方（`useAsyncData.ts:105`）。
- * Blob 那一路必须 await（`Blob.text()` 是异步的），ArrayBuffer 用同步 TextDecoder，
- * 与 `utils/error.ts::unwrapArrayBuffer` 同口径。解不出 JSON 就**保留原文**，
- * 让 `formatError` 的回退链继续走 `err.message` / fallback。
+ * Blob 那一路必须 await（`Blob.text()` 是异步的），ArrayBuffer 用同步 TextDecoder。
+ * 与 `utils/error.ts::unwrapArrayBuffer` 同口径 —— 这条是契约而非修辞：解不出 JSON、
+ * 读体失败（磁盘后备 Blob 被驱逐时 `text()` 会 reject）或解出来不是对象，都**保持原值**
+ * 不回写，并安静交回原始错误，让 `formatError` 的回退链继续走 `err.message` / fallback。
+ * 下游靠 `instanceof Blob` 分流的通路（`weightErrorText.ts` 导出 lane、`parseBlobError`）
+ * 全靠这道闸不被打穿（2026-11-30 spec 评审 Finding 1）；在拒绝处理器里再抛新错则会让调用方
+ * 拿到没有 `.response` 的错误、被 `formatError` 误诊成「无法连接服务器」，跳转判定一起丢
+ * （Finding 2，比不修更糟）。两条各由 test/unit/apiLifecycle.spec.ts 钉住。
  */
 async function normalizeErrorData(error: AxiosError): Promise<unknown> {
-  let data: unknown = error.response?.data
-  if (data instanceof Blob) data = await data.text()
-  else if (data instanceof ArrayBuffer) data = new TextDecoder('utf-8').decode(data)
-  if (typeof data === 'string') {
-    try {
-      data = JSON.parse(data)
-    } catch {
-      /* 保留原文 */
+  const original: unknown = error.response?.data
+  let data: unknown = original
+  try {
+    if (data instanceof Blob) data = await data.text()
+    else if (data instanceof ArrayBuffer) data = new TextDecoder('utf-8').decode(data)
+    if (typeof data === 'string') {
+      try {
+        data = JSON.parse(data)
+      } catch {
+        /* 解不出 JSON：非对象，下面的写回闸不会动 error.response.data */
+      }
     }
+  } catch {
+    // 读体本身失败（`text()` reject / decode 抛错）：不是生命周期状态，交回原值继续未解码路径。
+    return original
   }
-  if (error.response && data !== undefined) error.response.data = data
+  if (error.response && data && typeof data === 'object') error.response.data = data
   return data
 }
 
