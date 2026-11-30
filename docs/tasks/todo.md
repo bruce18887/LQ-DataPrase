@@ -2822,9 +2822,11 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
 - **Wave 1 收口必做（别忘）**：UI-1 的两条新 e2e 判据至今只有「绿」没有「红」——池自己的 `npm run build` 当时死在别人在改的 `e2eAffectedDecide.spec.ts(280,33) TS2554`。
   收口时**必须单写者**跑这段（`e2e_pool.mjs:444` 会 `vue-tsc -b && vite build` 覆盖 src + test/unit，任何在途文件都会造假红）：
   ① 基线 `node scripts/e2e_pool.mjs --slots=1 -- e2e/auth/password-lifecycle.spec.ts`（期望 计划用例 5 / unexpected 0 / MEASURED）；
-  ② 最小变异 `frontend/src/api/index.ts:271` 改成 `const errorData = status === 403 && false ? await normalizeErrorData(error) : error.response?.data`
-     （保住符号仍被引用，免得 `--noUnusedLocals` 造 BUILD-BROKEN 假红），期望 **unexpected 2**（不是 flaky 2 —— `playwright.config.ts:66` 有 retries:1）；
-  ③ 还原重跑 ⇒ unexpected 0。变异只改 275 行的入参不算证（写回本身已把 `.code` 露出来）。
+  ② 最小变异：**按语句定位，不要按行号**（81e027cc 后解码调用已在 `index.ts:282`，行号会漂）——把
+   `const errorData = await normalizeErrorData(error)` 整句换成
+   `const errorData = status === 403 && false ? await normalizeErrorData(error) : error.response?.data`
+   （保住符号仍被引用，免得 `--noUnusedLocals` 造 BUILD-BROKEN 假红），整段落盘 `tasks/w1/ui1-e2e-mutation.log`，期望 **unexpected 2**（不是 flaky 2）。
+③ 还原重跑 ⇒ unexpected 0。变异只改 275 行的入参不算证（写回本身已把 `.code` 露出来）。
 - Wave 1 遗留（不改码，记账）：blob 生命周期 403 现在「拦截器导航 + 页面 catch 仍弹 toast」双声（Electron hash 模式下会并排）；
   正解是抽 `isLifecycleError(err)` 单一判据给三处 `silent` blob catch 用，属导出泳道，不在 UI-1 里做。
   另两处待订正的注释：`composables/useJobExport.ts:154`（「与改动前一致」已不成立）、`utils/error.ts:97-98`（「拦截器与调用方都不 await」已不成立）。
@@ -2841,3 +2843,11 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
   且 DATA-2 还要往那文件加例 ⇒ 拆新档）。实施还纠出计划两处会让判据空转的形状：上传后 `status` 本就是 `ready`，伪造 `ready` 永不红
   （改成先用 QuerySet.update 落到 `error` 再伪造）；响应体断言拿 `Serializer(refreshed_row)` 反推等于「伪造比伪造」（改成拿 PATCH 前的真值做期望）。
   **计划正文缺口**：D1 只关 PATCH 半边，真正的行伪造面是裸 `POST /api/v1/files/`（写全读只后它会 IntegrityError 500）⇒ 追加 `http_method_names` 收 405。
+- AUTH-1 收口 `eda85743`：A3 opt-in 改为只在网络可见/服务器档要求，三档行为表逐格有用例（回环桌面自愈、`--host 0.0.0.0` 与带旗标都要变量）；
+  A2 拒绝语补上 bind host 与 `manage.py changepassword <user>`（保留 `'built-in default password'` 那句让两处断言继续有效）。
+  **A3 拒绝语刻意不提 bind host**——提了就与 A2 同形、会静默废掉 `test_refuses_promoting_default_password_when_not_loopback` 的 `assertIn('0.0.0.0')` 判别力。
+  类名去重后计划正文的 Step-2 label 仍指向旧模块（缺 `_interlock` 后缀）⇒ 要改的是计划文档，不是代码。协调者本人复跑 `Ran 51 / OK`。
+- UI-1 收口 `061fe81d`+`81e027cc`：质量复审 **Ready to merge: Yes**（逐个查了 success-path blob 消费者、401 单飞、别名面，没发现有人在失败响应里抢救字节）。
+  留给收尾的三件：解码失败处补一条 `console.warn`（不是 toast，保持单声源）；另外两条被这次改动写旧了的注释在
+  `useBrowserExport.ts:86-88` 与 `weightErrorText.ts:19`（原列表漏了）；`password-lifecycle.spec.ts:361` 把 R2① 误标成 R2③。
+- 计划文档回写（待我做）：AUTH-1 Step-2 label、UI-1 的 `interceptors.response.rejected`、DATA-1 的 D1 只覆盖 PATCH 半边。
