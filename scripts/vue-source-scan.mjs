@@ -267,19 +267,42 @@ export function attrOf(tagText, name) {
 }
 
 /**
- * 包住 `data-testid="tid"` 那颗控件的 `<el-tooltip>` 块（属性区 + 内层）。
- * 取不到返回 undefined——「图标按钮没有 tooltip」正是要拦的形态之一。
+ * 包住 `data-testid="tid"` 那颗控件的 `<tag>` 块（属性区 + 内层）。
+ * 取不到返回 undefined——「图标按钮没有 tooltip / 承接层」正是要拦的形态之一。
  *
- * 非贪婪到第一个 `</el-tooltip>`：本仓图标按钮不存在 tooltip 套 tooltip，
+ * 非贪婪到第一个 `</tag>`：本仓图标按钮不存在 tooltip 套 tooltip，
  * 真出现嵌套时这里会拿错块，届时按站点改，别现在猜。
  */
-export function tooltipWrapping(code, tid) {
+export function blockWrapping(code, tid, tag) {
+  if (!/^[A-Za-z][-\w]*$/.test(tag)) throw new TypeError(`标签名不合法，收到 ${JSON.stringify(tag)}`)
   const marker = `data-testid="${tid}"`
-  for (const m of code.matchAll(/<el-tooltip\b([^>]*)>([\s\S]*?)<\/el-tooltip>/g)) {
+  const re = new RegExp(`<${tag}\\b([^>]*)>([\\s\\S]*?)</${tag}>`, 'g')
+  for (const m of code.matchAll(re)) {
     if (m[2].includes(marker)) return { attrs: m[1], body: m[2] }
   }
   return undefined
 }
+
+/** 包住 `data-testid="tid"` 那颗控件的 `<el-tooltip>` 块。 */
+export function tooltipWrapping(code, tid) {
+  return blockWrapping(code, tid, 'el-tooltip')
+}
+
+/** 包住 `data-testid="tid"` 那颗控件的 `<ActionTip>` 承接层（禁用态 tooltip 兜底）。 */
+export function actionTipWrapping(code, tid) {
+  return blockWrapping(code, tid, 'ActionTip')
+}
+
+/**
+ * 开标签属性区里是否有裸属性 / 裸类名（`text`、`circle` 这类无值标志位）。
+ * 从 `selectorIconGate` 的两处重复判据收进来：四要素检查与「裸图标按钮」扫描
+ * 用的是同一个口径，写两份就会一份改了另一份没改。
+ */
+export function hasBareAttr(attrs, name) {
+  if (!/^[A-Za-z][-\w]*$/.test(name)) throw new TypeError(`属性名不合法，收到 ${JSON.stringify(name)}`)
+  return new RegExp(`(?:^|\\s)${name}(?:\\s|"|$)`).test(attrs)
+}
+
 
 /** 拼 RegExp 前转义字面量：闸不该赌调用方写的 label 里不含 `(` */
 export function reEscape(text) {

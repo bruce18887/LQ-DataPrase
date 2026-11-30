@@ -23,26 +23,29 @@
                字形与 CollapsibleSection 的「收起=上尖 / 展开=下尖」同族。**不用 Expand/Fold**——
                那是侧栏菜单的线条符号，计划要求先目视确认才上。
                旁边「切成扁平/按目录分组」「导出 CSV」「下载并解析」是 Global Constraint 3
-               的 D 档文字，本批不动，所以这一排会混着两种按钮形态——这是计划选的结果。 -->
-          <el-tooltip content="全部展开" placement="top">
+               的 D 档文字，本批不动，所以这一排会混着两种按钮形态——这是计划选的结果。
+               Task 6 修复轮：三颗都带 `:disabled`，改用 `<ActionTip>` 兜禁用态文案——
+               禁用的 el-button 不派发鼠标事件，`!groupDirs.length` / `!rows.length` 时
+               没有这层就只有淡灰字形，tooltip 那条唯一还载着文案的通道整个哑掉。 -->
+          <ActionTip label="全部展开" :disabled="!groupDirs.length">
             <el-button size="small" text circle aria-label="全部展开" data-testid="sftp-results-expand-all"
                        :disabled="!groupDirs.length" @click="expandAll"
             ><el-icon><CaretBottom /></el-icon></el-button>
-          </el-tooltip>
-          <el-tooltip content="全部折叠" placement="top">
+          </ActionTip>
+          <ActionTip label="全部折叠" :disabled="!groupDirs.length">
             <el-button size="small" text circle aria-label="全部折叠" data-testid="sftp-results-collapse-all"
                        :disabled="!groupDirs.length" @click="collapseAll"
             ><el-icon><CaretTop /></el-icon></el-button>
-          </el-tooltip>
+          </ActionTip>
         </template>
         <!-- 全选那颗原来靠正文 `取消勾选 (N)` 报计数，图标化后正文必须空（四要素口径），
              计数改由紧邻的可见徽标承担——计划点名「N 不许只塞 tooltip」。徽标与 tooltip
-             文案各说各的：`aria-label` 与 `:content` 绑同一段表达式，翻转时两处一起改名。 -->
-        <el-tooltip :content="selectedPaths.length ? '取消勾选' : '全选'" placement="top">
+             文案各说各的：`aria-label` 与 `<ActionTip :label>` 绑同一段表达式，翻转时三处一起改名。 -->
+        <ActionTip :label="selectedPaths.length ? '取消勾选' : '全选'" :disabled="!rows.length">
           <el-button size="small" text circle :aria-label="selectedPaths.length ? '取消勾选' : '全选'"
                      data-testid="sftp-results-select-all" :disabled="!rows.length" @click="toggleSelectAll"
           ><el-icon><Select /></el-icon></el-button>
-        </el-tooltip>
+        </ActionTip>
         <span v-if="selectedPaths.length" class="srt-sel-count" data-testid="sftp-results-sel-count">
           {{ selectedPaths.length }}
         </span>
@@ -185,6 +188,7 @@ import { computed, defineComponent, h, markRaw, ref, watch, type VNode } from 'v
 import { AgGridVue } from 'ag-grid-vue3'
 import { ElIcon } from 'element-plus'
 import { CaretBottom, CaretRight, CaretTop, Select } from '@element-plus/icons-vue'
+import ActionTip from '../../../components/common/ActionTip.vue'
 import { ModuleRegistry, AllCommunityModule, type ColDef } from 'ag-grid-community'
 import 'ag-grid-community/styles/ag-grid.css'
 import 'ag-grid-community/styles/ag-theme-quartz.css'

@@ -26,10 +26,12 @@ import { describe, expect, it } from 'vitest'
 
 import {
   BAD_GLYPH,
+  actionTipWrapping,
   attrOf,
   buttonBlocks,
   epNamedImports,
   hIconForm,
+  hasBareAttr,
   iconForm,
   nativeButtonBlocks,
   reEscape,
@@ -102,15 +104,22 @@ describe('四要素齐：逐站点钉 text circle + aria-label + data-testid + �
 
       if (site.kind === 'el') {
         for (const cls of ['text', 'circle']) {
-          expect(new RegExp(`(?:^|\\s)${cls}(?:\\s|"|$)`).test(attrs),
-            `${site.tid} 少了 ${cls}（行内范式的四要素口径）`).toBe(true)
+          expect(hasBareAttr(attrs, cls), `${site.tid} 少了 ${cls}（行内范式的四要素口径）`).toBe(true)
         }
         expect(attrOf(attrs, 'size'), `${site.tid} 没写 size="small"`).toBe('small')
+        /**
+         * 文案出口两种写法都合规（Finding 2 之后）：
+         * - `<ActionTip label>`：tooltip 与禁用态 title 兜底由共享承接层一起给（本批 11 处禁用态站点）
+         * - `<el-tooltip :content>`：按钮不带 `:disabled` 时直接包 tooltip 就够（`SftpBatchActions` 那颗）
+         * 两者的**同文案关系**都由下面这条钉：承接层取到的串必须与 `aria-label` 逐字相同。
+         * 到底该走哪一种由「禁用态」那一组判据决定，不在这里重复。
+         */
         const tip = tooltipWrapping(code, site.tid)
-        expect(tip, `${site.tid} 没被 <el-tooltip> 包住`).toBeDefined()
-        const content = attrOf(tip!.attrs, 'content')
-        expect(content, `${site.tid} 的 tooltip 没有 content 属性`).toBeTruthy()
-        expect(content, `${site.tid}：tooltip 文案与 aria-label 不是同一串`).toBe(label!)
+        const wrap = actionTipWrapping(code, site.tid)
+        expect(tip || wrap, `${site.tid} 既没被 <el-tooltip> 也没被 <ActionTip> 包住`).toBeDefined()
+        const wording = wrap ? attrOf(wrap.attrs, 'label') : attrOf(tip!.attrs, 'content')
+        expect(wording, `${site.tid} 的承接层没有 label/content 属性（文案没有出口）`).toBeTruthy()
+        expect(wording, `${site.tid}：tooltip 文案与 aria-label 不是同一串`).toBe(label!)
       } else {
         // 原生 button：尺寸走 .text-action 既有样式，同文案走 title
         expect(attrOf(attrs, 'class'), `${site.tid} 丢了 text-action 类（它才是尺寸出口）`)
@@ -128,6 +137,47 @@ describe('四要素齐：逐站点钉 text circle + aria-label + data-testid + �
         .toBe(site.handler)
     })
   }
+})
+
+describe('禁用态必须有 tooltip 承接层（Finding 2：图标化后 tooltip 是文案唯一出口）', () => {
+  /**
+   * 逐站点按**形状**判，不数总数（Task 3 评审 M-5：一处代表全站过关）。
+   * 判据链：按钮带 `disabled` ⇒ 外层必须套 `<ActionTip>`，且承接层的 `:disabled`
+   * 与按钮的 `:disabled` **逐字同串**——两层各写一遍正是漂移入口（改了按钮忘了兜底层，
+   * 禁用态就又不弹了，而静态闸只看「有没有 span」照样绿）。
+   * 不带 `disabled` 的站点反过来**不许**套承接层：白多一层 span，也让「谁需要兜底」不可读。
+   */
+  for (const site of SITES) {
+    it(`${site.tid} 的 disabled 与承接层同进退`, () => {
+      const code = uiCodeOf(read(site.file))
+      const block = siteOf(code, site.tid, site.kind)
+      expect(block, `${site.file} 里没有 ${site.tid}`).toBeDefined()
+      const disabled = attrOf(block!.attrs, 'disabled')
+      const wrap = actionTipWrapping(code, site.tid)
+      if (!disabled) {
+        expect(wrap, `${site.tid} 不带 :disabled，不该套 <ActionTip>`).toBeUndefined()
+        return
+      }
+      expect(wrap, `${site.tid} 带 :disabled="${disabled}" 却没有承接层——禁用的 el-button ` +
+        '不派发鼠标事件，EP tooltip 不弹，图标化后文案就彻底没有出口了').toBeDefined()
+      expect(attrOf(wrap!.attrs, 'disabled'),
+        `${site.tid}：承接层的 :disabled 与按钮的 :disabled 不同源（两处会各改各的）`).toBe(disabled)
+    })
+  }
+
+  /**
+   * 承接层本体的行为契约。`title` 只在禁用态给，是锚点 `FileRowActions.vue:16–18` 的口径，
+   * 也已被 e2e 逐字钉住（`file-actions.spec.ts:71` 禁用态读到 title、
+   * `file-hidden.spec.ts:172` 启用态断 title 为空）；这里把同一条契约钉到共享组件上，
+   * 免得有人「顺手把 title 改成恒给」让十处站点同时长出重影。
+   */
+  it('ActionTip 本体：title 只跟 disabled 走、label 同时喂 tooltip、类名是间距钩子', () => {
+    const src = read('../../src/components/common/ActionTip.vue')
+    expect(/:title="disabled \? label : undefined"/.test(src),
+      'title 必须只在 disabled 时给（恒给会与 EP tooltip 重影）').toBe(true)
+    expect(/<el-tooltip[^>]*:content="label"/.test(src), 'label 必须同时是 tooltip 文案').toBe(true)
+    expect(/class="action-tip"/.test(src), '类名是各页收紧相邻间距的钩子（TestColumnSelector/SerialSelector）').toBe(true)
+  })
 })
 
 describe('整族同进退', () => {
@@ -177,7 +227,7 @@ describe('带 text circle 的按钮必须同带 aria-label 与 data-testid（本
     it(`${file.split('/').pop()} 没有裸图标按钮`, () => {
       const code = uiCodeOf(read(file))
       const circles = [...buttonBlocks(code), ...nativeButtonBlocks(code)]
-        .filter((b) => /(?:^|\s)text(?:\s|"|$)/.test(b.attrs) && /(?:^|\s)circle(?:\s|"|$)/.test(b.attrs))
+        .filter((b) => hasBareAttr(b.attrs, 'text') && hasBareAttr(b.attrs, 'circle'))
       // 防空转：本批除 weight chips（原生 button，不吃 el-button 的 text circle 范式）
       // 外，每个文件都至少有一颗 text circle 图标按钮。
       if (file !== CHIPS) {

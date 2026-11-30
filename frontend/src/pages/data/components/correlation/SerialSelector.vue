@@ -31,8 +31,10 @@
     <div class="seri-actions">
       <!-- Task 6：与查看数据/导出工具那三处 footer 同族同批改，四要素锚 `FileRowActions.vue`。
            `file-correlation.spec.ts` 按 `getByRole('button',{name:'全选'/'清空'})` 取这两颗——
-           名字由 aria-label 提供，所以断言原样绿；改 aria-label 必须同批改那条 spec。 -->
-      <el-tooltip content="全选" placement="top">
+           名字由 aria-label 提供，所以断言原样绿；改 aria-label 必须同批改那条 spec。
+           外层 `<ActionTip>`（Task 6 修复轮）接禁用态的 tooltip：未选文件时两颗都禁用，
+           而禁用的 el-button 不派发鼠标事件，不兜一层就只有淡灰字形、没有任何解释。 -->
+      <ActionTip label="全选" :disabled="options.length === 0">
         <el-button
           text
           circle
@@ -42,8 +44,8 @@
           :disabled="options.length === 0"
           @click="selectAll"
         ><el-icon><Select /></el-icon></el-button>
-      </el-tooltip>
-      <el-tooltip content="清空" placement="top">
+      </ActionTip>
+      <ActionTip label="清空" :disabled="modelValue.length === 0">
         <el-button
           text
           circle
@@ -53,13 +55,14 @@
           :disabled="modelValue.length === 0"
           @click="clearAll"
         ><el-icon><Remove /></el-icon></el-button>
-      </el-tooltip>
+      </ActionTip>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { Select, Remove } from '@element-plus/icons-vue'
+import ActionTip from '../../../../components/common/ActionTip.vue'
 import { useSelectFilter } from '../../composables/useSelectFilter'
 import { usePopperOptionCopy } from '../../composables/usePopperOptionCopy'
 
@@ -149,7 +152,11 @@ function clamp(sel: number[]): number[] {
   gap: 2px;
 }
 
-.seri-actions :deep(.el-button + .el-button) {
+/* 两颗外面罩了 `<ActionTip>` 的 span，EP 的 `.el-button + .el-button`（以及该组件补的
+   同权重兜底规则）按 DOM 兄弟匹配，收紧到 2px 这条必须跟着覆盖到承接层，否则回落到 12px。 */
+.seri-actions :deep(.el-button + .el-button),
+.seri-actions :deep(.el-button + .action-tip),
+.seri-actions :deep(.action-tip + .action-tip) {
   margin-left: 2px;
 }
 

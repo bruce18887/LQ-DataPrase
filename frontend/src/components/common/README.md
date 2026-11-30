@@ -61,6 +61,7 @@ import TierMark, { type TierShape } from '../icons/TierMark.vue'
 | 组件 | 用途 | 需要知道的坑 |
 |---|---|---|
 | `ActiveSearchChip` | SFTP 搜索运行中的常驻芯片 | 挂在 `MainLayout` 层，切到任何页面都还在 |
+| `ActionTip` | 图标按钮的 tooltip + 禁用态 `title` 兜底承接层 | `title` 只在禁用态给（启用态会与 EP tooltip 重影）；套层后按钮不再是 DOM 兄弟，页面收紧间距的 `:deep(.el-button + .el-button)` 要跟着覆盖到 `.action-tip` |
 | `AppAboutDialog` | 「关于」对话框 | 兼作 Electron 菜单 `menu-about` 的监听者（仅挂载期间） |
 | `AppLogo` | 品牌标 | 登录页与侧栏共用 |
 | `Badge` | 通用小徽章 | |
