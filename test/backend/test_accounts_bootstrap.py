@@ -15,7 +15,10 @@ pin the three fixes:
     and never resets their passwords.
 
   启动期的两条 fail-closed 互锁（A2 已有默认口令管理员 / A3 同名普通账号静默提升）
-  在 ``test.backend.test_accounts_bootstrap_interlock``，本文件 460 行、不往这里加。
+  在 ``test.backend.test_accounts_bootstrap_interlock`` —— 拆出去是按**启动策略**
+  与「角色同步 / 同名不撞车」分主题（本文件 467 行 + 那份 99 行 = 566 行，两份都没
+  贴到 600 行硬门槛；``scripts/line-limit.mjs:194-207`` 的「多一行即红」只作用于
+  五个 EXEMPT 文件，本文件不在账上），不是为了绕开行数绊线。
 
 Run directly:  python test/backend/test_accounts_bootstrap.py
 (Runs against an isolated test DB via DiscoverRunner — dev db.sqlite3 is

@@ -203,8 +203,15 @@ class ServerProfileValuesTests(unittest.TestCase):
         self.assertEqual(self._value('CORS_ALL'), 'True')
 
 
-class BootstrapInterlockTests(unittest.TestCase):
-    """首个管理员口令的互锁在这条形态下必须真的咬人（spec §6.2）。"""
+class BootstrapPasswordInterlockProbeTests(unittest.TestCase):
+    """首个管理员口令的两道互锁在**子进程探针**里必须真的咬人（spec §6.2）。
+
+    与 ``test_accounts_bootstrap_interlock.BootstrapInterlockTests`` 的分工：那份按
+    ``override_settings`` 走单元档，本份跑真子进程证明线上 ``config.settings.server``
+    与桌面档绑非回环这两条真实形态都会拒启 —— 只有子进程才测得到导入期的旗标
+    生效。旧名 ``BootstrapInterlockTests`` 与那份同名，会让按类名点到的 label 撞
+    歧义（1.0 复审订正），本份因此按「探针 + 服务器档」重命名。
+    """
 
     PROBE = (
         'import django, sys\n'

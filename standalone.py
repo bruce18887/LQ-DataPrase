@@ -97,7 +97,7 @@ def _promote_superusers():
     return promoted
 
 
-def _refuse_default_password_admins() -> None:
+def _refuse_default_password_admins(bind_host='127.0.0.1') -> None:
     """Refuse to start while an *enabled* administrator still uses the built-in password.
 
     The create-branch interlock in ``_ensure_bootstrap_admin`` only guards the
@@ -107,6 +107,12 @@ def _refuse_default_password_admins() -> None:
     the same database to the server profile used to start a network-reachable
     superuser without ever hitting the interlock. Checked before the
     "an administrator exists, nothing to do" early return for exactly that reason.
+
+    ``bind_host`` is only used in the refusal message: the scan fires whenever
+    ``_requires_explicit_password(bind_host)`` is true, which covers BOTH the
+    server profile and a desktop profile bound to a non-loopback host. Naming
+    the host (and the concrete ``manage.py changepassword`` recovery) keeps the
+    message truthful on either path (1.0 review A2 correction).
     """
     from django.contrib.auth import get_user_model
     from django.db.models import Q
@@ -118,9 +124,10 @@ def _refuse_default_password_admins() -> None:
     for admin in admins:
         if admin.check_password(_DEFAULT_BOOTSTRAP_PASSWORD):
             raise SystemExit(
-                f'[bootstrap] Refusing to start: enabled administrator '
-                f'{admin.username!r} still uses the built-in default password. '
-                'Change it before starting the server profile.'
+                f'[bootstrap] Refusing to start (bind {bind_host}): enabled '
+                f'administrator {admin.username!r} still uses the built-in '
+                f'default password. Run "manage.py changepassword '
+                f'{admin.username}" before starting again.'
             )
 
 
@@ -139,11 +146,14 @@ def _ensure_bootstrap_admin(bind_host='127.0.0.1'):
         administrator still uses the built-in default one -> refuse to start;
       * an enabled administrator (``is_active`` and role='administrator' or
         ``is_superuser``) already exists -> do nothing;
-      * the configured username exists -> only promote that row in place (and
-        keep its password: the operator already owns that credential) when the
-        operator confirmed it via ``LQDP_ALLOW_BOOTSTRAP_PROMOTE_EXISTING=1``;
-        the same explicit-password interlock as the create branch still applies
-        on top of that confirmation;
+      * the configured username exists AND the boot is network-visible / server
+        profile -> only promote that row in place (and keep its password: the
+        operator already owns that credential) when the operator confirmed it
+        via ``LQDP_ALLOW_BOOTSTRAP_PROMOTE_EXISTING=1``; the same explicit-
+        password interlock as the create branch still applies on top of that
+        confirmation. On a loopback desktop boot the promote self-heals without
+        opt-in (2026-11-30 ruling narrowing A3 to keep the packaged app from
+        black-booting after the last administrator was demoted);
       * the username is free -> create the superuser, keeping the explicit-
         password interlock.
 
@@ -159,7 +169,7 @@ def _ensure_bootstrap_admin(bind_host='127.0.0.1'):
         # 顺序判据：必须跑在下面「已有启用管理员 → 直接返回」之前。桌面档首启建出来的
         # 那个默认口令管理员本身就是「已有启用管理员」，写在早退之后等于永远不咬人
         # （1.0 审查风险 A2；判据见 test_accounts_bootstrap_interlock）。
-        _refuse_default_password_admins()
+        _refuse_default_password_admins(bind_host)
 
     has_active_admin = User.objects.filter(is_active=True).filter(
         Q(role='administrator') | Q(is_superuser=True)
@@ -187,9 +197,18 @@ def _ensure_bootstrap_admin(bind_host='127.0.0.1'):
                 f'built-in default password while binding {bind_host}. Change that '
                 f'account password, or bind one of {", ".join(_LOOPBACK_HOSTS)}.'
             )
-        if os.environ.get('LQDP_ALLOW_BOOTSTRAP_PROMOTE_EXISTING') != '1':
-            # 1.0 审查风险 A3：把一个已经存在的账号升成超管，等于把服务器上的数据
-            # 交给一个我们并不认识其归属的凭据。默认关，操作者确认后才放行。
+        if (
+            requires_explicit
+            and os.environ.get('LQDP_ALLOW_BOOTSTRAP_PROMOTE_EXISTING') != '1'
+        ):
+            # 1.0 审查风险 A3（2026-11-30 第二轮拍板收窄）：把一个已经存在的账号
+            # 升成超管，等于把数据交给一个我们并不认识其归属的凭据。**只在网络可
+            # 见 / 服务器档**要求显式确认 —— 回环单用户桌面照旧原地提升、口令不变，
+            # 否则 Electron 打包版「最后一个管理员被降级」会黑启动（拒启走 stderr、
+            # startupOutput 只收 stdout，弹窗看不到原因）。
+            # 文案刻意**不**写 bind host：`test_refuses_promoting_default_password_when_not_loopback`
+            # 那句 `assertIn('0.0.0.0', message)` 是「默认口令互锁排在 opt-in 之前」
+            # 的顺序判据，写进来两道文案就同形、顺序判据失效。
             raise SystemExit(
                 f'[bootstrap] Refusing to promote existing user {username!r} '
                 'without explicit operator confirmation. Set '
