@@ -2976,3 +2976,11 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
   新 `test/backend/test_jobs_artifact_publish.py`、`media_coordinator.py`/部署文档注释），只是从未跑测也没提交；
   `test_media_guard_sites` 因此红 5 条（新站点没进账本，属预期）。已派**只做验证+账本对齐+提交**的收尾代理，
   并特别要求它核 `apps/jobs/tests_jobs.py` 的 **+4 行是否顶破豁免账的冻结行数**（那文件在 EXEMPT 里按精确行数冻着，多一行即红）。
+- OPS-6 C2 收尾代理把它接上并提交了：`ca296523`（`runner._write_out` 改 `.part`+publish、prune 的 rmtree 进 `media_guard(context='prune_jobs')`、
+  锁纪律账本同步）与 `a92b7a32`（部署文档改期与诚实边界）。协调者复跑 112 OK；`apps/jobs/tests_jobs.py` 仍 846（EXEMPT 冻结值，只就地改 2 行）。
+  变异 (a) 退回直写最终名⇒4 红，红句逐字是「中断在最终名下留下了产物文件（4096/262144 字节）」；(b) 摘掉 prune 的锁⇒6 红（1 行为 + 4 账本 + CommandError），
+  且围栏套件全绿 ⇒ 证明围栏判据与锁相互独立。**它否证了我 brief 里的一个前提**：pool 子进程 `import apps.common.media_coordinator` 会抛
+  `AppRegistryNotReady`（Django 未 ready），所以子进程根本拿不了这把锁 ⇒ 作业产物的「内容完整」已保、「与持锁删改者的先后」仍无保证（两条如实登记在账本里）；
+  后续工单是「把锁核做成不依赖 Django」。
+- **Wave 1 收口门禁已启动（后台，日志 `tasks/w1close/`）**：后端全套 13 label → `pytest test/backend`（Django runner 收不到的模块级暗面）→ `--slots=4` 真全量池；
+  判绿只看 `Ran/OK/FAILED`、pytest 汇总行与池的 `结论/unexpected/计划用例`，不取 `$?`。
