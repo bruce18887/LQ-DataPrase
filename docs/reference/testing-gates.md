@@ -179,6 +179,9 @@ e2e 只断页面渲染出 CPK 且非空）。**不要在浏览器里逐组合点
 硬门槛 = 墙钟（≥4 slot）/ 用例数 / flake / 真红，参与池与夜跑退出码；单价与效率只进趋势账本。
 有复跑判级时以判级为准，但硬门槛仍生效：红文件复跑转绿只解释 unexpected 那部分，
 解释不了墙钟 / 用例数超标与含 `loadFlakes` 的 flake 累计。
+夜跑同样守这条：脚本**最后打印的一行**是 `RESULT: <verdict> · unit=<exit> t1=<exit> t3=<exit> hard=<n>`，
+没跑的那一档打 `-`（不是 0），`--dry-run` / `--report-only` 分别打 `RESULT: DRY-RUN …` / `RESULT: REPORT-ONLY …`
+且都不判绿；`run.log` 收 unit/T1/T3 三档全文 —— 只因 unit 单独红的轮次也必须能事后归因。
 用例阈值 660 的依据：2026-11-28 `npx playwright test --list` 实测 614 例（其中 2 条 setup，业务 612），留 ~8% 余量。
 墙钟 15min 的依据：同一天四槽实测 12.3min（612 例、无权重按文件数均分，最重桶 199 例），留 22% 余量；
 1/2 slot 的全量轮（`--slots=1` 复现污染、`--slots=2` 自证、无权重时 `autoSlots` 退回 1）墙钟只告警。
@@ -379,13 +382,18 @@ push 不会自动跑这道门，在那边只有上面「手跑」那一行算数
 | 只复盘既有产物 | `node scripts/e2e_nightly.mjs --report-only tasks/e2e-nightly/<stamp>/merged.json` |
 | 明知有别人的在制品仍要跑 | 加 `--allow-dirty`，并在结论里写明这轮跳过了脏门 |
 
-**四道前置门**（`precheck()`，任一命中即打印 `SKIPPED: <原因>` 并**退 0** —— 跳过不是失败，
-把跳过报成失败会让兜底轮失去可信度）：① 端口 —— 8000/3000 加上从 `pool-core.mjs:16-17` 的 slot 基址起各 60 个口。
-跨度住在 `scripts/e2e_pool.mjs:41` 的 `PORT_SPAN = 60`，而夜跑那份探测把 60 写死在 `e2e_nightly.mjs:92` ——
-**改跨度必须两处同改**，否则一边报空闲、另一边报占用；② 锁 —— `e2e-nightly.lock` 4 小时内视为已有轮在跑，
-超 4 小时当上一轮的崩溃残留摘掉；③ 脏门 —— `git status --porcelain --untracked-files=no`，
-只拦被跟踪文件的未提交改动；④ 解释器 —— `python -c "import pytest"` 不成立就拒跑，
-免得 .venv 缺 pytest 把导入失败伪装成回归。
+**前置门四道，但只有两道归 `precheck()` 管**（任一命中即打印 `SKIPPED: <原因>` 并**退 0** —— 跳过不是失败，
+把跳过报成失败会让兜底轮失去可信度）：① 端口 —— 8000/3000 加上从 `pool-core.mjs:16-17` 的 slot 基址起各 60 个口，
+跨度住在 `scripts/e2e_pool.mjs` 的 `PORT_SPAN = 60`，而夜跑那份探测把 60 写死在 `e2e_nightly.mjs` 的 `portsBusy()` ——
+**改跨度必须两处同改**，否则一边报空闲、另一边报占用；② 脏门 —— `git status --porcelain --untracked-files=no`，
+只拦被跟踪文件的未提交改动。另两道各有自己的时序位置，不写在 `precheck()` 里：③ **锁** —— `e2e-nightly.lock` 由
+`frontend/e2e/helpers/nightly-orchestration.mjs` 的 `acquireLock()` 用 `wx` **独占创建**（旧写法
+`existsSync`→`writeFileSync` 两步能让两个会话同时过），4 小时内视为已有轮在跑，超 4 小时当上一轮的崩溃残留回收 ——
+回收走 `renameSync` 原子挪出、**挪完再验一次 mtime**：是活锁就原样放回并让位（2026-11-30 实测：只做 rename 仍会输，
+镜像时序里 A 的 rename 挪走的是 B 刚建的活锁）；收尾 `releaseLock()` 读回 `pid=` token 验属主才摘
+（只看「我拿过」会把别人正在持有的锁清掉）。拿不到锁同样 `SKIPPED` + 退 0。④ **解释器** —— `python -c "import pytest"`
+不成立就拒跑（免得 .venv 缺 pytest 把导入失败伪装成回归），它排在**取锁之后、`npm run test:unit` 之前**：
+先跑 unit 会让解释器缺失时那条 unit 红随 SKIPPED 一起被丢掉。
 
 **判级**：判绿取末尾结论行（同 §1 的 `RESULT:` 纪律）；崩池轮 `verdict=VOID (infra)` 不计退化、不比单价，
 **重跑才是结论**。退化阈值只住在 `frontend/e2e/helpers/nightly-gates.mjs` 一份，

@@ -2737,7 +2737,18 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
 - 决策 A3 已确认：bootstrap 遇同名普通账号必须显式 LQDP_ALLOW_BOOTSTRAP_PROMOTE_EXISTING=1 才提升，默认关闭。
 - 决策 F12 已确认：keep-alive 隐藏页暂停轮询、页面激活后续传/下载，不改全局作业中心。
 - 接受项不动：普通用户任意 SFTP 主机、单进程服务器、作业超时不强杀 worker、D5 未签认、SQLite BUSY_SNAPSHOT 残余、代码签名/自动更新。
-- 基线证据（跑在未改码的树上）：tasks/w0/baseline-backend.log、tasks/w0/baseline-pool.log。
+- 基线证据（跑在未改码的树上，c8302689）：tasks/w0/baseline-backend.log、tasks/w0/baseline-pool.log。
+- 后端基线实测（系统 Python `-X utf8 manage.py test test.backend + 12 个 apps.*`）：**Ran 3289 tests / OK (skipped=17) / 853.7s**，全绿。
+  注意 `manage.py test` 收不到 test/backend 里模块级 def test_ 的 pytest-only 暗面，波次收口需补一次 `python -m pytest test/backend`。
+- 池基线实测（`node scripts/e2e_pool.mjs --slots=4`，轮次 013950-61200）：文件 131 / 用例 649 / 墙钟 11.4min /
+  单价 2.77s / 效率 2.54 / unexpected 4 / flaky 2 / skipped 21 / 结论 MEASURED / 复跑判级 真红 0 · 负载抖动 4 · 悬而未决 0，
+  但**门禁硬门槛未过：flake 6 > 5**。⇒ 该 breach 属基线既有状态（改动前就在），此后任何升到全量池的波次门禁都会因此报
+  `RESULT: FAIL`；判读口径改为「真红 0 · 悬而未决 0 · 红文件集合 ⊆ 基线抖动集合」，波次结论如实写「门禁红项 = 基线 flake 天花板，非本批引入」。
+  套件已从 2026-11-14 的 88 文件/470 例长到 131/649，flake 天花板 5 需要单独拍板（不在本 46 任务范围内）。
+- GATE-1 的 expected-skips.json 对账（用基线轮 slot JSON 复跑 statsOf 同构走法）：实测 21 条 skip 全部已登记，
+  白名单 22 条里仅 `data/file-list-sort-filter.spec.ts::@p2 表头筛选-产品下拉…` 这一条本轮没 skip ⇒ 下一轮池不会因白名单外 skip 变红。
+- GATE-1 订正入档：计划 Step-4 的 `executed < planned` 方向经实测只可能因产物自相矛盾触发（649 specs vs expected 630−8=622），
+  **不是「用例丢失」探测器**；要真做丢失检测得让 `allFiles()` 保留 `--list` 的 stats。待后续 GATE 任务拍板。
 
 ## 执行纪律
 
@@ -2754,3 +2765,31 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
 - [ ] Wave 5：OPS-1..4 OPS-7 OPS-8
 - [ ] Wave 6：RELEASE-1..4 + 全局收口
 
+## Wave 1 逐任务台账
+
+- GATE-1 `9f542951`（池退出码/计划数/skip 对账）：规格复审判「实现与计划逐字相符，但计划正文有缺陷」——
+  `stats.expected` 是**通过数**不是计划数，`executed < planned` 那条臂在「用例丢失」场景永不触发（实测轮 649 vs 622）。
+  回炉改从池本来就跑的 `--list` 档取真实计划数（`allFiles()` 现丢掉了计数）。附带核过：多出的 `pool-core.d.mts` 是必需的
+  （tsconfig.unit.json strict 会按类型面校验 spec）；skip 白名单 21/21 命中基线轮、无通配符。
+- GATE-2 `a6e1bd93`（夜跑判级/原子锁/VOID 复盘）：规格复审用 576 组合真值表证明「恰好一个绿输入」，六条偏离全部判定正确
+  （其中 Step-1 与 Step-3 自相矛盾，实施按 Step-3 + `poolExitCode` 的 `verdict!=='MEASURED'⇒3` 定了序）。但抓到四条真伤，回炉：
+  ①**J13 未关**——4 小时摘 stale 锁走无条件 `rmSync`，探针实测「两个进程同时持锁」（`wx` 救不了删别人锁的窗口，释放也不验 pid）；
+  ②`hardCount=0` 默认值让未来调用方能把硬门槛红写成 PASSED；③没有用例钉住「VOID + unit 红 ⇒ FAILED」这个最要紧的序；
+  ④夜跑**不打末尾结论行**且 `run.log` 不含 unit 档输出——只因 unit 红的轮次事后无法归因，违反仓内「判绿取末尾 RESULT:」纪律。
+- 待我本人收的三件文档/规则债（不属于任何任务，别让它飘着）：
+  ①`docs/reference/testing-gates.md` §8 仍写「四道前置门（precheck()）含锁与解释器」，GATE-2 后 precheck 只剩端口+脏门；
+  ②`scripts/affected-rules.mjs` 没给 `frontend/e2e/helpers/nightly-orchestration.mjs` 建档 ⇒ 首命中即 GLOBAL，
+    改判级纯函数会被排一整轮全量池（方向保守、不是假绿，但白烧 10 分钟）；
+  ③`.github/workflows/ci.yml:8-9` 把墙钟写成 12min，`nightly-gates.mjs:13` 是 15min——第三处数字副本已漂移。
+- GATE-3 `f6350e36`（affected 后端/intro 规则）：`config/`、`manage.py`、`standalone.py`、`requirements/`、`scripts/*.py` 现在保证排 backend 档；
+  `docs/intro/**` 走 matchRule 里 `.md` 早退之前的一条新规则 ⇒ GLOBAL + 新增 `intro-check` 档（先跑、秒级），未派发即 `GATE ABORTED`。
+  计划正文两条缺陷：`npm run intro:build` 不在根 package.json（在 frontend，cwd 必须指 FRONTEND）；CI 现有 `npm run build` 已经通过
+  introBooklet 插件建过介绍书，新增 Build 步只为失败归因（实测 3.0s）。`e2eAffectedDecide.spec.ts` 到 528/600，后续 GATE 加判据只剩 72 行。
+- AUTH-1 `5390d578`（bootstrap 互锁）：计划 Step-3 的大半片段其实早已存在，真正新增只有 `_refuse_default_password_admins()`、
+  它的调用点、opt-in 闸与 `requires_explicit` 复用（318→365 行）。两条实施期定形：opt-in 闸放在默认口令拒绝**之后**
+  （否则设了变量就把公开口令互锁一起豁免），新判据类因原文件会到 561 行而拆到 `test_accounts_bootstrap_interlock.py`。
+  协调者本人复跑 `Ran 47 / OK`。**开口待拍**：opt-in 目前无条件生效，打包桌面版「最后一个管理员被降级 ⇒ 拒绝启动」是否需要只在网络可达档要求。
+- AUTH-2 `62e3701a`（profile 窄字段写）：红就是 A1 原形（`update accounts_user set "password"=…, "is_active"=1, "role"='user'…`）；
+  改成 `save(update_fields=validated_data)` 后只写 `display_name`/`email`。两条计划订正：PUT **本来就** partial=True（不是本次引入的语义变化，
+  PATCH 是 405 且已有用例钉住），`test_accounts_write_paths.py` 只管 `UserSettingsView` 与 profile 路由零引用 ⇒ 计划 Files 清单是笔误。
+  协调者本人复跑待复审轮回来一并核。

@@ -5,7 +5,7 @@
 #
 # **不跑 Playwright 全量**，两个原因：
 #   1. 全量轮的判读依赖 slot 池与按本机实测标定的门禁阈值
-#      （frontend/e2e/helpers/nightly-gates.mjs：墙钟 12min、单价 4.5s/例、效率 0.7×N），
+#      （阈值只住在 frontend/e2e/helpers/nightly-gates.mjs 的 THRESHOLDS 一份，此处故意不复制数字），
 #      CI 机器上没有这套基线，阈值要么虚设要么天天误报；
 #   2. 崩池轮（0xC0000409 自崩）在这台机子上就足以把整轮指标作废，换台机子只会更糟。
 #      全量仍归本地夜间轮（scripts/e2e_nightly.mjs → tasks/e2e-nightly/LATEST.md）。
