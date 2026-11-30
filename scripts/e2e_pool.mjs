@@ -18,7 +18,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   MAX_SLOTS, SERIAL_REF_PER_SPEC_MS, SLOT_BACKEND_BASE, SLOT_FRONTEND_BASE,
-  allocatePortBlock, assertSafeRelPath, autoSlots, buildSlotManifest, classifyReds, classifySlotHealth, mergeRunStats,
+  allocatePortBlock, assertSafeRelPath, autoSlots, buildSlotManifest, classifyReds, classifySlotHealth, listPlan, mergeRunStats,
   LIVENESS_MISSES, LIVENESS_TIMEOUT_MS, nextLivenessState,
   normalizeTotalMs, parseArgs, parsePassthrough, partitionFiles, poolExitCode, poolGateOutcome, roundVerdict, slotEnv,
 } from '../frontend/e2e/helpers/pool-core.mjs'
@@ -155,19 +155,17 @@ function latestDurations() {
   return { byFile: {}, perSpecMs: 0 }
 }
 
-function allFiles() {
-  const out = captureTool('npx', ['playwright', 'test', '--list', '--reporter=json'],
+/**
+ * 跑一次 `--list --reporter=json` 并把解析结果交回（GATE-1 修复：文件表与计划用例数都从这份
+ * 产物走 pool-core.listPlan 的纯函数折叠，IO 壳里不再留第二份 ad-hoc walk）。
+ * 排除口径（fixtures/、纯 setup 条目）的唯一事实来源在 listPlan，与 realTests()/statsOf 一致。
+ * PW_EXTRA 一并透传：E2E_PW_ARGS 带 --grep/--project 做次级选择时，计划数必须跟着同一选择器收窄，
+ * 否则拿全量计划对账子集执行必然假红；给 --list 传文件表在 Windows 上会撑爆 8k 命令行，故不收窄。
+ */
+function listJsonOf() {
+  const out = captureTool('npx', ['playwright', 'test', '--list', '--reporter=json', ...PW_EXTRA],
     { cwd: FRONTEND, encoding: 'utf-8', maxBuffer: 128e6 })
-  const j = JSON.parse(out.slice(out.indexOf('{')))
-  const files = new Set()
-  const walk = (s) => {
-    for (const x of s.suites ?? []) walk(x)
-    // fixtures/ 下的 auth.setup 属于 setup project，每个 slot 进程自己会跑；
-    // 把它当业务文件分进桶只会污染分区（实测 slot2 因此多摊了一个「文件」）
-    for (const sp of s.specs ?? []) if (sp.file && !sp.file.startsWith('fixtures/')) files.add(sp.file)
-  }
-  for (const s of j.suites ?? []) walk(s)
-  return [...files]
+  return JSON.parse(out.slice(out.indexOf('{')))
 }
 
 function parseSlots(raw, totalMs) {
@@ -251,7 +249,7 @@ function statsOf(jsonPath) {
     for (const sp of s.specs ?? []) {
       const tests = realTests(sp)
       if (!tests.length) {
-        // 纯 setup project 的 spec：不进用例数，但单独计数（plannedSpecs 的扣减项）
+        // 纯 setup project 的 spec：不进用例数，单独计数仅作观测（计划数已改走 listPlan，不再扣减）
         if ((sp.tests ?? []).length && sp.tests.every((t) => t.projectId === 'setup')) setupSpecs++
         continue
       }
@@ -397,13 +395,32 @@ async function runRecheck(redFiles) {
 async function main() {
   await prefetchPorts()
   const { byFile: durations, perSpecMs: basisPerSpec } = latestDurations()
-  const files = FILES.length ? FILES : allFiles()
+  const only = ARGS.onlySlot === undefined ? null : Number(ARGS.onlySlot)
+  // list 通路一份产物两用：文件表（全量轮）+ 计划用例数（截断对账，判据在 pool-core.listPlan）。
+  // GATE-1 修复：旧对账拿 stats.expected 当计划 —— 那是**通过数**（实测轮 013950-61200：
+  // list 计划 649 = merged.specs 649，expected 只有 630），红/skip 只会把它压到执行数之下，
+  // 「执行 < 计划」永不成立 ⇒ 截断判据恒绿。真实轮没有 list 产物就没有对账 ⇒ 直接抛（fail-closed，
+  // 起 slot 前就死，比跑完 25 分钟再判不可信便宜）；收窄 dry-run 不判退出码，跳过并显式打日志。
+  let listJson = null
+  if (FILES.length && ARGS.dryRun) {
+    log(`--files= 收窄档的 dry-run ⇒ 跳过 list 通路，本轮不做计划数对账（dry-run 不产出退出码）`)
+  } else {
+    listJson = listJsonOf()
+  }
+  const files = FILES.length ? FILES : listPlan(listJson).files
   const unweighted = files.filter((f) => !((durations[f] ?? 0) > 0)).length
   const rawTotalMs = files.reduce((a, f) => a + (durations[f] ?? 0), 0)
   // 分桶只看相对权重（缩放不影响），slot 数看折算后的串行等价总量
   const totalMs = normalizeTotalMs(rawTotalMs, basisPerSpec)
   const buckets = partitionFiles(files, durations, parseSlots(ARGS.slots, totalMs)).filter((b) => b.length)
-  log(`文件 ${files.length} · 加权总量 ${(totalMs / 1000).toFixed(0)}s`
+  // 计划数与执行数同基数：只对账「本轮真会跑的文件表」—— --only-slot 就是那一只桶，
+  // 收窄/部分轮因此可比，不需要「悄悄跳过 arm」（--only-slot 的其余桶没 JSON，判级在 verdict 之前先崩池）。
+  const runFiles = (only === null ? buckets : [buckets[only] ?? []]).flat()
+  const plannedSpecs = listJson === null ? null : listPlan(listJson, runFiles).planned
+  if (!ARGS.dryRun && plannedSpecs === 0 && runFiles.length) {
+    throw new Error(`--list 计划在 ${runFiles.length} 个文件上数出 0 条用例 ⇒ 产物与会跑文件表脱节，拒起slot（fail-closed）`)
+  }
+  log(`文件 ${files.length} · 计划用例 ${plannedSpecs ?? 'n/a（收窄 dry-run）'} · 加权总量 ${(totalMs / 1000).toFixed(0)}s`
     + (basisPerSpec ? `（原始 ${(rawTotalMs / 1000).toFixed(0)}s ÷ 争用系数 ${(basisPerSpec / SERIAL_REF_PER_SPEC_MS).toFixed(2)}）` : '')
     + ` · 计划 slot ${buckets.length}`
     + (Object.keys(durations).length
@@ -433,7 +450,6 @@ async function main() {
   }))
   manifests.forEach(prepareSlot)
 
-  const only = ARGS.onlySlot === undefined ? null : Number(ARGS.onlySlot)
   const timeoutMs = Number(ARGS['timeout-min']) * 60_000
   const started = Date.now()
   const aliveFlags = new Map(manifests.map((m) => [m.index, true]))
@@ -463,13 +479,10 @@ async function main() {
   }
   // GATE-1 对账（纯函数判据在 pool-core.poolExitCode，这里只算输入）：
   // ① 非零 slot 退出码必须被「该 slot 的红文件全部被复跑判成负载抖动」解释，否则记为未解释；
-  // ② 计划用例数取 Playwright 自己的 stats.expected（扣掉纯 setup spec），少于它的执行数即整轮不可信；
-  //    stats.expected 缺失一律抛（fail-closed）：mergeRunStats 会把缺 stats 的 slot 补 0，
-  //    所以这里逐 slot 把关，而不是只看合并值。
+  // ② 计划用例数 plannedSpecs 已在起 slot 前由 list 通路数出（pool-core.listPlan，与执行侧
+  //    statsOf 同单位）；少于它的执行数即整轮不可信。stats.expected 只是结局分桶的通过数，
+  //    这里继续只作观测（merged.stats），不再充当计划源。
   // ③ skip 必须落在 expected-skips.json 白名单内（file::title 精确匹配，新增必须显式登记）。
-  if (reports.some((r) => r.stats?.expected == null)) {
-    throw new Error('Playwright JSON 缺少 stats.expected，无法对账计划用例数')
-  }
   const explainedFiles = new Set(recheck?.loadFlakes ?? [])
   const unexplainedCodes = codes.flatMap((code, i) => {
     if (code === 0) return []
@@ -477,9 +490,6 @@ async function main() {
     if (red.length && red.every((f) => explainedFiles.has(f))) return []
     return [code]
   })
-  const expectedRaw = merged.stats?.expected
-  if (expectedRaw == null) throw new Error('Playwright JSON 缺少 stats.expected，无法对账计划用例数')
-  const plannedSpecs = expectedRaw - (merged.setupSpecs ?? 0)
   const executedSpecs = merged.specs
   const allowedSkips = loadExpectedSkips() // {file,title} 精确匹配
   const unexplainedSkips = collectSkips(reports).filter((s) => !allowedSkips.has(`${s.file}::${s.title}`))
@@ -494,6 +504,7 @@ async function main() {
   merged.infraSlots = infraSlots
   merged.health = health
   merged.recheck = recheck
+  merged.plannedSpecs = plannedSpecs   // list 通路的计划数（对账基准，取证/趋势都读这个而不是 stats.expected）
   if (only !== null) merged.partial = true
   // `--only-slot` 只是分桶的 1/N 子集：所有 slot 的 spec 没都跑，阈值不适用
   const gate = poolGateOutcome(merged, buckets.length, { fullRun: FILES.length === 0 && only === null })
@@ -514,7 +525,7 @@ async function main() {
     const infra = !fs.existsSync(manifests[i].jsonOut)
     log(`slot${i} EXIT=${c} ${infra ? 'INFRA：没产出 JSON，看日志' : '（有用例红，JSON 在）'}→ ${manifests[i].logFile}`)
   })
-  log(`用例 ${merged.specs} · 墙钟 ${(spanMs / 60000).toFixed(1)}min · 单价 ${(merged.perSpecMs / 1000).toFixed(2)}s/例`
+  log(`用例 ${merged.specs}（list 计划 ${plannedSpecs}） · 墙钟 ${(spanMs / 60000).toFixed(1)}min · 单价 ${(merged.perSpecMs / 1000).toFixed(2)}s/例`
     + ` · 效率 ${merged.efficiency.toFixed(2)}（目标 ≥${(0.7 * buckets.length).toFixed(1)}）`
     + ` · unexpected ${merged.stats.unexpected} · flaky ${merged.stats.flaky} · skipped ${merged.stats.skipped}`)
   log(`结论 ${verdict}` + (infraSlots.length
@@ -529,6 +540,11 @@ async function main() {
   if (unexplainedCodes.length || unexplainedSkips.length) {
     log(`未解释项：slot 退出码 ${unexplainedCodes.length} 个 · 白名单外 skip ${unexplainedSkips.length} 条`
       + (unexplainedSkips.length ? `（前 5 条：${unexplainedSkips.slice(0, 5).map((s) => `${s.file}::${s.title}`).join(' | ')}，需登记进 expected-skips.json）` : ''))
+  }
+  if (plannedSpecs != null && executedSpecs < plannedSpecs) {
+    log(`截断：执行 ${executedSpecs} < list 计划 ${plannedSpecs}`
+      + (only !== null ? `（--only-slot=${only}：只对账 slot${only} 的 ${runFiles.length} 文件桶）` : '')
+      + ' ⇒ 整轮不可信，退 1')
   }
   log(`merged.json → ${path.join(outDir, 'merged.json')}`)
   // INFRA 轮不清现场：崩过一次就知道清掉日志有多误事（证据本身已在 slot 目录之外）

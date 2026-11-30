@@ -251,6 +251,40 @@ export function roundVerdict(slotReports) {
 }
 
 /**
+ * 走 `npx playwright test --list --reporter=json` 的产物，得到本轮对账用的文件表与**计划用例数**。
+ * GATE-1 修复（2026-11-30）：截断判据的计划源曾经是 `stats.expected − setupSpecs`，但
+ * `stats.expected` 是 JSON reporter 按结局分桶的**通过数**（expected/unexpected/flaky/skipped 四桶，
+ * Playwright 源码 `for (const test of this.suite.allTests()) ++report.stats[test.outcome()]`）——
+ * 红与 skip 只会把它压到执行数之下，「执行 < 计划」永不成立（实测轮 013950-61200：
+ * list 计划 649 = merged.specs 649，而 stats.expected 只有 630）。真计划数只有 --list 通路给得出。
+ * 口径与 allFiles()/realTests()/statsOf() 三方一致（改动必须同步三处）：
+ * - `fixtures/` 的条目不进文件表也不计数 —— auth.setup 属 setup project，每个 slot 进程自己跑，
+ *   当业务文件分桶只会污染分区（实测 slot2 因此多摊一个「文件」）；
+ * - 计数单位 = **含 ≥1 条非 setup 测试的 spec 条目**（一条 file::title 记 1）：执行侧 statsOf
+ *   对 spec 条目 `specs++`，同一条用例命中多个业务 project（@p0 又 @p1）也只算 1 —— 计划侧若按
+ *   tests 条数计会虚高 ⇒ 假红；
+ * - `onlyFiles`（可选）把两者收窄到「本轮实际会跑的文件集」，--files= / --only-slot 的收窄轮
+ *   计划数与执行数因此仍同基数可比。
+ * list JSON 缺 suites 时退化为空表 —— 真实轮 fail-closed（无计划不开跑）由调用方 IO 壳把关。
+ */
+export function listPlan(listJson, onlyFiles) {
+  const wanted = onlyFiles ? new Set(onlyFiles) : null
+  const files = new Set()
+  let planned = 0
+  const walk = (s) => {
+    for (const x of s.suites ?? []) walk(x)
+    for (const sp of s.specs ?? []) {
+      if (!sp.file || sp.file.startsWith('fixtures/')) continue
+      if (wanted && !wanted.has(sp.file)) continue
+      files.add(sp.file)
+      if ((sp.tests ?? []).some((t) => t.projectId !== 'setup')) planned++
+    }
+  }
+  for (const s of listJson?.suites ?? []) walk(s)
+  return { files: [...files], planned }
+}
+
+/**
  * N 份 per-slot JSON 的统计合并。
  * 墙钟是并发的 ⇒ 取最长 slot 而不是求和；效率 = Σ通过时长/墙钟 ≈ 实际达到的并行度。
  * 单价只统计通过用例：秒失败的 duration≈0，计入分母会让崩池轮算出比健康轮更好看的数字。
@@ -299,7 +333,9 @@ export function poolGateOutcome(rep, slots, { fullRun }) {
  * 硬门槛排在「抖动放行」**之前**：红文件复跑转绿只能解释 unexpected 那部分，
  * 解释不了墙钟 / 用例数 / flake 累计超标（`flakeTotal` 本来就含 `loadFlakes`）。
  * GATE-1（2026-11-30）：复跑绿同样解释不了「非零退出但没有红文件佐证」的 slot、
- * 白名单外的 skip、以及 specs 少于 stats.expected 对账出的计划数 —— 三条都拦在放行之前。
+ * 白名单外的 skip、以及 specs 少于 --list 计划数（listPlan）的截断轮 —— 三条都拦在放行之前。
+ * 计划数**不是 stats.expected**：那是按结局分桶的通过数，红/skip 只会把它压到执行数之下，
+ * 拿它对账这条 arm 恒绿（见 listPlan 的头注，实测轮 013950-61200：649 计划 vs 630 通过）。
  */
 export function poolExitCode({
   verdict, recheck, gate, codes = [], unexpected = 0,

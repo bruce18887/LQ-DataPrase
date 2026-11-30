@@ -44,7 +44,7 @@ export interface SlotReport {
   stats?: SlotStats
   /** spec 条目即用例：file::title 是 expected-skips.json 的登记键 */
   skips?: SkipEntry[]
-  /** tests 全部 projectId === 'setup' 的 spec 条目数（plannedSpecs 的扣减项） */
+  /** tests 全部 projectId === 'setup' 的 spec 条目数（观测字段；计划数已改走 listPlan，不再拿它扣减） */
   setupSpecs?: number
 }
 
@@ -144,6 +144,30 @@ export declare function partitionFiles(
 
 export declare function assertSafeRelPath(p: string): string
 
+/** --list JSON 的套件树节点（JSON reporter 产物中 listPlan 读取的字段；多余字段容忍） */
+export interface ListSuiteNode {
+  title?: string
+  specs?: Array<{ title?: string; file?: string; tests?: Array<{ projectId?: string }> }>
+  suites?: ListSuiteNode[]
+}
+
+export interface ListPlanResult {
+  /** 将进桶的业务文件表（排除 fixtures/，与旧 allFiles() 同口径） */
+  files: string[]
+  /** 计划用例数：含 ≥1 条非 setup 测试的 spec 条目数（与 statsOf 的执行单位一致） */
+  planned: number
+}
+
+/**
+ * --list 通路的文件表 + 计划用例数（截断对账的计划源）。
+ * **不是 stats.expected** —— 那是按结局分桶的通过数，红/skip 只会把它压到执行数之下（实测轮 013950-61200：649 计划 vs 630 通过）。
+ * listJson 缺失退化为空表；真实轮的 fail-closed 由编排器 IO 壳把关。
+ */
+export declare function listPlan(
+  listJson: ListSuiteNode | null | undefined,
+  onlyFiles?: readonly string[] | null,
+): ListPlanResult
+
 export interface ParsedArgs {
   /** `--` 之后的原始参数（文件路径等） */
   files: string[]
@@ -205,7 +229,8 @@ export interface PoolExitInput {
   unexpected?: number
   /** 未被「红文件全部复跑判绿」解释的非零 slot 退出码（GATE-1） */
   unexplainedCodes?: number[]
-  /** 计划用例数 = merged.stats.expected − merged.setupSpecs；与 stats.expected 一同缺失时编排器直接抛 */
+  /** 计划用例数 = `listPlan(--list JSON)` 的 planned（**不是 stats.expected**，那是通过数）；
+   * 真实轮缺 list 产物或计划数为 0 时编排器直接抛（fail-closed），不会带着 null 走到这里 */
   plannedSpecs?: number | null
   /** 执行用例数 = merged.specs */
   executedSpecs?: number | null

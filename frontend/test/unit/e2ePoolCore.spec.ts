@@ -7,7 +7,7 @@ import {
   autoSlots, allocatePortBlock, partitionFiles, assertSafeRelPath, buildSlotManifest, slotEnv, mergeRunStats, parseArgs,
   normalizeTotalMs, SERIAL_REF_PER_SPEC_MS, classifySlotHealth, roundVerdict,
   nextLivenessState, LIVENESS_MISSES, LIVENESS_TIMEOUT_MS, classifyReds, parsePassthrough, poolGateOutcome,
-  poolExitCode,
+  listPlan, poolExitCode,
 } from '../../e2e/helpers/pool-core.mjs'
 
 describe('classifyReds（红文件自动复跑判级）', () => {
@@ -391,6 +391,67 @@ describe('poolGateOutcome（池的退化闸口）', () => {
       expect(out.advisory.map((b) => b.key), `${slots} slot`).toContain('wall')
       expect(out.exitCode).toBe(0)
     }
+  })
+})
+
+describe('listPlan（--list 通路的计划用例数与文件表 · GATE-1 截断对账的唯一正确计划源）', () => {
+  // 形状复刻 `npx playwright test --list --reporter=json` 真实产物（本轮实测样本：651 条 spec，
+  // 扣 2 条 fixtures/ setup 后 = 649 = 轮 013950-61200 的 merged.specs）。
+  // 为什么不能用 stats.expected：它是 JSON reporter 按**结局**分桶的通过数
+  // （expected/unexpected/flaky/skipped 四桶），红与 skip 只会把它压到执行数之下
+  // （实测轮：expected 630 < specs 649）⇒「执行 < 计划」永不成立，截断判据恒绿。
+  const t = (projectId: string) => ({ projectId })
+  const listJson = {
+    suites: [
+      { title: 'fixtures', specs: [
+        { title: 'authenticate as admin', file: 'fixtures/auth.setup.ts', tests: [t('setup')] },
+      ] },
+      { title: 'analysis', suites: [
+        { title: 'inner', specs: [
+          { title: 'a1', file: 'analysis/a.spec.ts', tests: [t('Edge')] },
+          { title: 'a2', file: 'analysis/a.spec.ts', tests: [t('Edge')] },
+          // 同一条用例命中两个业务 project（@p0 又 @p1）：执行侧 statsOf 按 spec 条目计 1，
+          // 计划侧必须同单位，否则 planned 虚高 ⇒ 假红。
+          { title: 'dual', file: 'analysis/b.spec.ts', tests: [t('P0'), t('P1')] },
+        ] },
+      ] },
+      { title: 'batch', specs: [
+        { title: 'c1', file: 'batch/c.spec.ts', tests: [t('Edge')] },
+        // 理论形状（配置上 setup 只住在 fixtures/）：纯 setup 条目进文件表但不进计划数 —— 与 allFiles()/statsOf 同口径
+        { title: 'stray', file: 'batch/setup-leftover.spec.ts', tests: [t('setup')] },
+      ] },
+    ],
+    stats: { expected: 2, unexpected: 1, flaky: 1, skipped: 1 },
+  }
+  it('files = 非 fixtures/ 的文件表；planned = 含 ≥1 条非 setup 测试的 spec 条目数', () => {
+    const { files, planned } = listPlan(listJson)
+    expect(planned).toBe(4)   // a1+a2+dual+c1；dual 挂两 project 仍算 1；fixtures/ 与纯 setup 条目不计
+    expect(files).toEqual([
+      'analysis/a.spec.ts', 'analysis/b.spec.ts', 'batch/c.spec.ts', 'batch/setup-leftover.spec.ts',
+    ])
+  })
+  it('onlyFiles 收窄：--files= / --only-slot 轮的计划数只对账实际会跑的文件集', () => {
+    expect(listPlan(listJson, ['analysis/a.spec.ts']).planned).toBe(2)
+    expect(listPlan(listJson, ['analysis/a.spec.ts', 'batch/c.spec.ts']).planned).toBe(3)
+    expect(listPlan(listJson, ['nope.spec.ts']).planned).toBe(0)
+  })
+  it('缺 suites / 空对象退化成空表（fail-closed 由 IO 壳把关，这里不炸）', () => {
+    expect(listPlan({})).toEqual({ files: [], planned: 0 })
+    expect(listPlan(null)).toEqual({ files: [], planned: 0 })
+  })
+  it('接入 poolExitCode：执行 < list 计划 ⇒ 红；同轮换 stats.expected 口径则恒绿（钉住 GATE-1 缺陷的反例）', () => {
+    const { planned } = listPlan(listJson)   // 4
+    const recheck = { confirmed: [], loadFlakes: ['a.spec.ts'], unresolved: [], countsBlock: false }
+    // 新口径：截断丢 1 例（slot 半路死）必须拦，复跑绿也不放行
+    expect(poolExitCode({
+      verdict: 'MEASURED', recheck, gate: { exitCode: 0 }, codes: [0], unexpected: 1,
+      unexplainedCodes: [], plannedSpecs: planned, executedSpecs: planned - 1,
+    })).toBe(1)
+    // 旧口径的失效形状：stats.expected=通过数 2 ≤ 执行 4 ⇒ 永远放行 —— 真实轮即 630 < 649
+    expect(poolExitCode({
+      verdict: 'MEASURED', recheck, gate: { exitCode: 0 }, codes: [0], unexpected: 1,
+      unexplainedCodes: [], plannedSpecs: listJson.stats.expected, executedSpecs: 4,
+    })).toBe(0)
   })
 })
 
