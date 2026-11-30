@@ -2963,3 +2963,12 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
   它纠了 draft 一处错判据：`param_trend`/`multi_lot` 对**不存在的字符串**参数合法返回 200 空信封，硬要 400 等于改既有行为 ⇒ 改成逐端点策略列。
 - **同族未关的两条（记待办）**：`param_actions.py:77 serial_col` 与 `uph` 的 `test_time_col`/`manual_test_time_sec` 仍是「list ⇒ 500」，
   一行 `guard_param` 就能关但要有自己的判据；`multi_lot` 仍走裸 `int(fid)` + `pk__in=file_ids` ⇒ `file_ids=[10**1000]` 是 S9 同形 500。
+- SFTP lane 两笔：`29d6d537`（I2 发布错误路径：`_publish_part` 现在吃 `MediaLockTimeout`/`MediaLockPathError`/`OSError`，
+  三个 SSE 专用码 `media_busy`/`media_lock_unavailable`/`publish_failed`，失败必丢 `.part`；红证据就是「PermissionError 逃逸出流 + part 泄漏」）
+  与 `b13b3ba5`（四个真的写盘的 JSON 端点改走 `fetch_media_file()`，复用 `media_publish` 的 publish/discard，另加一条控制用例
+  「流式端点不得自己写盘」）。协调者复跑 26 OK。**`apps/sftp/views.py` 现在 599/600** ⇒ 再加任何一行都必须先外移。
+- **待做的一次账本对齐**（等 OPS-6 C2 落完一起做，避免两次红）：`test/backend/test_media_guard_sites.py` 的
+  `HELPER_SITES` 要加 `apps/sftp/staging.py: {publish_media_part: 1}`、`HELPER_CALL_TOTAL` 5→6，并按 jobs lane 的实际改动更新站点账本
+  （该测试现在因 C2 代理未提交的 `apps/jobs/runner.py`/`prune_jobs.py` 改动而红 4 条，属预期，不是产品缺陷）。
+- **两条新记待办**：被 kill 的 `sftp.get` 留下的 `.part` 仍然过不了 `_is_data_csv` ⇒ `_scan_orphaned_disk` 看不见（归 DATA-6）；
+  `sftp_download_failed`/`sftp_parse_failed` 不在 `frontend/src/utils/error.ts` 的 `ERROR_CODE_MAP` 里（既有问题，`str(e)` 非空时无害，归前端批）。
