@@ -2863,3 +2863,16 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
   ⑤ `npm run build` / `vue-tsc -b` 与 `lint:e2e`（今晚些文件被别的代理改过时必须重跑，别沿用轮中间的证据）；
   ⑥ 计划正文回写三处：AUTH-1 Step-2 label 缺 `_interlock`、UI-1 的 `interceptors.response.rejected` 在 axios 1.20 不存在、
      DATA-1 的 D1 只覆盖 PATCH 半边。
+- DATA-1 追加 `e0496be4`：不摘 `http_method_names`（DRF 3.18 的 `dispatch` 先查它再查 `@action`，会把 bulk_delete/list_tags/set_tags 一起 405），
+  改成 ViewSet 不再混入 Create/Update Mixin ⇒ SimpleRouter 绑 URL 时就没有 POST/PUT。协调者复跑 47 OK。
+- GATE-2f `47f044de`：`--report-only` 缺路径不再掉进真夜跑（scratch 实证旧代码会写 latest.json/LATEST.md），等号式开始生效；
+  「形状认得出但零用例证据」也进拒判族（`hasCaseEvidence`/`describeEvidenceGap`，与 `unknown` 文案刻意不同 ⇒ 操作员动作不同）。
+  留一条没动：有证据产物 `hard>0` 时 report-only 仍退 0（结论只在 RESULT 行）——收口时再定要不要收紧退出码。协调者复跑 67 passed。
+- AUTH-2c `a446ac59`：真序列化器可写集哨兵（判据用 `field.source` 不是字段名）、端到端陈旧 `request.user` 的 PUT 用例、
+  `User.NotUpdated` 在两个登录失败分支降级成 401（**不对称是有意的**：profile PUT 那条留给拍板）。协调者复跑 39 OK。
+  留账三件：`F('login_attempts')+1`、`UserSettingsView.put` 接 `_concrete_update_fields`、`views.py` 拆分（现 **570/600**）。
+- AUTH-6 `e5239d4f`（计划外新增）：`apps/common/bootstrap_guard.py` 成单一实现，`standalone.py` 384→347；
+  **两条计划假设被实测否证**——`get_commands()` 按 INSTALLED_APPS **逆序**合并，原先赢的是 `django.contrib.staticfiles` 而非 `apps/common`
+  （故把 apps.common 提前、影子类继承 staticfiles 的 Command 保住 `--nostatic/--insecure`），挂点要在 `run()`（`inner_run()` 每次热重载都跑）。
+  行为矩阵逐格断言两个入口一致。**副作用要公告**：开发档 `manage.py runserver 0.0.0.0:<port>` 配 `admin123` 现在会拒绝启动（A2 本意）。
+  待办一条：冻结包里 Django 发现不到该影子命令 ⇒ RELEASE-1 顺手把 `apps.common.management.commands.runserver` 加进 `lq_dataprase.spec`。协调者复跑 105 OK。
