@@ -10,7 +10,15 @@
 // 退化阈值与 VOID 判据只在 nightly-gates.mjs 一份，这里不写第二个数。
 import { isVoided } from './nightly-gates.mjs'
 
-/** 陈旧锁时限：超过它就当作上一轮的崩溃残留摘掉（既有行为，docs/reference/testing-gates.md §8 记着这条）。 */
+/**
+ * 陈旧锁时限：超过它就当作上一轮的崩溃残留摘掉（既有行为，docs/reference/testing-gates.md §8 记着这条）。
+ *
+ * ⚠ **没有租约/心跳**：持锁的一轮不会定期续期，所以一轮真跑超过 4 小时，锁就按策略失效，
+ * 下一轮有权把它当崩溃残留摘掉再开跑（要续期就得在判定核里塞计时器与第二个进程读得到的状态，
+ * 与收益不成比例，这里不做）。真正会互相踩现场的重叠是「上一轮还活着、但才跑了几十分钟」这种
+ * **4 小时以内**的形状 —— 那由壳的端口前置门（`portsBusy()` 探 8000/3000 与整段 slot 端口块）拦住：
+ * 两轮全量不可能同时占住同一批端口，锁只是第二道门。
+ */
 export const STALE_LOCK_MS = 4 * 60 * 60 * 1000
 
 /**
@@ -61,6 +69,23 @@ const lockContent = (pid, now) => `${new Date(now).toISOString()} pid=${pid}\n`
 const ownerTag = (pid) => `pid=${pid}\n`
 
 /**
+ * `pid` 只能由调用方（IO 壳）显式给 —— 本模块自己读 `process` 就同时违反两条立身之本：
+ * ①判定核不碰环境（与 `nightlyResult` 不读产物自带的 `rep.gate.hard` 同一条规矩），
+ * ②「两个会话抢同一把锁」这个形状只有在 pid 可注入时才测得出来。
+ * 更实际的坏味道：默认值下漏传会写出 `pid=undefined` 的锁，`releaseLock` 的 token 从此对不上，
+ * 本轮摘不掉自己的锁、只能等下一轮按陈旧回收（等于把收尾甩给运气）。所以缺就抛。
+ */
+function requirePid(fn, pid) {
+  if (pid === undefined || pid === null || pid === '') {
+    throw new TypeError(
+      `${fn}: pid 必须由调用方显式传入（本轮进程号），收到 ${JSON.stringify(pid)}`
+        + ' —— 判定核不读进程环境，缺它写出的锁谁都释放不掉',
+    )
+  }
+  return pid
+}
+
+/**
  * 独占获取 `e2e-nightly.lock`。
  *
  * 原子性只来自 `{ flag: 'wx' }`（O_CREAT|O_EXCL）：旧写法先 `fs.existsSync(LOCK)` 再 `writeFileSync(LOCK)`，
@@ -74,9 +99,12 @@ const ownerTag = (pid) => `pid=${pid}\n`
  * `两个会话都判定同一把陈旧锁过期…` 用注入的假 fs 把这个交错钉住了，修前实测两个赢家。
  *
  * @param {{fs: object, lockPath: string, staleMs?: number, now?: () => number, pid?: number}} deps
+ *        —— `pid` 这个键**必须出现**（运行时缺就抛，见 `requirePid`）；类型面允许 `undefined`
+ *        只为了让 T2 能构造「漏传」这个反例（与 `nightlyResult` 的 `hardCount` 同一套规矩）。
  * @returns {boolean} true = 锁归本轮
  */
-export function acquireLock({ fs, lockPath, staleMs = STALE_LOCK_MS, now = Date.now, pid = process.pid }) {
+export function acquireLock({ fs, lockPath, staleMs = STALE_LOCK_MS, now = Date.now, pid }) {
+  requirePid('acquireLock', pid)
   const writeLock = () => fs.writeFileSync(lockPath, lockContent(pid, now()), { flag: 'wx' })
   try {
     writeLock()
@@ -113,8 +141,16 @@ export function acquireLock({ fs, lockPath, staleMs = STALE_LOCK_MS, now = Date.
  * 我这次 rename 挪走的就是它的活锁。mtime 跟着 inode 走，挪完再 stat 那个残骸，才第一次拿到
  * 「我手里这份证据对应的那个文件」的真实年龄；是活锁就放回原处（放回也用 `wx`，
  * 空档里已有人建锁就让它继续持有），不是自己的就不该动它。
- * 残留窗口（读到写之间被第三方插入）在纯文件系统上没有零窗口的解；这里把窗口压到一次 rename 之内，
- * 并且要求「赢家必须是 wx 独占创建成功的那一个」。
+ * **残留窗口是三方交错，不是零窗口**（质量复审按真实 OS 语义独立复现过；纯文件系统上给不出零窗口的解，
+ * 所以如实记在这里，别把下面这段读成"已闭合"）：形状要 A/B/D 三方 + 4 小时陈旧边界同时成立 ——
+ * ① B 的陈旧判定**早于** A 接管（B 先 stat 到的是上一轮崩溃残留的时间，判成陈旧）；
+ * ② B 真正执行 rename 时锁已是 A 的**活锁** ⇒ B 挪走的是 A 的锁；
+ * ③ 在 B「挪走 → 验 mtime → 放回」这个窗口里，第三方 D 用 `wx` 正常建锁成功；
+ * ④ B 验 mtime 发现是活锁、走放回，放回那次 `wx` 撞 EEXIST 被吞（这是对的：D 才是现在的持锁方），
+ *    但 A 从头到尾自认为持锁 ⇒ A 与 D 同时在跑，A 裸奔。
+ * 要三个取锁方在毫秒级窗口里按这个次序交错，还要都撞上 `STALE_LOCK_MS` 这个边界，而真实并发量是
+ * 「几个人共享一台机器、夜跑一天一轮」—— 概率与代价都不值得为它上锁服务（租约/心跳才是零窗口的解，
+ * 见上面 `STALE_LOCK_MS` 那条：本实现刻意不做租约，端口前置门才是挡住现实重叠的那一道）。
  */
 function breakStale({ fs, lockPath, staleMs, now, pid }) {
   const moved = `${lockPath}.stale-${pid}-${now()}`
@@ -155,9 +191,13 @@ function breakStale({ fs, lockPath, staleMs, now, pid }) {
  * 残留的读-删窗口只在「别人已把我的锁判成陈旧并回收」这种 4 小时尺度的场景里存在，如实记在这里。
  *
  * @param {{fs: object, lockPath: string, pid?: number, token?: string}} deps
+ *        —— `pid` 与 `acquireLock` 同规：**必须出现**（缺就抛，见 `requirePid`），模块不拿进程环境兜底。
+ *        `token` 只在测试里覆盖（默认由 pid 推出本轮身份证）。
  * @returns {boolean} true = 摘掉的是本轮自己的锁
  */
-export function releaseLock({ fs, lockPath, pid = process.pid, token = ownerTag(pid) }) {
+export function releaseLock({ fs, lockPath, pid, token }) {
+  requirePid('releaseLock', pid)
+  const mine = token ?? ownerTag(pid)
   let current
   try {
     current = fs.readFileSync(lockPath, 'utf-8')
@@ -165,7 +205,7 @@ export function releaseLock({ fs, lockPath, pid = process.pid, token = ownerTag(
     if (e.code === 'ENOENT') return false // 已经没锁了：无事可做，也不算成功
     throw e
   }
-  if (!current.includes(token)) return false // 不是本轮写的 ⇒ 一个字都不碰
+  if (!current.includes(mine)) return false // 不是本轮写的 ⇒ 一个字都不碰
   fs.rmSync(lockPath, { force: true })
   return true
 }

@@ -10,6 +10,13 @@
 // 复审回炉的四条（GATE-2 fix）：①摘陈旧锁走无条件 rmSync + 释放不验属主 ⇒ 两个进程能同时持锁；
 // ②hardCount 默认 0 ⇒ 漏传的调用方能把硬门槛红写成 PASSED；③「VOID 排在 unit/T1 之后」这个最要紧的
 // 序没有用例钉；④壳不打末尾结论行、run.log 不含 unit 档 ⇒ 只因 unit 红的轮次事后不可归因。
+//
+// 质量复审再收的三条（GATE-2 三轮）：①三档全文要**各档跑完立刻追加**，不是攒到 T3 之后一次写
+// —— 历史失败形状正是「崩在池档中途」（lessons 2026-10-13/14），一次写等于三档全丢，缺陷 ④ 白修；
+// ②轮次目录只能由**第一次真要写档**建出来（连"取锁后就建"都还会给解释器门那轮留空目录，scratch 树
+// 实跑实测），否则被端口/脏门/锁挡掉的 SKIPPED 轮留一个空目录（与 --dry-run 被否的同一句「读的人以为
+// 跑过一轮」）；③`pid = process.pid` 的默认值让这个「判定核不碰环境」的纯
+// 模块自己去读进程 ⇒ 改由壳显式传，模块缺参就抛。
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import * as orch from '../../e2e/helpers/nightly-orchestration.mjs'
@@ -292,6 +299,33 @@ describe('acquireLock：独占创建，陈旧才回收', () => {
   it('陈旧时限仍是 4 小时（既有行为，改它要连着改 docs/reference/testing-gates.md §8）', () => {
     expect(STALE_LOCK_MS).toBe(4 * 60 * 60 * 1000)
   })
+
+  // ↓ 三轮小项 ③：默认值 `pid = process.pid` 有两重错 —— 纯模块自己去读进程环境（判据核的立身之本
+  //   就是「不碰环境」，同 nightlyResult 不读 rep.gate.hard），而且漏传时锁会写成 `pid=undefined`，
+  //   于是 releaseLock 的 token 从此对不上：本轮摘不掉自己的锁，把现场留给下一轮去按陈旧回收。
+  it('pid 是必填项：漏传就抛，模块不拿进程环境兜底', () => {
+    const w = makeWorld()
+    expect(() => acquireLock({ fs: fsView(w, 'A'), lockPath: LOCK, now: () => NOW })).toThrow(/pid/)
+    expect(() => releaseLock!({ fs: fsView(w, 'A'), lockPath: LOCK })).toThrow(/pid/)
+    // 抛之前一个 fs 调用都不该发：留下 pid=undefined 的锁比抛出来更糟（它会把下一轮挡在门外）
+    expect(w.calls, '取锁/释放都必须在碰文件系统之前拒掉缺 pid 的调用').toEqual([])
+    // 显式传 pid 仍照常工作（回归护栏：改判据不能把合法调用一起拒了）
+    expect(acquire(fsView(w, 'A'))).toBe(true)
+    expect(w.dir.get(LOCK)?.content).toContain(`pid=${PID}`)
+  })
+
+  it('判定核不读环境：模块代码里没有进程引用、也没有 fs 导入', () => {
+    const MOD = readFileSync(
+      new URL('../../e2e/helpers/nightly-orchestration.mjs', import.meta.url), 'utf8',
+    )
+    // 只判**代码**：注释里提一句"壳的 process.exit"是讲清分工，不是环境读取（不剥注释的话，
+    // 这条断言会把后人写文档的动作也判成红，那种红没人会去修，只会被人加例外）。
+    const code = MOD.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+    expect(code, '环境值（pid）只能由壳读并显式传进来：判据核读了进程环境就没人能在测试里复现它')
+      .not.toMatch(/process\./)
+    expect(code, 'fs 是注入进来的依赖（`{ fs, … }`），模块自己 import 就等于把 IO 焊回判据核')
+      .not.toMatch(/node:fs/)
+  })
 })
 
 describe('壳的前置顺序与收尾（scripts/e2e_nightly.mjs）', () => {
@@ -308,13 +342,48 @@ describe('壳的前置顺序与收尾（scripts/e2e_nightly.mjs）', () => {
     expect(probe, 'pytest 探针必须先于 unit，否则解释器坏掉时那条 unit 红会被 SKIPPED 吞掉').toBeLessThan(unit)
   })
 
-  it('锁不再归 precheck 管（由 acquireLock 独占获取），产物目录只在真跑时建', () => {
+  it('锁不再归 precheck 管（由 acquireLock 独占获取）', () => {
     expect(body, 'precheck 只做端口/脏门：碰锁就会与 acquireLock 两处判据漂移').not.toMatch(/LOCK/)
-    expect(SRC).toMatch(/if \(!DRY\) fs\.mkdirSync\(outDir/)
+  })
+
+  // ↓ 三轮小项 ②：旧壳在**前置门之前**就 mkdirSync(outDir)，于是被端口/脏门/锁挡掉的轮次也在
+  //   tasks/e2e-nightly/ 下留一个空目录 —— 与当初否掉「--dry-run 也建目录」用的是同一条理由。
+  //   scratch 树实跑又往前推一步：连「取锁后立刻建」也还会给「解释器门没过」那轮留空目录，
+  //   所以判据收到「目录只能由首次落盘建出来」这一条（看到目录 = 真跑过至少一档）。
+  it('轮次目录只由首次落盘建出来：被门禁挡掉的轮次什么都不留', () => {
+    const acquire = SRC.indexOf('lockHeld = acquireLock(')
+    expect(acquire).toBeGreaterThan(-1)
+    const mkdirs = [...SRC.matchAll(/fs\.mkdirSync\(outDir/g)].map((m) => m.index)
+    expect(mkdirs, '只许有一处建轮次目录，且必须住在 logStage 里跟着首次写盘走').toHaveLength(1)
+    const fnStart = SRC.indexOf('function logStage(')
+    expect(mkdirs[0], '建 outDir 的那一句要在 logStage 体内').toBeGreaterThan(fnStart)
+    expect(mkdirs[0]).toBeLessThan(SRC.indexOf('\n}', fnStart))
+    expect(mkdirs[0], '取锁之前建 outDir ⇒ SKIPPED 轮留下空目录，读的人以为跑过一轮').toBeGreaterThan(acquire)
+    expect(SRC, '按需建目录时给 recursive，运行中途目录被外部清掉也不至于把日志整段丢了')
+      .toMatch(/fs\.mkdirSync\(outDir, \{ recursive: true \}\)/)
+    expect(
+      SRC.slice(SRC.indexOf('let skip = DRY'), acquire),
+      'precheck 与取锁这两步之间不许有轮次级落盘动作',
+    ).not.toMatch(/outDir/)
+    // 反向门（同样是 scratch 树实跑踩到的）：锁就住在 tasks/e2e-nightly/ 里，父目录不存在时 `wx` 写锁
+    // 直接抛 ENOENT —— 崩在前置门之前，比留个空目录糟得多，所以父目录仍要在取锁前建好。
+    const rootMkdir = SRC.indexOf('fs.mkdirSync(OUT_ROOT')
+    expect(rootMkdir, '取锁前必须建出放锁的父目录，否则门禁之前就崩').toBeLessThan(acquire)
+    expect(SRC.slice(Math.max(0, rootMkdir - 30), rootMkdir), '父目录也只给真跑建（--dry-run 什么都不动）')
+      .toMatch(/if \(!DRY\)/)
+  })
+
+  it('壳把 pid 显式传给两个锁函数（模块不再自己兜底）', () => {
+    expect(SRC, '取锁不传 pid ⇒ 模块抛（这是要的），所以壳必须自己读进程再传').toMatch(
+      /acquireLock\(\{ fs, lockPath: LOCK, pid: process\.pid \}\)/,
+    )
+    expect(SRC, '释放不传 pid ⇒ finally 抛在收尾，比不释放更难查').toMatch(
+      /if \(lockHeld\) releaseLock\(\{ fs, lockPath: LOCK, pid: process\.pid \}\)/,
+    )
   })
 
   it('finally 走 releaseLock（验属主），不再直接 rmSync', () => {
-    expect(SRC, '释放必须交给验 pid 的 releaseLock').toMatch(/if \(lockHeld\) releaseLock\(\{ fs, lockPath: LOCK \}\)/)
+    expect(SRC, '释放必须交给验 pid 的 releaseLock').toMatch(/if \(lockHeld\) releaseLock\(/)
     expect(SRC, '直接 rmSync(LOCK) 会把正在跑的那轮现场清掉').not.toMatch(/lockHeld\) fs\.rmSync/)
   })
 
@@ -322,10 +391,31 @@ describe('壳的前置顺序与收尾（scripts/e2e_nightly.mjs）', () => {
     expect(SRC).toMatch(/hardCount: hard\.length/)
   })
 
-  it('unit 档的输出也进同一份 run.log —— 只因 unit 红的轮次要事后归因', () => {
+  // ↓ 三轮主项 ①：三档全文**各档跑完立刻追加**。缺陷 ④ 的修法（把 unit 段也写进 run.log）只在
+  //   「脚本能跑到最后一步」时成立，而 lessons 2026-10-13/14 记的失败形状恰恰是**崩在池档中途**
+  //   （挂死 / vite preview 退出后整片拒连）—— 攒到 T3 之后一次 writeFileSync，三档全随进程没了，
+  //   等于第 ④ 条白修。下面钉的是「unit 段在 T3 开跑之前就已落盘」这个次序，一次写回旧形状就红。
+  it('unit 档的输出进同一份 run.log，且三段是各档跑完立刻追加（不是 T3 之后一次写）', () => {
     expect(SRC, 'run.log 只留 T1/T3 ⇒ 末尾一句 FAILED 没人知道是 unit 报的').toMatch(/unit\.output/)
-    const log = SRC.slice(SRC.indexOf("path.join(outDir, 'run.log')"), SRC.indexOf('if (DRY) {'))
-    expect(log).toMatch(/unit\.status/)
+    const unitRun = SRC.indexOf("run('npm run test:unit')")
+    const t1Run = SRC.indexOf('run(`python manage.py test')
+    const t3Run = SRC.indexOf('run(`node scripts/e2e_pool.mjs')
+    expect([unitRun, t1Run, t3Run].every((i) => i > -1), '三档的 run() 调用点都要在壳里找得到').toBe(true)
+    const calls = [...SRC.matchAll(/^ {4,}logStage\(/gm)].map((m) => m.index)
+    expect(calls, '三档各一次落盘调用（一次 writeFileSync 写完三段 = 崩在中途时三档全丢）').toHaveLength(3)
+    expect(calls[0]).toBeGreaterThan(unitRun)
+    expect(calls[0], 'unit 段必须在 T1 开跑之前就落盘').toBeLessThan(t1Run)
+    expect(calls[1]).toBeGreaterThan(t1Run)
+    expect(calls[1], 'T1 段必须在 T3（池）开跑之前就落盘').toBeLessThan(t3Run)
+    expect(calls[2]).toBeGreaterThan(t3Run)
+    // 每段写的必须是**自己那一档**的 status/output，抄错档等于伪造归因
+    for (const [i, key] of ['unit', 't1', 't3'].entries()) {
+      expect(SRC.slice(calls[i], calls[i] + 160), `${key} 段落盘的是自己的退出码与全文`)
+        .toMatch(new RegExp(`${key}\\.status,\\s*${key}\\.output`))
+    }
+    expect(SRC, '追加写（appendFileSync），不是覆盖写；段头由首次落盘时建').toMatch(
+      /fs\.appendFileSync\(\s*runLogFile/,
+    )
   })
 
   it('末尾结论行 RESULT:：写完成果表之后、process.exit 之前打印', () => {
@@ -341,5 +431,12 @@ describe('壳的前置顺序与收尾（scripts/e2e_nightly.mjs）', () => {
     expect(SRC, '复盘既有产物同样没有四档退出码，结论行必须自带 REPORT-ONLY 标记')
       .toMatch(/printConclusion\('REPORT-ONLY'/)
     expect(reportOnly, '--report-only 里出现写盘就是在给时间序列掺假轮次').not.toMatch(/writeFileSync|mkdirSync/)
+  })
+
+  // ↓ 三轮小项 ⑤：崩池轮 gateBreaches() 直接返回 []，与「判过、零违反」同形。复盘产物时打印
+  //   `hard=0` 会被读成「没有硬门槛问题」，而它其实是「这一维压根没判」。缺档报 - 的规矩
+  //   （printConclusion 里 null ⇒ '-'）必须同样用在 hard 上。
+  it('复盘 VOID 产物时 hard 报 -（未判），不报 0（0 会被读成"零违反"）', () => {
+    expect(reportOnly, '崩池轮的 hard 必须是 null ⇒ 打印成 -，不是 0').toMatch(/isVoided\(rep\) \? null :/)
   })
 })

@@ -18,7 +18,11 @@
  *   unit/T1/T3 三个退出码 + VOID + 硬门槛全都要参与，缺一项就是假绿。
  * - 收尾**必须**打印一行 `RESULT: <verdict> · unit=… t1=… t3=… hard=…`（判绿取末尾结论行，不取 `$?`），
  *   且 unit/T1/T3 三档的全文都进同一份 run.log —— 只留 T1/T3 时，一条只因 unit 红的 FAILED 事后无从归因。
+ *   三档是**各档跑完立刻追加**（不是等 T3 结束一次写）：历史失败形状就是「崩在池档中途」
+ *   （lessons 2026-10-13/14），一次写等于三档随进程一起没了。
  * - 锁：`wx` 独占取，陈旧锁用 rename 原子回收（不 rm），释放前读回 token 验属主（releaseLock）。
+ *   pid 由本壳读进程后显式传（判据核不碰环境）。轮次目录只随**第一次真要写档**出现：被前置门
+ *   挡掉的轮次连目录都不留，留了就说明至少跑完了一档。
  * - CI=1 强制自起自收：reuseExistingServer=false 才不会复用上一轮遗留的旧包（假绿）。
  */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -71,6 +75,7 @@ const ALLOW_DIRTY = args.includes('--allow-dirty')
  * 「三处假绿的共同形状都是沉默的缺席」也指这个：档没跑、例没跑、结论没打，日志里都不会有一行说这件事）。
  *
  * 没跑的那一档打 `-` 而不是 0：0 会被读成「这一步过了」，而它其实一步都没走。
+ * `hard` 同理：崩池轮 gateBreaches() 直接返回 []（**没判**，不是判过且零违反），复盘时报 `-`。
  * 干跑与复盘必须带着自己的标记（DRY-RUN / REPORT-ONLY）出现，绝不能冒充一次真绿。
  *
  * @param {string} verdict @param {{unit?:number|null,t1?:number|null,t3?:number|null,hard?:number|null}} [st]
@@ -105,13 +110,17 @@ if (REPORT_ONLY) {
   )
   // VOID 判定必须走 isVoided：池的 merged.json 写的是 `verdict='VOID (infra)'`，只有旧串行产物写
   // `voidInfra`。原先只看 rep.voidInfra ⇒ 拿 merged.json 复盘一场崩池会打印「不判 DEGRADED」，
-  // 而 gateBreaches 对 VOID 轮直接返回空列表 —— 复盘通路自己造了一次假绿（1.0 复审 J13）。
+  // 而 gateBreaches 对 VOID 轮直接返回空列表 —— 复盘通路自己造了一次假绿（1.0 复审 J15）。
   if (isVoided(rep)) console.log(`判 VOID(infra)：连接级错误占 ${(rep.infraShare * 100).toFixed(1)}%，本轮指标不可信`)
   else console.log(b.length ? `判 DEGRADED：${b.map((x) => x.message).join('；')}` : '不判 DEGRADED')
   for (const [f, ms] of rep.top.slice(0, 5)) console.log(`  ${(ms / 1000).toFixed(0).padStart(5)}s  ${f}`)
-  // 复盘只复盘产物：四档退出码这一步压根没采，所以结论行报的是「产物的硬门槛」，并写明不判绿
-  printConclusion('REPORT-ONLY', { hard: b.filter((x) => x.hard).length },
-    '只复盘 merged.json，四档退出码未采 ⇒ 不判绿')
+  // 复盘只复盘产物：四档退出码这一步压根没采，所以结论行报的是「产物的硬门槛」，并写明不判绿。
+  // 崩池轮的 hard 报 null（→ `-`）而不是 0：gateBreaches 对 VOID 直接返回 []，那是「这一维没判」，
+  // 打成 0 会被下一双读日志的眼睛当成「复盘过、零硬门槛」。
+  printConclusion('REPORT-ONLY', { hard: isVoided(rep) ? null : b.filter((x) => x.hard).length },
+    isVoided(rep)
+      ? '只复盘 merged.json，四档退出码未采、崩池轮不判硬门槛 ⇒ hard=- 且都不判绿'
+      : '只复盘 merged.json，四档退出码未采 ⇒ 不判绿')
   process.exit(0)
 }
 
@@ -149,7 +158,7 @@ function portsBusy() {
  * 前置门只做**端口 / 脏门**两件事。
  *
  * 锁不在这里判：原先这里 `existsSync(LOCK)` → 主流程再 `writeFileSync(LOCK)`，两步之间第二个会话
- * 也能判定「没锁」，于是两轮全量同时开跑（1.0 复审 G2）。锁改由 acquireLock() 用 `wx` 独占创建，
+ * 也能判定「没锁」，于是两轮全量同时开跑（1.0 复审 J13）。锁改由 acquireLock() 用 `wx` 独占创建，
  * 陈旧判定（>4h 才回收）也住在同一个函数里 —— 判据只有一份。
  * 解释器（pytest）探针也不在这里：它要在取锁之后、跑 unit 之前判，好把 SKIPPED 与 unit 红分开。
  */
@@ -259,16 +268,41 @@ const outDir = path.join(OUT_ROOT, stamp)
 const jsonFile = path.join(outDir, 'results.json')      // 旧产物名，仅供 --report-only 读历史
 const mergedFile = path.join(outDir, 'merged.json')     // slot 池的合并统计
 
-// DRY 连产物目录都不建：只打印计划的语义包含「不落盘」，否则每次 --dry-run 都在
-// tasks/e2e-nightly/ 下留一个空轮次目录，读的人以为跑过一轮。
-if (!DRY) fs.mkdirSync(outDir, { recursive: true })
+// 锁文件本身住在 tasks/e2e-nightly/ 里，所以**放锁的父目录**必须在取锁前存在（真跑才建 —— --dry-run
+// 什么都不动），否则 `writeFileSync(LOCK, 'wx')` 会以 ENOENT 崩在前置门之前（scratch 树实测到的形状）。
+if (!DRY) fs.mkdirSync(OUT_ROOT, { recursive: true })
+// 这里建的只是放锁的父目录：**轮次目录** outDir 更晚 —— 交给 logStage() 在**第一次真要写档**时建。
+// 为什么不在这里建（GATE-2 三轮小项）：旧壳先 `mkdirSync(outDir)` 再走端口/脏门/锁，于是每轮被前置门
+// 挡掉的 SKIPPED 都在 tasks/e2e-nightly/ 下留一个空目录；连「取锁后再建」也还会为「解释器门没过」那轮
+// 留空目录（scratch 树实跑实测到）。目录只在有内容可写时出现 ⇒ 读的人看到目录就知道真跑过一档。
 // DRY 只打印计划、什么都不跑，前置门（防的是「真跑时抢别人的端口/工作区」）无意义。
 let skip = DRY ? null : precheck()
 let lockHeld = false
 if (!skip && !DRY) {
   // 独占取锁（flag:'wx'）：拿不到就是别的会话在跑，判跳过而不是抢它的现场。
-  lockHeld = acquireLock({ fs, lockPath: LOCK })
+  // pid 由壳读进程再显式传：判定核不碰环境（缺参模块会抛，见 nightly-orchestration.mjs 的 requirePid）。
+  lockHeld = acquireLock({ fs, lockPath: LOCK, pid: process.pid })
   if (!lockHeld) skip = `锁 ${path.relative(ROOT, LOCK)} 已被占用 —— 已有轮次在跑（超 4h 的陈旧锁才会被回收）`
+}
+const runLogFile = path.join(outDir, 'run.log')
+let runLogStarted = false
+/**
+ * 一档跑完**立刻**把全文追加进同一份 run.log（段头：unit → T3 顺序固定，段体不截断）。
+ *
+ * 为什么不攒到 T3 之后一次写（GATE-2 三轮主项）：这条通路要治的是「一轮红只在某个档、事后得能归因」，
+ * 而历史失败形状恰恰是**崩在池档中途**（lessons 2026-10-13/14：挂死、vite preview 中途退出后整片拒连）。
+ * 一次写等于把已跑完的 unit/T1 全文押在「进程能活到最后」上 —— 崩了就连同归因一起没了，第 ④ 条白修。
+ * 顺带：无人值守时 `tail` 抓到的也是最新一档，不用等整轮结束才知道跑到哪儿。
+ */
+function logStage(title, status, output) {
+  if (DRY) return
+  if (!runLogStarted) {
+    fs.mkdirSync(outDir, { recursive: true }) // 轮次目录按需建（被门禁挡掉的轮次根本走不到这一步）
+    fs.writeFileSync(runLogFile, `===== 夜跑轮次 ${stamp}（三档全文按 unit → T1 → T3 顺序追加）=====\n`)
+    runLogStarted = true
+    console.log(`日志: ${path.relative(ROOT, runLogFile)}`)
+  }
+  fs.appendFileSync(runLogFile, `===== ${title}（exit=${status}）=====\n${output}\n`)
 }
 const series = []
 // 四档退出码 + 硬门槛条数，只为末尾那行 RESULT: 存在（缺档留 null ⇒ 打印成 `-`）。
@@ -288,26 +322,21 @@ if (skip) {
     } else {
       const unit = run('npm run test:unit')
       stages.unit = unit.status
+      logStage('npm run test:unit', unit.status, unit.output)
       const labels = backendLabels()
       const t1 = run(`python manage.py test ${labels.join(' ')}`, { PYTHONIOENCODING: 'utf-8' }, ROOT)
       stages.t1 = t1.status
+      logStage('python manage.py test', t1.status, t1.output)
       // T3 走 slot 池：1 进程 = 1 worker = 1 slot，每 slot 独立库副本 + 独立 data_dir + 独立端口对。
       // CI / 端口 / slot 目录等全部由池注入，不在这里拼。
       const t3 = run(`node scripts/e2e_pool.mjs --slots=${SLOTS}`, { LQDP_E2E_OUTDIR: outDir }, ROOT)
       stages.t3 = t3.status
+      logStage('npx playwright test', t3.status, t3.output)
       // 无头作业必须自己留下可归因的现场：webServer 的 stdout/stderr 只在进程内，
       // 不落盘就永远不知道「30 分钟处大面积连不上」是谁把服务杀了（2026-10-13 首跑的教训）。
       // **unit 也要落盘**（GATE-2 复审缺陷 ④）：旧壳只写 T1/T3 两段，于是"只因 unit 红"的轮次
-      // 留下一句 FAILED 和一份没有 unit 的日志，事后完全无法归因。三段都写全文，不截断。
-      if (!DRY) {
-        fs.writeFileSync(
-          path.join(outDir, 'run.log'),
-          `===== npm run test:unit（exit=${unit.status}）=====\n${unit.output}\n` +
-            `===== python manage.py test（exit=${t1.status}）=====\n${t1.output}\n` +
-            `===== npx playwright test（exit=${t3.status}）=====\n${t3.output}\n`,
-        )
-        console.log(`日志: ${path.relative(ROOT, path.join(outDir, 'run.log'))}`)
-      }
+      // 留下一句 FAILED 和一份没有 unit 的日志，事后完全无法归因。三段都写全文，不截断，
+      // 且各档跑完就追加（见 logStage）—— 崩在池档中途时前两档已经在盘上。
       if (DRY) {
         series.push({ date: today, result: 'DRY-RUN', breaches: [] })
       } else if (!fs.existsSync(mergedFile)) {
@@ -372,7 +401,7 @@ if (skip) {
     // 只摘**此刻仍属于本轮**的那把锁（GATE-2 复审缺陷 ①的另一半）：`lockHeld` 只证明"我拿到过"，
     // 不证明"现在还是我的"——超过 4h 的轮次会被下一轮按陈旧锁回收，那时 rmSync 摘的是别人的现场。
     // DRY 与被别人占用的轮次连 lockHeld 都是 false，一步都不碰。
-    if (lockHeld) releaseLock({ fs, lockPath: LOCK })
+    if (lockHeld) releaseLock({ fs, lockPath: LOCK, pid: process.pid })
   }
 }
 
