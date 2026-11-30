@@ -323,11 +323,17 @@ export function skipKeyOf(file, title) {
  *  - 顶层必须是数组，每条必须是对象；
  *  - `file`/`title` 必须是非空字符串 —— 旧实现缺字段时会拼出 `undefined::undefined`，
  *    那条豁免永远对不上却看不出来（健康轮被对账判成未登记 skip ⇒ 退 1）；
- *  - 条目内禁止通配/方括号字符 `*`、`?`、`[`（单独的 `]` 没有 glob 含义，放过）：对账是**精确**匹配，登记 `analysis/*` 一条都匹配不上，
- *    只会给人一种「整目录已豁免」的假安全感。代价要说清：标题里带字面方括号的用例将来若要登记豁免，
- *    得先把方括号去掉 —— 现量 3 条（`grep -rn "test('" frontend/e2e --include=*.spec.ts | grep -c "\["`，
- *    都在 `duplicate-keep.spec.ts` 的 `[B3A-…]`），本轮 `renderer-memory` 那条 `[${PROBE_KEY}]` 就是这么收掉的
- *    （它同时还是「env 进标题 ⇒ 台账键不稳定」那只坑）。
+ *  - **两个字段禁的字符不同**（2026-11-30 收尾 item6 拍板）：
+ *      · `file` 禁 `*`、`?`、`[` —— 它是路径位，`[abc]` 是货真价实的 glob 字符类，
+ *        写在台账里就是在暗示「整目录/整族已豁免」，而对账永远匹配不上，那是假安全感；
+ *      · `title` 只禁 `*`、`?`，**字面 `[` 放行**。理由：对账的唯一动作是 `allowedKeys.has(`${file}::${title}`)`
+ *        （见 skipRegistryReport），纯 `Set.has` 在整串字面上比，没有任何一处把台账键当模式展开 ⇒
+ *        标题里的 `[` 既不会匹配第二条用例，也不会让豁免失效，禁它只剩摩擦：本仓有 3 条既有标题带
+ *        `[B3A-…]` 标记（现量命令 `grep -rn "test('" frontend/e2e --include=*.spec.ts | grep -c "\["` = 3，
+ *        都在 `frontend/e2e/data/duplicate-keep.spec.ts:254/330/361`），禁了就永远登记不了永久 skip。
+ *    标题真正的坑不是方括号而是**运行期插值**（`${}` 让台账键跟着 env 变）—— 那条仍由
+ *    `renderer-memory` 的静态标题 + `e2ePoolSkipRegistry.spec.ts` 的标题实参扫描钉着（收尾 item4）。
+ *    单独的 `]` 两个字段都放过（没有 glob 起始就没有字符类）。
  *
  * **调用时机**：编排器必须在 plan 阶段（起 slot 之前）调用它。跑完 11–25min 才在 `merged.json`
  * 写盘前抛的话，整轮证据被丢弃、`latest/` 留着上一轮，夜跑只能报「无 merged.json 产物」这种误导性理由。
@@ -347,7 +353,9 @@ export function validateSkipRegistry(raw) {
       if (typeof v !== 'string' || !v.trim()) {
         throw new Error(`expected-skips.json 第 ${i} 条的 ${field} 不是非空字符串（缺字段会拼出 undefined::… 这类永远匹配不上的键）`)
       }
-      if (/\*|\?|\[/.test(v)) {
+      // file 连 `[` 一起禁、title 只禁 `*`/`?` —— 判据差异的完整理由见上面的 docblock（item6）。
+      const banned = field === 'file' ? /[*?[]/ : /[*?]/
+      if (banned.test(v)) {
         throw new Error(`expected-skips.json 第 ${i} 条的 ${field} 含通配/方括号字符（${v}）⇒ 对账是精确 file::title 匹配，通配条目一条都豁免不了`)
       }
     }
@@ -363,7 +371,10 @@ export function validateSkipRegistry(raw) {
  *  - 计数单位是**测试**：一条用例命中两个业务 project（@p0 又 @p1）留两条同键条目 —— 与
  *    Playwright 自己的 `stats.skipped` 同单位（实测轮 013950-61200：收集 21 == stats.skipped 21）；
  *  - 纯 setup project 整条被 skip 时不进台账（`--only-slot`/崩池那种没跑上的不算业务台账），
- *    这一条会造成 collected < stats.skipped ⇒ 编排器把差值当 `drift` 打建议行，让漂移看得见。
+ *    这一条会造成 collected < stats.skipped ⇒ 全量轮由 skipRegistryReport 的 `floor` 直接判硬失败
+ *    （收尾 item1 的复核前提：`grep -c "test.skip\|test.fixme" frontend/e2e/fixtures/auth.setup.ts` = 0
+ *    ⇒ 全量轮合法的 collected − stats.skipped 就是 0），
+ *    收窄轮才只打 drift 建议行。
  *
  * @param {any} json 运行期 JSON reporter 产物
  * @returns {Array<{file: string, title: string}>}
@@ -384,12 +395,21 @@ export function collectedSkips(json) {
 }
 
 /**
- * skip 对账的判据（纯函数，2026-11-30 复核 F4）：把「本轮实际 skip 的条目」与「台账键集合」两头对齐，
- * 三个方向都报出来：
+ * skip 对账的判据（纯函数，2026-11-30 复核 F4 + 收尾 item1）：把「本轮实际 skip 的条目」与「台账键集合」
+ * 两头对齐，四个方向都报出来：
  *  - `unexplained` 未登记的 skip（**硬失败**：新增静默跳过必须显式登记）；
  *  - `unused` 登记了但本轮没 skip（**建议行**：台账陈旧，不是本轮的问题。复跑真实轮 013950-61200
  *    恰好剩 1 条 `data/file-list-sort-filter.spec.ts::@p2 表头筛选-产品下拉…`，那一轮它没 skip）；
- *  - `drift` = 收集条数 − `statsSkipped`（**建议行**：台账口径与 reporter 分桶漂移；不给 statsSkipped 时为 null）。
+ *  - `drift` = 收集条数 − `statsSkipped`（观测值；不给 `statsSkipped` 时为 null）；
+ *  - `floor` 口径**硬下限**（非 null 即**硬失败**）：只对全量轮判，专治「reporter 形状变了 ⇒
+ *    `collectedSkips` 一条都收不到」这只 fail-open 洞。那一刻 `unexplained` 是空数组、
+ *    `unused` 只是建议 ⇒ 整条 skip 对账静默通过，健康轮与瞎掉轮长得一模一样。
+ *    三条触发条件（前提「全量轮合法 drift = 0」的可复现命令见 collectedSkips 的头注）：
+ *      ① `fullRun` 但 `statsSkipped` 不是有限数字（没有基准 = 无从校验，fail-closed）；
+ *      ② `statsSkipped > 0` 而收集到 0 条（形状变化的典型形状，`unexplained` 恒空）；
+ *      ③ 其余任何 `收集 ≠ stats.skipped` 的全量轮（差值进理由文字）。
+ *    收窄轮（`--only-slot` / `--files=`）不判 floor —— 那些桶压根没跑，两边**不同基数**，不可比不等于失败；
+ *    壳必须显式打「本轮未对账」，不许拿 floor=null 冒充对账通过。
  *
  * 匹配是**精确** `file::title`，没有前缀/通配的第二种解释（复核验证过：把对账写成 `startsWith`
  * 也能过当时的整套单测 ⇒ 由 `e2ePoolSkipRegistry.spec.ts` 用前缀条目与通配条目两条钉死）。
@@ -397,10 +417,11 @@ export function collectedSkips(json) {
  *
  * @param {Array<{file: string, title: string}>} reportedSkips 各 slot 收集的 skip（= merged.skips）
  * @param {Set<string>} allowedKeys `validateSkipRegistry` 的产物
- * @param {{statsSkipped?: number}} [opts] Playwright 自己分桶的 skipped 总数（观测用）
- * @returns {{unexplained: string[], unused: string[], drift: number | null}}
+ * @param {{statsSkipped?: number, fullRun?: boolean}} [opts] `statsSkipped` = Playwright 自己分桶的 skipped
+ *   总数（drift 与 floor 的公共基准）；`fullRun` = 本轮是否全量轮，**缺省按全量算**（漏传落在严的一边）
+ * @returns {{unexplained: string[], unused: string[], drift: number | null, floor: string | null}}
  */
-export function skipRegistryReport(reportedSkips, allowedKeys, { statsSkipped } = {}) {
+export function skipRegistryReport(reportedSkips, allowedKeys, { statsSkipped, fullRun = true } = {}) {
   const allowed = allowedKeys ?? new Set()
   const seen = new Set()
   const unexplained = new Set()
@@ -411,11 +432,29 @@ export function skipRegistryReport(reportedSkips, allowedKeys, { statsSkipped } 
     seen.add(k)
     if (!allowed.has(k)) unexplained.add(k)
   }
+  const drift = statsSkipped == null ? null : collected - statsSkipped
   return {
     unexplained: [...unexplained].sort(),
     unused: [...allowed].filter((k) => !seen.has(k)).sort(),
-    drift: statsSkipped == null ? null : collected - statsSkipped,
+    drift,
+    floor: fullRun ? skipFloorReason(collected, statsSkipped, drift) : null,
   }
+}
+
+/** 全量轮的口径下限理由；可对账 ⇒ null。收窄轮不调用（基数不同，见 skipRegistryReport 的 docblock）。 */
+function skipFloorReason(collected, statsSkipped, drift) {
+  if (!Number.isFinite(statsSkipped)) {
+    return '全量轮没给出 stats.skipped 基准 ⇒ 台账收集数无从校验（忘传参不等于关掉口径下限），按硬失败处理（fail-closed）'
+  }
+  if (collected === 0 && statsSkipped > 0) {
+    return `Playwright 分桶报 ${statsSkipped} 条 skip 而台账收集到 0 条 ⇒ reporter 形状变了 / collectedSkips 口径失效：`
+      + '此刻 unexplained 恒空，白名单外的 skip 可以整批隐形，按硬失败处理（不再是建议行）'
+  }
+  if (drift !== 0) {
+    return `全量轮台账收集 ${collected} 条 ≠ Playwright stats.skipped ${statsSkipped} 条（差 ${drift}）`
+      + ' ⇒ 对账基数与 reporter 分桶脱节，未登记 skip 可能整批看不见，按硬失败处理'
+  }
+  return null
 }
 
 /**
@@ -445,8 +484,10 @@ export function mergeRunStats(reports) {
 }
 
 /**
- * 池的退化闸口。只有全量轮（调用方没给文件表）才套退化阈值；
+ * 池的退化闸口。只有全量轮（调用方没给文件表 **且** 没 `--only-slot`）才套退化阈值；
  * affected 的模块子集用 specs/效率阈值会必然误报。
+ * 同一个 `fullRun` 也喂给 skipRegistryReport 的口径下限（收尾 item2）：「本轮是不是全量」
+ * 在壳里只许有一份判据，两处各写一遍迟早漂。
  */
 export function poolGateOutcome(rep, slots, { fullRun }) {
   if (!fullRun || isVoided(rep)) {
@@ -462,23 +503,25 @@ export function poolGateOutcome(rep, slots, { fullRun }) {
  * 池的退出码决策。抽成纯函数是为了能被 T2 钉住 —— 决策链原来只活在
  * `scripts/e2e_pool.mjs` 的 IO 壳里，顺序把判据关掉（复跑绿遮蔽硬门槛）没人发现。
  *
- * 优先级：崩池(3) > 复跑判出真红(1) > 硬门槛(1) > 未解释的 slot 退出码 / 白名单外 skip(1)
+ * 优先级：崩池(3) > 复跑判出真红(1) > 硬门槛(1) > 未解释的 slot 退出码 / 白名单外 skip / skip 口径下限(1)
  *        > 执行数 < 计划数(1) > 复跑只判出抖动(0) > 原始信号。
  * 硬门槛排在「抖动放行」**之前**：红文件复跑转绿只能解释 unexpected 那部分，
  * 解释不了墙钟 / 用例数 / flake 累计超标（`flakeTotal` 本来就含 `loadFlakes`）。
  * GATE-1（2026-11-30）：复跑绿同样解释不了「非零退出但没有红文件佐证」的 slot、
  * 白名单外的 skip、以及 specs 少于 --list 计划数（listPlan）的截断轮 —— 三条都拦在放行之前。
+ * 收尾 item1：`skipFloor`（`skipRegistryReport().floor`，理由字符串或 null）同档排在抖动放行之前 ——
+ * 台账一条 skip 都没收集到时 `unexplainedSkips` 是 0，只靠它拦不住「对账本身瞎掉」的轮子。
  * 计划数**不是 stats.expected**：那是按结局分桶的通过数，红/skip 只会把它压到执行数之下，
  * 拿它对账这条 arm 恒绿（见 listPlan 的头注，实测轮 013950-61200：649 计划 vs 630 通过）。
  */
 export function poolExitCode({
   verdict, recheck, gate, codes = [], unexpected = 0,
-  unexplainedCodes = [], plannedSpecs, executedSpecs, unexplainedSkips = 0,
+  unexplainedCodes = [], plannedSpecs, executedSpecs, unexplainedSkips = 0, skipFloor = null,
 }) {
   if (verdict !== 'MEASURED') return 3
   if (recheck?.countsBlock) return 1
   if (gate?.exitCode) return 1
-  if (unexplainedCodes.length || unexplainedSkips > 0) return 1
+  if (unexplainedCodes.length || unexplainedSkips > 0 || skipFloor) return 1
   if (plannedSpecs != null && executedSpecs != null && executedSpecs < plannedSpecs) return 1
   if (recheck) return 0
   return codes.some((c) => c !== 0) ? 1 : (unexpected > 0 ? 1 : 0)

@@ -491,7 +491,9 @@ async function main() {
   //    statsOf 同单位）；少于它的执行数即整轮不可信。stats.expected 只是结局分桶的通过数，
   //    这里继续只作观测（merged.stats），不再充当计划源。
   // ③ skip 必须落在 expected-skips.json 台账内（精确 file::title，新增必须显式登记；台账本身在 plan
-  //    阶段就已读取并校验 ⇒ 这里拿到的 allowedSkips 一定是可用键集合，见 readSkipRegistry）。
+  //    阶段就已读取并校验 ⇒ 这里拿到的 allowedSkips 一定是可用键集合，见 readSkipRegistry）；
+  // ④ 全量轮的台账**收集数**必须与 Playwright 自己分桶的 stats.skipped 相等，否则整条对账是瞎的
+  //    （收集 0 条时 unexplained 恒空 ⇒ 白名单外 skip 可以整批隐形）⇒ pool-core 的 floor 直接拦。
   const explainedFiles = new Set(recheck?.loadFlakes ?? [])
   const unexplainedCodes = codes.flatMap((code, i) => {
     if (code === 0) return []
@@ -500,9 +502,14 @@ async function main() {
     return [code]
   })
   const executedSpecs = merged.specs
-  // skip 对账（F4）：判据在 pool-core.skipRegistryReport，这里只接线。基准取 merged.skips ——
+  // 「本轮是不是全量轮」只有一份判据（收尾 item2）：--files= 与 --only-slot 都算收窄，
+  // 分桶门禁与 skip 口径下限共用同一个布尔，各写一遍迟早漂。
+  const fullRun = FILES.length === 0 && only === null
+  // skip 对账（F4 + 收尾 item1）：判据在 pool-core.skipRegistryReport，这里只接线。基准取 merged.skips ——
   // mergeRunStats 汇总的正是各 slot 的 skips，与旧的 reports.flatMap 同一份数据，不留第二条通路。
-  const skipReport = skipRegistryReport(merged.skips, allowedSkips, { statsSkipped: merged.stats.skipped })
+  // 第三个实参两件都不能少：statsSkipped 是口径基准（删掉它 ⇒ drift 恒 null、floor 只会报「没基准」），
+  // fullRun 决定两边是否同基数（删掉它 ⇒ 默认按全量算，收窄轮会被误拦）。
+  const skipReport = skipRegistryReport(merged.skips, allowedSkips, { statsSkipped: merged.stats.skipped, fullRun })
   merged.files = reports.reduce((acc, r) => {
     for (const [f, ms] of Object.entries(r.files)) acc[f] = (acc[f] ?? 0) + ms
     return acc
@@ -517,7 +524,7 @@ async function main() {
   merged.plannedSpecs = plannedSpecs   // list 通路的计划数（对账基准，取证/趋势都读这个而不是 stats.expected）
   if (only !== null) merged.partial = true
   // `--only-slot` 只是分桶的 1/N 子集：所有 slot 的 spec 没都跑，阈值不适用
-  const gate = poolGateOutcome(merged, buckets.length, { fullRun: FILES.length === 0 && only === null })
+  const gate = poolGateOutcome(merged, buckets.length, { fullRun })
   merged.gate = { gated: gate.gated, hard: gate.hard, advisory: gate.advisory }
   const outDir = process.env.LQDP_E2E_OUTDIR || path.join(ROOT, 'tasks', 'e2e-pool', 'latest')
   fs.mkdirSync(outDir, { recursive: true })
@@ -551,13 +558,22 @@ async function main() {
     log(`未解释项：slot 退出码 ${unexplainedCodes.length} 个 · 白名单外 skip ${skipReport.unexplained.length} 条`
       + (skipReport.unexplained.length ? `（前 5 条：${skipReport.unexplained.slice(0, 5).join(' | ')}，需登记进 expected-skips.json）` : ''))
   }
-  // 台账陈旧与收集口径漂移都只作**建议行**：它们说明台账要维护，不是本轮不健康 ⇒ 不进 poolExitCode 的任何输入。
+  // 台账陈旧只作**建议行**（台账要维护，不是本轮不健康）⇒ 不进 poolExitCode 的任何输入。
   if (skipReport.unused.length) {
     log(`skip 台账陈旧（建议，不拦）：${skipReport.unused.length} 条登记的 skip 本轮没出现 ⇒ ${skipReport.unused.slice(0, 5).join(' | ')}`)
   }
-  if (skipReport.drift) {
+  // 收尾 item1：全量轮的「收集数 ≠ stats.skipped」从建议行升为**硬失败**（判据在 pool-core.skipRegistryReport）。
+  // 那一刻它压过下面的 drift 建议行：同一件事不能既报「不拦」又报「拦」。
+  if (skipReport.floor) {
+    log(`skip 台账口径下限（硬失败，拦退出码）：${skipReport.floor}`)
+  } else if (skipReport.drift) {
     log(`skip 收集与 Playwright 分桶不一致（建议，不拦）：收集 ${merged.skips.length} 条 vs stats.skipped ${merged.stats.skipped}`
       + ' ⇒ setup project 的 skip 不进台账（见 pool-core.collectedSkips 的排除）')
+  }
+  if (!fullRun) {
+    log(`skip 台账口径下限（收窄轮未对账，不代表对账通过）：--files=${FILES.length} 项 · --only-slot=${only}`
+      + ` ⇒ merged.skips 只覆盖本轮那几只桶（收集 ${merged.skips.length} 条 vs 分桶 ${merged.stats.skipped} 条，不同基数不可比）`
+      + '；台账内/外仍照常对账（白名单外的 skip 照旧拦）')
   }
   if (plannedSpecs != null && executedSpecs < plannedSpecs) {
     log(`截断：执行 ${executedSpecs} < list 计划 ${plannedSpecs}`
@@ -572,6 +588,7 @@ async function main() {
   return poolExitCode({
     verdict, recheck, gate, codes, unexpected: merged.stats.unexpected,
     unexplainedCodes, plannedSpecs, executedSpecs, unexplainedSkips: skipReport.unexplained.length,
+    skipFloor: skipReport.floor,
   })
 }
 

@@ -42,7 +42,13 @@ export interface SlotReport {
   passMs?: number
   wallMs?: number
   stats?: SlotStats
-  /** spec 条目即用例：file::title 是 expected-skips.json 的登记键 */
+  /**
+   * 本轮收集到的 skip 条目，**计数单位是测试（test），不是 spec**：同一条用例命中两个业务 project
+   * （@p0 又 @p1）就是两条同键条目 —— 与 Playwright 自己的 `stats.skipped` 同单位
+   * （实测轮 013950-61200：收集 21 == stats.skipped 21；`e2ePoolSkipRegistry.spec.ts` 的双 project 夹具
+   * 钉的是「1 条 spec 条目 ⇒ 2 条 skip」）。键的**形状**才是 `file::title`（expected-skips.json 的登记键），
+   * 单位与键形状是两件事（收尾 item5 订正的就是这句话）。
+   */
   skips?: SkipEntry[]
   /** tests 全部 projectId === 'setup' 的 spec 条目数（观测字段；计划数已改走 listPlan，不再拿它扣减） */
   setupSpecs?: number
@@ -198,8 +204,10 @@ export declare function planGuard(input: PlanGuardInput): string | null
 export declare function skipKeyOf(file: string, title: string): string
 
 /**
- * expected-skips.json 的形状契约（GATE-1 F1/F4b），返回精确匹配用的键集合。
- * 顶层非数组、条目非对象、`file`/`title` 不是非空字符串、条目含 `*`/`?`/`[` ⇒ 当场抛。
+ * expected-skips.json 的形状契约（GATE-1 F1/F4b + 收尾 item6），返回精确匹配用的键集合。
+ * 顶层非数组、条目非对象、`file`/`title` 不是非空字符串 ⇒ 当场抛。
+ * 通配字符按字段分两档：**`file` 禁 `*`/`?`/`[`，`title` 只禁 `*`/`?`**（对账是 `Set.has` 在整串字面上比，
+ * 标题里的 `[` 冒充不了模式；本仓 3 条既有标题带 `[B3A-…]`，禁了就登记不了）。理由全文在 `pool-core.mjs`。
  * 编排器**必须在 plan 阶段（起 slot 之前）**调用：坏台账跑完 11–25min 才抛的话，整轮证据被丢、
  * `latest/merged.json` 留着上一轮，夜跑只会报「无 merged.json 产物」那种误导性理由。
  */
@@ -207,8 +215,9 @@ export declare function validateSkipRegistry(raw: unknown): Set<string>
 
 /**
  * 从**已解析**的运行期 Playwright JSON 折叠 skip 条目（GATE-1 F4c）。
- * 与 `statsOf` 同口径（只认非 setup project 的测试），且条数与 Playwright `stats.skipped` 同单位
- * （实测轮 013950-61200：21 == 21）；纯 setup 条目被 skip 时不进台账，代价是 collected < stats.skipped。
+ * 计数单位是**测试**（一条用例命中两个业务 project ⇒ 两条同键条目），与 Playwright `stats.skipped` 同单位
+ * （实测轮 013950-61200：21 == 21）。纯 setup 条目被 skip 时不进台账，代价是全量轮的 collected < stats.skipped
+ * —— 那正是 `skipRegistryReport().floor` 要拦的形状（auth.setup 里没有 skip，合法漂移为 0）。
  */
 export declare function collectedSkips(json: unknown): SkipEntry[]
 
@@ -217,18 +226,24 @@ export interface SkipRegistryReportResult {
   unexplained: string[]
   /** 登记了但本轮没 skip 的键（台账陈旧）⇒ 只打建议行 */
   unused: string[]
-  /** 收集条数 − `statsSkipped`（口径漂移）；没给 `statsSkipped` 时为 null ⇒ 只打建议行 */
+  /** 收集条数 − `statsSkipped`（口径漂移观测值）；没给 `statsSkipped` 时为 null */
   drift: number | null
+  /**
+   * 口径**硬下限**的失败理由（null = 可对账）⇒ 非空即拦退出码（收尾 item1）。
+   * 只在全量轮判：`statsSkipped` 缺基准、收集 0 而分桶 >0、或两边不等。
+   * 收窄轮恒 null（不同基数不可比），壳必须另行打「本轮未对账」，不许拿 null 冒充通过。
+   */
+  floor: string | null
 }
 
 /**
- * skip 对账判据（GATE-1 F4）：**精确** `file::title` 匹配，无前缀/通配语义，
- * unexplained 与 unused 两个方向都报出来。
+ * skip 对账判据（GATE-1 F4 + 收尾 item1）：**精确** `file::title` 匹配，无前缀/通配语义，
+ * unexplained / unused / drift / floor 四个方向都报出来（软硬不同，见各字段）。
  */
 export declare function skipRegistryReport(
   reportedSkips: readonly SkipEntry[] | null | undefined,
   allowedKeys: ReadonlySet<string> | null | undefined,
-  opts?: { statsSkipped?: number | null },
+  opts?: { statsSkipped?: number | null; fullRun?: boolean },
 ): SkipRegistryReportResult
 
 export interface ParsedArgs {
@@ -300,7 +315,13 @@ export interface PoolExitInput {
   executedSpecs?: number | null
   /** 不在 expected-skips.json 台账内的 skip **键数**（= `skipRegistryReport().unexplained.length`，同键已去重） */
   unexplainedSkips?: number
+  /**
+   * skip 口径**硬下限**的失败理由（= `skipRegistryReport().floor`，null = 可对账）。
+   * 非空即拦（收尾 item1）：`unexplainedSkips` 在「reporter 形状变了、一条 skip 都没收集到」时是 0，
+   * 单靠它拦不住瞎掉的对账。排在「复跑只判出抖动 ⇒ 放行」**之前**。
+   */
+  skipFloor?: string | null
 }
 
-/** 池的退出码：崩池 3 / 真红、硬门槛、未解释项、执行数<计划数 1 / 复跑只判出抖动 0 / 其余按原始信号判 */
+/** 池的退出码：崩池 3 / 真红、硬门槛、未解释项（含 skip 口径下限）、执行数<计划数 1 / 复跑只判出抖动 0 / 其余按原始信号判 */
 export declare function poolExitCode(input: PoolExitInput): 0 | 1 | 3

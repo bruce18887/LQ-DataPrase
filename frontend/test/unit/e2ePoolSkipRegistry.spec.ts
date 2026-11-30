@@ -47,6 +47,26 @@ describe('validateSkipRegistry（skip 台账的形状契约 · F1/F4b）', () =>
     }
     expect(() => validateSkipRegistry([{ file: 'a.spec.ts', title: '@p2 *' }])).toThrow(/通配/)
   })
+  // 收尾 item6（复核建议 + 协调者拍板）：`[` 的两条规则**故意不同** —— file 仍禁、title 放开。
+  // 放开的代价是零（对账是 Set.has 在字面 `file::title` 上做的，标题里的 `[` 冒充不了任何通配），
+  // 而禁着的代价是仓内 3 条既有标题永远登记不了（现量命令写在 pool-core.validateSkipRegistry 的 docblock 上）。
+  it('title 里的字面方括号必须**放行**（本仓 3 条既有标题带 [B3A-…]，禁了就永远登记不了永久 skip）', () => {
+    const titles = [
+      '重复文件：一键策略只覆盖未改选的组，手改那组原样保留 [B3A-T8C3]',
+      '拨了策略没点应用 ⇒ 未改选的组仍留最早（标签不许承诺默认）[B3A-F2A]',
+      '截断提示：总数 > 展示数才渲染进卡片，反向不渲染 [B3A-F2NOTE]',
+    ]
+    for (const title of titles) {
+      expect(validateSkipRegistry([{ file: 'data/duplicate-keep.spec.ts', title }]), title)
+        .toEqual(new Set([`data/duplicate-keep.spec.ts::${title}`]))
+    }
+  })
+  it('但 file 里的 [ 与两个字段里的 * / ? 仍然一律拒（file 是路径位，[abc] 长得就像真 glob 字符类）', () => {
+    expect(() => validateSkipRegistry([{ file: 'data/[ab].spec.ts', title: 't' }])).toThrow(/通配\/方括号/)
+    expect(() => validateSkipRegistry([{ file: 'data/x.spec.ts', title: '带 [ 的标题但不带通配' }])).not.toThrow()
+    expect(() => validateSkipRegistry([{ file: 'data/x.spec.ts', title: '带 ? 的标题' }])).toThrow(/通配\/方括号/)
+    expect(() => validateSkipRegistry([{ file: 'data/x?.spec.ts', title: 't' }])).toThrow(/通配\/方括号/)
+  })
   it('真实的 expected-skips.json 过校验，且每条 file 在 frontend/e2e/ 下真实存在（删掉的 spec 不许把豁免留着）', () => {
     const keys = validateSkipRegistry(REGISTRY)
     expect(keys.size, '台账里有重复条目').toBe(REGISTRY.length)
@@ -129,13 +149,59 @@ describe('skipRegistryReport（对账判据 · F4）', () => {
     const allowed = validateSkipRegistry([{ file: 'a.spec.ts', title: 't' }])
     expect(skipRegistryReport([{ file: 'a.spec.ts', title: 't' }], allowed))
       .toMatchObject({ unexplained: [], unused: [] })
-    expect(skipRegistryReport([], new Set())).toEqual({ unexplained: [], unused: [], drift: null })
+    // 键集仍是**精确四键**（收尾 item1 之后多一个 floor）：这里不给 statsSkipped ⇒ 全量轮没基准 = floor 有理由，
+    // 而不是悄悄 return null（fail-open 正是 item1 要堵的那只洞）。
+    expect(skipRegistryReport([], new Set())).toEqual({
+      unexplained: [], unused: [], drift: null, floor: expect.any(String),
+    })
   })
   it('drift = 收集条数 − Playwright stats.skipped（真实轮 21−21=0；setup 被 skip 那种漂移要能被看见）', () => {
     const allowed = validateSkipRegistry([{ file: 'a.spec.ts', title: 't' }])
     expect(skipRegistryReport([{ file: 'a.spec.ts', title: 't' }], allowed, { statsSkipped: 1 }).drift).toBe(0)
     expect(skipRegistryReport([{ file: 'a.spec.ts', title: 't' }], allowed, { statsSkipped: 3 }).drift).toBe(-2)
     expect(skipRegistryReport([{ file: 'a.spec.ts', title: 't' }], allowed).drift).toBeNull()
+  })
+})
+
+describe('skip 口径硬下限 floor（收尾 item1：形状变化不得让整条对账静默）', () => {
+  const allowed = validateSkipRegistry([{ file: 'a.spec.ts', title: 't' }])
+  const ONE = [{ file: 'a.spec.ts', title: 't' }]
+  it('全量轮 stats.skipped > 0 而收集到 0 条 ⇒ floor 拦：那一刻 unexplained 恒空，白名单外 skip 可以整批隐形', () => {
+    const r = skipRegistryReport([], allowed, { statsSkipped: 3, fullRun: true })
+    expect(r.unexplained).toEqual([])   // ← 报告本身依旧「干净」，这正是 item1 的 fail-open 形状
+    expect(r.drift).toBe(-3)
+    expect(r.floor, '收集 0 条而分桶报 3 条 = reporter 形状变化，只能当建议行 ⇒ 本轮照样退 0').toMatch(/硬失败/)
+    expect(r.floor).toMatch(/0 条/)
+  })
+  it('全量轮收集数 ≠ stats.skipped（哪怕两边都非 0）⇒ 同样拦，理由里要带差值', () => {
+    const r = skipRegistryReport(ONE, allowed, { statsSkipped: 4, fullRun: true })
+    expect(r.drift).toBe(-3)
+    expect(r.floor).toMatch(/硬失败/)
+    expect(r.floor).toMatch(/差 -3/)
+  })
+  it('全量轮收集 == stats.skipped ⇒ floor 为 null（真实轮 013950-61200 实测 21 == 21，新闸不得误伤健康轮）', () => {
+    expect(skipRegistryReport(ONE, allowed, { statsSkipped: 1, fullRun: true }).floor).toBeNull()
+    expect(skipRegistryReport([], allowed, { statsSkipped: 0, fullRun: true }).floor).toBeNull()
+  })
+  it('收窄轮（--only-slot / --files=）不判 floor：不同基数不可比 ≠ 失败 ⇒ 由壳显式打「本轮未对账」', () => {
+    expect(skipRegistryReport([], allowed, { statsSkipped: 3, fullRun: false }).floor).toBeNull()
+  })
+  it('全量轮但压根没给基准 ⇒ 也拦（忘传参不许等于关掉闸门）', () => {
+    expect(skipRegistryReport(ONE, allowed, { fullRun: true }).floor).toMatch(/基准/)
+  })
+  it('默认即全量轮：漏写 fullRun 的新调用方落在严的一边', () => {
+    expect(skipRegistryReport([], allowed, { statsSkipped: 1 }).floor).toMatch(/硬失败/)
+  })
+  it('floor 进退出码：非空即 1，且排在「复跑只判出抖动 ⇒ 放行」之前（复跑绿解释不了对账瞎掉）', () => {
+    const jitter = { confirmed: [], loadFlakes: ['a.spec.ts'], unresolved: [], countsBlock: false }
+    expect(poolExitCode({
+      verdict: 'MEASURED', recheck: jitter, gate: { exitCode: 0 }, codes: [1], unexpected: 1,
+      unexplainedCodes: [], plannedSpecs: 10, executedSpecs: 10, unexplainedSkips: 0, skipFloor: '收集 0 vs 分桶 3',
+    })).toBe(1)
+    expect(poolExitCode({
+      verdict: 'MEASURED', recheck: jitter, gate: { exitCode: 0 }, codes: [1], unexpected: 1,
+      unexplainedCodes: [], plannedSpecs: 10, executedSpecs: 10, unexplainedSkips: 0, skipFloor: null,
+    })).toBe(0)
   })
 })
 
@@ -198,9 +264,71 @@ describe('壳的接线（scripts/e2e_pool.mjs 源码级）', () => {
       .toMatch(/skipRegistryReport\(merged\.skips, allowedSkips/)
     expect(SHELL, '收尾再读一次台账 = F1 的原始缺陷还在').not.toMatch(/loadExpectedSkips|collectSkips\(/)
     expect(SHELL, 'statsOf 自己 walk skip 就会与 collectedSkips 两份口径漂移').toMatch(/collectedSkips\(j\)/)
-    expect(MAIN).toMatch(/台账陈旧/)
+    // 收尾 item3：原来这条是 `expect(MAIN).toMatch(/台账陈旧/)` —— 匹的是**注释文字**，
+    // 把整个 log 块删掉、只留注释它照样绿。改成钉可执行的那次 log 调用（条件 + 实参都从 skipReport 取）。
+    expect(MAIN, '台账陈旧的建议行必须是真在打（不是注释）：条件取 skipReport.unused.length，正文取同一个数')
+      .toMatch(/if \(skipReport\.unused\.length\) \{\s*\n\s*log\(`skip 台账陈旧（建议，不拦）：\$\{skipReport\.unused\.length\}/)
+    expect(MAIN, 'drift 建议行同样要真的在打（同族：注释不算接线）')
+      .toMatch(/if \(skipReport\.drift[\s\S]{0,40}?log\(`skip 收集与 Playwright 分桶不一致/)
+  })
+  it('口径下限的三件输入都钉住（收尾 item1/item2：删掉任一实参 = 建议行与硬失败双双消失而 24 例仍绿）', () => {
+    expect(MAIN, '第三个实参被删 ⇒ drift 永远 null、floor 永远「没基准」⇒ item1 的硬下限形同不存在')
+      .toMatch(/skipRegistryReport\(merged\.skips, allowedSkips,\s*\{\s*statsSkipped: merged\.stats\.skipped,\s*fullRun\s*\}\)/)
+    expect(MAIN, '「本轮是否全量」只能有一份判据（gate 与对账各写一遍迟早漂移）')
+      .toMatch(/const fullRun = FILES\.length === 0 && only === null/)
+    expect(MAIN, 'gate 要复用那份判据，别再手抄一遍条件').toMatch(/poolGateOutcome\(merged, buckets\.length, \{ fullRun \}\)/)
+    const start = idx('return poolExitCode({')
+    const call = MAIN.slice(start, MAIN.indexOf('})', start))
+    expect(call, 'floor 不进退出码 = 硬下限只打日志不拦（item1 的洞原样留着）').toMatch(/skipFloor: skipReport\.floor/)
+    expect(call, '建议行的两个字段不得混进退出码').not.toMatch(/unused/)
+    expect(MAIN, 'floor 必须有一行硬失败日志（拦了却不说为什么 = 事后无法归因）')
+      .toMatch(/if \(skipReport\.floor\) \{\s*\n\s*log\(`skip 台账口径下限（硬失败/)
+    expect(MAIN, '收窄轮必须显式说「本轮没做口径对账」，不许让人以为对账通过')
+      .toMatch(/if \(!fullRun\) \{\s*\n\s*log\(`skip 台账口径下限（收窄轮未对账/)
   })
 })
+
+/**
+ * 抠出源码里每个 `test()` 的**标题实参原文**（收尾 item4）。
+ * 引号/括号感知的扫描，不是正则一行流：`test('a,b', …)` 这种带逗号的标题不能被切在半截。
+ * `.test(` / `test.describe(` 前一个是 `.` 或单词字符 ⇒ 不算一条用例的标题位。
+ */
+function rawTestTitleArgs(src: string): string[] {
+  const out: string[] = []
+  for (let i = src.indexOf('test('); i >= 0; i = src.indexOf('test(', i + 1)) {
+    const prev = src[i - 1]
+    if (prev && /[\w.$]/.test(prev)) continue
+    let depth = 0, quote = '', j = i + 5
+    while (j < src.length) {
+      const c = src[j]
+      if (quote) { if (c === '\\') j++; else if (c === quote) quote = '' }
+      else if (c === "'" || c === '"' || c === '`') quote = c
+      else if (c === '(' || c === '[' || c === '{') depth++
+      else if (c === ')' || c === ']' || c === '}') { if (depth === 0) break; depth-- }
+      else if (c === ',' && depth === 0) break
+      j++
+    }
+    out.push(src.slice(i + 5, j).trim())
+  }
+  return out
+}
+
+/** 标识符标题回溯到它的 const/let 初始化式（最多 3 层，防自引用死循环） */
+function resolveTitleExpr(src: string, expr: string): string {
+  let cur = expr
+  for (let d = 0; d < 3; d++) {
+    const id = /^([A-Za-z_$][\w$]*)$/.exec(cur)
+    if (!id) break
+    const decl = new RegExp(`\\b(?:const|let|var)\\s+${id[1]}\\s*=\\s*([^;\\n]*)`).exec(src)
+    if (!decl || decl[1].trim() === cur) break
+    cur = decl[1].trim()
+  }
+  return cur
+}
+/** 标题的**真实来源**：`const t = \`…${PROBE_KEY}…\`; test(t, …)` 在这一层才露出来 */
+function testTitleExprs(src: string): string[] {
+  return rawTestTitleArgs(src).map((e) => resolveTitleExpr(src, e))
+}
 
 describe('renderer-memory 的台账键与 LQDP_PROBE_FILE 解耦（复核附带的那只真坑）', () => {
   const entry = REGISTRY.find((e) => e.file === 'data/renderer-memory.spec.ts')
@@ -214,5 +342,18 @@ describe('renderer-memory 的台账键与 LQDP_PROBE_FILE 解耦（复核附带�
     expect(PROBE_SPEC, '标题里插 PROBE_KEY ⇒ 文档里的 STS8200_CP 工作流会造出一条未登记 skip ⇒ 健康轮退 1')
       .not.toMatch(/test\(`[^`]*PROBE_KEY/)
     expect(PROBE_SPEC, '被测文件仍要写在产物/日志里（只是不进标题）').toMatch(/probeKey: PROBE_KEY/)
+  })
+  // 收尾 item4：上面那条负向断言只防「模板串直接写在 test( 后面」，`const t = \`…${PROBE_KEY}…\`; test(t, …)`
+  // 这一刀间接插值完全漏掉（已在 scratch 变异体上验证：旧断言对变异体仍绿）。下面按**标题的真实来源**判。
+  it('抽取器自己不瞎：test() 标题抠得到、且抠到的就是台账那条（否则下面两条恒真是空断言）', () => {
+    const titles = testTitleExprs(PROBE_SPEC)
+    expect(titles.length, 'renderer-memory.spec.ts 里一个 test() 标题都没抠到 ⇒ 抽取器坏了').toBeGreaterThan(0)
+    expect(titles.some((t) => t.includes(entry!.title)), `抠到的标题实参里没有台账条目：${JSON.stringify(titles)}`).toBe(true)
+  })
+  it('任何 test() 标题实参（含沿标识符回溯）都不得提到 PROBE_KEY ⇒ 台账键与 LQDP_PROBE_FILE 彻底解耦', () => {
+    for (const t of testTitleExprs(PROBE_SPEC)) {
+      expect(t, `标题实参引用了 PROBE_KEY ⇒ 换探针料号就冒白名单外 skip`).not.toMatch(/PROBE_KEY/)
+      expect(t, '标题实参带 ${ 插值 = 运行期拼的，台账键同样不稳定').not.toMatch(/\$\{/)
+    }
   })
 })
