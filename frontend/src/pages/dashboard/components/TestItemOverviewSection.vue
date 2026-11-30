@@ -259,6 +259,12 @@ function goToAnalysis(row: TestItemOverview) {
   // selectedParam 先于参数列表写入，由 useTabFileParams 的「预设参数仍在
   // 新列表里就保留」策略接住（列表加载后若不存在则回退首项）。
   const singleTab = useSingleTabStore()
+  // presetFileId 与 DataManagement.analyzeFile 同一写法（2026-11-29 lessons 那条）：
+  // 分析页被 keep-alive 缓存时它手上的 files 是旧快照，只写 fileId 会在候选面刷新完成前
+  // 被回退成 files[0]/记忆文件。仪表板选的常是「最新那份」，而分析页旧快照还没有它 ——
+  // 于是「点 A 落到 B」。预设保持权威到新列表到达；预设与当前已选同 id 时，
+  // 该窗口还负责把空掉的参数列表补一发（见 composable 内的同 id 释放分支）。
+  singleTab.presetFileId = props.fileId
   singleTab.fileId = props.fileId
   singleTab.selectedParam = row.name
   analysisStore.activeTab = 'single-param'

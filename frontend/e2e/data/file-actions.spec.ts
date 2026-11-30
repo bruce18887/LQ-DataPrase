@@ -2,9 +2,11 @@ import { test, expect, type Page } from '@playwright/test'
 import path from 'node:path'
 import os from 'node:os'
 import fs from 'node:fs'
-import { PRIMARY_SAMPLE_FILE } from '../fixtures/test-data'
+import { PRIMARY_SAMPLE_FILE, SEEDED_FILES } from '../fixtures/test-data'
 import { gotoApp, navByMenu } from '../helpers/nav'
 import { filePicker } from '../helpers/params'
+import { capturedParamList } from '../helpers/paramList'
+import { parseFastRequest } from '../helpers/paramListCore'
 import { uploadFile, expectUploadSuccess } from '../helpers/upload'
 
 /**
@@ -216,5 +218,130 @@ test.describe('文件列表操作列：纯图标按钮', { tag: ['@p1', '@data']
         .evaluate((t: string) => document.documentElement.setAttribute('data-theme', t), original)
         .catch(() => {})
     }
+  })
+})
+
+/**
+ * 仪表板「测试项总览」行点击 → 分析页的跨页文件预设（Task UI-2，风险 F2/F4）。
+ *
+ * 失效形状与上面那条 2026-11-29 用例同构，只是入口换成仪表板：`goToAnalysis` 过去只写
+ * `fileId` + `selectedParam`，保活的分析页手上还是旧的一份 `/files/options/` 快照，
+ * `[fileId, files]` 校验当场把用户点的那个文件换成 `files[0]`/记忆文件。
+ *
+ * 这里**不上传**：用 `page.route` 只在「预热分析页」那一拍把目标文件从候选面里扣掉，
+ * 等价于「保活页的列表是旧的」，但不写库、不等解析，也不污染同槽其它用例对 files[0] 的假设
+ * （上传型用例留下的行会让后面的 spec 换默认文件，见 lessons R2③）。
+ *
+ * 三层判据，少一层就退化成「只看下拉显示了什么」：
+ *  ① 下拉文本 = 被点那一行所属的文件（F2 本体）；
+ *  ② 跳转后确实按**那个 file_id** 发了参数全集请求（不是标签留着、请求打在别的文件上）；
+ *  ③ 列表已健康时的第二次同文件跳转**不再补发**全集请求 —— 这正是 F4 补发的边界条件，
+ *     把它写进浏览器档，是因为单测里它只由 `params.length === 0` 一条守卫撑着。
+ */
+const OPTIONS_ROUTE = /\/api\/v1\/files\/options\//
+const SUMMARY_ROUTE = /\/api\/v1\/summary\//
+
+test.describe('仪表板跳转分析页：跨页文件预设', { tag: ['@p1', '@data'] }, () => {
+  test('保活的分析页不得用旧文件列表覆盖仪表板所选文件', async ({ page }) => {
+    test.slow()
+    const target = SEEDED_FILES.CTA8280F_FT
+    const keyword = target.slice(0, 12)
+
+    // 参数全集（不带 params 的 histogram 快路径）请求计数。判据逐字与 helpers/paramList
+    // 同源；`hasFilters` 用来只数单文件 tab —— 晶圆图拉列表不传筛选字段（paramListCore 注释）。
+    const listFileIds: Array<number | null> = []
+    page.on('request', (req) => {
+      const probe = parseFastRequest(req.url(), req.method(), req.postData())
+      if (probe?.hasFilters) listFileIds.push(typeof probe.fileId === 'number' ? probe.fileId : null)
+    })
+
+    // 保活窗口：只扣第一拍（分析页挂载那一发），之后一律原样 continue
+    let staleOptions = true
+    await page.route(OPTIONS_ROUTE, async (route) => {
+      if (!staleOptions) return route.continue()
+      const res = await route.fetch()
+      const body = await res.json()
+      const results = Array.isArray(body.results)
+        ? body.results.filter((f: { filename?: string }) => !String(f.filename ?? '').includes(target))
+        : body.results
+      await route.fulfill({ response: res, json: { ...body, results } })
+    })
+
+    // 1) 预热分析页（page.goto 是整页重载，之后的跳转一律走侧边栏才能命中 keep-alive）
+    await gotoApp(page, '/analysis')
+    const picker = filePicker(page, 'single')
+    await expect(picker).toBeVisible({ timeout: 15_000 })
+    await expect(picker).toContainText('.csv', { timeout: 20_000 })
+    const stalePick = (await picker.locator('.el-select__placeholder').innerText()).trim()
+    expect(stalePick, '前提守卫：保活窗口里目标文件必须还不在候选面，否则本用例测不到 F2')
+      .not.toContain(target)
+    staleOptions = false
+    const firstJumpBaseline = listFileIds.length
+
+    // 2) 仪表板：把总览切到目标文件。响应收集器装在触发导航**之前**（lessons R2①④），
+    //    且按「文件名命中目标」取那发，而不是按「下一条 /summary/」取：仪表板首屏那条
+    //    （默认文件 = files[0]，槽库里往往是上一轮上传用例留下的行）可能比切换那一发更晚落地，
+    //    按序取就会把默认文件那份当成目标文件的响应（实测把本用例做成 flaky）。
+    const summaries: Array<{ filename?: string; file_id?: number }> = []
+    page.on('response', (res) => {
+      if (!SUMMARY_ROUTE.test(res.url()) || res.status() !== 200) return
+      void res.json().then((body) => summaries.push(body)).catch(() => {})
+    })
+    await navByMenu(page, '仪表板')
+    await expect(page).toHaveURL(/\/dashboard(\?|$)/, { timeout: 15_000 })
+    const select = page.locator('.dash-file-select')
+    await expect(select).toBeVisible({ timeout: 15_000 })
+    await select.click()
+    await select.locator('input').fill(keyword)
+    const option = page.locator('.dp-file-select-dropdown .el-select-dropdown__item')
+      .filter({ hasText: keyword }).first()
+    await expect(option).toBeVisible({ timeout: 15_000 })
+    await option.click()
+    const targetSummary = () => summaries.find((s) => String(s.filename ?? '').includes(target))
+    await expect
+      .poll(targetSummary, {
+        timeout: 30_000,
+        message: `仪表板总览应已换成目标文件，实际收到 ${JSON.stringify(summaries.map((s) => s.filename))}`,
+      })
+      .toBeTruthy()
+    const targetFileId = Number(targetSummary()!.file_id)
+
+    // 3) 点第一行跳分析页
+    const overviewRow = page.locator('.dash-data .overview-table .el-table__row').first()
+    await expect(overviewRow).toBeVisible({ timeout: 30_000 })
+    await overviewRow.click()
+    await expect(page).toHaveURL(/\/analysis(\?|$)/, { timeout: 15_000 })
+    await expect(
+      picker.locator('.el-select__placeholder'),
+      '仪表板跳转的目标文件不得被保活页的旧 files 覆盖成 files[0]/记忆文件',
+    ).toContainText(target, { timeout: 20_000 })
+    await expect
+      .poll(() => listFileIds.slice(firstJumpBaseline).includes(targetFileId), {
+        timeout: 20_000,
+        message: `跳转后应按目标文件重取参数全集，实际发过 ${JSON.stringify(listFileIds.slice(firstJumpBaseline))}`,
+      })
+      .toBe(true)
+    // 参数列表不只「发了」，还要真的落地（捕获按响应结算，未结算时是 null）
+    await expect
+      .poll(() => capturedParamList(page, 'single'), { timeout: 20_000 })
+      .not.toBeNull()
+    const landed = capturedParamList(page, 'single') ?? []
+    expect(landed.length, '目标文件的参数列表应非空').toBeGreaterThan(0)
+
+    // 4) 同文件第二次跳转（预设 id == 已选 id、列表已健康）：不得再补发一发
+    await navByMenu(page, '仪表板')
+    const secondRow = page.locator('.dash-data .overview-table .el-table__row').first()
+    await expect(secondRow).toBeVisible({ timeout: 30_000 })
+    const beforeSecond = listFileIds.length
+    const optionsAgain = page.waitForResponse((r) => OPTIONS_ROUTE.test(r.url()), { timeout: 30_000 })
+    await Promise.all([optionsAgain, secondRow.click()])
+    await expect(page).toHaveURL(/\/analysis(\?|$)/, { timeout: 15_000 })
+    await expect(picker.locator('.el-select__placeholder')).toContainText(target, { timeout: 20_000 })
+    // 同 id 预设释放后若误判成「需要重载」，file 模式会先把列表清空再重发；给一拍 settle 的余量
+    await page.waitForTimeout(1_500)
+    expect(
+      listFileIds.slice(beforeSecond),
+      '健康的参数列表不该为一次同文件预设再拉一遍（补发只在列表为空且无人负责时成立）',
+    ).toHaveLength(0)
   })
 })

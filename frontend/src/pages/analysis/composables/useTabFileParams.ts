@@ -26,8 +26,9 @@ export interface TabFileCtx {
   /** 晶圆图/相关性各自有参数选择，缺省则只维护列表 */
   selectedParam?: Ref<string>
   /**
-   * 跨页预设（数据页「分析」写入）：候选列表刷新到包含它之前保持权威。
-   * 只有单文件 tab 需要 —— 它的入口是跨页的 数据管理 → 分析。
+   * 跨页预设（数据页「分析」与仪表板「测试项总览」行点击写入）：候选列表刷新到
+   * 包含它之前保持权威，同 id 的预设也靠它把参数列表补回来。
+   * 只有单文件 tab 需要 —— 它的两个入口都是跨页的（数据管理 → 分析、仪表板 → 分析）。
    */
   presetFileId?: Ref<number | null>
 }
@@ -219,18 +220,38 @@ export function useTabFileParams(opts: {
   //   · 新列表仍不含 → 它确实不在候选面（被删/不可分析），清标记并走常规回退。
   // 用户改选到别的 id 时预设同样作废。不用定时器：权威窗口以列表引用变化为界。
   let presetSnapshot: DataFile[] | null = null
+  // 加载 watcher 上一次真正跑过的 (fileId, 代际)。它在下方注册、且注册在本 watcher **之后**，
+  // 所以「token 与当前不同」等价于「这一拍的 id/代际变化还会让加载 watcher 再派发一发」。
+  let loadWatchToken: { id: number | null; gen: number } | null = null
   function releasePreset() {
     presetSnapshot = null
     if (ctx.presetFileId) ctx.presetFileId.value = null
   }
 
+  /** 释放预设后，参数列表是否仍会被别人填上（没人负责时同 id 预设必须自己补一次）。 */
+  function paramsWillBeLoaded() {
+    const token = loadWatchToken
+    if (!token || token.id !== ctx.fileId.value || token.gen !== fileGeneration.value) return true
+    const snapshot = requestSnapshot()
+    return currentRequest?.key === snapshot.key && currentRequest.pending
+  }
+
   watch(
-    [() => ctx.fileId.value, files],
+    // 预设本身是第三个源：仪表板/数据页写 `presetFileId` 时 fileId 常常**就是**当前已选
+    // 文件（同 id 预设），两个旧源都不动 → 不加这个源，本 watcher 根本不会为这次跳转重跑，
+    // 预设会一直挂着（并以后误拦同 id 的校验），参数列表也没人重取。
+    [() => ctx.fileId.value, files, () => ctx.presetFileId?.value ?? null],
     ([id, list], [oldId, oldList]) => {
       const presetId = ctx.presetFileId?.value ?? null
       if (id !== null && id === presetId) {
         if (list.some((f) => f.id === id)) {
+          // 同 id 预设释放：id 没变 ⇒ `[fileId, fileGeneration]` 那条不会派发列表请求，
+          // 上一次拉空/拉失败的列表就永远空着（F4）。只在「列表是空的、且确实没有别的
+          // 请求会来填它」时补一发 —— 用 oldId/oldPreset 判「是不是同文件预设」都不成立：
+          // 预设写入当拍 oldPreset 必然 ≠ presetId，而 id 变化的那一拍 oldId === id 又不成立。
+          const reloadParams = ctx.params.value.length === 0 && !paramsWillBeLoaded()
           releasePreset()
+          if (reloadParams) void loadParams('file')
           return
         }
         if (presetSnapshot === null) {
@@ -258,6 +279,7 @@ export function useTabFileParams(opts: {
   )
 
   watch([() => ctx.fileId.value, fileGeneration], () => {
+    loadWatchToken = { id: ctx.fileId.value, gen: fileGeneration.value }
     // 立即请求已携带最新筛选快照，取代尚未执行的防抖请求。
     clearRefreshTimer()
     loadParams('file')
