@@ -1,0 +1,367 @@
+/**
+ * T2：selector 族图标化的静态绊线（计划 2026-11-30 Task 6）。
+ *
+ * 层选 T2 而不是 T1/jsdom：判据全是「源码里那颗按钮的四要素齐不齐、图标与文案配没配对、
+ * 文字 label 收没收干净」，`fs` + 正则读文件就能钉死（testing-gates §2；同族先例
+ * `dataIconGate.spec.ts`）。真实点击仍触发原动作、状态翻转图标跟着翻，由 T3 池兜。
+ *
+ * **为什么这一批要捆在一起改**：四处 selector footer 本就是同一族（原分析 §3），
+ * 改两处留两处，同屏就会长出两种 footer。所以下面「整族同进退」按**站点清单**逐个钉，
+ * 不用 `toBeGreaterThan(0)`——一处站点替全站过关是 Task 3 评审 M-5 踩过的坑。
+ *
+ * **判据一律钉形状，不钉文案**（Task 3 / Task 4 各漏过一次 `toContain('某中文词')`：
+ * 那个词同时出现在注释或 test 标题里，判据就测不出它声称在守的那次删除）。
+ * 唯一出现「文案」的地方是 e2e 锚点段——那里钉的是**关系**：从产品码读出该站点 aria-label 的
+ * 字面值，再去 spec 里要求同值的具名取值形状存在。两边一起改就绿，单边改就红。
+ *
+ * **本闸只管本批这 7 个文件**：`text circle → aria-label + data-testid` 的全站版是 Task 10。
+ *
+ * 判据 helper 一律从 `scripts/vue-source-scan.mjs` 取，本文件不重写 `uiCodeOf` /
+ * `BAD_GLYPH` / `iconForm`——四份旧闸各抄了一份且 range 互不一致，别再交第五份拷贝。
+ *
+ * 跑：`cd frontend && npx vitest run test/unit/selectorIconGate.spec.ts`
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+import {
+  BAD_GLYPH,
+  attrOf,
+  buttonBlocks,
+  epNamedImports,
+  hIconForm,
+  iconForm,
+  nativeButtonBlocks,
+  reEscape,
+  tooltipWrapping,
+  uiCodeOf,
+  visibleText,
+} from '../../../scripts/vue-source-scan.mjs'
+
+const read = (rel: string) => {
+  const url = new URL(rel, import.meta.url)
+  if (!existsSync(url)) throw new Error(`缺少文件 ${rel}`)
+  return readFileSync(url, 'utf8')
+}
+
+const MATRIX = '../../src/pages/analysis/components/MatrixParamPicker.vue'
+const COLSEL = '../../src/pages/data/components/browser/TestColumnSelector.vue'
+const SERIAL = '../../src/pages/data/components/correlation/SerialSelector.vue'
+const PARAM = '../../src/pages/data/components/export/ExportParamSelector.vue'
+const BATCH = '../../src/pages/sftp/components/SftpBatchActions.vue'
+const SRT = '../../src/pages/sftp/components/SearchResultsTable.vue'
+const CHIPS = '../../src/pages/weight/components/WeightFilterChips.vue'
+const FILES = [MATRIX, COLSEL, SERIAL, PARAM, BATCH, SRT, CHIPS]
+
+/** 四个 selector footer：同一族，缺一个就是半屏改造。 */
+const FOOTERS = [MATRIX, COLSEL, SERIAL, PARAM]
+
+/**
+ * 本批全部图标化站点。`kind` 决定四要素里哪几项适用：
+ * - `el`：`text circle size="small"` + aria-label + data-testid + `<el-tooltip>` 同文案
+ * - `native`：原生 `<button>` 保持元素语义（Task 6 裁定：别为了套 el-button 范式改 DOM），
+ *   「同文案」改由 `title` 承担，尺寸沿用 `.text-action` 既有样式
+ * `handler` 钉的是「点下去仍接原来的动作」——只画不接是约束 9 点名的失败方式。
+ */
+const SITES = [
+  { file: MATRIX, tid: 'matrix-action-select-all', icon: 'Select', kind: 'el', handler: 'selectAllVisible' },
+  { file: MATRIX, tid: 'matrix-action-clear', icon: 'Remove', kind: 'el', handler: "emit('update:selected', [])" },
+  { file: COLSEL, tid: 'col-action-select-all', icon: 'Select', kind: 'el', handler: 'selectAll' },
+  { file: COLSEL, tid: 'col-action-clear', icon: 'Remove', kind: 'el', handler: 'clearAll' },
+  { file: SERIAL, tid: 'serial-action-select-all', icon: 'Select', kind: 'el', handler: 'selectAll' },
+  { file: SERIAL, tid: 'serial-action-clear', icon: 'Remove', kind: 'el', handler: 'clearAll' },
+  { file: PARAM, tid: 'param-action-select-all', icon: 'Select', kind: 'el', handler: 'selectAll' },
+  { file: PARAM, tid: 'param-action-clear', icon: 'Remove', kind: 'el', handler: 'clearAll' },
+  { file: BATCH, tid: 'batch-action-invert', icon: 'SemiSelect', kind: 'el', handler: "emit('invert')" },
+  { file: SRT, tid: 'sftp-results-expand-all', icon: 'CaretBottom', kind: 'el', handler: 'expandAll' },
+  { file: SRT, tid: 'sftp-results-collapse-all', icon: 'CaretTop', kind: 'el', handler: 'collapseAll' },
+  { file: SRT, tid: 'sftp-results-select-all', icon: 'Select', kind: 'el', handler: 'toggleSelectAll' },
+  { file: CHIPS, tid: 'weight-action-select-all', icon: 'Select', kind: 'native', handler: 'selectAll' },
+  { file: CHIPS, tid: 'weight-action-clear', icon: 'Remove', kind: 'native', handler: 'clearAll' },
+]
+
+/** 本批被换成图标的纯文字 label（只用于「按钮正文里不许再出现」的反向判据） */
+const FAMILY_WORDS = ['全选', '清空', '反选', '全部展开', '全部折叠']
+
+/** 按 data-testid 取该站点那颗按钮；取不到返回 undefined（站点被删就是红） */
+function siteOf(code: string, tid: string, kind: string) {
+  const blocks = kind === 'native' ? nativeButtonBlocks(code) : buttonBlocks(code)
+  return blocks.find((b) => attrOf(b.attrs, 'data-testid') === tid)
+}
+
+describe('四要素齐：逐站点钉 text circle + aria-label + data-testid + 同文案 tooltip', () => {
+  for (const site of SITES) {
+    it(`${site.tid} 四要素齐、图标就位、正文不留字、handler 不变`, () => {
+      const code = uiCodeOf(read(site.file))
+      const block = siteOf(code, site.tid, site.kind)
+      expect(block, `${site.file} 里没有 data-testid="${site.tid}" 的按钮`).toBeDefined()
+      const attrs = block!.attrs
+
+      const label = attrOf(attrs, 'aria-label')
+      expect(label, `${site.tid} 缺 aria-label（图标按钮没有可访问名）`).toBeTruthy()
+
+      if (site.kind === 'el') {
+        for (const cls of ['text', 'circle']) {
+          expect(new RegExp(`(?:^|\\s)${cls}(?:\\s|"|$)`).test(attrs),
+            `${site.tid} 少了 ${cls}（行内范式的四要素口径）`).toBe(true)
+        }
+        expect(attrOf(attrs, 'size'), `${site.tid} 没写 size="small"`).toBe('small')
+        const tip = tooltipWrapping(code, site.tid)
+        expect(tip, `${site.tid} 没被 <el-tooltip> 包住`).toBeDefined()
+        const content = attrOf(tip!.attrs, 'content')
+        expect(content, `${site.tid} 的 tooltip 没有 content 属性`).toBeTruthy()
+        expect(content, `${site.tid}：tooltip 文案与 aria-label 不是同一串`).toBe(label!)
+      } else {
+        // 原生 button：尺寸走 .text-action 既有样式，同文案走 title
+        expect(attrOf(attrs, 'class'), `${site.tid} 丢了 text-action 类（它才是尺寸出口）`)
+          .toContain('text-action')
+        expect(attrOf(attrs, 'title'), `${site.tid} 缺 title（原生按钮的 tooltip 通道）`).toBe(label!)
+        expect(attrs, `${site.tid} 用内联 :size / style 造尺寸（Task 6 裁定：不新写 px）`)
+          .not.toMatch(/:size=|\bstyle="/)
+      }
+
+      expect(iconForm(site.icon).test(block!.body), `${site.tid} 图标位不是 <${site.icon} />`)
+        .toBe(true)
+      expect(visibleText(block!.body),
+        `${site.tid} 正文还剩文字（图标化=视觉删字，文案进 aria-label）`).toBe('')
+      expect(attrOf(attrs, 'click'), `${site.tid} 的 @click 不再是 ${site.handler}`)
+        .toBe(site.handler)
+    })
+  }
+})
+
+describe('整族同进退', () => {
+  it('四个 selector footer 各自成对地有 Select + Remove', () => {
+    for (const file of FOOTERS) {
+      const code = uiCodeOf(read(file))
+      const blocks = buttonBlocks(code)
+      const sel = blocks.find((b) => /select-all$/.test(attrOf(b.attrs, 'data-testid') ?? ''))
+      const clr = blocks.find((b) => /(^|-)clear$/.test(attrOf(b.attrs, 'data-testid') ?? ''))
+      expect(sel, `${file} 的 footer 没有全选图标位`).toBeDefined()
+      expect(clr, `${file} 的 footer 没有清空图标位`).toBeDefined()
+      // 同族字形必须一致：全选只能 Select、清空只能 Remove（别有人换 Close / Delete）
+      expect(iconForm('Select').test(sel!.body), `${file} 的全选位不是 Select`).toBe(true)
+      expect(iconForm('Remove').test(clr!.body), `${file} 的清空位不是 Remove`).toBe(true)
+      for (const forbidden of ['Close', 'Delete', 'CircleClose']) {
+        expect(iconForm(forbidden).test(sel!.body + clr!.body),
+          `${file} 用了 ${forbidden}——Close=关闭、Delete=回收站（约束 5：字形语义全站唯一）`)
+          .toBe(false)
+      }
+    }
+  })
+
+  it('sftp 工具条三颗同批落地', () => {
+    const code = uiCodeOf(read(SRT))
+    for (const tid of ['sftp-results-expand-all', 'sftp-results-collapse-all', 'sftp-results-select-all']) {
+      expect(siteOf(code, tid, 'el'), `sftp 工具条缺 ${tid}`).toBeDefined()
+    }
+  })
+})
+
+describe('纯文字 label 已收干净（反向钉：按钮正文里不许再有族词）', () => {
+  for (const file of FILES) {
+    it(`${file.split('/').pop()} 没有任何按钮正文是族词纯文字`, () => {
+      const code = uiCodeOf(read(file))
+      const texts = [...buttonBlocks(code), ...nativeButtonBlocks(code)]
+        .map((b) => visibleText(b.body))
+      for (const word of FAMILY_WORDS) {
+        expect(texts.filter((t) => t === word),
+          `${file} 还留着正文为「${word}」的按钮（同族必须一起换成图标）`).toEqual([])
+      }
+    })
+  }
+})
+
+describe('带 text circle 的按钮必须同带 aria-label 与 data-testid（本批 7 文件；全站版在 Task 10）', () => {
+  for (const file of FILES) {
+    it(`${file.split('/').pop()} 没有裸图标按钮`, () => {
+      const code = uiCodeOf(read(file))
+      const circles = [...buttonBlocks(code), ...nativeButtonBlocks(code)]
+        .filter((b) => /(?:^|\s)text(?:\s|"|$)/.test(b.attrs) && /(?:^|\s)circle(?:\s|"|$)/.test(b.attrs))
+      // 防空转：本批除 weight chips（原生 button，不吃 el-button 的 text circle 范式）
+      // 外，每个文件都至少有一颗 text circle 图标按钮。
+      if (file !== CHIPS) {
+        expect(circles.length, `${file} 一个 text circle 都没有——这条判据空转`).toBeGreaterThan(0)
+      }
+      for (const b of circles) {
+        const head = b.attrs.trim().replace(/\s+/g, ' ').slice(0, 90)
+        expect(attrOf(b.attrs, 'aria-label'), `text circle 却无 aria-label：${head}`).toBeTruthy()
+        expect(attrOf(b.attrs, 'data-testid'), `text circle 却无 data-testid：${head}`).toBeTruthy()
+      }
+    })
+  }
+})
+
+describe('h() 渲染点的树形指示（SearchResultsTable:298，原分析漏记的一条）', () => {
+  /**
+   * 这里**不能**复用 `iconForm`：twisty 由 AG Grid 的 cellRenderer 在 `<script>` 里
+   * `h()` 出来，模板里既没有 `<CaretRight />` 也没有 `<component :is>`，两种模板写法
+   * 恒不命中——拿 `iconForm` 判它等于一条恒假判据（Task 4 评审 F1 同源：假绿的根因是
+   * 判据根本不咬目标形态）。所以另立谓词 `hIconForm`：钉 `h(X)` 这个**调用形态**，
+   * 即图标组件对象真被交给渲染函数。退回 `h('span', …, '▶')` 字符串 → 红；只 import 不接 → 红。
+   *
+   * 取块用 `indexOf + 定长窗口`而不是正则，因为 `class: 'srt-twisty'` 既可能在
+   * `h(ElIcon` 之前也可能在其后（属性顺序不是需求），硬钉顺序就是无谓的脆弱。
+   */
+  const twistyWindow = (code: string) => {
+    const i = code.indexOf("'srt-twisty'")
+    return i < 0 ? '' : code.slice(Math.max(0, i - 220), i + 300)
+  }
+
+  it('twisty 走 h(ElIcon) + CaretRight/CaretBottom，与同文件展开折叠同族', () => {
+    const code = uiCodeOf(read(SRT))
+    const block = twistyWindow(code)
+    expect(block, "找不到 h(...) 里的 'srt-twisty' 挂载点（改结构要同步改本判据）").not.toBe('')
+    expect(block.includes('h(ElIcon'), 'twisty 没有包 h(ElIcon, …)（裸 h(CaretRight) 会丢掉尺寸宿主）')
+      .toBe(true)
+    for (const icon of ['CaretRight', 'CaretBottom']) {
+      expect(hIconForm(icon).test(block), `twisty 没用 ${icon}（还是字符串字形？）`).toBe(true)
+    }
+    expect(block, 'twisty 的两态分支不再读 collapsed').toMatch(/collapsed\.value\.has/)
+  })
+
+  it('ElIcon 从 element-plus 显式 import（h() 不吃全局注册，漏了就是运行时炸）', () => {
+    const raw = read(SRT)
+    expect(/import\s*\{[^}]*\bElIcon\b[^}]*\}\s*from\s*'element-plus'/.test(raw),
+      "ElIcon 必须从 element-plus 显式 import（先例 UphCard.vue:35）——h('el-icon') 与全局注册都取不到组件对象")
+      .toBe(true)
+    const names = epNamedImports(uiCodeOf(raw)) ?? []
+    for (const icon of ['CaretRight', 'CaretBottom']) expect(names, `SRT 没 import ${icon}`).toContain(icon)
+  })
+})
+
+describe('计数仍在 DOM 可读（SearchResultsTable 的全选那颗带 (N)）', () => {
+  /**
+   * 计划点名：`(N)` 不许只塞 tooltip。判据钉**形状**而不是那句中文：
+   * 模板里必须有一处 `{{ selectedPaths.length }}` 文本插值——文本节点才会朗读出来，
+   * 搬进 `title=` / `aria-label=` 就测不到这一条。
+   */
+  it('selectedPaths.length 仍以文本插值落在 DOM 里，且 label 绑的是同一个翻转源', () => {
+    const code = uiCodeOf(read(SRT))
+    expect(/\{\{\s*selectedPaths\.length\s*\}\}/.test(code),
+      '计数没有可见文本出口（搬进 tooltip/aria 就是把它藏了）').toBe(true)
+    const label = attrOf(siteOf(code, 'sftp-results-select-all', 'el')!.attrs, 'aria-label')
+    expect(label, '全选那颗连 aria-label 都没有').toBeTruthy()
+    expect(label, ':aria-label 绑的表达式不含 selectedPaths.length → 状态翻转不改名')
+      .toMatch(/selectedPaths\.length/)
+  })
+})
+
+describe('假字形清零（本批 7 文件）', () => {
+  for (const file of FILES) {
+    it(`${file.split('/').pop()} 正文里没有位图/几何假字形`, () => {
+      const hits = (uiCodeOf(read(file)).match(BAD_GLYPH) ?? [])
+        .map((c: string) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`)
+      expect(hits, `${file} 仍含 ${hits.join(' ')}`).toEqual([])
+    })
+  }
+})
+
+describe('图标按名具名 import（空判据的反面教材是 toContain("@element-plus/icons-vue")）', () => {
+  const REQUIRED = {
+    [MATRIX]: ['Select', 'Remove'],
+    [COLSEL]: ['Select', 'Remove'],
+    [SERIAL]: ['Select', 'Remove'],
+    [PARAM]: ['Select', 'Remove'],
+    [BATCH]: ['SemiSelect'],
+    [SRT]: ['CaretBottom', 'CaretTop', 'CaretRight', 'Select'],
+    [CHIPS]: ['Select', 'Remove'],
+  }
+  for (const [rel, icons] of Object.entries(REQUIRED)) {
+    it(`${rel.split('/').pop()} 具名 import 了 ${icons.join('/')}`, () => {
+      const names = epNamedImports(uiCodeOf(read(rel)))
+      expect(names, `${rel} 没有任何 @element-plus/icons-vue 具名 import`).not.toBeNull()
+      for (const icon of icons) expect(names!, `${rel} 没 import ${icon}`).toContain(icon)
+    })
+  }
+})
+
+describe('e2e 锚点形状：可访问名是本批与 T3 的契约', () => {
+  /**
+   * Task 6 裁定：优先保留 `aria-label` 让 `getByRole(name)` 原样绿，而不是改写断言。
+   * 这条判据把「保留」钉成**关系**：从产品码读该站点 aria-label 的字面值，再要求对应 spec
+   * 里存在把同一串当 name 字面量用的具名取值形状。
+   * - 单边改 aria-label 而没改 spec → 红（本批的契约断了）
+   * - 把 spec 锚点放宽成正则 / `.first()` 绕过严格模式 → 红（Task 2 的正解是加容器锚点）
+   * 两边一起改仍然绿——这正是要的性质（Task 4 评审 F1 的修法）。
+   */
+  const PAIRS = [
+    { file: MATRIX, tid: 'matrix-action-clear', spec: '../../e2e/analysis/correlation-inline.spec.ts' },
+    { file: SERIAL, tid: 'serial-action-select-all', spec: '../../e2e/data/file-correlation.spec.ts' },
+    { file: SERIAL, tid: 'serial-action-clear', spec: '../../e2e/data/file-correlation.spec.ts' },
+    { file: CHIPS, tid: 'weight-action-clear', spec: '../../e2e/weight/weight-plot.spec.ts' },
+    { file: CHIPS, tid: 'weight-action-select-all', spec: '../../e2e/weight/weight-plot.spec.ts' },
+  ]
+  for (const pair of PAIRS) {
+    it(`${pair.spec.split('/').pop()} 仍以 ${pair.tid} 的 aria-label 具名取值`, () => {
+      const block = siteOf(uiCodeOf(read(pair.file)), pair.tid, 'el') ??
+        siteOf(uiCodeOf(read(pair.file)), pair.tid, 'native')
+      expect(block, `${pair.tid} 站点不在了`).toBeDefined()
+      const label = attrOf(block!.attrs, 'aria-label')
+      expect(label, `${pair.tid} 没有静态 aria-label 字面值，e2e 的按名断言会失去目标`).toBeTruthy()
+
+      const spec = uiCodeOf(read(pair.spec))
+      const shape = new RegExp(
+        `getByRole\\(\\s*'button',\\s*\\{\\s*name:\\s*'${reEscape(label!)}'\\s*\\}`,
+      )
+      expect(shape.test(spec),
+        `${pair.spec.split('/').pop()} 里再没有把「${label}」整串当 name 字面量的 getByRole 断言` +
+        '（放宽成正则就是放行改名）').toBe(true)
+      // 反向只针对**这颗锚点**：整文件禁 `.first()` 会在别人合法用 .first() 时误红
+      // （Task 4 评审同源）。要拦的是「拿 .first() 撞开严格模式」这一形态。
+      const loosened = new RegExp(
+        `getByRole\\(\\s*'button',\\s*\\{\\s*name:\\s*'${reEscape(label!)}'\\s*\\}\\s*\\)\\s*\\.first\\(\\)`,
+      )
+      expect(loosened.test(spec),
+        `${pair.spec.split('/').pop()} 给「${label}」这颗加了 .first()——该加容器锚点而不是放宽`)
+        .toBe(false)
+    })
+  }
+
+  /**
+   * `view-data.spec.ts:760` 是全批唯一**必须改**的断言：它原本按正文文字取按钮
+   * （`filter({ hasText: '清空' })`），图标化后正文为空，不改就永远点不到。
+   * 判据钉两点：改用 testid 具名取值、且仍锚在 `COL_POPPER` 容器里——容器锚点是
+   * 严格模式撞车的正解，别拿 `.first()` 顶掉它。
+   */
+  it('view-data 的 col footer 清空那颗按 testid 取，且留在 COL_POPPER 容器锚里', () => {
+    const spec = uiCodeOf(read('../../e2e/data/view-data.spec.ts'))
+    expect(/getByTestId\(\s*'col-action-clear'\s*\)/.test(spec),
+      'view-data 还在按正文文字取清空那颗（图标化后 hasText 取不到东西）').toBe(true)
+    expect(/COL_POPPER[\s\S]{0,200}getByTestId\(\s*'col-action-clear'\s*\)/.test(spec),
+      '清空那颗脱离了 COL_POPPER 容器锚——正退出动画里会挑错面板').toBe(true)
+    expect(/hasText:\s*'清空'/.test(spec), '还留着按正文文字取清空的旧写法').toBe(false)
+  })
+})
+
+describe('不动的东西：DOM 语义与 D 档文字', () => {
+  it('WeightFilterChips 仍是原生 button（不为套 el-button 改元素语义）', () => {
+    const code = uiCodeOf(read(CHIPS))
+    expect(buttonBlocks(code), 'WeightFilterChips 被换成了 el-button').toEqual([])
+    const tids = nativeButtonBlocks(code).map((b) => attrOf(b.attrs, 'data-testid'))
+    expect(tids).toContain('weight-action-select-all')
+    expect(tids).toContain('weight-action-clear')
+  })
+
+  it('footer 的 Enter 全选提示文字仍在（那是 hint，不是本批的按钮 label）', () => {
+    for (const file of [COLSEL, SERIAL, PARAM]) {
+      expect(/按 Enter 全选/.test(uiCodeOf(read(file))),
+        `${file} 的 match-hint 被顺手改了（D 档文字，e2e 逐字钉着）`).toBe(true)
+    }
+  })
+
+  it('SftpBatchActions 的全选 checkbox 正文不在本批写域（只动那颗反选）', () => {
+    const code = uiCodeOf(read(BATCH))
+    const box = /<el-checkbox\b[\s\S]*?<\/el-checkbox>/.exec(code)
+    expect(box, 'SftpBatchActions 的全选 checkbox 没了？').not.toBeNull()
+    expect(visibleText(box![0]), 'checkbox 的正文被顺手删了').toBe('全选')
+  })
+
+  it('BatchDataTab 的 全部展开/折叠 仍带文字（Task 7/8 的地盘，本批不越面）', () => {
+    const code = uiCodeOf(read('../../src/pages/data/components/BatchDataTab.vue'))
+    // 那颗的 testid 是 `:data-testid="'batch-toggle-all'"` 动态绑定，按值子串取，别赌绑定形态
+    const site = buttonBlocks(code).find((b) => (attrOf(b.attrs, 'data-testid') ?? '').includes('batch-toggle-all'))
+    expect(site, 'batch-toggle-all 不见了').toBeDefined()
+    expect(visibleText(site!.body)).toMatch(/全部(展开|折叠)/)
+  })
+})
