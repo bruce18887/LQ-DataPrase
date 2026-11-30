@@ -2910,3 +2910,13 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
   ④`statistics/uph.py:153` 注释写「positive, finite」代码却是 `.notna() & >0` ⇒ inf Test_Time 让 UPH 变 0（一行 `np.isfinite`）。
 - **要签知的产品可见变化**（ANALYSIS-4）：browse 表头 `Fail N` 与仪表板 `Total Fail` 不再计越界 inf 单元，但 `_scan_limit_cells` 仍把那些格涂红
   ⇒ 可能出现「红格 + Fail 0」。与既有 `valid_count`/`only_item_fail_count` 口径一致，但界面会让人困惑。
+## 提交映射快照（截至本轮，供压缩后续跑）
+
+Wave 1：计划+拍板 `42f00b99`；GATE-1 `9f542951`+`eebba0c5`+`4ad67e5a`+`6fba398d`；GATE-2 `a6e1bd93`+`bc95f680`+`a057b751`+`2b239268`+`47f044de`+`47f2bdac`；
+GATE-3 `f6350e36`+`d3f04cf5`；规则/文档 `7d2ebac2`+`a0d7f655`；AUTH-1 `5390d578`+`eda85743`；AUTH-2 `62e3701a`+`971aaa77`+`f5dda6d9`+`a446ac59`；
+AUTH-6 `e5239d4f`；UI-1 `061fe81d`+`81e027cc`+`214d7d99`。
+Wave 2：DATA-1 `46cd5a2d`+`e0496be4`；OPS-6 `53188b51`+`7a6a3fc9`（深度复审进行中）。
+Wave 3：ANALYSIS-1 `f060f33a`、ANALYSIS-3 `95a37adb`、ANALYSIS-2 `f887fa12`、ANALYSIS-6 `a3e792bc`、ANALYSIS-4 `e3977d8d`。
+Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
+未落地的波次：Wave 2 余 DATA-2/3/5/6/7/8/9；Wave 3 余 ANALYSIS-5（进行中）/ANALYSIS-7/OPS-5；Wave 4 余 UI-3（进行中）..UI-9；Wave 5 全；Wave 6 全。
+每条实施/修复提交都有 tasks/w*/ 下的红绿日志（gitignored）与代理报告里的变异证据；Wave 1 收口七条见上文「Wave 1 收口清单」。
