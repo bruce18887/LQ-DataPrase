@@ -2984,3 +2984,16 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
   后续工单是「把锁核做成不依赖 Django」。
 - **Wave 1 收口门禁已启动（后台，日志 `tasks/w1close/`）**：后端全套 13 label → `pytest test/backend`（Django runner 收不到的模块级暗面）→ `--slots=4` 真全量池；
   判绿只看 `Ran/OK/FAILED`、pytest 汇总行与池的 `结论/unexpected/计划用例`，不取 `$?`。
+## Wave 1 收口门禁结果（2026-11-30，日志 `tasks/w1close/`）
+
+- 后端全套 13 label：**`Ran 3527 tests / OK (skipped=17) / 813.3s`**（基线是 3289，本波净增 238 例）。
+- pytest 暗面：**71 passed**（`DJANGO_SETTINGS_MODULE=config.settings.unit PYTHONPATH=. python -X utf8 -m pytest <七个文件>`）。
+  ⚠ 裸 `pytest test/backend` 会 exit 2 收集中断（`Requested setting REST_FRAMEWORK … not configured`，红在 `test_account_password_change.py`）
+  ⇒ 这条档必须带那两个环境变量，否则「跑过 pytest」是假绿。
+- 真全量池 `--slots=4`：**文件 131 · 计划用例 656 · 执行 656（逐字相等）· 墙钟 10.9min · unexpected 3 · flaky 3 · skipped 21 · 结论 MEASURED**；
+  复跑判级 **真红 0 · 负载抖动 3（exports/exports、exports/grouped-export、settings/settings）· 悬而未决 0**。
+  ⇒ GATE-1 的「计划数只能取自 --list」与 skip 硬下限**首次在真轮上现证**（656==656、白名单内 21/21、无 unexplained）；
+  台账陈旧那条按设计只出**建议**（1 条登记的 skip 本轮没出现：`data/file-list-sort-filter.spec.ts::@p2 表头筛选-产品下拉…`）。
+- 仍只红在基线既有硬门槛 **`flake 6 > 5`**（flaky 3 + 判负载抖动 3）：与 `c8302689` 基线同因，非本波引入。抬不抬 `flakes` 由你定，我没动。
+- UI-1 浏览器档变异红（欠账最后一条）：`tasks/w1close/ui1-mut.log`（变异期望 unexpected≥1）与 `ui1-restored.log`（还原期望 unexpected 0），
+  还原用 sha256 前后比对自证。
