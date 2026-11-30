@@ -2793,3 +2793,24 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
   改成 `save(update_fields=validated_data)` 后只写 `display_name`/`email`。两条计划订正：PUT **本来就** partial=True（不是本次引入的语义变化，
   PATCH 是 405 且已有用例钉住），`test_accounts_write_paths.py` 只管 `UserSettingsView` 与 profile 路由零引用 ⇒ 计划 Files 清单是笔误。
   协调者本人复跑待复审轮回来一并核。
+## Wave 1 中途拍板（2026-11-30 第二轮，用户四问四答）
+
+1. **A3 范围收窄**：同名提升的 `LQDP_ALLOW_BOOTSTRAP_PROMOTE_EXISTING=1` 只在**网络可见/服务器档**要求
+   （判据 = `_requires_explicit_password(bind_host)`，即旗标为真或 bind 不在 127.0.0.1/localhost/::1）；
+   回环单用户桌面继续原地提升、口令不变。理由：Electron 恒以 `--host 127.0.0.1` 起后端，而无条件版会让
+   「最后一个管理员被降级」的装机**黑启动**（拒绝行走 stderr、`startupOutput` 只收 stdout ⇒ 弹窗看不到原因）。
+   需同时把 `test_colliding_user_requires_explicit_promote_opt_in` 改指非回环/旗标档并补回环镜像用例。
+2. **A2/A3 不覆盖 `manage.py runserver`**：`_bootstrap` 只有 `standalone.py:319` 一个调用方 ⇒ 现网 LAN/公网若走
+   `start_backend.sh … 127.0.0.1` + nginx，两道互锁现在都是空转。用户拍板**本批加一步**：把互锁也接到 runserver 路径。
+3. **全量池硬门槛重标定**：`specs` 660 → **720**。依据：基线轮 `--list` 计划数与执行数同为 649，只剩 11 条余量，
+   而本批还要新增多条 T3 判据；同步改 `docs/reference/testing-gates.md` §4 的依据句，数字仍只住 `nightly-gates.mjs` 一份。
+4. **Wave 1 收口跑一轮真全量池**：GATE-1 的 skip 对账与截断判据至今没在真轮上写过 `merged.json`，收口池就是它们的端到端证据。
+
+## 计划外新增风险（复审挖出，不在 46 任务表里）
+
+- **AUTH-5（已开工）**：`apps/accounts/views.py:165/:182` 两个密码错误分支对快照做裸 `user.save()`，
+  中间夹 ~0.3s pbkdf2 ⇒ **未认证攻击者输错密码即可复活刚被禁用/过期的账号**（窗口比 A1 更宽）。
+- **G3 残留（已并入 GATE-3 修复轮）**：`pyproject.toml`、`.python-version` 单独改动过去不排 backend 档；
+  `scripts/intro/check.mjs` 自己改动不排 intro-check。
+- **CI 后端档在 master 上本就是红的**（`OSError: read-only filesystem` + `UnicodeEncodeError`，
+  run 46329062206）——与本批无关，但任何「CI 绿」的说法都要先扣掉这条。
