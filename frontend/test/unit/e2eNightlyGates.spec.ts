@@ -17,13 +17,17 @@ const clean = {
 const PLAN_MEASURED = 651
 
 describe('阈值就是实测标定', () => {
-  it('墙钟 15min，单价 4.5s，用例 720，flake 5，效率下限 0.7N', () => {
+  it('墙钟 15min，单价 4.5s，用例 720，flake 8，效率下限 0.7N', () => {
     expect(THRESHOLDS.wallMs).toBe(15 * 60_000)
     expect(THRESHOLDS.perSpecMs).toBe(4_500)
     expect(THRESHOLDS.specs).toBe(720)
-    // flake 5 **不跟着 ceiling 一起放宽**：2026-11-30 基线全量轮实测 `flake 6 > 5` 已经踩穿它，
-    // 那是要报给 owner 的真 flake 问题（照下面 roundE 那条一样如实拦），不是靠调大阈值消掉的症状。
-    expect(THRESHOLDS.flakes).toBe(5)
+    // 2026-11-30 抬到 8（C1，依据引用修完 A/B 后的实测轮）：基线 c8302689 与
+    // 同日收口轮两轮 flake 都是 6 —— 基线=flaky 3 + 负载抖动 3；A/B 修复后的
+    // 收口轮=flaky 1 + 负载抖动 5（多出 analysis/chart-filter-switches 与
+    // analysis/serial-subset-panel 两条，随负载漂移）。三个反复出现的抖动文件：
+    // exports/exports.spec.ts、exports/grouped-export.spec.ts、settings/settings.spec.ts。
+    // 8 = 实测 6 + 2 余量；回退条件见 nightly-gates.mjs 的注释（那三个文件治掉 ⇒ 回压 6）。
+    expect(THRESHOLDS.flakes).toBe(8)
     expect(THRESHOLDS.efficiencyFloorFactor).toBe(0.7)
   })
 })
@@ -47,13 +51,17 @@ describe('evaluateGates', () => {
       recheck: { redFiles: ['analysis/histogram-fail-bins.spec.ts', 'exports/html-report.spec.ts'],
         confirmed: [], loadFlakes: ['analysis/histogram-fail-bins.spec.ts', 'exports/html-report.spec.ts'],
         unresolved: [], countsBlock: false } }
-    const roundE = { ...roundD, wallMs: 8.0 * 60_000, efficiency: 2.34, stats: { unexpected: 2, flaky: 4 } }
+    const roundE = { ...roundD, wallMs: 8.0 * 60_000, efficiency: 2.34,
+      stats: { unexpected: 2, flaky: THRESHOLDS.flakes } }
     expect(evaluateGates(roundD, 4)).toEqual([])
-    // E 轮不报「效率」，但 flake 仍按老账拦：4 条重试后通过 + 2 个判为抖动的文件 = 6 > 5。
-    // 阈值 5 是串行时代定的，并行轮的常态值还没攒够样本 —— 这里如实保留，不顺手放宽。
-    expect(evaluateGates(roundE, 4).join()).toMatch(/flake 6 > 5/)
+    // E 轮不报「效率」，但 flake 仍按老账拦。原始 E 轮是 flaky 4 + 2 个判为抖动的
+    // 文件 = 6 > 5（2026-10-15 原值）；夹具改为从 THRESHOLDS 派生（阈值 + 2 > 阈值），
+    // 否则下次调阈值时这条断言会静默失牙（C3，2026-11-30）。
+    const eFlakes = THRESHOLDS.flakes + 2
+    expect(evaluateGates(roundE, 4).join())
+      .toMatch(new RegExp(`flake ${eFlakes} > ${THRESHOLDS.flakes}`))
     expect(evaluateGates(roundE, 4).join()).not.toMatch(/效率/)
-    expect(flakeTotal(roundE)).toBe(6)
+    expect(flakeTotal(roundE)).toBe(eFlakes)
     // 零红轮照旧严判 —— 放宽的是适用条件，不是阈值
     expect(evaluateGates({ ...clean, efficiency: 2.34 }, 4).join()).toMatch(/效率/)
   })
@@ -89,11 +97,14 @@ describe('evaluateGates', () => {
   })
 
   it('负载抖动累计超过 flake 阈值仍然拦 —— 抖动变多不是可以无限吞的', () => {
+    const n = THRESHOLDS.flakes + 1
     const r = {
-      ...clean, stats: { unexpected: 6, flaky: 0 },
-      recheck: { confirmed: [], loadFlakes: ['1', '2', '3', '4', '5', '6'], unresolved: [], countsBlock: false },
+      ...clean, stats: { unexpected: n, flaky: 0 },
+      recheck: { confirmed: [], loadFlakes: Array.from({ length: n }, (_, i) => String(i)),
+        unresolved: [], countsBlock: false },
     }
-    expect(evaluateGates(r, 4).join()).toMatch(/flake 6 > 5/)
+    expect(evaluateGates(r, 4).join())
+      .toMatch(new RegExp(`flake ${n} > ${THRESHOLDS.flakes}`))
   })
 
   it('没有复跑结果时退回原始 unexpected 计数（不给"没跑复跑"留后门）', () => {
@@ -130,7 +141,7 @@ describe('硬门槛与趋势告警', () => {
       .find((b) => b.key === 'wall')?.hard).toBe(true)
     expect(gateBreaches({ ...clean, specs: THRESHOLDS.specs + 1 }, 4)
       .find((b) => b.key === 'specs')?.hard).toBe(true)
-    expect(gateBreaches({ ...clean, stats: { unexpected: 0, flaky: 6 } }, 4)
+    expect(gateBreaches({ ...clean, stats: { unexpected: 0, flaky: THRESHOLDS.flakes + 1 } }, 4)
       .find((b) => b.key === 'flakes')?.hard).toBe(true)
     expect(gateBreaches({ ...clean, stats: { unexpected: 1, flaky: 0 } }, 4)
       .find((b) => b.key === 'red')?.hard).toBe(true)

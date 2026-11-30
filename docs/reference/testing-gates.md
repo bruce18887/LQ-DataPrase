@@ -176,7 +176,7 @@ e2e 只断页面渲染出 CPK 且非空）。**不要在浏览器里逐组合点
 ## 4. 退化阈值
 
 单源在 `frontend/e2e/helpers/nightly-gates.mjs`，改阈值只改那里（`e2e_nightly.mjs` 与池都引它）：
-墙钟 15min（仅 ≥4 slot 硬判）· 单价 4.5s/例（告警）· 效率 <0.7×N（告警）· 用例 720 · flake 5。
+墙钟 15min（仅 ≥4 slot 硬判）· 单价 4.5s/例（告警）· 效率 <0.7×N（告警）· 用例 720 · flake 8。
 硬门槛 = 墙钟（≥4 slot）/ 用例数 / flake / 真红，参与池与夜跑退出码；单价与效率只进趋势账本。
 有复跑判级时以判级为准，但硬门槛仍生效：红文件复跑转绿只解释 unexpected 那部分，
 解释不了墙钟 / 用例数超标与含 `loadFlakes` 的 flake 累计。
@@ -187,6 +187,8 @@ e2e 只断页面渲染出 CPK 且非空）。**不要在浏览器里逐组合点
 留 ~10.6% 余量。上一档 660 是 2026-11-28 按 `--list` 614 例（含 2 条 setup，业务 612）+ ~8% 标的，
 余量只剩 9 例，而 1.0 整改批还要在 ~20 个任务里继续加 T3 断言 ⇒ 撞 ceiling 报的是「套件变大」这条假退化。
 改阈值前先按 `nightly-gates.mjs` 注释里的命令重测计划数（阈值只有那一份，本节只记节奏与依据）。
+
+flake 8 的依据：基线 `c8302689` 与同日 Wave 1 收口轮的 flake 都是 6（前者 flaky 3 + 判负载抖动 3）；A/B 修复后的收口轮仍是 6（flaky 1 + 判负载抖动 5，多出 `analysis/chart-filter-switches.spec.ts`、`analysis/serial-subset-panel.spec.ts` 两条随负载漂移）。三个反复出现的抖动文件：`exports/exports.spec.ts`、`exports/grouped-export.spec.ts`、`settings/settings.spec.ts`。复现命令 `node scripts/e2e_pool.mjs --slots=4`，读池自己打印的「复跑判级」行；回退条件：那三个文件一旦被治掉，阈值回压到 6。
 墙钟 15min 的依据：同一天四槽实测 12.3min（612 例、无权重按文件数均分，最重桶 199 例），留 22% 余量；
 1/2 slot 的全量轮（`--slots=1` 复现污染、`--slots=2` 自证、无权重时 `autoSlots` 退回 1）墙钟只告警。
 

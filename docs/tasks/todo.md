@@ -3006,3 +3006,12 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
   两次变异分离干净：退回收位 ⇒ 4 红（含微小负值那条，旧的静默把 `-3e-12` 抹成 `-0`）、只删闸 ⇒ 1 红。协调者复跑 31 OK。
   它留两条既有问题不越界：`chart-bar.ts:79-83` 的 `toFixed(4)` 让 1e-12 量级的**刻度标签**仍显示 0（共享格式化器，所有图都用）；
   恒定小量级列的 `Math.max(|min|*0.1, 1)` 下限会让窗口居中在 [-1,1]（可见而非裁切）。**Wave 3 的 ANALYSIS-1..7 至此全部落地。**
+
+## 1.0 审查整改 A/B/C（2026-11-30）
+
+### C4 同族缺陷登记（不立项、挂既有任务）
+
+- **归 DATA-6（孤儿扫描）**：被 SIGKILL 留下的 `*.part` / `*.bak-*` 无人回收；`.part` 过不了 `_is_data_csv`，`_scan_orphaned_disk` 看不见（OPS-6 实拍：`sftp.get` 被 kill 后目标名下的 `.part` 留在盘上）。DATA-6 的扫描口径要同时覆盖 `.part` / `.bak-*`，并保留「下载中断 / 备份中断」这两条已知来源；按幂等账计入孤儿，不做一刀切删除。
+- **归 OPS 批（OPS-6 后续工单）**：作业池子进程 `import apps.common.media_coordinator` 会抛 `AppRegistryNotReady`（Django 未 ready），子进程拿不到 media 锁 ⇒ 作业产物的「内容完整」有 `.part`+publish 保证，「与持锁删改者（prune / backup）的先后」仍无保证。工单：把锁核做成不依赖 Django（纯文件锁模块 + Django 侧薄接线），并让子进程复用。
+- **归 UI 批（错误映射）**：`sftp_download_failed` / `sftp_parse_failed` 不在 `frontend/src/utils/error.ts` 的 `ERROR_CODE_MAP`；`str(e)` 非空时文案无害，但码表缺项会让无 detail 的失败落成通用文案。与 UI-5（跳转错误）同族，跟进时一并补映射与断言。
+

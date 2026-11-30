@@ -485,16 +485,19 @@ describe('poolExitCode（池的退出码决策）', () => {
     })).toBe(1)
   })
 
-  it('C-1 死码回归：6 个负载抖动 + 零真红 —— 复跑判绿，但 flake 硬门槛仍拦', () => {
+  it('C-1 死码回归：超阈负载抖动 + 零真红 —— 复跑判绿，但 flake 硬门槛仍拦', () => {
     // 旧实现 `if (recheck) return 0` 排在硬门槛之前，这条路径恒退 0（flake 硬门槛是死码）。
+    // 抖动数从 THRESHOLDS 派生（阈值 + 1），调阈值时这条判据不会静默失牙（C3）。
+    const n = THRESHOLDS.flakes + 1
     const rep = {
       specs: 600, wallMs: 7 * 60_000, perSpecMs: 3_000, efficiency: 3.0,
-      stats: { unexpected: 6, flaky: 0 },
-      recheck: { confirmed: [], loadFlakes: ['1', '2', '3', '4', '5', '6'], unresolved: [], countsBlock: false },
+      stats: { unexpected: n, flaky: 0 },
+      recheck: { confirmed: [], loadFlakes: Array.from({ length: n }, (_, i) => String(i)),
+        unresolved: [], countsBlock: false },
     }
     const gate = poolGateOutcome(rep, 4, { fullRun: true })
     expect(gate.hard.map((b) => b.key)).toEqual(['flakes'])
-    expect(poolExitCode({ verdict: 'MEASURED', recheck: rep.recheck, gate, codes: [1], unexpected: 6 })).toBe(1)
+    expect(poolExitCode({ verdict: 'MEASURED', recheck: rep.recheck, gate, codes: [1], unexpected: n })).toBe(1)
   })
 
   it('复跑只判出负载抖动、硬门槛干净 ⇒ 0', () => {

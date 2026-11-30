@@ -105,10 +105,11 @@ describe('nightlyResult：结论吃全部退出码', () => {
 
   // ↓ 缺陷 2：`hardCount = 0` 的默认值把硬门槛那一臂做成了「不传就当没违反」。
   it('hardCount 是必填项：undefined / NaN / 负数 / 非数都要抛，不许默默当 0', () => {
-    // 一份**真有硬门槛违反**的产物（用例数超 ceiling、flaky 9 > 5）：漏传 hardCount 时旧实现判 PASSED。
-    // 违反量从 `THRESHOLDS` 推、不写死 900：2026-11-30 ceiling 660 → 720 时，压线型 fixture
-    // （如旧的 661）会**悄悄不再违反** ⇒ 这条用例只剩下「hardCount 必填」那一半牙齿。下一行先证输入确实是红的。
-    const breach = { ...measured, specs: THRESHOLDS.specs + 180, stats: { unexpected: 0, flaky: 9 } }
+    // 一份**真有硬门槛违反**的产物（用例数超 ceiling、flake 超阈值）：漏传 hardCount 时旧实现判 PASSED。
+    // 两个违反量都从 `THRESHOLDS` 推、不写死（C3）：2026-11-30 ceiling 660 → 720、
+    // flakes 5 → 8 两次重标定后，压线型 fixture 会**悄悄不再违反** ⇒ 这条用例只剩「hardCount 必填」那一半牙齿。
+    const breach = { ...measured, specs: THRESHOLDS.specs + 180,
+      stats: { unexpected: 0, flaky: THRESHOLDS.flakes + 1 } }
     expect(gateBreaches(breach, 4).filter((b: { hard: boolean }) => b.hard).map((b: { key: string }) => b.key))
       .toEqual(['specs', 'flakes'])
     expect(nightlyResult({ ...allGreen, rep: breach, hardCount: 2 })).toBe('FAILED') // 先证这确实是红输入
@@ -516,7 +517,7 @@ describe('壳的前置顺序与收尾（scripts/e2e_nightly.mjs）', () => {
   //   （`reportPath.replace(/\\/g,'/').endsWith('/merged.json')`）。池产物换个名字存盘 —— 复现崩池轮、
   //   或把某轮另存成 `pool-round.json` 时最容易撞上 —— 就会被当 Playwright results.json 解析：
   //   `suites` 不存在 ⇒ specs=0、verdict 被丢掉 ⇒ 打印「不判 DEGRADED · hard=0」，
-  //   一场真有两条硬门槛（用例数 730 > 720、flake 6 > 5）的轮次读成"没毛病"（实测见 tasks/w1/gate2e-red.log）。
+  //   一场真有两条硬门槛（用例数超 ceiling、flake 超阈值）的轮次读成"没毛病"（实测见 tasks/w1/gate2e-red.log）。
   it('--report-only 按**内容**判形状；认不出就拒判，绝不退化成"零违反"', () => {
     expect(codeOf(reportOnly), '形状只能由解析出来的内容判：按文件名后缀判 = 改个名字就换一套解析器')
       .not.toMatch(/endsWith\('\/merged\.json'\)/)
