@@ -2920,3 +2920,15 @@ Wave 3：ANALYSIS-1 `f060f33a`、ANALYSIS-3 `95a37adb`、ANALYSIS-2 `f887fa12`�
 Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
 未落地的波次：Wave 2 余 DATA-2/3/5/6/7/8/9；Wave 3 余 ANALYSIS-5（进行中）/ANALYSIS-7/OPS-5；Wave 4 余 UI-3（进行中）..UI-9；Wave 5 全；Wave 6 全。
 每条实施/修复提交都有 tasks/w*/ 下的红绿日志（gitignored）与代理报告里的变异证据；Wave 1 收口七条见上文「Wave 1 收口清单」。
+- **OPS-6 深度复审判 With fixes，两条 Critical 必须在 DATA-2/3/5/7 之前修**：
+  C1 `media_coordinator.py:26-27` 声称锁纪律「由 test_media_coordinator 钉住」是**假证据**——把 `combine_views` 的 `with media_guard` 换成 no-op，
+  58/58 全绿；11 个被包点里只有 `_helpers` 上传那一处真有判据。已派 `test/backend/test_media_guard_sites.py`（AST 审计：guard↔atomic 双向、
+  最终名写操作必须在 guard 内或在带理由的白名单、站点清单逐模块点名、并自证扫描器抓得住单行与嵌套两种形状）。
+  另 `:14` 引的实测证据在 `tasks/`（gitignored）⇒ 换成可复现命令。
+  C2 备份不变式**今天就被最大的没接锁写者破掉**：`apps/jobs/runner.py:110` 直接把 xlsx/png 写到最终路径（无 staging 无锁），而 `backup_media` 会 tar 走 `media/jobs/`
+  ⇒ 能归档到截断文件；`prune_jobs.py:206` rmtree 也没接锁、且它的 timer 紧贴 03:30 备份。已派修复（`.part`+publish、prune 接锁、不动数据事故那道 `_guard_target` 围栏）。
+  I2 SFTP 单文件发布的错误路径被改窄成只 catch `MediaLockTimeout` ⇒ `os.replace` 撞 PermissionError（Windows 上目标文件正被 Excel 打开是常态）会让 SSE 断流 + 漏一个 `.part`；
+  **这条按 DATA-4 落地后再修**（同一文件，避免撞车）。I3 部署文档仍让人 `enable --now lqdp-backup-media.timer`，且没人写「先上代码再装 unit、再 disable timer」的顺序
+  ⇒ 顺序错了那天 03:30 一个备份都没有；`deploy/README.md` 这次根本没被改。
+  复审还确认：POSIX 争用 errno 集合是 Linux 专属（macOS 是 35）、standalone `backup_db` 不吃 media 锁在 DATA-9 之后会开一个小错配窗口、
+  跨进程证据要改成让 `media_guard` 本体进子进程（原测试是自己复刻一份 raw 锁，锁换了测试照样绿）。
