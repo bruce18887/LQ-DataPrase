@@ -78,11 +78,32 @@ class CapabilityTrendTests(SimpleTestCase):
         self.assertEqual(caught, [])
         self.assertTrue(np.isfinite(point['std']))
         self.assertGreater(point['std'], 0.0)
-        self.assertEqual(point['cp'], float('inf'))
-        self.assertEqual(point['cpk'], float('inf'))
-        self.assertEqual(point['cp_level'], 'A级 (优秀)')
-        self.assertEqual(point['cpk_level'], 'A级 (优秀)')
+
+    def test_nonfinite_capability_indices_are_null_and_ungraded(self):
+        # 1e-308 量级的 std 在 ±1e308 规格下溢出为 inf：非有限指数必须归 null
+        # 且不参与分级（N/A/gray），不能留在「A级 + 序列化为 null」的错位上。
+        metadata = {'mins': {'P': '-1e308'}, 'maxs': {'P': '1e308'}}
+        df = pd.DataFrame({'P': [0.0, 1e-308]})
+        point = compute_capability_trend(df, metadata, 'P', 20)['points'][0]
+        self.assertIsNone(point['cp'])
+        self.assertIsNone(point['cpk'])
+        self.assertEqual(point['cp_level'], 'N/A')
+        self.assertEqual(point['cpk_level'], 'N/A')
+        self.assertEqual(point['cp_color'], 'gray')
+        self.assertEqual(point['cpk_color'], 'gray')
         self.assertFalse(point['below_threshold'])
+
+    def test_negative_cpk_out_of_spec_mean_still_grades(self):
+        # lessons 2026-11-29「SPC 图表的静默裁切」：均值越出规格时 Cpk 合法为负，
+        # 「null 化非有限值」不得顺手夹带「钳制负值」——负 Cpk 必须照常分级并标记。
+        df = pd.DataFrame({'P': [21.0, 22.0]})
+        point = compute_capability_trend(df, MD, 'P', 20)['points'][0]
+        self.assertLess(point['cpk'], 0.0)
+        self.assertEqual(point['cpk_level'], 'D级 (不足)')
+        self.assertEqual(point['cpk_color'], 'red')
+        self.assertTrue(point['below_threshold'])
+        self.assertEqual(point['cp_level'], 'A级 (优秀)')
+        self.assertEqual(point['cp_color'], 'green')
 
     def test_bucket_with_one_valid_value_returns_null_indices(self):
         df = pd.DataFrame({'P': [10.0] + [np.nan] * 19})

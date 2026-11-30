@@ -24,6 +24,15 @@ def _population_mean_std(values):
     return scaled_mean * scale, scaled_std * scale
 
 
+def _finite_or_none(value):
+    """非有限（溢出 ±inf / NaN）的能力指数归 null；有限负值原样保留。
+
+    Cpk 在均值越出规格时合法为负（lessons 2026-11-29「SPC 图表的静默裁切」），
+    这里只拦非有限值，不钳制负数。
+    """
+    return None if value is None or not np.isfinite(value) else float(value)
+
+
 def compute_capability_trend(
     df,
     metadata,
@@ -70,7 +79,7 @@ def compute_capability_trend(
                 scale = max(abs(mean), abs(std), abs(lsl), abs(usl))
                 scaled_std = std / scale
                 if scaled_std == 0.0:
-                    # 原始 std 有限且 >0；缩放下溢时保留未缩放计算的溢出语义。
+                    # 原始 std 有限且 >0；缩放下溢时退回未缩放计算。
                     indices = compute_cpk(
                         mean, std, lsl, usl,
                         **cpk_thresholds.as_kwargs(),
@@ -80,8 +89,20 @@ def compute_capability_trend(
                         mean / scale, scaled_std, lsl / scale, usl / scale,
                         **cpk_thresholds.as_kwargs(),
                     )
+                # 未缩放分支仍可能把 cp/cpk 算成 inf：非有限指数不得保留
+                # compute_cpk 给出的字母等级，否则前端拿到「null 但 A级」。
+                cp = _finite_or_none(indices['cp'])
+                cpk = _finite_or_none(indices['cpk'])
+                indices['cp'] = cp
+                indices['cpk'] = cpk
+                if cp is None:
+                    indices['cp_level'] = 'N/A'
+                    indices['cp_color'] = 'gray'
+                if cpk is None:
+                    indices['cpk_level'] = 'N/A'
+                    indices['cpk_color'] = 'gray'
                 point.update(mean=mean, std=std, **indices)
-                point['below_threshold'] = point['cpk'] < cpk_thresholds.cpk_b
+                point['below_threshold'] = cpk is not None and cpk < cpk_thresholds.cpk_b
         points.append(point)
 
     return {
