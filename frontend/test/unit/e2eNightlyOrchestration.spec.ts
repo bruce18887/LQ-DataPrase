@@ -17,6 +17,11 @@
 // 实跑实测），否则被端口/脏门/锁挡掉的 SKIPPED 轮留一个空目录（与 --dry-run 被否的同一句「读的人以为
 // 跑过一轮」）；③`pid = process.pid` 的默认值让这个「判定核不碰环境」的纯
 // 模块自己去读进程 ⇒ 改由壳显式传，模块缺参就抛。
+//
+// 复审建 VOID 现场时撞出的第 5 条（J15 同族，都在本文件末尾的壳用例里钉）：`--report-only` 旧写法按
+// **文件名后缀**判产物形状 ⇒ 池产物换个名字存盘就被当 Playwright results.json 解析，读出 `specs=0`、
+// verdict 丢失 →「不判 DEGRADED · hard=0」。形状判定搬进 detectReportShape()（只看解析出来的内容），
+// 认不出就拒判 + 非零退出：宁可报"这一维没判"，不许报"零违反"。
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import * as orch from '../../e2e/helpers/nightly-orchestration.mjs'
@@ -28,6 +33,12 @@ const { STALE_LOCK_MS, acquireLock, nightlyResult } = orch
 const releaseLock = (orch as unknown as {
   releaseLock?: (deps: { fs: object; lockPath: string; pid?: number }) => boolean
 }).releaseLock
+/** 形状判定也是新增导出：同样软取，缺了只是 undefined，红证据落在断言上而不是整文件加载失败 */
+const detectReportShape = (orch as unknown as {
+  detectReportShape?: (json: unknown) => 'merged' | 'results' | 'unknown'
+}).detectReportShape!
+const MERGED_MARKERS = (orch as unknown as { MERGED_MARKERS?: Record<string, string> }).MERGED_MARKERS!
+const RESULTS_MARKERS = (orch as unknown as { RESULTS_MARKERS?: Record<string, string> }).RESULTS_MARKERS!
 
 /** 一次测量有效、零硬门槛的池产物（字段取 merged.json 的判据子集） */
 const measured = {
@@ -334,11 +345,66 @@ describe('acquireLock：独占创建，陈旧才回收', () => {
   })
 })
 
+describe('--report-only 的产物形状判定（detectReportShape）', () => {
+  // 键集取自真实产物（`tasks/e2e-pool/latest/merged.json`、`tasks/e2e-nightly/2026-10-17-0330/merged.json`、
+  // `tasks/t3-probe5-e2e/slot0.results.json` 的顶层键），但在测试里内联成字面量 —— `tasks/` 是 gitignored
+  // 的，判定核的形状标记不能依赖某台机器上碰巧留存的轮次。
+  const mergedShape = {
+    specs: 730, passCount: 720, passMs: 2_230_000, wallMs: 620_000,
+    stats: { expected: 720, unexpected: 0, flaky: 0, skipped: 4 },
+    setupSpecs: 2, skips: [], perSpecMs: 3_055, efficiency: 3.1, slots: 4,
+    files: { 'analysis/a.spec.ts': 120_000 }, slotsPlanned: 4, runId: 'fixture-0730',
+    verdict: 'MEASURED', infraSlots: [], health: [{ slot: 0, state: 'ok', refusedCount: 0 }],
+  }
+  const resultsShape = { config: { rootDir: 'e2e' }, suites: [], errors: [], stats: { unexpected: 0, flaky: 0 } }
+
+  it('池 merged 的形状认得出，且**与文件名无关**（旧壳按 `/merged.json` 后缀判 ⇒ 改名即换解析器）', () => {
+    expect(detectReportShape(mergedShape)).toBe('merged')
+    // 崩池轮是同一形状：verdict 的内容不参与形状判定，别把「判成 VOID」与「认出 merged」缠在一起
+    expect(detectReportShape({ ...mergedShape, verdict: 'VOID (infra)', infraSlots: [2] })).toBe('merged')
+    // 旧的池产物没有 verdict/health/recheck（2026-10-15 那几轮），照样得认得出
+    const legacyPoolRun = { ...mergedShape }
+    delete (legacyPoolRun as Partial<typeof mergedShape>).verdict
+    delete (legacyPoolRun as Partial<typeof mergedShape>).health
+    expect(detectReportShape(legacyPoolRun)).toBe('merged')
+  })
+
+  it('Playwright results 的形状认得出（per-slot slotN.results.json 与旧串行 results.json 同一顶层键集）', () => {
+    expect(detectReportShape(resultsShape)).toBe('results')
+  })
+
+  it('认不出的一律 unknown：空对象 / 数组 / null / 两侧都命中 / 只有键名没有类型', () => {
+    // 这一组就是「静默绿」的入口：旧写法把 unknown 当 results 解析 ⇒ specs=0 → 不判 DEGRADED → hard=0
+    expect(detectReportShape({})).toBe('unknown')
+    expect(detectReportShape([])).toBe('unknown')
+    expect(detectReportShape(null)).toBe('unknown')
+    expect(detectReportShape(undefined)).toBe('unknown')
+    expect(detectReportShape('{"specs":1}')).toBe('unknown')
+    expect(detectReportShape({ ...mergedShape, ...resultsShape })).toBe('unknown') // 形状自相矛盾
+    expect(detectReportShape({ specs: 730 })).toBe('unknown')            // 只借了 merged 的一个键名
+    expect(detectReportShape({ specs: '730', passCount: 0, wallMs: 0 })).toBe('unknown')
+    expect(detectReportShape({ suites: [] })).toBe('unknown')            // 只有 suites、没有 stats
+    expect(detectReportShape({ suites: {}, stats: {} })).toBe('unknown')
+  })
+
+  it('形状标记就是两侧的判别字段（池改了 merged 字段必须连着改这里，否则复盘通路会悄悄拒判真产物）', () => {
+    expect(Object.keys(MERGED_MARKERS)).toEqual(['specs', 'passCount', 'wallMs'])
+    expect(Object.keys(RESULTS_MARKERS)).toEqual(['suites', 'stats'])
+    // 两侧标记必须互斥：否则真产物会落进「两侧都命中 = unknown」而一律被拒判
+    expect(Object.keys(MERGED_MARKERS).filter((k) => k in RESULTS_MARKERS)).toEqual([])
+  })
+})
+
 describe('壳的前置顺序与收尾（scripts/e2e_nightly.mjs）', () => {
   const SRC = readFileSync(new URL('../../../scripts/e2e_nightly.mjs', import.meta.url), 'utf8')
   const body = SRC.slice(SRC.indexOf('function precheck'), SRC.indexOf('function backendLabels'))
   /** --report-only 这一段：从判旗到它自己 exit，中间不该有任何写盘 */
   const reportOnly = SRC.slice(SRC.indexOf('if (REPORT_ONLY)'), SRC.indexOf('function git('))
+  /**
+   * 剥掉行注释后的代码。负向断言只看代码 —— 否则后人「在注释里写下旧写法长什么样」（正是本条要防的那句）
+   * 会被判成红；同上面「判定核不读环境」那条立的规矩。
+   */
+  const codeOf = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
 
   it('解释器探针排在 npm run test:unit 之前 —— 缺 pytest 时 unit 一步都不跑', () => {
     const probe = SRC.indexOf('import pytest')
@@ -444,5 +510,27 @@ describe('壳的前置顺序与收尾（scripts/e2e_nightly.mjs）', () => {
   //   （printConclusion 里 null ⇒ '-'）必须同样用在 hard 上。
   it('复盘 VOID 产物时 hard 报 -（未判），不报 0（0 会被读成"零违反"）', () => {
     expect(reportOnly, '崩池轮的 hard 必须是 null ⇒ 打印成 -，不是 0').toMatch(/isVoided\(rep\) \? null :/)
+  })
+
+  // ↓ J15 同族（复盘通路自己造绿）：旧写法拿**文件名后缀**决定用哪个解析器
+  //   （`reportPath.replace(/\\/g,'/').endsWith('/merged.json')`）。池产物换个名字存盘 —— 复现崩池轮、
+  //   或把某轮另存成 `pool-round.json` 时最容易撞上 —— 就会被当 Playwright results.json 解析：
+  //   `suites` 不存在 ⇒ specs=0、verdict 被丢掉 ⇒ 打印「不判 DEGRADED · hard=0」，
+  //   一场真有两条硬门槛（用例数 730 > 720、flake 6 > 5）的轮次读成"没毛病"（实测见 tasks/w1/gate2e-red.log）。
+  it('--report-only 按**内容**判形状；认不出就拒判，绝不退化成"零违反"', () => {
+    expect(codeOf(reportOnly), '形状只能由解析出来的内容判：按文件名后缀判 = 改个名字就换一套解析器')
+      .not.toMatch(/endsWith\('\/merged\.json'\)/)
+    expect(reportOnly, '判定走 nightly-orchestration 的纯函数（能被本文件钉住），不在壳里复制一套键名')
+      .toMatch(/detectReportShape\(/)
+    expect(reportOnly).toMatch(/shape === 'unknown'/)
+    expect(reportOnly, '拒判那行要明说"认不出形状"，不能被读成"不判 DEGRADED"').toMatch(/拒判/)
+    expect(reportOnly, '拒判时 hard 留空 ⇒ 打印成 -（这一维没跑），不是 0（0 会被读成零违反）')
+      .toMatch(/printConclusion\('REPORT-ONLY', \{\}/)
+    expect(reportOnly, '拒判是非零退出：只看 $? 的通路也不该把它当成没事').toMatch(/process\.exit\(1\)/)
+    expect(codeOf(reportOnly), '结论行不能再写死"只复盘 merged.json"——形状已按内容判').not.toMatch(/只复盘 merged\.json/)
+    expect(reportOnly).toMatch(/四档退出码未采/)
+    // 反向门：两种真形状的通路都还在（改成"一律拒判"同样是一种假绿 —— 什么都不判）
+    expect(reportOnly, "merged 形状走 parseMerged（verdict/efficiency/recheck 都在它里面）")
+      .toMatch(/shape === 'merged' \? parseMerged\(reportPath\) : parseReport\(reportPath\)/)
   })
 })

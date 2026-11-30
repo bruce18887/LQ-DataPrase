@@ -5,7 +5,8 @@
 //
 // 为什么非要搬出来（1.0 复审 G2/J13/J15）：原判据活在壳的顺序流程里，
 // 「漏看 T3 退出码」「锁的 existsSync→写 两步被并发穿过」「崩池轮按 rep.voidInfra 判而池写的是 verdict」
-// 三处都能悄悄跑绿，改一次顺序没人发现。
+// 三处都能悄悄跑绿，改一次顺序没人发现。2026-11-30 再加一条同族的：`--report-only` 按**文件名**判产物形状
+// ⇒ 产物改个名字就换一套解析器、退化成 `specs=0 不判 DEGRADED`（见 `detectReportShape`）。
 
 // 退化阈值与 VOID 判据只在 nightly-gates.mjs 一份，这里不写第二个数。
 import { isVoided } from './nightly-gates.mjs'
@@ -61,6 +62,63 @@ export function nightlyResult({ unitStatus, pytestStatus, t1Status, t3Status, re
   if (isVoided(rep)) return 'VOID-INFRA'
   if (!rep || t3Status !== 0) return 'FAILED'
   return hardCount > 0 ? 'FAILED' : 'PASSED'
+}
+
+/**
+ * 池的 merged.json 恒定写的判别字段（键 → 类型）。取自 `pool-core.mergeRunStats()` 的返回再叠池补的
+ * 字段：`specs / passCount / passMs / wallMs / stats / setupSpecs / skips / perSpecMs / efficiency / slots`
+ * 恒定有，`verdict / health / recheck / gate` 是后来才加的（2026-10-15 那几轮的产物就没有）
+ * ⇒ **不能拿它们当判别条件**，否则历史轮次会被拒判。Playwright 的 JSON reporter 顶层一个都不写这三个键。
+ */
+export const MERGED_MARKERS = { specs: 'number', passCount: 'number', wallMs: 'number' }
+
+/**
+ * Playwright JSON reporter 的判别字段（`slotN.results.json` 与旧串行 `results.json` 同一顶层键集：
+ * `config / suites / errors / stats`）。池产物没有 `suites`，所以两侧标记天然互斥。
+ */
+export const RESULTS_MARKERS = { suites: 'array', stats: 'object' }
+
+const matchesMarkers = (json, markers) =>
+  Object.entries(markers).every(([key, kind]) => {
+    if (!Object.prototype.hasOwnProperty.call(json, key)) return false
+    const v = json[key]
+    if (kind === 'array') return Array.isArray(v)
+    if (kind === 'object') return v !== null && typeof v === 'object'
+    return typeof v === kind
+  })
+
+/**
+ * 认产物形状：**只看解析出来的内容，不看文件名**。
+ *
+ * 为什么非要改（2026-11-30 复审建 VOID 现场时撞出）：旧 `--report-only` 写的是
+ * `reportPath.replace(/\\/g, '/').endsWith('/merged.json') ? parseMerged : parseReport` ——
+ * 于是把**池产物换个名字**存盘（复现崩池轮、或把某轮另存成 `pool-round.json` 时最容易撞上）就走
+ * `parseReport` 那条：`suites` 不存在 ⇒ `specs=0`、`verdict` 被丢掉 ⇒ 打印「不判 DEGRADED · hard=0」，
+ * 一场真有两条硬门槛（用例数 730 > 720、flake 6 > 5）的轮次被读成"没毛病"。这与 J15 是同族假绿，
+ * 而且更坏：文件名是**人手里的旋钮**，改个名字就能关掉整条退化判据。
+ *
+ * fail-closed 的三档返回：`unknown` 既包括"两个形状都不像"（空对象、数组、只有键名没有类型、
+ * 手工拼的桩），也包括"两个都像"（形状自相矛盾）。调用方拿到 unknown 必须**拒判**并报非绿 ——
+ * 退回任何一个默认解析器都是重新引入上面那条假绿。
+ *
+ * @param {unknown} json 已经 `JSON.parse` 过的产物（本函数不碰 fs：判定核不做 IO）
+ * @returns {'merged' | 'results' | 'unknown'}
+ */
+export function detectReportShape(json) {
+  if (json === null || typeof json !== 'object' || Array.isArray(json)) return 'unknown'
+  const merged = matchesMarkers(json, MERGED_MARKERS)
+  const results = matchesMarkers(json, RESULTS_MARKERS)
+  if (merged && results) return 'unknown' // 形状矛盾 ⇒ 不知道手里是什么，别猜
+  if (merged) return 'merged'
+  if (results) return 'results'
+  return 'unknown'
+}
+
+/** 给人看的「我只认这两种形状」说明（壳拒判那行用它把缺的字段报清楚，避免第二处复制键名）。 */
+export function describeReportShapes() {
+  const one = (name, markers) =>
+    `${name} = ${Object.entries(markers).map(([k, t]) => `${k}:${t}`).join(' + ')}`
+  return [one('池 merged.json', MERGED_MARKERS), one('Playwright results.json', RESULTS_MARKERS)].join(' ｜ ')
 }
 
 /** 锁文件的内容就是它的身份证：释放与回收都靠这行 token 判归属。 */

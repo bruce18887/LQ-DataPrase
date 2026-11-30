@@ -14,6 +14,9 @@
  * - 前置顺序固定为「端口/脏门 → 独占取锁 → 解释器 → unit → T1 → T3」：解释器不过关时 unit 一步都不跑，
  *   否则缺 pytest 的 .venv 会先把 unit 跑红、再把那条红随 SKIPPED 一起丢掉（1.0 复审 G2）。
  * - --dry-run 什么都不动：不取锁、不建产物目录、不写时间序列（Step 6 的自证判据）。
+ * - --report-only 只读盘、同样什么都不写，但**产物形状按内容判**（`detectReportShape`）：认不出就打印
+ *   「拒判」并以非零退出。悄悄退回某个默认解析器 = 把一场真有硬门槛的轮次读成「不判 DEGRADED · hard=0」
+ *   （1.0 复审 J15 同族，旧写法按 `/merged.json` 文件名后缀判，产物改个名字就能关掉整条退化判据）。
  * - 结论由 nightlyResult() 定（判据在 frontend/e2e/helpers/nightly-orchestration.mjs，被 T2 钉住）：
  *   unit/T1/T3 三个退出码 + VOID + 硬门槛全都要参与，缺一项就是假绿。
  * - 收尾**必须**打印一行 `RESULT: <verdict> · unit=… t1=… t3=… hard=…`（判绿取末尾结论行，不取 `$?`），
@@ -35,7 +38,10 @@ import {
 // 结论判据与锁的原子获取都是纯函数（同 e2e_affected.mjs ↔ affected-rules.mjs 的分工）：
 // 本文件只剩 subprocess 与落盘，判据那份能被 vitest 钉住。
 // releaseLock 也要走它：释放只看 lockHeld 就直接 rm，证明的是"我拿过"，不是"现在还是我的"。
-import { acquireLock, nightlyResult, releaseLock } from '../frontend/e2e/helpers/nightly-orchestration.mjs'
+// detectReportShape 同理：--report-only 拿什么形状当输入是判据，不是文件名的事（见那段注释）。
+import {
+  acquireLock, nightlyResult, releaseLock, detectReportShape, describeReportShapes,
+} from '../frontend/e2e/helpers/nightly-orchestration.mjs'
 // 端口基址只有一份来源：池用它分配，夜间轮用它探测占用（两处各写一遍必然漂，
 // 而漂了的后果是「探测永远说端口空闲」—— 见 portsBusy 的注释）。
 import { SLOT_BACKEND_BASE, SLOT_FRONTEND_BASE } from '../frontend/e2e/helpers/pool-core.mjs'
@@ -94,14 +100,33 @@ function printConclusion(verdict, st = {}, note = '') {
 const REPORT_ONLY = args.find((a, i) => args[i - 1] === '--report-only')
 if (REPORT_ONLY) {
   const reportPath = path.resolve(REPORT_ONLY)
-  // 认产物形状：池的 merged.json 走 parseMerged，旧的 playwright results.json 走 parseReport
-  // （不用正则匹配分隔符 —— Windows 上是反斜杠，[\\/] 这种写法在字符串转义里极易写歪）
-  const rep = reportPath.replace(/\\/g, '/').endsWith('/merged.json')
-    ? parseMerged(reportPath)
-    : parseReport(reportPath)
+  const relPath = path.relative(ROOT, reportPath) || reportPath
+  // 产物形状按**解析出来的内容**判，不按文件名后缀（1.0 复审 J15 同族）：旧写法
+  // `reportPath.endsWith('/merged.json') ? parseMerged : parseReport` 让「给产物换个名字」这一只手就能
+  // 关掉整条退化判据 —— 池的 merged 内容被当 Playwright results.json 解析 ⇒ `suites` 不存在 → specs=0、
+  // verdict 被丢掉 → 打印「不判 DEGRADED · hard=0」，一场真有两条硬门槛的轮次读成"没毛病"
+  // （复审建 VOID 现场时实测到，见 tasks/w1/gate2e-red.log）。判据是纯函数 detectReportShape()，
+  // 住在 nightly-orchestration.mjs、被 e2eNightlyOrchestration.spec.ts 钉住；本壳只管读盘与分派。
+  let parsed = null
+  let readIssue = null
+  try {
+    parsed = JSON.parse(fs.readFileSync(reportPath, 'utf-8'))
+  } catch (e) {
+    readIssue = e.code === 'ENOENT' ? '文件不存在' : `JSON 解析失败（${e.message}）`
+  }
+  const shape = readIssue ? 'unknown' : detectReportShape(parsed)
+  if (shape === 'unknown') {
+    // 认不出就**拒判**并退非零：这里最坏的修法不是"报错"，是悄悄退回某个解析器 ——
+    // 那等于把「这一维没判」打印成「判过、零违反」，正是本档要关掉的假绿。
+    console.log(`拒判：认不出 ${relPath} 的产物形状${readIssue ? `（${readIssue}）` : '（两侧判别字段都不齐）'}`
+      + ` —— 只认 ${describeReportShapes()}`)
+    printConclusion('REPORT-ONLY', {}, '形状认不出 ⇒ 一条判据都没跑（不是零违反），四档退出码未采 ⇒ 不判绿')
+    process.exit(1)
+  }
+  const rep = shape === 'merged' ? parseMerged(reportPath) : parseReport(reportPath)
   const b = breach(rep, rep.slotsPlanned ?? rep.slots ?? 1)
   console.log(
-    `specs=${rep.specs} 墙钟=${(rep.wallMs / 60000).toFixed(1)}min ` +
+    `形状=${shape}（按内容判，非文件名）· specs=${rep.specs} 墙钟=${(rep.wallMs / 60000).toFixed(1)}min ` +
       `单价=${(rep.perSpecMs / 1000).toFixed(2)}s/例 ` +
       `flaky=${rep.stats?.flaky} unexpected=${rep.stats?.unexpected} skipped=${rep.stats?.skipped} ` +
       `拒连=${rep.infraCount}/${rep.attempts}` +
@@ -119,8 +144,8 @@ if (REPORT_ONLY) {
   // 打成 0 会被下一双读日志的眼睛当成「复盘过、零硬门槛」。
   printConclusion('REPORT-ONLY', { hard: isVoided(rep) ? null : b.filter((x) => x.hard).length },
     isVoided(rep)
-      ? '只复盘 merged.json，四档退出码未采、崩池轮不判硬门槛 ⇒ hard=- 且都不判绿'
-      : '只复盘 merged.json，四档退出码未采 ⇒ 不判绿')
+      ? `只复盘 ${shape} 形状的产物，四档退出码未采、崩池轮不判硬门槛 ⇒ hard=- 且都不判绿`
+      : `只复盘 ${shape} 形状的产物，四档退出码未采 ⇒ 不判绿`)
   process.exit(0)
 }
 
