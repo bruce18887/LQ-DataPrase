@@ -110,13 +110,36 @@ class WaferMapPointsShapeTests(SimpleTestCase):
         self.assertEqual([(p['x'], p['y']) for p in out['points']],
                          [(0.0, 0.0), (30.0, 30.0)])
 
-    def test_skipped_rows_still_count_in_stats(self):
-        """stats 走全量判定口径（compute_wafer_fail_data），不因坐标缺而少计。"""
+    def test_skipped_rows_are_excluded_from_stats_too(self):
+        """坐标非有限的行既不进 points、也不进 stats（ANALYSIS-1/S1 改了这条口径）。
+
+        本用例原名 `test_skipped_rows_still_count_in_stats`，文档串写「stats 走全量
+        判定口径、不因坐标缺而少计」，但断言只有 ``fail_count == 1``——NaN 那行
+        P1=5.0 本来就在限内，改前改后都是 1，所以它当时并没有真把「走全量」钉住
+        （虚增的是 ``total``/``pass_count``）。``inf`` 才是 S1 的实际伤害：它进
+        total、进 Pass 分母，于是前端那条 e2e 契约「统计表『总 die』== 图 title
+        的 Total」立刻对不上。这里把整份 stats 钉住，两条原断言逐字保留。
+        """
         df = pd.DataFrame({'X_COORD': [0.0, np.nan], 'Y_COORD': [0.0, 1.0],
                            'Site': ['1', '1'], 'P1': [-1.0, 5.0]})
         out = compute_wafer_map_data(df, _meta(), 'P1', 'result', 'X_COORD', 'Y_COORD')
         self.assertEqual(len(out['points']), 1)
         self.assertEqual(out['stats']['fail_count'], 1)
+        self.assertEqual(out['stats'], {'total': 1, 'pass_count': 0,
+                                        'fail_count': 1, 'yield_pct': 0.0})
+
+    def test_inf_coordinate_row_is_out_of_stats_total(self):
+        """S1 的正题：inf 行曾进 total，把良率分母带上一条假 die。"""
+        df = pd.DataFrame({'X_COORD': [0.0, 10.0, np.inf],
+                           'Y_COORD': [0.0, 10.0, 5.0],
+                           'Site': ['1', '1', '1'], 'P1': [-1.0, 5.0, 5.0]})
+        out = compute_wafer_map_data(df, _meta(), 'P1', 'result', 'X_COORD', 'Y_COORD')
+
+        self.assertEqual(len(out['points']), 2)
+        self.assertEqual(out['stats']['total'], 2)
+        self.assertEqual(out['stats']['pass_count'], 1)
+        self.assertEqual(out['stats']['fail_count'], 1)
+        self.assertEqual(out['stats']['yield_pct'], 50.0)
 
     def test_string_typed_coord_columns_are_coerced(self):
         """解析器给出的坐标列常是 object（字符串数字），必须能用。"""

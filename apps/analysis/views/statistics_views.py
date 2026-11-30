@@ -1,5 +1,6 @@
 """Statistics and cross-file analysis views."""
 
+import numpy as np
 import pandas as pd
 
 from rest_framework import viewsets, status
@@ -32,7 +33,8 @@ from apps.analysis.services.statistics import (
     get_coord_columns,
     compute_wafer_fail_data,
 )
-from apps.analysis.services.statistics.helpers import dedupe_by_coordinate
+from apps.analysis.services.statistics.helpers import (
+    dedupe_by_coordinate, finite_coordinate_mask)
 from apps.datafiles.services import get_cached_fail_data
 from apps.analysis.services.data_services import (
     compute_wafer_geometry,
@@ -214,10 +216,17 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
         # 坐标守卫之后立刻去重：几何、判定与分区都必须按 die 算，
         # 否则重测记录会把同一个 die 数两次。
         df, dedupe = dedupe_by_coordinate(df, x_col, y_col)
-        xs = pd.to_numeric(get_1d_from(df, x_col), errors='coerce')
-        ys = pd.to_numeric(get_1d_from(df, y_col), errors='coerce')
-        finite = xs.notna() & ys.notna()
-        geometry = compute_wafer_geometry(xs[finite].tolist(), ys[finite].tolist())
+        # 再按**有限性**筛，判据与晶圆图共用 finite_coordinate_mask（ANALYSIS-1/S7）。
+        # 老口径用 notna 判有效 ⇒ inf 坐标留下来进 min/max，外接圆被推成 ±inf、
+        # clean_data 再把整块 wafer 清成 null（圆环静默消失），而
+        # compute_wafer_zone_stats 自己会跳过非有限行 —— 于是「分区总数」与
+        # 「画出来的圆」不再是同一批 die。筛完 fail_mask 也落在同一个帧上。
+        df = df.iloc[np.flatnonzero(finite_coordinate_mask(df, x_col, y_col))]
+        # ensure_numeric 而不是裸 to_numeric：bool 坐标列经 to_numeric 仍是 bool，
+        # .tolist() 会把 True/False 当坐标送进 min/max。
+        xs = ensure_numeric(df, x_col)
+        ys = ensure_numeric(df, y_col)
+        geometry = compute_wafer_geometry(xs.tolist(), ys.tolist())
         fail_mask, _stats = compute_wafer_fail_data(df, metadata, param)
 
         return Response(clean_data({

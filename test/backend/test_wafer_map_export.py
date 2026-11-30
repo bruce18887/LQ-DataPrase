@@ -58,9 +58,15 @@ class _FakeParser:
 
 GOOD_DF = pd.DataFrame({'X_COORD': [0, 1, 0], 'Y_COORD': [0, 0, 1],
                         'SOFT_BIN': ['1', '1', '5']})
+# ANALYSIS-1：第四行 X_COORD=inf 不是 die。老口径下 Summary 的 Total 数它、
+# 网格里没有它 ⇒ 同一本工作簿自相矛盾。
+INF_DF = pd.DataFrame({'X_COORD': [0, 1, 0, float('inf')],
+                       'Y_COORD': [0, 0, 1, 1],
+                       'SOFT_BIN': ['1', '1', '5', '1']})
 BAD_DF = pd.DataFrame({'A': [1]})
 PARSERS = {
     'GOOD': _FakeParser(GOOD_DF, {'format': 'STS8200'}),
+    'INF': _FakeParser(INF_DF, {'format': 'STS8200'}),
     'BAD': _FakeParser(BAD_DF, {'format': 'STS8200'}),
 }
 
@@ -154,6 +160,32 @@ class WaferMapRunnerTests(SimpleTestCase):
             with self.assertRaisesMessage(ValueError, '坐标列'):
                 runner.run_export_wafer_maps(self._task([
                     {'abs_path': 'b.csv', 'fmt': 'BAD', 'filename': 'b.csv'}]))
+
+    def test_nonfinite_coordinate_row_is_excluded_from_summary_and_grid(self):
+        """ANALYSIS-1/S1：inf 坐标行既不能进 Summary 的 Total，也不能进网格表头。
+
+        老口径下 Summary 数 4 条记录、网格只画 3 个 die —— 同一本工作簿里
+        「Total」与图不符（grid 侧早有 isfinite 掩码，stats 侧没有）。
+        """
+        specs = [{'abs_path': 'i1.csv', 'fmt': 'INF', 'filename': 'i1.csv'}]
+        with mock.patch.object(runner, 'get_parser', _fake_get_parser):
+            result = runner.run_export_wafer_maps(self._task(specs))
+        wb = _load(open(result['out_path'], 'rb').read())
+        summary = wb['Summary']
+        sheet = wb[wb.sheetnames[1]]
+
+        xs = [v for v in (sheet.cell(2, c).value for c in range(3, 11))
+              if v is not None]
+        ys = [v for v in (sheet.cell(r, 2).value for r in range(3, 11))
+              if v is not None]
+        dies = sum(1 for r in range(3, 3 + len(ys))
+                   for c in range(3, 3 + len(xs))
+                   if sheet.cell(r, c).value is not None)
+
+        self.assertEqual(xs, [1, 0], 'inf 成了 X 表头')
+        self.assertEqual(summary.cell(10, 2).value, 3)
+        self.assertEqual(summary.cell(10, 2).value, dies,
+                         'Summary 的 Total 与网格落地的 die 数不等')
 
 
 class WaferMapSubmitTests(APITestCase):

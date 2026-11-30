@@ -10,6 +10,7 @@ import django  # noqa: E402
 
 django.setup()
 
+import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from django.test import SimpleTestCase  # noqa: E402
 from rest_framework.test import APIRequestFactory, force_authenticate  # noqa: E402
@@ -21,6 +22,8 @@ from apps.analysis.services.statistics import (  # noqa: E402
     detect_fail_data,
     limits,
 )
+from apps.analysis.services.statistics.helpers import (  # noqa: E402
+    dedupe_by_coordinate)
 from apps.analysis.test_support import fake_datafile  # noqa: E402
 from apps.analysis.views import AnalysisViewSet  # noqa: E402
 from apps.analysis.views.statistics_views import StatisticsViewSet  # noqa: E402
@@ -276,3 +279,62 @@ class FlagAndExclusionParityTests(SimpleTestCase):
         self.assertEqual(
             [r['Site'] for r in hist.data['results']['B']['site_stats_only_item_fail']],
             ['Site1', 'Site2', 'ALL Site'])
+
+
+class NonFiniteCoordinateScopeTests(SimpleTestCase):
+    """ANALYSIS-1 的作用域护栏：非有限「坐标」只改 die 口径，不改 SITE/判定表。
+
+    坐标列既无 Limit 也不是测量值，把「有限坐标」谓词接错到测量口径上（让
+    inf 坐标行整行退出 SITE 统计/资格掩码）就会在这里变红。夹具刻意用**一对
+    重复的 inf 坐标**：那正是 S6 老口径会误折叠的形状——折掉一行记录后 SITE
+    表与 ALL Site 分母跟着变，而这张表与晶圆坐标毫无关系。
+    """
+
+    def _with_coords(self):
+        df = _frame().copy()
+        df['X_COORD'] = [0.0, np.inf, np.inf, 2.0]
+        df['Y_COORD'] = [0.0, 1.0, 1.0, 3.0]
+        return df
+
+    def _tables(self, df):
+        mask = build_only_item_fail_mask(df, _md(), 'B')
+        stats = compute_histogram_stats(
+            df, _md(), 'B', 'Site_No', include_kde=False,
+            site_only_item_fail_mask=mask)
+        return ([{'Site': r['Site'], 'TotalNum': r['TotalNum'],
+                  'FailCountNum': r['FailCountNum']}
+                 for r in stats['site_stats']],
+                [{'Site': r['Site'], 'TotalNum': r['TotalNum']}
+                 for r in stats['site_stats_only_item_fail']])
+
+    def test_duplicate_inf_coordinates_do_not_shrink_the_frame(self):
+        df = self._with_coords()
+
+        deduped, info = dedupe_by_coordinate(df)
+
+        self.assertFalse(info['applied'])
+        self.assertEqual(info['removed'], 0)
+        self.assertEqual(len(deduped), 4)
+        self.assertEqual(deduped['Serial_No'].tolist(), [1, 2, 3, 4])
+
+    def test_site_tables_match_the_coordinate_free_frame(self):
+        """带 inf 坐标的同一份记录，SITE 两张表必须与无坐标帧逐字段相等。"""
+        deduped, _info = dedupe_by_coordinate(self._with_coords())
+
+        self.assertEqual(self._tables(_frame()), self._tables(deduped))
+
+    def test_fail_cells_keys_are_measurement_rows_not_coordinate_rows(self):
+        """判定表读的是「去重后的记录集」，坐标非有限不得让它丢一条测量记录。
+
+        老口径会把 label1/2 那对重复 inf 坐标折成一条 ⇒ label1 的红 B 从
+        fail_cells 里消失（SITE 的 FailCountNum 跟着少一个）。
+        """
+        base_idx, _bc, base_cells = detect_fail_data(_frame(), _md())
+        deduped, _info = dedupe_by_coordinate(self._with_coords())
+        idx, _cols, cells = detect_fail_data(deduped, _md())
+
+        self.assertEqual(base_idx, idx)
+        self.assertEqual(base_cells, cells)
+        # label 0/1/3 三条 bin≠1 的红记录都在；label2 bin=1 本来就不红
+        self.assertEqual(sorted(cells), [0, 1, 3])
+        self.assertEqual(cells[1], ['B', 'SW_Bin'])

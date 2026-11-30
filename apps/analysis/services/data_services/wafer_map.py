@@ -14,7 +14,8 @@ from apps.analysis.services.statistics import (
     get_1d_from,
     resolve_spec_limits,
 )
-from apps.analysis.services.statistics.helpers import dedupe_by_coordinate
+from apps.analysis.services.statistics.helpers import (
+    coordinate_axes, coordinate_finiteness, dedupe_by_coordinate)
 
 # 分区半径比例：必须与前端 WaferMapPanel.buildOption 画的圆环一致
 ZONE_DEFS = (('中心区', 1.0 / 3.0), ('中间区', 2.0 / 3.0), ('边缘区', 1.0))
@@ -154,15 +155,26 @@ def compute_wafer_map_data(df, metadata, param, color_by, x_col, y_col,
     :func:`~statistics.compute_wafer_fail_data`) and ``wafer`` info.
 
     坐标按**整列**取一次（历史上每行做 5–6 次 ``df.loc``，10 万行实测 4.7s）；
-    标签列只对有效坐标行 str 化。非有限坐标用掩码剔除。
+    标签列只对有效坐标行 str 化。非有限坐标（NaN / ±inf）在统计之前就用
+    ``helpers.coordinate_finiteness``（= ``finite_coordinate_mask`` 的判据本体）
+    整行剔除：``inf`` 不是一个 die，留着它既虚增 ``stats.total``、把 Pass/Fail
+    分母带上一条假记录，又会进 ``min``/``max`` 把外接圆推成 ±inf（ANALYSIS-1/S1）。
 
-    CP 重测会为同一坐标留下多条记录：入口先按坐标取最新一次，points / stats /
-    geometry 与标签取值全部基于去重后的 die，``dedupe`` 原样带回给调用方。
+    CP 重测会为同一坐标留下多条记录：入口先按坐标取最新一次，**再**按有限性
+    过滤，points / stats / geometry 与标签取值全部基于这最后一次筛的 die，
+    ``dedupe`` 原样带回给调用方（它只报去重这一步，混入坐标过滤会让前端
+    「N 条重测记录取最新一次」的文案说谎）。
 
     ``fail_cells`` 可选：给了才为 fail die 计算 ``fail_first`` / ``fail_last``
     （含实测值与 Min/Max），供悬停提示使用；导出等不需要明细的调用方不传。
     """
     df, dedupe = dedupe_by_coordinate(df, x_col, y_col)
+    xs, ys = coordinate_axes(df, x_col, y_col)
+    valid = coordinate_finiteness(xs, ys)
+    df = df.iloc[np.flatnonzero(valid)]
+    # 帧重新筛过之后，xs/ys 必须跟着同一个掩码切：此后 xs[i] 与 df.iloc[i]
+    # 严格同位，valid_idx 就是行号序列（不再是「整帧里第几个有效行」）。
+    xs, ys = xs[valid], ys[valid]
     fail_mask, wafer_stats = compute_wafer_fail_data(df, metadata, param)
     fail_info = _fail_item_index(df, metadata, fail_cells)
     site_col = get_site_column(df)
@@ -170,16 +182,12 @@ def compute_wafer_map_data(df, metadata, param, color_by, x_col, y_col,
     serial_col = get_serial_column(df)
     bin_col = get_bin_column(df, metadata)
 
-    # 参数值着色数据源：选中判定参数时逐点取值（与 xs/ys 同一掩码，NaN 不下发）。
+    # 参数值着色数据源：选中判定参数时逐点取值（与已过滤帧同位，NaN 不下发）。
     # 无论 color_by 都取——着色分支是前端职责，后端只管给数据。
     param_vals = (pd.to_numeric(get_1d_from(df, param), errors='coerce').to_numpy(dtype='float64', copy=False)
                   if param else None)
 
-    xs = pd.to_numeric(get_1d_from(df, x_col), errors='coerce').to_numpy(dtype='float64', copy=False)
-    ys = pd.to_numeric(get_1d_from(df, y_col), errors='coerce').to_numpy(dtype='float64', copy=False)
-    valid = np.isfinite(xs) & np.isfinite(ys)
-
-    valid_idx = np.flatnonzero(valid)
+    valid_idx = np.arange(len(df))
     serial_vals = _str_column(df, serial_col, valid_idx) if serial_col else None
     bin_vals = _str_column(df, bin_col, valid_idx) if bin_col else None
     site_vals = _str_column(df, site_col, valid_idx) if site_col else None
@@ -203,18 +211,16 @@ def compute_wafer_map_data(df, metadata, param, color_by, x_col, y_col,
             if math.isfinite(v):
                 point['value'] = float(v)
         # valid_idx 是**位置**（数组切片用）；fail_info 的键是 DataFrame index。
-        # 去重后二者不再相等（索引可能是 1,2），必须用 df.index[i] 对齐。
+        # 去重与有限过滤都会留下 index 缺口（1,3 之类），必须用 df.index[i] 对齐。
         label = df.index[i]
         if label in fail_info:
             point.update(fail_info[label])
         points.append(point)
 
-    x_vals = xs[valid].tolist()
-    y_vals = ys[valid].tolist()
-
+    # xs/ys 已与 df 同步筛过，直接整轴下发给几何计算（inf 进不了 min/max）
     return {
         'points': points,
         'stats': wafer_stats,
-        'wafer': compute_wafer_geometry(x_vals, y_vals),
+        'wafer': compute_wafer_geometry(xs.tolist(), ys.tolist()),
         'dedupe': dedupe,
     }

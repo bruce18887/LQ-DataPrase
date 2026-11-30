@@ -113,13 +113,54 @@ MIN_UNIQUE_COORDS = 2
 MIN_UNIQUE_RATIO = 0.2
 
 
+def coordinate_axes(df: pd.DataFrame, x_col: str,
+                    y_col: str) -> Tuple[np.ndarray, np.ndarray]:
+    """晶圆两轴的一维 float 数组（非数值→NaN），行序与 ``df`` 严格对齐。
+
+    取列口径与 :func:`finite_coordinate_mask` 同源（都走 :func:`ensure_numeric`），
+    已经拿过轴的调用方不必再转一遍；需要的是**掩码**而不是轴时直接调谓词本身。
+    """
+    return (ensure_numeric(df, x_col).to_numpy(),
+            ensure_numeric(df, y_col).to_numpy())
+
+
+def coordinate_finiteness(xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+    """两轴都有限才算一个真实 die 位置（NaN 与 ±inf 都不算）。"""
+    return np.isfinite(xs) & np.isfinite(ys)
+
+
+def finite_coordinate_mask(df: pd.DataFrame, x_col: Optional[str],
+                           y_col: Optional[str]) -> np.ndarray:
+    """坐标「是不是一个真实 die 位置」的唯一判据：两轴都必须**有限**。
+
+    返回与 ``df`` 行序对齐的**位置化** numpy bool 数组（不是带标签的 Series）：
+    消费点全部按位置切片（``df.iloc[np.flatnonzero(mask)]``、``coords = frame[valid]``），
+    而去重/过滤后的 ``df.index`` 有缺口、甚至非唯一，按标签取值会静默错位
+    （lessons 2026-11-28）。需要标签时自己走 ``df.index[i]``。
+
+    与 ``notna()`` 的区别就是 ANALYSIS-1 修的洞：``inf`` 通过 ``notna()`` 却
+    不是坐标——它会进 ``min``/``max`` 把晶圆外接圆推成 ±inf（``clean_data``
+    再把整块几何清成 null，圆环静默消失），还会被 :func:`dedupe_by_coordinate`
+    当成合法重测网格折叠掉。去重、晶圆图、分区良率三处共用本谓词。
+
+    ``.astype(float)``（在 :func:`ensure_numeric` 里）与 :func:`filter_finite`
+    同理不可省：``pd.to_numeric`` **不会**把 bool dtype 转成数值（实测真实
+    CTA8290D 的 ``Dut_Pass`` 进去仍是 bool），可空整型（``UInt8`` + ``pd.NA``）
+    也要靠它摊平成 NaN；字符串列经 ``errors='coerce'`` 变 NaN 后自然被滤掉，
+    而不是像老的逐行 ``abs(x) < float('inf')`` 那样在 str 元素上抛 ``TypeError``。
+    重名列走 :func:`get_1d_from` 的「取首列」语义，与其余取列点一致。
+    """
+    return coordinate_finiteness(*coordinate_axes(df, x_col, y_col))
+
+
 def dedupe_by_coordinate(df: pd.DataFrame, x_col: Optional[str] = None,
                          y_col: Optional[str] = None) -> Tuple[pd.DataFrame, Dict]:
     """同一 (x, y) 只保留行序最后一条，返回 ``(df, info)``。
 
     只在 CP 重测场景生效：测试机把重测记录追加在文件尾部，所以「最新」
-    = 行序最后一条（``keep='last'``）。坐标缺失/非数值的行不参与去重、
-    原样保留；结果按原始 index 排序保证顺序稳定；入参 df 不被修改。
+    = 行序最后一条（``keep='last'``）。坐标缺失/非数值/**非有限**（±inf）的行
+    不参与去重、原样保留——判据是 :func:`finite_coordinate_mask`；结果按原始
+    index 排序保证顺序稳定；入参 df 不被修改。
 
     先去经过坐标多样性守卫：唯一坐标数 < ``MIN_UNIQUE_COORDS`` 或
     ``unique_coords / valid_rows < MIN_UNIQUE_RATIO`` 时视为占位坐标
@@ -136,12 +177,12 @@ def dedupe_by_coordinate(df: pd.DataFrame, x_col: Optional[str] = None,
     if not x_col or not y_col:
         return df, _dedupe_info(rows_before, rows_before, 0)
 
-    # astype(float) 同时把可空整型（含 pd.NA）摊平成 NaN，供位置化掩码使用
-    xs = pd.to_numeric(get_1d_from(df, x_col), errors='coerce').astype(float)
-    ys = pd.to_numeric(get_1d_from(df, y_col), errors='coerce').astype(float)
-    valid = (xs.notna() & ys.notna()).to_numpy(dtype=bool)
+    # 有效坐标 = 两轴都有限，而不是 merely notna（ANALYSIS-1/S6）：inf 一列过去
+    # 会被当成合法重测网格折叠。谓词与晶圆图/分区共用 finite_coordinate_mask。
+    xs, ys = coordinate_axes(df, x_col, y_col)
+    valid = coordinate_finiteness(xs, ys)
     # 坐标按位置（而非 index 标签）重建，index 非唯一/非单调时也不会错位
-    coords = pd.DataFrame({'x': xs.to_numpy(), 'y': ys.to_numpy()})[valid]
+    coords = pd.DataFrame({'x': xs, 'y': ys})[valid]
     kept_pos = coords.drop_duplicates(['x', 'y'], keep='last').index
     valid_rows = int(valid.sum())
     unique_coords = int(len(kept_pos))
