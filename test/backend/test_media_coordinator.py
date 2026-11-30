@@ -169,7 +169,8 @@ class MediaCoordinatorTests(_LockDirMixin, SimpleTestCase):
             )
         proc = subprocess.Popen(
             [sys.executable, '-X', 'utf8', '-c', helper, path],
-            stdout=subprocess.PIPE, text=True)
+            stdout=subprocess.PIPE, text=True,
+            encoding='utf-8', errors='replace')
         try:
             deadline = time.time() + 20
             held = False
