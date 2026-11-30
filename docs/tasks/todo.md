@@ -3135,9 +3135,25 @@ unique(site,part)=1945）；框选命中的点被压缩成 serial 集合，高�
   `ENOENT` 假红；建 `<worktree>\Data → <主仓>\Data` 联接后，这 7 个文件定向复跑 55 例 `unexpected 0`。
   **删 worktree 前必须先 `rmdir` 该联接**（别顺联接删主仓 714MB 私有种子）。
 
-## 收口待办（未做，等用户点头）
+## 收口（2026-11-30 已完成）
 
-- [ ] 全量 e2e 池 + 全量后端套件（FF 并入本地 master 前按 testing-gates 跑）
-- [ ] 合并到本地 master（不 push 公共仓库，沿用既有纪律）
-- [ ] 部署到服务器并复测（本修复无迁移、依赖未变，只需换源码 + 重建 dist + 重启）
+- [x] 全量 e2e 池（真红 0）+ 全量后端套件（3598 OK）
+- [x] FF 并入本地 master（`cf0cef74` → `6b005688`，未 push 公共仓库）
+- [x] 部署到服务器并复测
+
+## 部署（2026-11-30，服务器 bpsemi@100.121.94.114）
+
+- 构建：主树 `npm run build` → 73 assets，index sha256 `49574d81…`；`tasks/dist-chips.tar.gz`（6.5MB）。
+- 备份：`~/lqdp-backup/lqdp-20261130145426.sqlite3`（544KB）、`~/dist-backup-fa88984a.tar.gz`（6.5MB）、
+  回滚分支 `server-rollback-rc1-fa88984a`。
+- 代码：本机直推 `master:chips-incoming`（pre-push 自检 `RESULT: PASS`）→ 服务器
+  `git reset --hard 6b005688`、删临时分支、playwright 漂移 stash/pop、`update-ref refs/remotes/origin/master`。
+- 迁移：`migrate --check` 退出 0（本次无模型变更）。
+- dist：替换为 `~/dist-chips.tar.gz`；服务端 index 引用 `assets/index-qduwuZZT.js`。
+- 重启：`setsid nohup ./start_backend.sh 18000 127.0.0.1`；health 200，日志 0 错误，nginx 8124 200。
+- 公网复测（`tasks/verify-serial-chips-deploy.cjs`，真实文件 id=136 / `lgss_5V`）：
+  `highlightCount=10 · distinctSerials=10 · columnsPartiallyHighlighted=10`（每个 serial 只亮 **1/8** 个 Site），
+  `|realY|` 46.28–10213.44（只含高值离群点，未混入 ~0 常态点），console 0 错误；
+  截图 `tasks/verify-serial-chips-deploy.png`。
+- 结论：用户反馈的「框选几个 fail 点却整列高亮」已在服务器修复并复测通过。
 
