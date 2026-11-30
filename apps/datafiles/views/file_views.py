@@ -27,15 +27,17 @@ from apps.datafiles.visibility import apply_visibility
 
 from ._helpers import (
     _register_zip_batch,
-    _stage_single_upload,
     _user_upload_dir,
     _parse_last_modified,
     _delete_datafile_file_only,
     _UNSAFE_NAME_CHARS,
 )
 from .admin_scope import scoped_files
-from .import_coordinator import import_or_refresh_file, import_owner_lock, import_path_lock
+from .import_coordinator import (
+    RegistrationLostError, import_or_refresh_file, import_owner_lock, import_path_lock,
+)
 from .import_options import parse_import_options
+from .upload_publish import publish_staged_upload
 
 
 def _parse_date_bound(raw: str):
@@ -466,18 +468,30 @@ class FileUploadView(APIView):
                 continue
 
             file_path = os.path.join(upload_dir, base_name)
+
+            def write_row(parsed, file_path=file_path, browser_mtime=browser_mtime):
+                """落库（短事务在 ``import_or_refresh_file`` 里，media 锁早已释放）。
+
+                DATA-1 起行只由这条链路写；返回 ``None``（既有行在刷新前被删）
+                交给 ``publish_staged_upload`` 翻成 ``RegistrationLostError``，
+                好让已发布的文件跟着回滚 —— 「盘上新、库里旧」正是 DATA-2 要消掉的形状。
+                """
+                for _attempt in range(2):
+                    row = import_or_refresh_file(
+                        request.user, file_path, 'single',
+                        source_mtime=browser_mtime, parsed=parsed, combination=combination,
+                        batch_no_override=batch_no, tags=manual_tags, lock_target=False,
+                    )
+                    if row is not None:
+                        return row
+                return None
+
             with import_owner_lock(request.user):
                 with import_path_lock(request.user, file_path):
-                    parsed = _stage_single_upload(uploaded_file, file_path)
-                    for _attempt in range(2):
-                        df = import_or_refresh_file(
-                            request.user, file_path, 'single',
-                            source_mtime=browser_mtime, parsed=parsed, combination=combination,
-                            batch_no_override=batch_no, tags=manual_tags, lock_target=False,
-                        )
-                        if df is not None:
-                            break
-            if df is None:
-                return error_response('file_registration_failed', '文件注册失败，请重试', 409)
+                    try:
+                        df = publish_staged_upload(uploaded_file, file_path, write_row)
+                    except RegistrationLostError:
+                        return error_response(
+                            'file_registration_failed', '文件注册失败，请重试', 409)
             created.append(df)
         return Response(DataFileSerializer(created, many=True).data, status=status.HTTP_201_CREATED)

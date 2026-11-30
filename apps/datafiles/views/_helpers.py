@@ -120,10 +120,12 @@ def parse_file_meta(file_path):
 
 
 def _stage_single_upload(uploaded_file, file_path):
-    """Receive and parse beside the destination, then atomically replace it.
+    """把上传体写进最终名旁边的 temp 并解析，返回 ``(temp_path, parsed)``。
 
-    OPS-6：staging 写与解析都在 media 锁外（大文件解析要数秒），只有让最终路径
-    「一步到位」的 ``os.replace`` 进锁——备份因此永远拍不到最终名下的半截文件。
+    OPS-6：staging 写与解析都在 media 锁外（大文件解析要数秒）。DATA-2 起本函数
+    **只暂存不发布**：让最终名「一步到位」的那次 ``os.replace``，连同它的 ``.bak-*``
+    补偿与回滚，一起交给 ``upload_publish.publish_staged_upload``（本文件已贴 600 行
+    闸）。temp 的所有权随返回值交给调用方。
     调用方（``FileUploadView``）已持 owner/path 导入锁，media 只做最内层，
     锁序见 ``apps/common/media_coordinator.py``。
     """
@@ -135,13 +137,11 @@ def _stage_single_upload(uploaded_file, file_path):
         with open(temp_path, 'wb') as dest:
             for chunk in uploaded_file.chunks():
                 dest.write(chunk)
-        parsed = parse_file_meta(temp_path)
-        with media_guard(context='upload publish'):
-            os.replace(temp_path, file_path)
-        return parsed
-    finally:
+        return temp_path, parse_file_meta(temp_path)
+    except BaseException:
         if os.path.exists(temp_path):
             os.unlink(temp_path)
+        raise
 
 
 def _register_file(user, file_path, file_type='single', batch_name='', sub_batch='',

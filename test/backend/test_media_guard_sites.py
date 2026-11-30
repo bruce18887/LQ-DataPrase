@@ -216,14 +216,17 @@ def scan_repo():
 GUARD_SITES = {
     'apps/common/management/commands/backup_all.py': 1,
     'apps/common/management/commands/backup_media.py': 1,
-    'apps/datafiles/views/_helpers.py': 3,   # upload publish / zip extract / zip cleanup
+    # DATA-2 起上传发布整块挪进 ``upload_publish``（那里只调受锁原语、不自取 guard），
+    # 本模块因此只剩 zip extract / zip cleanup 两处；上传那处的锁行为改由
+    # ``test_upload_atomic_publish`` 现证。
+    'apps/datafiles/views/_helpers.py': 2,
     'apps/datafiles/views/combine_views.py': 2,  # combine move / uncombine move
     'apps/datafiles/views/file_views.py': 1,     # bulk file delete
     'apps/datafiles/views/media_publish.py': 4,  # delete/orphan/rmtree/publish 四原语
     'apps/jobs/management/commands/prune_jobs.py': 1,  # 复审 C2：rmtree 接锁（13 → 14）
     'apps/jobs/sftp_job.py': 1,                  # sftp job dir
 }
-GUARD_SITE_TOTAL = 14
+GUARD_SITE_TOTAL = 13
 
 #: ①' ``media_publish`` 自带锁原语的调用点：模块 → {原语: 次数}。
 #: ``apps/jobs/runner.py`` 那条是复审 C2 的 Django 侧发布通路（池子进程取不到锁时
@@ -234,11 +237,16 @@ HELPER_SITES = {
     'apps/datafiles/views/_helpers.py': {'remove_media_files': 1},
     'apps/datafiles/views/batch_views.py': {'remove_media_dir': 2},
     'apps/datafiles/views/browse_views.py': {'delete_orphaned_disk_files': 1},
+    # DATA-2：单文件上传的发布段与补偿段各一次 ``publish_media_part``（后者把
+    # ``.bak-*`` 原子换回最终名），首发失败回滚走 ``remove_media_files``。
+    'apps/datafiles/views/upload_publish.py': {
+        'publish_media_part': 2, 'remove_media_files': 1,
+    },
     'apps/jobs/runner.py': {'publish_media_part': 1},
     'apps/sftp/downloads.py': {'publish_media_part': 1},
     'apps/sftp/staging.py': {'publish_media_part': 1},
 }
-HELPER_CALL_TOTAL = 7
+HELPER_CALL_TOTAL = 10
 
 #: ③ 不在 guard 节点词法内的最终名变更账本：``(模块, 所在函数, op) -> (次数, 一句理由)``。
 #: 键集合必须与实测**精确相等**：新增裸写不登记、把裸写包进 guard 却不缩账本，都红。
@@ -280,10 +288,12 @@ UNGUARDED_WRITES = {
     ('apps/sftp/local_paths.py', 'remove_partial', 'os.remove'):
         (1, '只删下载失败残片（partial 命名，最终名从未出现），best-effort 清理不被锁阻塞。'),
 }
-#: ③ 落在 guard 节点词法内的最终名变更总数：media_publish 四原语 + 上传发布 replace
-#: + zip cleanup rmtree + combine/uncombine 两移（复审 C1 报告的「11/13」按入口计，
-#: 本账本按 with 节点计，见 GUARD_SITES 注）+ 复审 C2 的 prune_jobs rmtree（8 → 9）。
-GUARDED_MUTATION_TOTAL = 9
+#: ③ 落在 guard 节点词法内的最终名变更总数：media_publish 四原语 + zip cleanup rmtree
+#: + combine/uncombine 两移（复审 C1 报告的「11/13」按入口计，本账本按 with 节点计，
+#: 见 GUARD_SITES 注）+ 复审 C2 的 prune_jobs rmtree。DATA-2 起没有「上传发布 replace」
+#: 这一条：那次改名改调 ``media_publish.publish_media_part``，已经算在四原语里，
+#: 上传侧因此少一个自持 guard、补偿侧多一次同原语调用（受锁写点总数不变）。
+GUARDED_MUTATION_TOTAL = 8
 
 
 class ScannerSelfTests(SimpleTestCase):
