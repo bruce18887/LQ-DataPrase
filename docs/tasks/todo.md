@@ -3114,7 +3114,8 @@ unique(site,part)=1945）；框选命中的点被压缩成 serial 集合，高�
 - [x] 前端实现（selectionGeometry / brush / SerialChart / highlight / 深链）
 - [x] T1/T2 全绿（后端 124 例、前端 126 文件 1583 例）
 - [x] T3 e2e 新用例跑通 + 既有断言更新（4 个受影响 spec，新增重复 serial 夹具）
-- [ ] 门禁（vitest / 后端相关套件 / affected e2e / line-limit）与收口记录
+- [x] 门禁（vitest / 后端相关套件 / affected e2e / line-limit）与收口记录
+- [x] 全量 e2e 池 + 全量后端套件（真红 0；3598 OK）
 
 ## 门禁记录（2026-11-30 工作树实测）
 
@@ -3125,8 +3126,14 @@ unique(site,part)=1945）；框选命中的点被压缩成 serial 集合，高�
 | 类型/构建 | `npx vue-tsc -b` + `npm run build` | 通过（build complete，73 assets） |
 | e2e 类型 | `cd frontend && npm run lint:e2e` | 无输出 |
 | e2e 目标 | 4 个受影响 spec（P1，`E2E_PORT=21510` / `E2E_FRONTEND_PORT=21511`） | 新增 4 例 + 既有 17 例全绿；重复 serial 夹具钉住 3 点/n=3/深链 site |
+| 全量 e2e 池 | `PYTHON_BIN=<主仓 venv> node scripts/e2e_pool.mjs --slots=4` | `用例 660 · 墙钟 10.9min · unexpected 3 · flaky 1 · skipped 20 · 结论 MEASURED`；复跑判级 **真红 0 · 负载抖动 3 · 悬而未决 0**（chart-filter-switches / histogram-degraded / site3d） |
+| 全量后端 | `manage.py test test.backend apps.*`（13 label） | `Ran 3598 tests / OK (skipped=17)`（948.9s） |
 | 行数闸 | `npx vitest run test/unit/lineLimit.spec.ts` | `15 passed`（SerialChart 513 行） |
 | 介绍书 | `npm run intro:build` + `node scripts/intro/check.mjs` | `INTRO-CHECK PASS · 版本 v1.0.0-rc.1 同源` |
+
+- 首轮池的 7 个真红（batch/data/exports/settings）全是 worktree 缺 gitignored `Data/SampleData` 的
+  `ENOENT` 假红；建 `<worktree>\Data → <主仓>\Data` 联接后，这 7 个文件定向复跑 55 例 `unexpected 0`。
+  **删 worktree 前必须先 `rmdir` 该联接**（别顺联接删主仓 714MB 私有种子）。
 
 ## 收口待办（未做，等用户点头）
 
