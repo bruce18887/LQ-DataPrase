@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import threading
 import time
 from contextlib import contextmanager, nullcontext
 
@@ -13,6 +14,17 @@ from apps.datafiles.combination_service import resolve_batch_no
 from apps.datafiles.models import DataFile
 from apps.datafiles.serializers import normalize_tags
 from apps.datafiles.utils import resolve_file_path
+
+# ``import_owner_lock`` 的线程内重入状态（按 owner.pk 记已持有的锁）。
+_owner_lock_local = threading.local()
+
+
+class RegistrationLostError(RuntimeError):
+    """守卫找到既有行、但刷新时那行已不在 —— 调用方必须当成注册失败。"""
+
+
+class DuplicateImportRowError(RuntimeError):
+    """同一路径已存在另一行：注册被拒绝，本次写入随事务回滚。"""
 
 
 def import_path_key(file_path):
@@ -73,26 +85,89 @@ else:
 
 @contextmanager
 def import_owner_lock(owner):
-    """Serialize all import writes for one owner (SQLite has a single writer)."""
-    with import_path_lock(owner, os.path.join(settings.MEDIA_ROOT, '.owner-import')):
+    """Serialize all import writes for one owner (SQLite has a single writer).
+
+    同线程重入是免费的（写法对齐 ``apps.common.media_coordinator.media_guard``）：
+    ``import_path_lock`` 落到 ``msvcrt.locking`` / ``flock``，两者都**按 fd**
+    生效，同一线程对同一目标再开一个 fd 会永远排队 —— 2026-11-30 实测嵌套
+    ``import_owner_lock`` 直接把跑测试的进程挂死（不是报错）。``register_import_row``
+    现在自己取这把锁，而外层调用点（上传 / ZIP / 目录导入）本来就持锁，
+    没有重入就会当场死锁。按 owner 分键：换账号仍然真去取自己的锁。
+    """
+    held = getattr(_owner_lock_local, 'owners', None)
+    if held is None:
+        held = set()
+        _owner_lock_local.owners = held
+    key = owner.pk
+    if key in held:
         yield
+        return
+    held.add(key)
+    try:
+        with import_path_lock(owner, os.path.join(settings.MEDIA_ROOT, '.owner-import')):
+            yield
+    finally:
+        held.discard(key)
 
 
 def register_import_row(user, file_path, file_type='single', batch_name='',
                         sub_batch='', source_mtime=None, parsed=None,
                         combination=None, batch_no_override='', tags=None):
-    """Parse outside the lock, then register one row under the owner lock."""
-    from ._helpers import parse_file_meta, _register_file
+    """登记（或刷新）``file_path`` 的一行 —— 所有非上传入口的共用出口。
+
+    SFTP 单文件/目录下载、修复中心孤儿导入与上传 / ZIP / 目录导入走**同一条**
+    幂等守卫（:func:`import_or_refresh_file`）。语义是**刷新**而不是 no-op：
+    同一 ``import_path_key`` 已有行 ⇒ 只 UPDATE 计数/格式列并回既有行
+    （``_import_created=False``）；没有 ⇒ 建一行（``_import_created=True``）。
+    返回值恒为非 ``None``：既有行在刷新前被删掉这种竞态改成抛错，因为调用方
+    （``datafile.id`` / ``datafile.file_size``）没有 None 分支。
+
+    锁在本函数内部取：现存六个调用点（``apps/sftp/downloads.py`` ×2、
+    ``apps/sftp/views.py`` ×4、``apps/datafiles/views/browse_views.py`` ×1）
+    一个都不持导入锁 —— 计划正文「owner 锁由调用方持有」那句对这些入口不成立，
+    照它写 ``lock_target=False`` 会让登记完全无锁，竞态只会更坏。解析留在锁外
+    （持锁段只有一个短事务，与 OPS-6 的 media 锁纪律同形）。
+    """
+    from ._helpers import parse_file_meta
 
     if parsed is None:
         parsed = parse_file_meta(file_path)
     with import_owner_lock(user):
-        with transaction.atomic():
-            return _register_file(
+        with import_path_lock(user, file_path):
+            row = import_or_refresh_file(
                 user, file_path, file_type, batch_name, sub_batch,
                 source_mtime=source_mtime, parsed=parsed, combination=combination,
-                batch_no_override=batch_no_override, tags=tags,
+                batch_no_override=batch_no_override, tags=tags, lock_target=False,
             )
+    if row is None:
+        raise RegistrationLostError(
+            f'登记未落地（既有行在刷新前被删除）：{file_path}')
+    return row
+
+
+def _assert_one_row_per_stored_path(owner, row):
+    """同一个入库路径串只能有一行：以库里的实际行数兜底。
+
+    ``find_existing_import_row`` 是「先读后写」，两条写者可以读到同一个空集。
+    owner + 目标路径那两把文件锁把这段窗关掉了，但**锁只在所有人都会取它时
+    才成立**（新增入口、绕过守卫的旧代码）。所以建完之后在同一个事务里回读
+    一次：真出现第二行就抛 ⇒ ``transaction.atomic()`` 回滚这次 create，
+    宁可注册失败也不留两行指向同一个物理文件（DATA-5 的删除保护正是冲着
+    那种行来的）。
+
+    判据用**入库串相等**（``store_file_path`` 已经 normpath + 相对化，是
+    机器无关的规范形），不是 ``import_path_key``：后者含 ``os.path.normcase``，
+    在 Windows 上会把大小写不同、在 POSIX 上确实是两只的合法文件误判成重复。
+    大小写层的重复仍由前置的 ``import_path_key`` 扫描负责（顺序场景）。
+    """
+    duplicate = DataFile.objects.filter(
+        owner=owner, file_type=row.file_type,
+        batch_name=row.batch_name, file_path=row.file_path,
+    ).exclude(pk=row.pk).values_list('pk', flat=True).first()
+    if duplicate is not None:
+        raise DuplicateImportRowError(
+            f'同路径重复注册被拒：{row.file_path!r} 已有行 {duplicate}，'
+            f'本次 {row.pk} 已回滚')
 
 
 def find_existing_import_row(owner, file_path, file_type, batch_name='', for_update=False):
@@ -201,5 +276,6 @@ def import_or_refresh_file(user, file_path, file_type='single', batch_name='',
                 source_mtime=source_mtime, parsed=parsed, combination=combination,
                 batch_no_override=batch_no_override, tags=tags,
             )
+            _assert_one_row_per_stored_path(user, created)
             created._import_created = True
             return created

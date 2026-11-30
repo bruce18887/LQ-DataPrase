@@ -481,15 +481,26 @@ def download_dir_events(sftp, user, file_list, local_dir, dir_name, timeout_sec)
                                        '发布超时，请稍后重试',
                         }
                         return
-                    success_count += 1
-                    # 下载即注册（与单文件/旧目录下载同语义）
+                    # 下载即注册（与单文件/旧目录下载同语义），且**注册成功才
+                    # 算一只**（G7）：没登记的文件在应用里不存在、还会被修复
+                    # 中心报成孤儿，把它计进 file_count 等于让进度说谎。
+                    # 文件留在原地不删（与单文件下载不同）：整批里删成功落盘的
+                    # 数据比留一只待登记的孤儿更危险，孤儿由修复中心/DATA-6 收。
                     try:
                         register_import_row(
                             user, local_file_path, 'batch', batch_name,
                             combination=combination)
-                    except Exception as re:
+                    except Exception as exc:
                         logger.warning(
-                            f"Auto-register failed for {local_file_path}: {re}")
+                            'Auto-register failed for %s: %s',
+                            local_file_path, exc, exc_info=True)
+                        yield {
+                            'event': 'error',
+                            'filename': os.path.basename(rel_path),
+                            'message': f'下载完成但登记失败：{exc}',
+                        }
+                    else:
+                        success_count += 1
                 except DirDownloadTimeout:
                     raise
                 except Exception as e:

@@ -10,6 +10,8 @@
 - #11 ``_batch_download_parse`` 用裸 ``except:``（吞 KeyboardInterrupt）且无重名
   处理（其它下载端点都加时间戳后缀）→ 覆盖既有文件 + 注册重复 DB 行。
 - #12 多处 ``except Exception: pass/continue`` 无日志。
+- DATA-4/G7：注册失败的文件不得计入「成功」；``register_import_row`` 的
+  owner 锁必须在函数内部取（现存六个调用点没有一个持锁）。
 
 runner: ``manage.py test test.backend.test_sftp_guards``
 """
@@ -24,6 +26,8 @@ from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from apps.datafiles.models import DataCombination, DataFile
+from apps.datafiles.views import import_coordinator
+from apps.sftp import views as sftp_views
 from apps.sftp.views import SftpViewSet
 
 User = get_user_model()
@@ -300,3 +304,58 @@ class SilentExceptLoggingTests(_SftpApiBase):
         # 控制流不变：记录失败绝不影响浏览
         self.assertEqual(resp.status_code, 200, getattr(resp, 'data', resp))
         self.assertTrue(cm.output)
+
+
+class RegistrationCountHonestyTests(_SftpApiBase):
+    """DATA-4 / G7：注册没成功的文件，不得出现在「成功」清单里。
+
+    ``_batch_download_parse`` 的 ``created`` 就是响应的 ``files``：注册抛异常
+    时既不能把它算进去，也不能沉默（#12 同族）。这条与 SSE 侧
+    ``download_dir_events`` 的 ``file_count`` 是同一判据的两个入口。
+    """
+
+    def test_registration_failure_excludes_file_and_logs(self):
+        self._with_connection(_ok_sftp())
+        with mock.patch.object(
+                sftp_views, 'register_import_row',
+                side_effect=RuntimeError('database is locked')), \
+                self.assertLogs('apps.sftp.views', level='WARNING') as cm:
+            resp = self.client.post('/api/v1/sftp/download_and_parse/', {
+                'paths': ['/remote/LOT-G7/a.csv'],
+            }, format='json')
+
+        self.assertEqual(resp.status_code, 200, getattr(resp, 'data', resp))
+        self.assertEqual(
+            resp.data['files'], [],
+            '注册失败的文件不许进 files（G7：计数只认已登记）')
+        self.assertEqual(
+            DataFile.objects.filter(owner=self.user).count(), 0)
+        self.assertTrue(
+            any('a.csv' in line for line in cm.output), cm.output)
+
+    def test_same_remote_path_downloaded_twice_still_needs_idempotency(self):
+        """守卫在 ``register_import_row`` 里：视图不持导入锁也必须只落一行。
+
+        ``resolve_local_path`` 的碰撞后缀让这条路**通常**拿到不同路径（各自
+        一行，合法）；真正的重复形态是「同路径被写两次」——目录下载与孤儿
+        导入。这里钉的是「视图不取锁 ⇒ 函数内部必须取」，用锁探针验。
+        """
+        self._with_connection(_ok_sftp())
+        owners = []
+        real = import_coordinator.import_owner_lock
+
+        def spy(owner):
+            owners.append(owner.pk)
+            return real(owner)
+
+        import_coordinator.import_owner_lock = spy
+        self.addCleanup(
+            setattr, import_coordinator, 'import_owner_lock', real)
+
+        resp = self.client.post('/api/v1/sftp/download_and_parse/', {
+            'paths': ['/remote/LOT-LOCK/a.csv'],
+        }, format='json')
+        self.assertEqual(resp.status_code, 200, getattr(resp, 'data', resp))
+        self.assertEqual(
+            owners, [self.user.pk],
+            '注册必须在函数内部取 owner 锁（现存调用点没有一个持锁）')

@@ -6,7 +6,9 @@
 3. 单文件失败：清理半截文件 + error 事件 + 继续下一文件；
 4. 整体超时（DirDownloadTimeout）：中止流 + 清理半截文件 + invalidate；
 5. 客户端断开（GeneratorExit）：清理半截文件 + invalidate；
-6. API 契约：SSE 响应 / 未连接 400 / 空目录 400 / 下载即注册。
+6. API 契约：SSE 响应 / 未连接 400 / 空目录 400 / 下载即注册；
+7. DATA-4：同路径重下幂等（一行 + 计数刷新）、注册失败不得计入
+   ``done.file_count`` 且必须发 error 事件（G7）。
 """
 
 import os
@@ -95,8 +97,14 @@ def advancing(step):
     return fake_time
 
 
-class DownloadDirEventsTests(APITestCase):
-    """download_dir_events 生成器（绕过 HTTP 层直接驱动）。"""
+class _DirEventsFixture(APITestCase):
+    """落盘隔离夹具：MEDIA_ROOT 与批次目录都建在本用例自己的 tmpdir 里。
+
+    创建与删除**整体**在 ``override_settings(MEDIA_ROOT=...)`` 之下（lessons
+    2026-11-27「Data/ 私有」+ 删除路径向上摘父目录那次事故）：注册链路里的
+    ``store_file_path``/``import_path_key`` 都按 ``settings.MEDIA_ROOT`` 解析，
+    覆盖没开就会把合成 CSV 写进真实数据目录。
+    """
 
     def setUp(self):
         self.user = User.objects.create_user(username='dl_dir', password='pw')
@@ -113,6 +121,11 @@ class DownloadDirEventsTests(APITestCase):
     def _fl(self, entries):
         """构造 file_list：(remote_path, rel_path, size, mtime)。"""
         return [(r, rel, size, 0) for r, rel, size in entries]
+
+
+class DownloadDirEventsTests(_DirEventsFixture):
+    """download_dir_events 生成器（绕过 HTTP 层直接驱动）。"""
+
 
     def test_progress_percent_by_total_bytes(self):
         sftp = FakeSftp({
@@ -245,6 +258,146 @@ class DownloadDirEventsTests(APITestCase):
         invalidate.assert_called_once_with(self.user.id)
 
 
+# 能被解析器认出 CTA8290D 的最小真料：行数不同的两份，用来验「重下同一
+# rel_path 是一行 + 计数刷新」而不是「两行」。
+CSV_1_ROW = (
+    b'[GENERAL],\nTester_Type,CTA8290DPlus,\n[Data]\n'
+    b'col1,col2\nu1,u2\nmin1,min2\nmax1,max2\n1,2\n'
+)
+CSV_3_ROWS = (
+    b'[GENERAL],\nTester_Type,CTA8290DPlus,\n[Data]\n'
+    b'col1,col2\nu1,u2\nmin1,min2\nmax1,max2\n1,2\n3,4\n5,6\n'
+)
+
+
+class DownloadDirIdempotentRegisterTests(_DirEventsFixture):
+    """DATA-4 / D4·J3 + G7：目录下载的注册幂等与成功计数。
+
+    旧实现每只文件调一次 ``register_import_row`` 且**无任何同路径守卫**，
+    于是同一批次重下 N 次就留 N 行指向同一个物理文件（删其中一行即可
+    把仍在用的文件摘掉）；``success_count += 1`` 又发生在注册**之前**，
+    注册失败只留一条 warning，进度与 ``done.file_count`` 一起说谎。
+    """
+
+    def test_same_rel_path_redownloaded_registers_one_row(self):
+        """同一 rel_path 连续两次：一行，且第二次是文档化的**刷新**。"""
+        sftp = FakeSftp({'/r/a.csv': CSV_1_ROW})
+        fl = self._fl([('/r/a.csv', 'a.csv', len(CSV_1_ROW))])
+
+        first = list(dl.download_dir_events(
+            sftp, self.user, fl, self.local_dir, 'bat', 600))
+        self.assertEqual(first[-1]['event'], 'done', first[-1])
+        self.assertEqual(first[-1]['file_count'], 1)
+        rows_after_first = list(DataFile.objects.filter(
+            owner=self.user, file_type='batch').values_list('pk', flat=True))
+        self.assertEqual(len(rows_after_first), 1)
+
+        second = list(dl.download_dir_events(
+            sftp, self.user, fl, self.local_dir, 'bat', 600))
+        self.assertEqual(second[-1]['event'], 'done', second[-1])
+        rows = DataFile.objects.filter(owner=self.user, file_type='batch')
+        self.assertEqual(
+            rows.count(), 1,
+            '同路径重下必须幂等：一行指向一个物理文件（D4/J3）')
+        self.assertEqual(list(rows.values_list('pk', flat=True)), rows_after_first)
+        # 刷新（不是 no-op）：重下仍然注册成功，计数照旧算它一只
+        self.assertEqual(second[-1]['file_count'], 1)
+        self.assertEqual(
+            [e['event'] for e in second if e['event'] == 'error'], [])
+
+    def test_redownload_refreshes_counters_on_the_existing_row(self):
+        """远端内容变了：同一行必须把行/列计数刷成新值，而不是留旧值。"""
+        fl = self._fl([('/r/a.csv', 'a.csv', len(CSV_1_ROW))])
+        list(dl.download_dir_events(
+            FakeSftp({'/r/a.csv': CSV_1_ROW}), self.user, fl,
+            self.local_dir, 'bat', 600))
+        pk = DataFile.objects.get(owner=self.user, file_type='batch').pk
+
+        fl_grown = self._fl([('/r/a.csv', 'a.csv', len(CSV_3_ROWS))])
+        events = list(dl.download_dir_events(
+            FakeSftp({'/r/a.csv': CSV_3_ROWS}), self.user, fl_grown,
+            self.local_dir, 'bat', 600))
+        self.assertEqual(events[-1]['event'], 'done', events[-1])
+        self.assertEqual(events[-1]['file_count'], 1)
+
+        self.assertEqual(
+            DataFile.objects.filter(owner=self.user, file_type='batch').count(), 1)
+        row = DataFile.objects.get(pk=pk)
+        self.assertGreater(
+            row.row_count, 1,
+            '刷新要把计数落到新内容（lessons 2026-11-29 同路径重传）')
+
+    def test_registration_failure_is_not_counted_and_speaks_up(self):
+        """G7：注册失败不得计入 file_count，且必须发 error 事件 + 出栈日志。"""
+        sftp = FakeSftp({
+            '/r/a.csv': CSV_1_ROW,
+            '/r/b.csv': CSV_3_ROWS,
+        })
+        fl = self._fl([
+            ('/r/a.csv', 'a.csv', len(CSV_1_ROW)),
+            ('/r/b.csv', 'b.csv', len(CSV_3_ROWS)),
+        ])
+        # R6③：patch 消费模块的绑定（downloads 里的 register_import_row 是
+        # from-import 生成的独立绑定，patch 包名或来源模块都不生效）。
+        with mock.patch.object(
+                dl, 'register_import_row',
+                side_effect=RuntimeError('database is locked')) as reg, \
+                self.assertLogs('apps.sftp.downloads', level='WARNING') as cm:
+            events = list(dl.download_dir_events(
+                sftp, self.user, fl, self.local_dir, 'bat', 600))
+
+        self.assertEqual(reg.call_count, 2)
+        done = events[-1]
+        self.assertEqual(done['event'], 'done', done)
+        self.assertEqual(
+            done['file_count'], 0,
+            '一只都没注册成功 ⇒ file_count 必须是 0，不是「下载了几只」')
+        self.assertEqual(done['total'], 2)
+        errors = [e for e in events if e['event'] == 'error']
+        self.assertEqual(
+            [e['filename'] for e in errors], ['a.csv', 'b.csv'], errors)
+        self.assertIn('登记失败', errors[0]['message'])
+        # 失败要出声：日志必须带 exc_info（否则只有消息，栈丢了）
+        self.assertTrue(
+            any('Traceback' in line or 'database is locked' in line
+                for line in cm.output), cm.output)
+        self.assertEqual(DataFile.objects.filter(owner=self.user).count(), 0)
+
+    def test_partial_registration_failure_counts_only_registered_files(self):
+        """只有第二只注册失败 ⇒ file_count == 1，且 error 事件指向第二只。"""
+        sftp = FakeSftp({
+            '/r/a.csv': CSV_1_ROW,
+            '/r/b.csv': CSV_3_ROWS,
+        })
+        fl = self._fl([
+            ('/r/a.csv', 'a.csv', len(CSV_1_ROW)),
+            ('/r/b.csv', 'b.csv', len(CSV_3_ROWS)),
+        ])
+        real = dl.register_import_row
+        calls = []
+
+        def flaky(user, path, *args, **kwargs):
+            calls.append(path)
+            if len(calls) == 2:
+                raise RuntimeError('registration exploded')
+            return real(user, path, *args, **kwargs)
+
+        with mock.patch.object(dl, 'register_import_row', side_effect=flaky):
+            events = list(dl.download_dir_events(
+                sftp, self.user, fl, self.local_dir, 'bat', 600))
+
+        done = events[-1]
+        self.assertEqual(done['event'], 'done', done)
+        self.assertEqual(done['file_count'], 1, done)
+        errors = [e for e in events if e['event'] == 'error']
+        self.assertEqual([e['filename'] for e in errors], ['b.csv'], errors)
+        self.assertEqual(
+            list(DataFile.objects.filter(
+                owner=self.user, file_type='batch').values_list(
+                    'filename', flat=True)),
+            ['a.csv'])
+
+
 class DownloadDirApiTests(APITestCase):
     """POST /api/v1/sftp/download_dir/ 契约。"""
 
@@ -312,6 +465,40 @@ class DownloadDirApiTests(APITestCase):
         row = DataFile.objects.get(owner=self.user, filename='a.csv')
         self.assertEqual(row.batch_name, 'LOT-PAD')
         self.assertEqual(row.combination_id, combo.id)
+
+    def test_same_dir_downloaded_twice_registers_one_row_per_file(self):
+        """DATA-4 端到端形态：同一批次目录连下两次 ⇒ 每只文件仍只有一行。
+
+        视图层（``download_dir``）没有重名碰撞处理（不像 ``download_and_parse``
+        走 ``resolve_local_path`` 拿后缀新名）：``safe_local_file_path`` 恒返回
+        同一个本地路径，第二次是覆盖写 ⇒ 旧实现必然注册出指向同一文件的第二行。
+        """
+        sftp = FakeSftp({'/r/a.csv': CSV_1_ROW, '/r/b.csv': CSV_3_ROWS})
+        file_list = [
+            ('/r/a.csv', 'a.csv', len(CSV_1_ROW), 0),
+            ('/r/b.csv', 'b.csv', len(CSV_3_ROWS), 0),
+        ]
+        with mock.patch.object(SftpViewSet, '_get_connection', return_value=sftp), \
+                mock.patch.object(
+                    SftpViewSet, '_collect_files',
+                    side_effect=lambda _s, _p, result, _r, _o: result.extend(file_list)):
+            for _round in range(2):
+                resp = self.client.post(
+                    '/api/v1/sftp/download_dir/',
+                    {'path': '/r', 'timeout': 60}, format='json')
+                self.assertEqual(resp.status_code, 200)
+                raw = b''.join(resp.streaming_content)
+                self.assertIn(b'"event": "done"', raw)
+                rows = DataFile.objects.filter(
+                    owner=self.user, file_type='batch')
+                self.assertEqual(
+                    rows.count(), 2,
+                    f'第 {_round + 1} 轮后行数应仍是 2（每文件一行），'
+                    f'实际 {rows.count()}: '
+                    f'{list(rows.values_list("pk", "file_path"))}')
+                self.assertEqual(
+                    rows.values_list('file_path', flat=True).distinct().count(), 2,
+                    '两行不许指向同一规范化路径')
 
     def test_rejects_combination_id(self):
         """与 download_and_parse 同语义：批次导入自动建组合，不接受 combination_id。"""
