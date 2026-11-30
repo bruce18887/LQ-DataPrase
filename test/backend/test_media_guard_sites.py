@@ -18,15 +18,17 @@ DATA-2/3/5/7 都能顺手拆掉一个 with），本文件把它变成红。
 ③ 最终名文件系统变更（``os.replace``/``os.remove``/``shutil.move``/``shutil.rmtree``）
    必须在 guard 段**词法**内，或在带一句理由的白名单里——白名单与实测集合**精确相等**，
    新增裸写不登记就红（``EXPECTED_SITES``/``TOTAL`` 同款账本纪律）；
-④ 白名单里两条是**已知未接锁**（prune_jobs / consolidate_uploads 等，复审 C2，由
-   另一代理收口）：本文件只点名、不修，改动它们时账本必须同步。
+④ 白名单里两条是**已知未接锁**（consolidate_uploads / migrate_user_paths，复审 C2 遗留）：
+   本文件只点名、不修，改动它们时账本必须同步。C2 已收口的 ``prune_jobs`` 与作业产物写入
+   按上面的纪律各自挪了条目（rmtree 进 guard、pool 侧裸 ``os.replace`` 单独登记理由）。
 
 审计抓不住什么（写在这里，别让「绿」被读成「全保」）：跨过程调用——guard 段调用的
 本地函数**内部**若有 atomic/裸写，词法扫描看不见（所以 ③ 的白名单显式列出
 ``backup_media._backup``/``backup_all._run`` 这类「运行时在锁内、词法在节点外」的
 调用体）；``os.unlink``/``open(最终名,'wb')``/``shutil.copytree`` 等其它落盘形态不在
-③ 的四个 op 名单内（判据范围 = 模块头规则 2 点名的四个）；动态派发（getattr 取函数）
-不在射程。行为面（跨进程互斥、持锁者被杀即释放、503 契约）仍由
+③ 的四个 op 名单内（判据范围 = 模块头规则 2 点名的四个；作业侧的 ``.progress`` 侧车正属
+这一族：直写最终名，但只有 1–3 字节、每轮轮询重写，半截归档由 ``read_progress`` 兜成 0）；
+动态派发（getattr 取函数）不在射程。行为面（跨进程互斥、持锁者被杀即释放、503 契约）仍由
 ``test_media_coordinator.py`` 现证，本文件与它是「形状/行为」两半。
 
 跑法：
@@ -207,7 +209,10 @@ def scan_repo():
 # ---------------------------------------------------------------- 账本（①/③）
 
 #: ① ``with media_guard(...)`` 站点：模块 → 处数。删一处/搬家不改账本 → 红。
-#: 逐点行为判据只有 ``_helpers`` 上传一处（复审 C1），其余 12 处由本账本点名钉住。
+#: 逐点行为判据原本只有 ``_helpers`` 上传一处（复审 C1），其余各点由本账本点名钉住；
+#: OPS-6 C2 起 ``prune_jobs`` 也有行为判据了（``test_jobs_artifact_publish
+#: .PruneRmtreeMediaLockTests.test_rmtree_runs_inside_the_media_lock`` 现证「rmtree 跑在
+#: 别的线程拿不到锁的那段里」）。
 GUARD_SITES = {
     'apps/common/management/commands/backup_all.py': 1,
     'apps/common/management/commands/backup_media.py': 1,
@@ -215,23 +220,31 @@ GUARD_SITES = {
     'apps/datafiles/views/combine_views.py': 2,  # combine move / uncombine move
     'apps/datafiles/views/file_views.py': 1,     # bulk file delete
     'apps/datafiles/views/media_publish.py': 4,  # delete/orphan/rmtree/publish 四原语
+    'apps/jobs/management/commands/prune_jobs.py': 1,  # 复审 C2：rmtree 接锁（13 → 14）
     'apps/jobs/sftp_job.py': 1,                  # sftp job dir
 }
-GUARD_SITE_TOTAL = 13
+GUARD_SITE_TOTAL = 14
 
 #: ①' ``media_publish`` 自带锁原语的调用点：模块 → {原语: 次数}。
+#: ``apps/jobs/runner.py`` 那条是复审 C2 的 Django 侧发布通路（池子进程取不到锁时
+#: 退化成裸 ``os.replace``，那一半登记在 UNGUARDED_WRITES，别把它读成「已接锁」）。
+#: ``apps/sftp/staging.py`` 是 b13b3ba5 落的站点（当时该文件的属主没有账本编辑权限，
+#: 本账本由 C2 代理补登；同名的 ``downloads.py`` 那条是它拆出去之前的一笔，两条都在盘上）。
 HELPER_SITES = {
     'apps/datafiles/views/_helpers.py': {'remove_media_files': 1},
     'apps/datafiles/views/batch_views.py': {'remove_media_dir': 2},
     'apps/datafiles/views/browse_views.py': {'delete_orphaned_disk_files': 1},
+    'apps/jobs/runner.py': {'publish_media_part': 1},
     'apps/sftp/downloads.py': {'publish_media_part': 1},
+    'apps/sftp/staging.py': {'publish_media_part': 1},
 }
-HELPER_CALL_TOTAL = 5
+HELPER_CALL_TOTAL = 7
 
 #: ③ 不在 guard 节点词法内的最终名变更账本：``(模块, 所在函数, op) -> (次数, 一句理由)``。
 #: 键集合必须与实测**精确相等**：新增裸写不登记、把裸写包进 guard 却不缩账本，都红。
-#: 已知未接锁（复审 C2，另一代理收口，本文件只点名不修）：prune_jobs、
-#: consolidate_uploads、migrate_user_paths —— reason 以「已知未接锁」开头。
+#: 已知未接锁（复审 C2 遗留，本文件只点名不修）：consolidate_uploads、
+#: migrate_user_paths。C2 已收口的两条不再留条目：``prune_jobs._remove_dir`` 的 rmtree
+#: 现在 guard 里（计入 GUARD_SITES/GUARDED_MUTATION_TOTAL），作业产物改为 staging 发布。
 UNGUARDED_WRITES = {
     ('apps/accounts/views_avatar.py', '_atomic_write', 'os.replace'):
         (1, 'media/avatars 同目录 temp→replace 原子改名，无截断窗口；头像与数据行无跨文件一致性要求。'),
@@ -246,13 +259,22 @@ UNGUARDED_WRITES = {
     ('apps/common/system_config.py', '_migrate', 'shutil.rmtree'):
         (1, '启动独占段的数据目录迁移（.lqdp_startup.lock 之后、服务接单之前），搬的是旧根 media/。'),
     ('apps/datafiles/management/commands/consolidate_uploads.py', 'handle', 'os.remove'):
-        (2, '已知未接锁：手动维护命令（copy2 校验后删源/回滚副本），需要时随 C2 一起接锁并缩账本。'),
+        (2, '已知未接锁：手动维护命令（copy2 校验后删源/回滚副本），需要时接锁并缩账本'
+            '（OPS-6 C2 只收口 jobs 那两处，未含本条）。'),
     ('apps/datafiles/management/commands/migrate_user_paths.py', '_merge_tree', 'shutil.move'):
         (1, '已知未接锁：一次性路径迁移命令，约定停服维护窗口执行。'),
     ('apps/datafiles/views/media_publish.py', 'discard_media_part', 'os.remove'):
         (1, '只删 ``.part`` 残片（最终名从未出现），且失败清理绝不能被锁超时挡住。'),
-    ('apps/jobs/management/commands/prune_jobs.py', '_remove_dir', 'shutil.rmtree'):
-        (1, '已知未接锁：复审 C2 明言不在本次范围，由 jobs 属主代理接锁；届时本条必须从账本删除。'),
+    ('apps/jobs/runner.py', '_publish_part', 'os.replace'):
+        (1, '池子进程（ProcessPoolExecutor spawn）里没有 app registry，本模块的 import 链在'
+            '那里当场 AppRegistryNotReady ⇒ 取不到 media 锁，退化成同目录一次原子改名。'
+            '挡得住「tar 拍到半截文件」，挡不住与持锁侧删除/移动的**顺序**交错 —— 缺口登记在'
+            'media_coordinator 模块头「覆盖面」一节，补齐要先让锁核心 Django-free。'
+            'Django 侧同一行走的是 media_publish.publish_media_part（见 HELPER_SITES）。'),
+    ('apps/jobs/runner.py', '_discard_part', 'os.remove'):
+        (1, '只删 ``*.part`` 残片（最终名从未出现），且失败清理绝不能被锁超时挡住'
+            '（与 media_publish.discard_media_part 同一条理由；不复用它是因为 pool '
+            '子进程 import 不了那个包，见 runner._app_registry_ready 的 docstring）。'),
     ('apps/sftp/host_keys.py', '_save', 'os.replace'):
         (1, 'known_hosts 写在 BASE_DIR 下（非 media 树），同目录 temp→replace 原子改名。'),
     ('apps/sftp/local_paths.py', 'remove_partial', 'os.remove'):
@@ -260,8 +282,8 @@ UNGUARDED_WRITES = {
 }
 #: ③ 落在 guard 节点词法内的最终名变更总数：media_publish 四原语 + 上传发布 replace
 #: + zip cleanup rmtree + combine/uncombine 两移（复审 C1 报告的「11/13」按入口计，
-#: 本账本按 with 节点计，见 GUARD_SITES 注）。
-GUARDED_MUTATION_TOTAL = 8
+#: 本账本按 with 节点计，见 GUARD_SITES 注）+ 复审 C2 的 prune_jobs rmtree（8 → 9）。
+GUARDED_MUTATION_TOTAL = 9
 
 
 class ScannerSelfTests(SimpleTestCase):
@@ -363,7 +385,8 @@ class GuardLedgerTests(SimpleTestCase):
 
     def test_guard_site_total(self):
         self.assertEqual(GUARD_SITE_TOTAL, sum(self._counts().values()),
-                         '「13 个包裹点」是复审 C1 报告与 media_coordinator 模块头的说法')
+                         '「13 个包裹点」是复审 C1 报告的说法；C2 给 prune_jobs 接锁后是 14，'
+                         '账本与总数必须一起改')
 
 
 class HelperLedgerTests(SimpleTestCase):

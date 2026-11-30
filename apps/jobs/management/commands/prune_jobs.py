@@ -54,6 +54,8 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
+from apps.common.media_coordinator import (
+    MediaLockPathError, MediaLockTimeout, media_guard)
 from apps.datafiles.utils import resolve_file_path
 from apps.jobs.executor import result_dirs
 from apps.jobs.models import TERMINAL_STATUSES, Job
@@ -198,12 +200,27 @@ def _remove_dir(target: str) -> 'tuple[Outcome, str]':
     「本来就不在」与「清不掉」的区分只在本函数里做，调用方不预先 filter `isdir` —— 那样
     `ABSENT` 就成了一条没人走的分支，判据会绿在 unreachable 代码上（这条取向与三态各一条
     用例都在 `PruneStuckDirectoryTests` / `PruneCountAgreementTests`）。
+
+    **OPS-6 C2（2026-11-30）**：`rmtree` 跑在 `media_guard(context='prune_jobs')` 里。
+    `lqdp-prune-jobs.timer` 是 04:10，紧贴 03:30 的 `backup_all`（它自持同一把锁做 tar），
+    一次慢备份能与本命令交错，而「删一半的 rmtree」正是 `media_coordinator` 模块头点名
+    要挡的四类文件动作之一。**等不到锁绝不静默跳过**：`MediaLockTimeout` 不是 `OSError`，
+    因此不会落进下面那个 except 被折成 `KEPT`，而是冒到 `handle()` 翻成 `CommandError`
+    （非零退出 + journalctl 一句原因，`media_coordinator` 模块头给管理命令定的那条契约）——
+    此刻 `rmtree` 一次都没开始过，行与目录都原样留着，下一轮按同一个 owner/pk 再试。
+    **围栏本身一字未改**：`_guard_target` 的形状判据与 `_indexed_by_another_row` 的归属判据
+    仍在这把锁**之前**跑完（`dir_targets` → `_deletable_dir`），锁只包住落到盘上的那一步；
+    `test.backend.test_prune_jobs_fence` 全部判据原样保留，另有一条镜像用例
+    （`test_jobs_artifact_publish.PruneRmtreeMediaLockTests
+    .test_fence_still_refuses_same_length_sibling_after_the_lock_is_wired`）钉「接线没有把
+    闸挪位」。持锁段内只有 `shutil.rmtree`：不碰 DB、不取导入锁（`media_coordinator` 规则 1/2）。
     """
     if not os.path.isdir(target):
         return Outcome.ABSENT, ''
     reason = ''
     try:
-        shutil.rmtree(target)
+        with media_guard(context='prune_jobs'):
+            shutil.rmtree(target)
     except OSError as exc:
         reason = f'{type(exc).__name__}: {exc}'
     if not os.path.isdir(target):
@@ -248,7 +265,20 @@ class Command(BaseCommand):
                 continue
             stuck = 0
             for target in targets:
-                outcome, why = _remove_dir(target)
+                try:
+                    outcome, why = _remove_dir(target)
+                except MediaLockTimeout as exc:
+                    # 备份正持着 media 锁 ⇒ 本轮到此为止：行不删、目录不删（`_remove_dir`
+                    # 里 rmtree 一次都还没开始），非零退出 + journalctl 一句原因，下一轮
+                    # 按同一个 owner/pk 再试。翻成 CommandError 而不是静默 `continue`：
+                    # 「没删」与「删不动」都要出声（取向见 media_coordinator 模块头）。
+                    raise CommandError(
+                        f'media 协调锁等待超时（{exc.timeout:.0f}s，备份/批量写入占用中），'
+                        f'本轮 prune 提前结束：已删行 {removed_rows}、删目录 {removed_dirs}，'
+                        f'job {job.id} 起的其余目标留给下一轮（锁文件 {exc.lock_path}）')
+                except MediaLockPathError as exc:
+                    raise CommandError(
+                        f'media 协调锁路径不可用（部署配置坏了），本轮 prune 未继续：{exc}')
                 if outcome == Outcome.REMOVED:
                     removed_dirs += 1
                 elif outcome == Outcome.ABSENT:

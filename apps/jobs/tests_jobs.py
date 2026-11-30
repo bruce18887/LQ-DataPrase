@@ -168,8 +168,8 @@ class JobsApiTests(APITestCase):
         self.addCleanup(setattr, executor_module, 'submit', self._original_submit)
 
     def tearDown(self):
-        import shutil
-        shutil.rmtree(self.tmpdir, ignore_errors=True)
+        import gc, shutil   # 未消费的 FileResponse 句柄只在代际回收里关（OPS-6 C2）
+        gc.collect(); shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def _write_tiny_file(self, name):
         path = os.path.join(self.tmpdir, name)

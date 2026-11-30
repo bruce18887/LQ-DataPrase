@@ -5,6 +5,22 @@
 的 move、删一半的 rmtree），`backup_db` + `backup_media` 又出自两个时间点。
 本模块提供唯一一把跨进程排他锁：``media_guard()``。
 
+**覆盖面（OPS-6 C2 订正，别把上面那句读成「所有写者都在锁上排队」）**：上面列的六类
+都在 **Django 进程内**，因而都真在这把锁上排队。上面没列、而**取不到这把锁**的写者是
+作业产物写入（``apps/jobs/runner.py::_write_out``）—— 它跑在 ``ProcessPoolExecutor`` 的 spawn 子进程里，
+那里没有 ``django.setup()``，而本模块的 import 链
+（``media_coordinator → apps.common.exceptions → rest_framework.views → …auth.models``）
+在子进程里当场抛 ``AppRegistryNotReady``（本机 2026-11-30 实测）。所以那一路的**发布**
+只能靠「先写 ``<最终名>.part``、再一次同目录 ``os.replace``」兜住本锁要挡的那一族状态里
+唯一没有收敛路径的形态（tar 拍到半截文件）：最终名下只可能出现「还没有」与「完整」两种
+状态。仍未覆盖的是**顺序**——池子进程的发布与持锁侧的删除/移动之间没有互斥，
+那半句「备份拍不到半写树」只在内容完整性意义上成立，目录级的半程状态照旧由一致性检查收敛。
+同一条 ``_write_out`` 在 Django 进程里（同步降级 ``_sync_fallback``、单测）走的是
+``media_publish.publish_media_part``，即真在这把锁上排队 —— 两侧形状同一个判据文件钉
+（``test/backend/test_jobs_artifact_publish.py``）。补齐子进程那一侧的顺序要先让本模块的
+锁核心变成 Django-free（单独工单，勿在 DATA-2/3/5/7 里顺手做）。锁之外的其它写者见下面
+「诚实边界」一节 —— 那不是「唯一例外」。
+
 锁文件固定在 ``settings.BASE_DIR/.media-coordinator.lock``（不是 MEDIA_ROOT）：
 * BASE_DIR 在三种部署档都可写（``system_config`` 已在同目录维护 ``.lqdp_startup.lock``，
   ``backup_db`` 的默认 dest 也在 ``BASE_DIR/backups``），而 data_dir 迁移会把
@@ -56,10 +72,11 @@
    成立的前提，新增入口时别破坏它。
 
    诚实边界（别让判据的「绿」被读成「全保」）：**未接锁的写者今天仍然存在**——
-   ``prune_jobs`` 的 rmtree、``consolidate_uploads``/``migrate_user_paths`` 的删/移、
-   作业产物直写最终路径（OPS-6 复审 C2，由 jobs 属主收口）。它们逐条登记在
-   ``test/backend/test_media_guard_sites.py`` 的 UNGUARDED_WRITES 账本里（「已知未接锁」）；
-   接锁后账本必须同步缩条。静态审计也看不见 guard 段所调 helper **内部**的
+   ``consolidate_uploads``/``migrate_user_paths`` 的删/移（手动维护命令，约定停服窗口执行），
+   以及上面「覆盖面」一节说的 pool 子进程发布（无锁的原子改名）。OPS-6 C2（2026-11-30）
+   已收口两条：``prune_jobs`` 的 rmtree 现在 ``media_guard`` 内，作业产物不再直写最终路径。
+   剩余条目逐条登记在 ``test/backend/test_media_guard_sites.py`` 的 UNGUARDED_WRITES 账本里
+   （「已知未接锁」）；接锁后账本必须同步缩条。静态审计也看不见 guard 段所调 helper **内部**的
    atomic/裸写（跨过程盲区，同文件模块头有清单）。
 
 超时契约：等待超过 ``timeout`` 抛 :class:`MediaLockTimeout`——它是 ``ServerBusy``
