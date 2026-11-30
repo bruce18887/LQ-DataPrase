@@ -191,16 +191,51 @@ function forceLogout(reason?: 'expired') {
 }
 
 /**
+ * 把 `responseType: 'blob' / 'arraybuffer' / 'text'` 留下的错误体解回原对象。
+ *
+ * 后端在 403 上抛的仍是 JSON 信封（`apps/common/exceptions.py` 的 AccountExpired /
+ * PasswordChangeRequired），但 axios 按 responseType 把它读成了 Blob/ArrayBuffer/字符串：
+ * 直接读 `.code` 取不到任何东西。导出类请求（`api/jobs.ts`、`api/gage.ts`、
+ * `useBrowserExport` 的源文件下载…）因此绕过生命周期路由，用户只看到一条通用失败
+ * （风险 F1，spec 2026-11-28 §3.4 的客户端半边）。
+ *
+ * 解码结果**写回 `error.response.data`**：这样下游三条通路一起被修好，不必各自再解一遍 —
+ * 本拦截器的生命周期判定、`formatError` 的文案、以及调用方自己读
+ * `err.response.data.code` 的地方（`useAsyncData.ts:105`）。
+ * Blob 那一路必须 await（`Blob.text()` 是异步的），ArrayBuffer 用同步 TextDecoder，
+ * 与 `utils/error.ts::unwrapArrayBuffer` 同口径。解不出 JSON 就**保留原文**，
+ * 让 `formatError` 的回退链继续走 `err.message` / fallback。
+ */
+async function normalizeErrorData(error: AxiosError): Promise<unknown> {
+  let data: unknown = error.response?.data
+  if (data instanceof Blob) data = await data.text()
+  else if (data instanceof ArrayBuffer) data = new TextDecoder('utf-8').decode(data)
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data)
+    } catch {
+      /* 保留原文 */
+    }
+  }
+  if (error.response && data !== undefined) error.response.data = data
+  return data
+}
+
+/**
  * 403 生命周期码 → 各自的目的地（spec 2026-11-28 §3.4）。
+ *
+ * 入参是**已解码**的错误体（见 normalizeErrorData）：这里只认 `{code: string}` 这个形状，
+ * 别的（未解出的原文、null、数组）一律按「不是生命周期状态」处理。
  *
  * 这两种 403 **不弹通用 toast**：它们是「会话状态」而不是「这次操作失败」，
  * 弹一条错误再跳页只会让用户看见两次同一件事。登录端点上的
  * `account_expired` 也走这里：已在 /login 时 redirectApp 不导航，内联错误
  * 照常由 LoginPage 显示（parseLoginError 会翻成同一句中文）。
  */
-function lifecycleForbiddenCode(error: AxiosError): string | null {
-  const data = error.response?.data as { code?: unknown } | undefined
-  return typeof data?.code === 'string' ? data.code : null
+function lifecycleForbiddenCode(data: unknown): string | null {
+  return typeof (data as { code?: unknown } | null)?.code === 'string'
+    ? (data as { code: string }).code
+    : null
 }
 
 api.interceptors.response.use(
@@ -229,9 +264,15 @@ api.interceptors.response.use(
         `status=${status ?? 'no response'}, code=${error.code ?? 'none'}, message=${error.message}`
     )
 
+    // 先解码再分支：blob/arraybuffer 的生命周期 403 与 JSON 403 必须走同一条判定
+    // （风险 F1）。放在 isCancel 早退之后 —— 自己中止的请求不是错误，不该为它读体；
+    // 也放在 401 分支之前，刷新管线的 forceLogout 次序保持原样（status !== 401 那道闸
+    // 仍是 401/非 401 的唯一分界，本函数不改任何一支的可达性）。
+    const errorData = await normalizeErrorData(error)
+
     if (status !== 401) {
       // 账号生命周期 403：状态跳转，不弹通用 toast（见 lifecycleForbiddenCode 注释）。
-      const lifecycleCode = status === 403 ? lifecycleForbiddenCode(error) : null
+      const lifecycleCode = status === 403 ? lifecycleForbiddenCode(errorData) : null
       if (lifecycleCode === 'account_expired') {
         forceLogout('expired')
         return Promise.reject(error)

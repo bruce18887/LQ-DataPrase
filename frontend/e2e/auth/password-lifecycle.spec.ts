@@ -1,7 +1,8 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 
-import { ACCOUNTS } from '../fixtures/test-data'
-import { uiLogin } from '../helpers/auth'
+import { ACCOUNTS, SEEDED_FILES } from '../fixtures/test-data'
+import { uiLogin, loginAs } from '../helpers/auth'
+import { openViewTab } from '../helpers/viewTab'
 
 /**
  * 强制改密的端到端接线（spec 2026-11-28 §3.8）：
@@ -10,7 +11,37 @@ import { uiLogin } from '../helpers/auth'
  *
  * 账号自建自删，不碰种子账号（admin/user 是共享 storageState 的持有者）。
  * `@p1` 标签是必须的：P1 项目按标题 grep `/@p1/` 选例。
+ *
+ * 2026-11-30 Task UI-1（风险 F1）追加两条「生命周期 403 的第一发是 blob 导出」的用例：
+ * 它们只经 route 注入 403/带 flag 的 profile，**不写库**，所以复用 admin 的种子里
+ * 已有的文件是安全的（文件按 owner 隔离，新建账号点不动导出）。
  */
+/** 查看数据 tab（当前可见 section）的顶层容器 —— 工具条按钮挂在里面，多 tab 常驻 DOM 要限定可见域。 */
+function viewScope(page: Page) {
+  return page.locator('.content-section:visible').first()
+}
+
+/**
+ * 装一条「只回 403 JSON 信封」的路由，形状与后端 `apps/common/exceptions.py` 的
+ * AccountExpired / PasswordChangeRequired 逐字同构（顶层 `code` + `detail`）。
+ * 返回按时间记录下的 403 列表，供用例断言「第一发 403 就是 blob 导出」。
+ */
+function stub403(page: Page, urlRe: RegExp, code: string, detail: string) {
+  const hits: string[] = []
+  page.on('response', (res) => {
+    if (res.status() === 403 && urlRe.test(res.url())) hits.push(res.url())
+  })
+  return page
+    .route(urlRe, async (route) => {
+      await route.fulfill({
+        status: 403,
+        contentType: 'application/json',
+        body: JSON.stringify({ code, detail }),
+      })
+    })
+    .then(() => hits)
+}
+
 test.describe('密码生命周期', { tag: ['@auth'] }, () => {
   test.use({ storageState: { cookies: [], origins: [] } })
 
@@ -294,5 +325,117 @@ test.describe('密码生命周期', { tag: ['@auth'] }, () => {
     await expect(page).toHaveURL(/#\/force-password-change/)
     await expect(page.getByTestId('force-password-page')).toBeVisible()
     await expect(page.locator('aside.sidebar')).toHaveCount(0)
+  })
+
+  /**
+   * F1 的端到端半边（Task UI-1）：账号状态翻转后**第一发请求**是 `responseType:'blob'`
+   * 的源文件导出时，生命周期 403 也要被认出来。
+   *
+   * 为什么钉在导出上：`useBrowserExport.exportCsv` 走 blob 让浏览器按原始字节落盘，
+   * 代价是失败时后端那份 JSON 信封被 axios 读成 Blob —— 旧判定直接摸
+   * `error.response.data.code` 就永远摸不到，用户只看到一句「请求失败」，
+   * 过期账号不会被送回登录页、待改密账号也不会被送去强制页。
+   * 后端「带 token 的过期请求回 403 + code」已由 `apps/accounts/tests_lifecycle_api.py`
+   * 钉住（FILES/SETTINGS/PROFILE），这里补的是**客户端解码 + 落点**那一段。
+   *
+   * 用 admin 而不是自建账号：文件按 owner 隔离
+   * （`apps/datafiles/views/file_views.py:261` `filter(owner=request.user)`），
+   * 新账号的文件表是空的 → 导出按钮 `:disabled="!props.fileId"` → 根本发不出这一发。
+   * 403 由 route 注入（手法同上面那条 Electron hash 用例注入 `/files/` 403）：
+   * 它不写库、不动共享账号，跑完即散。
+   */
+  test('@p1 源文件导出（blob）403 account_expired → 清会话回登录页并带 reason=expired', async ({ page }) => {
+    await loginAs(page, 'admin')
+    await openViewTab(page, SEEDED_FILES.GAGE_S1)
+
+    // 只在点导出之后放行 403：这样「导出 = 账号状态翻转后客户端处理的第一发生命周期请求」
+    // 是用例结构保证的，而不是靠时序巧合。
+    const SOURCE_RE = /\/api\/v1\/export\/to_source\//
+    const hits403 = await stub403(
+      page,
+      SOURCE_RE,
+      'account_expired',
+      '账号已过期，请联系管理员延长有效期',
+    )
+
+    // R2③：waitForResponse 必须先于触发动作注册（同一个 Promise.all 里）。
+    const [resp] = await Promise.all([
+      page.waitForResponse((r) => SOURCE_RE.test(r.url()), { timeout: 30_000 }),
+      viewScope(page).locator('button').filter({ hasText: '导出原始CSV' }).click(),
+    ])
+    expect(resp.status(), '这一发必须是真 403，否则用例在空转').toBe(403)
+    expect(
+      resp.headers()['content-type'] ?? '',
+      '后端回 JSON 而客户端按 blob 读 —— 少了这条，注入的可能根本不是 blob 形态的 403',
+    ).toContain('application/json')
+
+    // 端到端可观察落点（R2①）：整页回到登录页 + 解释「为什么被踢」的那句提示。
+    await expect(page).toHaveURL(/\/login\?reason=expired/, { timeout: 15_000 })
+    await expect(page.getByPlaceholder('用户名')).toBeVisible()
+    await expect(page.getByTestId('login-notice')).toContainText('账号已过期')
+    expect(
+      await page.evaluate(() => localStorage.getItem('access_token')),
+      '过期跳转必须清掉本地令牌，否则守卫会拿旧 token 把 /login 弹回业务页',
+    ).toBeNull()
+    expect(hits403.length, '账号过期后只该有导出这一发撞上 403').toBe(1)
+    expect(hits403[0]).toMatch(SOURCE_RE)
+  })
+
+  /**
+   * 同一发 blob 403 的另一半：`password_change_required` → 落强制改密页，
+   * 且**不清会话**（强制页还要这个 token 去 POST /auth/change-password/）。
+   *
+   * 浏览器档的 `redirectApp` 是整页导航，所以落到强制页后守卫会重新 GET profile：
+   * 账号在库里并没有真被打上 must-change（那会污染共享种子账号），故 profile 也一并
+   * 由 route 给出带 flag 的那份 —— 注入点在文件已经打开之后，登录时的 profile 仍是真的。
+   */
+  test('@p1 源文件导出（blob）403 password_change_required → 停在强制改密页且保留会话', async ({ page }) => {
+    await loginAs(page, 'admin')
+    await openViewTab(page, SEEDED_FILES.GAGE_S1)
+
+    const SOURCE_RE = /\/api\/v1\/export\/to_source\//
+    const hits403 = await stub403(
+      page,
+      SOURCE_RE,
+      'password_change_required',
+      '请先修改密码后继续使用',
+    )
+    // 取真实 profile 再翻 flag：令牌在 localStorage，`page.request` 不带 Authorization
+    // （只有 axios 拦截器会加），走 APIRequestContext 会拿到 401。同 auth.setup.ts
+    // 的 canonicalize 手法：在页面里 fetch 才复用同一份会话。
+    const baseProfile = await page.evaluate(async (): Promise<Record<string, unknown>> => {
+      const resp = await fetch('/api/v1/auth/profile/', {
+        headers: { Authorization: `Bearer ${localStorage.getItem('access_token')}` },
+      })
+      if (!resp.ok) throw new Error(`取 profile 失败：${resp.status}`)
+      return (await resp.json()) as Record<string, unknown>
+    })
+    await page.route('**/api/v1/auth/profile/', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ...baseProfile,
+          password_change_required: true,
+          // 取值见 `src/types/index.ts:17`（first_login | expired | null），
+          // 与上面那条 Electron hash 用例注入的同一份 flag 形态。
+          password_change_reason: 'first_login',
+        }),
+      })
+    })
+
+    await Promise.all([
+      page.waitForResponse((r) => SOURCE_RE.test(r.url()), { timeout: 30_000 }),
+      viewScope(page).locator('button').filter({ hasText: '导出原始CSV' }).click(),
+    ])
+
+    await expect(page).toHaveURL(/\/force-password-change/, { timeout: 15_000 })
+    await expect(page.getByTestId('force-password-page')).toBeVisible()
+    expect(
+      await page.evaluate(() => localStorage.getItem('access_token')),
+      '强制改密不是登出：令牌必须留着，改密页要用它 POST /auth/change-password/',
+    ).not.toBeNull()
+    expect(hits403.length, '待改密后只该有导出这一发撞上 403').toBe(1)
+    expect(hits403[0]).toMatch(SOURCE_RE)
   })
 })
