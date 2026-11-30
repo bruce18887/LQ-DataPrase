@@ -2943,3 +2943,9 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
   并发用例的诚实边界：两线程两连接能复现「两个读者都看不到已有行」，**复现不了跨进程**（那靠 OS 文件锁 + 建后回读）。
 - SFTP  lane 两笔修复已派：I2（`_publish_part` 只 catch `MediaLockTimeout` ⇒ `os.replace` 撞 PermissionError 会断 SSE 流并漏 `.part`，
   且 `_scan_orphaned_disk` 因 `x.csv.part` 过不了 `_is_data_csv` 而看不见它）与 `apps/sftp/views.py` 直接写最终文件名那条（OPS-6 C2 同族）。
+- UI-3 `d5bc21da`（原子快照 + 失效筛选，前一个代理撞上限后由收尾代理接手提交）：F3/F5/F10 都落地，`BatchDataTab.vue` 581→500。
+  **最要紧的一条**：把 `useCombinationSelection.ts` 里「清掉失效 id 并重查」整段删掉，**1552 例全绿** ⇒ F10 在 T2 层零判据（只有浏览器档兜着）；
+  收尾代理补了 `combinationFilterStale.spec.ts` 后同一条变异才会红。它另外补了「提交时 activeId 一起归零」的缺口，并记录一条 vitest 5 的坑
+  （`beforeEach` 里 `mockReset` + `mockImplementation(throw)` 会把**已被 catch 的** rejection 记成测试级未处理错误）。
+  四条新 e2e 判据**从未跑过**，收口档由我跑：`combination-management.spec.ts:326`（F3）、`combination-final-fixes.spec.ts:434`（F5 接线）、`:510` ×2（F10 双主题）。
+  留给后续：`BatchDirectorySection` 同时用 `changed` 与 `import-success` 两个事件名表达同一件事；`addCreatedCombination` 是绕过新快照模块的非原子局部写（紧跟 loadAll，今天不构成混快照窗口）。
