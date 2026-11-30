@@ -71,6 +71,30 @@ def build_csv(serials):
 NUMERIC_CSV = build_csv([101, 102, 103, 104, 105, 106])
 STRING_CSV = build_csv(['SN-101', 'SN-102', 'SN-103', 'SN-104', 'SN-105', 'SN-106'])
 
+# 同一 Serial_No 跨两个 Site 各一行（点级定位必须按 (serial, site) 消歧）
+DUP_SITE_CSV = (
+    META_HEADER
+    + '[Data]\n'
+    + NUMERIC_SERIAL_COLS + ',\n'
+    + NUMERIC_SERIAL_UNITS + ',\n'
+    + NUMERIC_SERIAL_MINS + ',\n'
+    + NUMERIC_SERIAL_MAXS + ',\n'
+    + '1,1,104,1,TRUE,1,0,0,None,4.1,10,1.0,\n'
+    + '2,2,104,2,TRUE,5,0,0,None,4.1,10,3.0,\n'
+    + '3,3,105,2,TRUE,1,0,0,None,4.1,10,1.0,\n'
+)
+
+NO_SITE_CSV = (
+    META_HEADER
+    + '[Data]\n'
+    + 'Index_No,Dut_No,Serial_No,Dut_Pass,SW_Bin,KELVIN_VIN,\n'
+    + 'Unit,Unit,Unit,Unit,Unit,ohm,\n'
+    + 'Min,Min,Min,Min,Min,0,\n'
+    + 'Max,Max,Max,Max,Max,2,\n'
+    + '1,1,104,TRUE,1,1.0,\n'
+    + '2,2,104,TRUE,1,1.0,\n'
+)
+
 # 没有任何序列候选列（无 serial/dut 分词/part+id）的帧：定位必须静默忽略。
 NO_SERIAL_CSV = (
     META_HEADER
@@ -160,6 +184,40 @@ class BrowseLocateTests(TestCase):
         self.assertEqual(body['locate_col'], 'Dut_No')
         self.assertEqual(body['locate_index'], 3)
         self.assertEqual(self._serial_at(body, body['locate_index'], 'Dut_No'), 4)
+
+    # ── 点级定位：serial + site 双键 ──
+
+    def test_locate_site_disambiguates_duplicate_serial(self):
+        """同一 Serial_No 跨 Site：site=2 命中的是第二个行，site=1 是第一行。"""
+        self._write(DUP_SITE_CSV)
+        body = self._browse(
+            page=1, page_size=100, locate_serial='104', locate_site='2')
+        self.assertEqual(body['locate_index'], 1)
+        self.assertEqual(self._serial_at(body, 1), 104)
+        body1 = self._browse(
+            page=1, page_size=100, locate_serial='104', locate_site='1')
+        self.assertEqual(body1['locate_index'], 0)
+
+    def test_locate_site_without_site_column_is_null(self):
+        """点级定位要求精确：缺 Site 列时宁可 null，不回退成首个同 serial 行。"""
+        self._write(NO_SITE_CSV)
+        body = self._browse(
+            page=1, page_size=100, locate_serial='104', locate_site='2')
+        self.assertIsNone(body['locate_index'])
+
+    def test_locate_site_mismatch_is_null(self):
+        self._write(DUP_SITE_CSV)
+        body = self._browse(
+            page=1, page_size=100, locate_serial='104', locate_site='9')
+        self.assertIsNone(body['locate_index'])
+
+    def test_locate_site_col_override(self):
+        """显式 ``locate_site_col`` 存在时优先于自动 site 列。"""
+        self._write(DUP_SITE_CSV)
+        body = self._browse(
+            page=1, page_size=100, locate_serial='104',
+            locate_site='2', locate_site_col='Site_No')
+        self.assertEqual(body['locate_index'], 1)
 
     # ── 位置语境：排序 / 筛选后的帧 ──
 
@@ -298,3 +356,24 @@ class ResolveLocateIndexUnitTests(SimpleTestCase):
         df = self._frame()
         self.assertEqual(
             resolve_locate_index(df, '', 'Serial_No', 'Serial_No'), (None, ''))
+
+    def test_site_key_disambiguates_duplicate_serial(self):
+        df = pd.DataFrame({'Serial_No': [104, 104], 'Site_No': [1, 2]})
+        self.assertEqual(
+            resolve_locate_index(df, '104', 'Serial_No', 'Serial_No', '2', 'Site_No'),
+            (1, 'Serial_No'))
+        self.assertEqual(
+            resolve_locate_index(df, '104', 'Serial_No', 'Serial_No', '1', 'Site_No'),
+            (0, 'Serial_No'))
+
+    def test_site_without_site_column_returns_null(self):
+        df = pd.DataFrame({'Serial_No': [104, 104]})
+        self.assertEqual(
+            resolve_locate_index(df, '104', 'Serial_No', 'Serial_No', '2', ''),
+            (None, 'Serial_No'))
+
+    def test_empty_site_falls_back_to_serial_only(self):
+        df = pd.DataFrame({'Serial_No': [104, 104], 'Site_No': [1, 2]})
+        self.assertEqual(
+            resolve_locate_index(df, '104', 'Serial_No', 'Serial_No'),
+            (0, 'Serial_No'))

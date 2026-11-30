@@ -163,6 +163,9 @@ class SerialColumnCandidatesTests(SimpleTestCase):
         self.assertEqual(total, 500)
         names = [s['name'] for s in resp.data['series_data']]
         self.assertEqual(names, ['Site 1', 'Site 2', 'Site 3', 'Site 5', 'Site 8'])
+        # 点级身份：每条站点系列带原生 site 值，顶层给 site_col（前端 chips 选区用）
+        self.assertEqual(resp.data['site_col'], 'Site_No')
+        self.assertEqual([s['site'] for s in resp.data['series_data']], [1, 2, 3, 5, 8])
         self.assertEqual(resp.data['continuous_serials'][0], 1)
         self.assertEqual(resp.data['continuous_serials'][-1], 100)
         self.assertEqual(resp.data['pass_count'], 499)

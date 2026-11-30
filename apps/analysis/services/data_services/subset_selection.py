@@ -11,7 +11,7 @@ import math
 
 import pandas as pd
 
-from apps.analysis.services.statistics import get_serial_column
+from apps.analysis.services.statistics import get_serial_column, get_site_column
 from apps.common.errors import error_response
 
 MAX_SERIALS = 100_000
@@ -19,6 +19,31 @@ MAX_SERIALS = 100_000
 
 def _is_finite_number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _is_key_scalar(v):
+    """chip 的 site/serial 标量：有限数或字符串（bool 不算数值）。"""
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, (int, float)):
+        return math.isfinite(v)
+    return isinstance(v, str)
+
+
+def _norm_series(col):
+    """列值 → 比较键：数值列统一 float（NaN→None），其余列统一 str（缺失→None）。"""
+    if pd.api.types.is_numeric_dtype(col):
+        return pd.to_numeric(col, errors='coerce').map(
+            lambda v: None if pd.isna(v) else float(v))
+    return col.map(lambda v: None if pd.isna(v) else str(v))
+
+
+def _norm_ref(numeric, v):
+    """selection 里的引用值按**列**的 dtype 归一；不可解析的数值引用 → None（不匹配）。"""
+    if numeric:
+        n = pd.to_numeric(pd.Series([v]), errors='coerce').iloc[0]
+        return None if pd.isna(n) else float(n)
+    return str(v)
 
 
 def parse_selection(raw):
@@ -60,7 +85,35 @@ def parse_selection(raw):
         if serial_col:
             out['serial_col'] = serial_col
         return out, None
-    return None, error_response('invalid_selection', 'selection.kind 只能是 value_range 或 serials')
+    if kind == 'chips':
+        chips = raw.get('chips')
+        if not isinstance(chips, list) or not chips or len(chips) > MAX_SERIALS:
+            return None, error_response('invalid_selection', f'chips 需要 1..{MAX_SERIALS} 个元素的数组')
+        out_chips = []
+        for chip in chips:
+            if not isinstance(chip, dict):
+                return None, error_response('invalid_selection', 'chips 元素必须是对象')
+            if 'serial' not in chip or not _is_key_scalar(chip['serial']):
+                return None, error_response('invalid_selection', 'chips 元素需要 serial（有限数或字符串）')
+            item = {'serial': chip['serial']}
+            site = chip.get('site')
+            if site is not None:
+                if not _is_key_scalar(site):
+                    return None, error_response('invalid_selection', 'chips.site 只能是有限数或字符串')
+                item['site'] = site
+            out_chips.append(item)
+        serial_col = raw.get('serial_col')
+        site_col = raw.get('site_col')
+        for key, val in (('serial_col', serial_col), ('site_col', site_col)):
+            if val is not None and (not isinstance(val, str) or val == ''):
+                return None, error_response('invalid_selection', f'{key} 必须是字符串')
+        out = {'kind': 'chips', 'chips': out_chips}
+        if serial_col:
+            out['serial_col'] = serial_col
+        if site_col:
+            out['site_col'] = site_col
+        return out, None
+    return None, error_response('invalid_selection', 'selection.kind 只能是 value_range、serials 或 chips')
 
 
 def filter_df_by_selection(df, param, selection):
@@ -75,7 +128,7 @@ def filter_df_by_selection(df, param, selection):
         lo = selection['lo'] if selection['lo'] is not None else -math.inf
         hi = selection['hi'] if selection['hi'] is not None else math.inf
         out = df[values.between(lo, hi)]
-    else:
+    elif selection['kind'] == 'serials':
         preferred = selection.get('serial_col')
         if preferred and preferred not in df.columns:
             return df, error_response('invalid_selection', 'serial_col 不在该文件的列中')
@@ -90,6 +143,45 @@ def filter_df_by_selection(df, param, selection):
             out = df[col_nums.isin(wanted_nums)]
         else:
             out = df[col.astype(str).isin([str(s) for s in wanted])]
+    else:  # chips：按 (site, serial) 点级圈定；site 缺省 = 只按 serial 匹配
+        preferred = selection.get('serial_col')
+        if preferred and preferred not in df.columns:
+            return df, error_response('invalid_selection', 'serial_col 不在该文件的列中')
+        serial_col = get_serial_column(df, preferred=preferred)
+        if not serial_col:
+            return df, error_response('invalid_selection', '该文件没有可用的序列列')
+        preferred_site = selection.get('site_col')
+        if preferred_site and preferred_site not in df.columns:
+            return df, error_response('invalid_selection', 'site_col 不在该文件的列中')
+        chips = selection['chips']
+        site_chips = [c for c in chips if c.get('site') is not None]
+        serial_only = [c['serial'] for c in chips if c.get('site') is None]
+        site_col = None
+        if site_chips:
+            site_col = preferred_site or get_site_column(df)
+            if not site_col:
+                return df, error_response('invalid_selection', '该文件没有可用的 Site 列')
+        serial_numeric = pd.api.types.is_numeric_dtype(df[serial_col])
+        serial_norm = _norm_series(df[serial_col])
+        mask = pd.Series(False, index=df.index)
+        if serial_only:
+            wanted = {r for r in (_norm_ref(serial_numeric, s) for s in serial_only) if r is not None}
+            if wanted:
+                mask |= serial_norm.isin(wanted)
+        if site_chips:
+            site_numeric = pd.api.types.is_numeric_dtype(df[site_col])
+            site_norm = _norm_series(df[site_col])
+            keys = {
+                (_norm_ref(site_numeric, c['site']), _norm_ref(serial_numeric, c['serial']))
+                for c in site_chips
+            }
+            # 不可解析的引用（数值列 + 非数值文本）不得与缺失值行误配
+            keys = {k for k in keys if k[0] is not None and k[1] is not None}
+            pair_hit = pd.Series(
+                [k in keys for k in zip(site_norm.tolist(), serial_norm.tolist())],
+                index=df.index)
+            mask |= pair_hit
+        out = df[mask]
     if len(out) == 0:
         return out, error_response('empty_selection', '选区内没有数据行')
     return out, None

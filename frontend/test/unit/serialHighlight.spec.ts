@@ -83,4 +83,53 @@ describe('useSerialHighlight — brush ∪ 子集', () => {
     await nextTick()
     expect(hl.serials.value).toEqual([1, 2, 3])
   })
+
+  it('chips 点级身份：brush chips 不按 serial 展开；子集 chips 一同贡献', async () => {
+    const hl = useSerialHighlight()
+    const panels = useSubsetPanels()
+    panels.clearAll()
+    hl.clear()
+    await nextTick()
+
+    hl.set({
+      kind: 'chips',
+      chips: [{ site: 2, serial: 4 }, { site: 1, serial: 4 }],
+      serial_col: 'PART_ID', site_col: 'SITE_NUM',
+    })
+    expect(hl.chips.value).toEqual([{ site: 2, serial: 4 }, { site: 1, serial: 4 }])
+    expect(hl.serials.value).toEqual([4])
+
+    panels.panels.value = [{
+      ...serialsPanel(1, []),
+      selection: {
+        kind: 'chips',
+        chips: [{ site: 2, serial: 7 }],
+        serial_col: 'PART_ID', site_col: 'SITE_NUM',
+      },
+    }]
+    await nextTick()
+    expect(hl.chips.value).toEqual([
+      { site: 2, serial: 4 }, { site: 1, serial: 4 }, { site: 2, serial: 7 },
+    ])
+    expect(hl.serials.value).toEqual([4, 7])
+
+    // clear 只清 brush chips，子集 chips 仍在
+    hl.clear()
+    expect(hl.chips.value).toEqual([{ site: 2, serial: 7 }])
+    expect(hl.serials.value).toEqual([7])
+  })
+
+  it('legacy serials brush 与 subsetSerials 仍按 serial 级展开', async () => {
+    const hl = useSerialHighlight()
+    const panels = useSubsetPanels()
+    panels.clearAll()
+    hl.clear()
+    await nextTick()
+    hl.set({ kind: 'serials', serials: [1, 2], serial_col: 'Serial_No' })
+    panels.panels.value = [serialsPanel(1, [2, 3])]
+    await nextTick()
+    expect(hl.brushSerials.value).toEqual([1, 2])
+    expect(hl.subsetSerials.value).toEqual([2, 3])
+    expect(hl.serials.value).toEqual([1, 2, 3])
+  })
 })

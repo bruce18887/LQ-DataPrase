@@ -17,7 +17,7 @@ import { ElMessage } from 'element-plus'
 import api from '../../../api'
 import { useSingleTabStore } from '../../../stores/analysisTabs'
 import { buildSubsetRequest, type ChartSelection } from './selectionGeometry'
-import { buildViewDataLocation, firstSerial } from './viewDataJumpGeometry'
+import { buildViewDataLocation, firstChip, firstSerial } from './viewDataJumpGeometry'
 
 export interface ViewDataJumpCtx {
   fileId: number
@@ -36,6 +36,17 @@ export async function jumpFromSelection(ctx: ViewDataJumpCtx): Promise<RouteLoca
       param: ctx.param,
       serial,
       serialCol: ctx.selection.serial_col,
+    })
+  }
+  if (ctx.selection.kind === 'chips') {
+    const chip = firstChip(ctx.selection.chips)
+    return chip === null ? null : buildViewDataLocation({
+      fileId: ctx.fileId,
+      param: ctx.param,
+      serial: chip.serial,
+      serialCol: ctx.selection.serial_col,
+      site: chip.site,
+      siteCol: ctx.selection.site_col,
     })
   }
   try {

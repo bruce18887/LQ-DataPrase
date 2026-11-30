@@ -16,6 +16,10 @@ export interface GotoTarget {
   serial: string
   /** 序列列名；未知时省略（后端回退到文件的权威序列列） */
   serialCol?: string
+  /** 站点值（点级定位）；缺省 = 只按 serial 定位 */
+  site?: string
+  /** Site 列名；未知时后端按列名含 site 自动探测 */
+  siteCol?: string
   /** 选中测试项（列名）：定位到该序列号行后横向滚到这一列并 flash */
   param: string
 }
@@ -28,13 +32,25 @@ export interface GotoTarget {
  */
 export function gotoQuery(
   target: GotoTarget | null | undefined,
-): { locate_serial?: string; locate_serial_col?: string } {
+): {
+  locate_serial?: string; locate_serial_col?: string
+  locate_site?: string; locate_site_col?: string
+} {
   if (!target) return {}
   const serial = target.serial?.trim() ?? ''
   if (!serial) return {}
-  const out: { locate_serial?: string; locate_serial_col?: string } = { locate_serial: serial }
+  const out: {
+    locate_serial?: string; locate_serial_col?: string
+    locate_site?: string; locate_site_col?: string
+  } = { locate_serial: serial }
   const col = target.serialCol?.trim()
   if (col) out.locate_serial_col = col
+  const site = target.site?.trim() ?? ''
+  if (site) {
+    out.locate_site = site
+    const siteCol = target.siteCol?.trim()
+    if (siteCol) out.locate_site_col = siteCol
+  }
   return out
 }
 
@@ -116,6 +132,8 @@ export function useSerialGoto(opts: SerialGotoOptions) {
     api.ensureColumnVisible(target.param, 'middle')
 
     const deadline = Date.now() + ROW_POLL_BUDGET_MS
+    // 点级定位带上 Site，便于用户核对命中的是哪一颗（同一 serial 跨 Site 时）
+    const label = target.site ? `序列号 ${target.serial}（Site ${target.site}）` : `序列号 ${target.serial}`
     const tick = () => {
       if (token !== seq) return // 已被 cancel/新目标取代
       // 每拍都重新取 node：块数据到达时 ag-grid 会把已渲染的占位节点**换成一个新
@@ -123,7 +141,7 @@ export function useSerialGoto(opts: SerialGotoOptions) {
       const node = api.getDisplayedRowAtIndex(locateIndex)
       if (node && isRowReadyForFlash(node.data != null, api.getRenderedNodes().includes(node))) {
         api.flashCells({ rowNodes: [node], columns: [target.param] })
-        opts.toast(`已定位到序列号 ${target.serial}`, 'success')
+        opts.toast(`已定位到${label}`, 'success')
         return
       }
       if (Date.now() < deadline) {
@@ -131,7 +149,7 @@ export function useSerialGoto(opts: SerialGotoOptions) {
         return
       }
       // 超时不谎报成功：占位行/未渲染行的 flash 是空操作，说「已定位」会把真故障盖掉
-      opts.toast(`未能定位到序列号 ${target.serial}，请稍后重试`, 'info')
+      opts.toast(`未能定位到${label}，请稍后重试`, 'info')
     }
     tick()
   }

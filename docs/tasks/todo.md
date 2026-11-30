@@ -3084,3 +3084,53 @@ Wave 4：UI-2 `68fe5e14`+`1e55b8e0`。
 - 服务器内存 commit 约 10.8/11.4GB，`manage.py` 启动打印「空闲提交内存不足预算」告警
   （升级前更差，-0.8GB）；与本次部署无关，建议后续排查长驻进程。
 
+# 任务：序列框选高亮点级口径（Site + serial，2026-11-30）
+
+问题：真实文件同一 PART_ID 跨 8 个 Site 各一点（实测 id=136：265 个 PART_ID / 1945 行，
+unique(site,part)=1945）；框选命中的点被压缩成 serial 集合，高亮/子集/深链再按 serial 展开 ⇒ 整列点亮。
+用户拍板口径：**高亮、打开子集直方图、查看数据全部按 (Site, serial) 精确圈定**。
+
+## 设计
+
+- 选区新增 `kind: 'chips'`：`chips: [{site?, serial}]` + `serial_col` + `site_col`
+  （site 缺省 = 只按 serial 匹配，兼容无 Site 列文件）。`serials` kind 保留给
+  value_range 固化路径与旧面板。
+- 后端 `parse_selection` 校验 chips；`filter_df_by_selection` 按 `(site_col, serial_col)`
+  行级过滤（数值/字符串按列 dtype 归一），无 site 列却带 site → 400。
+- 序列分布响应：每条 `series_data` 增原生 `site` 值，顶层增 `site_col`（缺席即无 Site 列）。
+- 前端：点对象携带 `site`；brush 产出 chips；高亮层按 chips 精确匹配 + 子集面板历史
+  serials 语义展开；「打开子集直方图」把当前高亮并集物化为 chips；`subsetPanelTitle`
+  对 chips 用芯片数。
+- 深链 `/data?…&serial&site&serialCol&siteCol`；browse 首包新增 `locate_site` /
+  `locate_site_col`，`resolve_locate_index` 同时匹配 serial+site。
+- 测试：T1 后端 chips 解析/过滤；T2 前端 pickChips/mergeChips/高亮选择器/深链纯函数；
+  T3 e2e 重复 serial 夹具（框选高值点只亮命中点、子集 n 精确、深链带 Site）。
+
+## 勾选清单
+
+- [x] T1 后端失败测试（RED）：18 个 chips 解析/过滤用例，先红
+- [x] T2 前端失败测试（RED）：pickChips/mergeChips/高亮选择器/深链，23 例先红
+- [x] 后端实现（serial_distribution / subset_selection / browse_locate）
+- [x] 前端实现（selectionGeometry / brush / SerialChart / highlight / 深链）
+- [x] T1/T2 全绿（后端 124 例、前端 126 文件 1583 例）
+- [x] T3 e2e 新用例跑通 + 既有断言更新（4 个受影响 spec，新增重复 serial 夹具）
+- [ ] 门禁（vitest / 后端相关套件 / affected e2e / line-limit）与收口记录
+
+## 门禁记录（2026-11-30 工作树实测）
+
+| 档 | 命令 | 判据行 |
+|---|---|---|
+| T1 后端 | `manage.py test test.backend.test_histogram_selection test.backend.test_browse_locate apps.analysis apps.datafiles` | `Ran 563 tests / OK` |
+| T2 前端 | `cd frontend && npx vitest run` | `Test Files 126 passed` / `Tests 1583 passed` |
+| 类型/构建 | `npx vue-tsc -b` + `npm run build` | 通过（build complete，73 assets） |
+| e2e 类型 | `cd frontend && npm run lint:e2e` | 无输出 |
+| e2e 目标 | 4 个受影响 spec（P1，`E2E_PORT=21510` / `E2E_FRONTEND_PORT=21511`） | 新增 4 例 + 既有 17 例全绿；重复 serial 夹具钉住 3 点/n=3/深链 site |
+| 行数闸 | `npx vitest run test/unit/lineLimit.spec.ts` | `15 passed`（SerialChart 513 行） |
+| 介绍书 | `npm run intro:build` + `node scripts/intro/check.mjs` | `INTRO-CHECK PASS · 版本 v1.0.0-rc.1 同源` |
+
+## 收口待办（未做，等用户点头）
+
+- [ ] 全量 e2e 池 + 全量后端套件（FF 并入本地 master 前按 testing-gates 跑）
+- [ ] 合并到本地 master（不 push 公共仓库，沿用既有纪律）
+- [ ] 部署到服务器并复测（本修复无迁移、依赖未变，只需换源码 + 重建 dist + 重启）
+

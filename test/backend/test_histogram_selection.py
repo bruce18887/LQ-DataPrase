@@ -38,6 +38,15 @@ def _frame():
     })
 
 
+def _dup_frame():
+    """同一 Serial_No 跨 Site 各一行（真实数据：PART_ID 在 8 个 Site 各一点）。"""
+    return pd.DataFrame({
+        'Serial_No': [1, 2, 3, 4, 4, 5],
+        'Site_No': ['1', '1', '1', '2', '1', '2'],
+        'P1': [1.0, 2.0, 3.0, 10.0, 1.5, 11.0],
+    })
+
+
 def _md():
     return {'format': 'CTA8290D', 'units': {PARAM: 'V'},
             'mins': {PARAM: '0'}, 'maxs': {PARAM: '5'}}
@@ -129,6 +138,67 @@ class ParseSelectionTests(SimpleTestCase):
         _, err = parse_selection([1, 2])
         self.assertEqual(err.data['code'], 'invalid_selection')
 
+    def test_chips_ok_with_site(self):
+        sel, err = parse_selection({
+            'kind': 'chips',
+            'chips': [{'site': '2', 'serial': 4}, {'site': 1, 'serial': '4'}],
+            'serial_col': 'PART_ID', 'site_col': 'SITE_NUM',
+        })
+        self.assertIsNone(err)
+        self.assertEqual(sel['kind'], 'chips')
+        self.assertEqual(sel['chips'], [{'site': '2', 'serial': 4}, {'site': 1, 'serial': '4'}])
+        self.assertEqual(sel['serial_col'], 'PART_ID')
+        self.assertEqual(sel['site_col'], 'SITE_NUM')
+
+    def test_chips_ok_without_site(self):
+        sel, err = parse_selection({'kind': 'chips', 'chips': [{'serial': 4}]})
+        self.assertIsNone(err)
+        self.assertEqual(sel['chips'], [{'serial': 4}])
+
+    def test_chips_empty_rejected(self):
+        _, err = parse_selection({'kind': 'chips', 'chips': []})
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
+    def test_chips_not_list_rejected(self):
+        _, err = parse_selection({'kind': 'chips', 'chips': {'serial': 1}})
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
+    def test_chip_element_not_dict_rejected(self):
+        _, err = parse_selection({'kind': 'chips', 'chips': [4]})
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
+    def test_chip_serial_missing_rejected(self):
+        _, err = parse_selection({'kind': 'chips', 'chips': [{'site': 1}]})
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
+    def test_chip_serial_bool_rejected(self):
+        _, err = parse_selection({'kind': 'chips', 'chips': [{'serial': True}]})
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
+    def test_chip_serial_nan_rejected(self):
+        _, err = parse_selection({'kind': 'chips', 'chips': [{'serial': float('nan')}]})
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
+    def test_chip_serial_inf_rejected(self):
+        _, err = parse_selection({'kind': 'chips', 'chips': [{'serial': float('inf')}]})
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
+    def test_chip_site_bool_rejected(self):
+        _, err = parse_selection({'kind': 'chips', 'chips': [{'site': True, 'serial': 1}]})
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
+    def test_chip_site_container_rejected(self):
+        _, err = parse_selection({'kind': 'chips', 'chips': [{'site': [1], 'serial': 1}]})
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
+    def test_chips_over_cap_rejected(self):
+        _, err = parse_selection({'kind': 'chips', 'chips': [{'serial': 1}] * 100001})
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
+    def test_chips_site_col_invalid_rejected(self):
+        _, err = parse_selection({'kind': 'chips', 'chips': [{'serial': 1}], 'site_col': ''})
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
 
 class FilterDfTests(SimpleTestCase):
     def test_value_range_filters_rows(self):
@@ -217,6 +287,104 @@ class FilterDfTests(SimpleTestCase):
         out, err = filter_df_by_selection(_frame(), PARAM, {'kind': 'serials', 'serials': ['4']})
         self.assertIsNone(err)
         self.assertEqual(out[PARAM].tolist(), [10.0])
+
+    def test_chips_match_site_and_serial(self):
+        out, err = filter_df_by_selection(_dup_frame(), PARAM, {
+            'kind': 'chips', 'chips': [{'site': '1', 'serial': 4}],
+            'serial_col': 'Serial_No', 'site_col': 'Site_No',
+        })
+        self.assertIsNone(err)
+        self.assertEqual(out[PARAM].tolist(), [1.5])
+
+    def test_chips_same_serial_other_site(self):
+        out, err = filter_df_by_selection(_dup_frame(), PARAM, {
+            'kind': 'chips', 'chips': [{'site': '2', 'serial': 4}],
+            'serial_col': 'Serial_No', 'site_col': 'Site_No',
+        })
+        self.assertIsNone(err)
+        self.assertEqual(out[PARAM].tolist(), [10.0])
+
+    def test_chips_without_site_matches_all_sites(self):
+        out, err = filter_df_by_selection(_dup_frame(), PARAM, {
+            'kind': 'chips', 'chips': [{'serial': 4}],
+            'serial_col': 'Serial_No', 'site_col': 'Site_No',
+        })
+        self.assertIsNone(err)
+        self.assertEqual(sorted(out[PARAM].tolist()), [1.5, 10.0])
+
+    def test_chips_mixed_site_and_siteless(self):
+        out, err = filter_df_by_selection(_dup_frame(), PARAM, {
+            'kind': 'chips',
+            'chips': [{'site': '2', 'serial': 4}, {'serial': 5}],
+            'serial_col': 'Serial_No', 'site_col': 'Site_No',
+        })
+        self.assertIsNone(err)
+        self.assertEqual(sorted(out[PARAM].tolist()), [10.0, 11.0])
+
+    def test_chips_numeric_site_coerces_to_string_column(self):
+        out, err = filter_df_by_selection(_dup_frame(), PARAM, {
+            'kind': 'chips', 'chips': [{'site': 1, 'serial': 4}],
+            'serial_col': 'Serial_No', 'site_col': 'Site_No',
+        })
+        self.assertIsNone(err)
+        self.assertEqual(out[PARAM].tolist(), [1.5])
+
+    def test_chips_string_wanted_numeric_column_coerces(self):
+        out, err = filter_df_by_selection(_dup_frame(), PARAM, {
+            'kind': 'chips', 'chips': [{'site': '2', 'serial': '4'}],
+            'serial_col': 'Serial_No', 'site_col': 'Site_No',
+        })
+        self.assertIsNone(err)
+        self.assertEqual(out[PARAM].tolist(), [10.0])
+
+    def test_chips_string_serial_column(self):
+        df = _dup_frame()
+        df['Serial_No'] = ['S1', 'S2', 'S3', 'S4', 'S4', 'S5']
+        out, err = filter_df_by_selection(df, PARAM, {
+            'kind': 'chips', 'chips': [{'site': '1', 'serial': 'S4'}],
+            'serial_col': 'Serial_No', 'site_col': 'Site_No',
+        })
+        self.assertIsNone(err)
+        self.assertEqual(out[PARAM].tolist(), [1.5])
+
+    def test_chips_serial_col_override(self):
+        df = _dup_frame()
+        df['Dut_No'] = [101, 102, 103, 104, 105, 106]
+        out, err = filter_df_by_selection(df, PARAM, {
+            'kind': 'chips', 'chips': [{'serial': 104}],
+            'serial_col': 'Dut_No',
+        })
+        self.assertIsNone(err)
+        self.assertEqual(out[PARAM].tolist(), [10.0])
+
+    def test_chips_site_without_site_column_rejected(self):
+        df = _dup_frame().drop(columns=['Site_No'])
+        _, err = filter_df_by_selection(df, PARAM, {
+            'kind': 'chips', 'chips': [{'site': '1', 'serial': 4}],
+            'serial_col': 'Serial_No',
+        })
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
+    def test_chips_invalid_site_col_rejected(self):
+        _, err = filter_df_by_selection(_dup_frame(), PARAM, {
+            'kind': 'chips', 'chips': [{'site': '1', 'serial': 4}],
+            'serial_col': 'Serial_No', 'site_col': 'NOPE',
+        })
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
+    def test_chips_no_serial_column_rejected(self):
+        df = _dup_frame().drop(columns=['Serial_No'])
+        _, err = filter_df_by_selection(df, PARAM, {
+            'kind': 'chips', 'chips': [{'serial': 1}],
+        })
+        self.assertEqual(err.data['code'], 'invalid_selection')
+
+    def test_chips_unmatched_empty_selection(self):
+        _, err = filter_df_by_selection(_dup_frame(), PARAM, {
+            'kind': 'chips', 'chips': [{'site': '1', 'serial': 999}],
+            'serial_col': 'Serial_No', 'site_col': 'Site_No',
+        })
+        self.assertEqual(err.data['code'], 'empty_selection')
 
 
 class ResolveSelectionSerialsTests(SimpleTestCase):
@@ -319,6 +487,15 @@ class HistogramViewSelectionTests(SimpleTestCase):
         r = self._post(self._base(selection={'kind': 'serials', 'serials': [2, 4, 6]}))
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(r.data['results'][PARAM]['total_count'], 3)
+
+    def test_chips_subset_point_level(self):
+        # 同一 Serial_No 跨两个 Site：只取 site 2 的那一行（点级圈定）
+        r = self._post(self._base(selection={
+            'kind': 'chips', 'chips': [{'site': '2', 'serial': 4}],
+            'serial_col': 'Serial_No', 'site_col': 'Site_No',
+        }), df=_dup_frame())
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data['results'][PARAM]['total_count'], 1)
 
     def test_empty_selection_400(self):
         r = self._post(self._base(selection={'kind': 'value_range', 'lo': 100.0, 'hi': 200.0}))

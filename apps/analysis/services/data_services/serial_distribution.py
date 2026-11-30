@@ -26,6 +26,11 @@ from apps.analysis.services.statistics.downsample import (
 SERIAL_AXIS_SPAN_FACTOR = 2
 
 
+def _native(v):
+    """numpy 标量 → Python 原生（前端 chips 的 (site, serial) 身份与 JSON 用）。"""
+    return v.item() if hasattr(v, 'item') else v
+
+
 def anchor_for(value, y_min, y_max):
     """点在该 X 轴上的落位方式：0=正常, 1=无测量值, 2=高于 y_max, 3=低于 y_min。"""
     if pd.isna(value):
@@ -321,6 +326,8 @@ def compute_serial_distribution_data(df, metadata, param, range_type,
             sdf = serial_grouped[serial_grouped[site_col] == site]
             series_data.append({
                 'name': f'Site {site}',
+                # 点级身份 (site, serial)：前端框选/高亮/子集按它圈定
+                'site': _native(site),
                 'type': 'scatter',
                 'data': _points(sdf),
                 'symbolSize': 6,
@@ -340,6 +347,7 @@ def compute_serial_distribution_data(df, metadata, param, range_type,
         'param': param,
         'unit': metadata.get('units', {}).get(param, ''),
         'serial_col': serial_col,
+        'site_col': site_col,
         'serial_candidates': get_serial_candidates(df),
         'lower_limit': spec_lower,
         'upper_limit': spec_upper,

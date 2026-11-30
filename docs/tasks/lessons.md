@@ -1326,3 +1326,23 @@
   （推到非当前分支即可绕过 `receive.denyCurrentBranch`），服务器上 `git reset --hard <tmp>`、删临时分支、
   `git update-ref refs/remotes/origin/master <新 HEAD>` 修正跟踪引用；pre-push 钩子照跑（本次 `RESULT: PASS`）。
   实测 6.5MB dist 的 scp 与整包直推都在秒级完成。**判据**：本机 `git rev-parse` 与服务器 `git rev-parse` 同值，且服务器 `git status --short` 只剩既有漂移。
+
+## 2026-11-30 序列框选「整列点亮」：真实数据 serial 不唯一，芯片身份是 (Site, serial)
+
+- **现象**：服务器上框选序列分布顶部几个 fail 点，同一 PART_ID 的整列（8 个 Site）一起高亮。
+- **根因**：框选命中被压缩成 serial 集合（`pickSerials` → `mergeSerials`），高亮再按 serial 反查所有点；而真实数据
+  `_group_final_rows` 按 `(site, serial)` 去重——服务器 id=136 实测 265 个 PART_ID / 1945 行，
+  `unique(site, part)=1945` ⇒ **serial 不是芯片唯一身份**。旧设计「按命中 serial 高亮芯片」建立在 serial 唯一的假设上。
+  同一根因还影响「打开子集直方图」与「查看数据」（都按 serial 取数，会把同 PART_ID 的其它 Site 带上）。
+- **修法**：选区新增 `kind: 'chips'`（`{site, serial}`）：brush 产出 chips、高亮按点级匹配；后端
+  `parse_selection` / `filter_df_by_selection` 支持 chips 行级过滤（缺 Site 列时回退 serial 级）；
+  深链新增 `site/siteCol`，browse 首包 `locate_site/locate_site_col` 按 `(serial, site)` 定位。
+  `serials` kind 保留给 value_range 固化路径。
+- **判据**：e2e 重复 serial 夹具（serial 4 在 site2=10.0、site1=1.0），框选顶部只亮 3 点；
+  子集 `n=3`（serial 级会是 4）；深链 `serial=4&site=2` + `locate_site=2` 且 toast 带 Site。
+- **测试坑一**：Playwright 本地 `reuseExistingServer: true` 会复用 3000 端口的旧前端服务，表现是「修复没生效」；
+  跑工作树 e2e 用 `E2E_FRONTEND_PORT` 指独立端口。
+- **测试坑二**：`page.waitForResponse` 的谓词参数是 **Response**，取请求要用 `r.request().method()/postData()`；
+  写 `r.method()` 会 TypeError。
+- **测试坑三**：验证「点级高亮」的框必须**不包含**同 serial 的低值点（本次 y 下边界 0.45 会把 y=1.0 也框进去，
+  收到 4 点是框内命中而非 bug）；把下边界收窄到 0.30 才测出整列展开。

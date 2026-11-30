@@ -33,7 +33,7 @@ import { useChartBrushSelect } from '../composables/useChartBrushSelect'
 import { useSerialHighlight } from '../composables/useSerialHighlight'
 import { useSubsetPanels } from '../composables/useSubsetPanels'
 import { pickHighlightPoints } from '../composables/serialHighlight'
-import type { ChartSelection, DataPoint } from '../composables/selectionGeometry'
+import { chipKey, mergeChips, type ChartSelection, type ChipRef, type DataPoint } from '../composables/selectionGeometry'
 import OutlierHintBar from './OutlierHintBar.vue'
 import ChartContextMenu from './ChartContextMenu.vue'
 
@@ -111,7 +111,8 @@ function buildOption() {
   // 拆分 = 各 lane 自身点集，而限值窗对所有 lane 相同（拆分后跨 Site 的纵向刻度
   // 因此第一次可比 —— 旧实现每 lane 各自贴合自身数据，刻度互不可比）。
   const outlierInfo = d.outlier_info
-  const siteSeriesRaw: { name: string; data: number[][] }[] = d.series_data || []
+  const siteSeriesRaw: { name: string; data: number[][]; site?: number | string }[] =
+    d.series_data || []
   const siteColors = getSiteColors8(isDark.value)
   const split = props.splitBySite && siteSeriesRaw.length >= 2
   const laneCount = split ? siteSeriesRaw.length : 1
@@ -137,7 +138,7 @@ function buildOption() {
    * 无测量值（anchor=1）不绘制：画在
    * X 轴底部会被误读成 0 值数据点（其颗数仍计入副标题 Pass/Fail）。
    */
-  function toPoint(p: number[], lo: number, hi: number) {
+  function toPoint(p: number[], lo: number, hi: number, site?: number | string) {
     const [s, v, isFail, anchor] = p
     const a = anchor ?? 0
     const fail = (isFail ?? 0) === 1
@@ -150,6 +151,7 @@ function buildOption() {
       value: [x, typeof y === 'number' ? y + jy : y, isFail ?? 0, a],
       realY: v,
       realSerial: s,
+      site,
       isFail: fail,
       anchor: a,
     }
@@ -160,7 +162,7 @@ function buildOption() {
   const siteData: any[][] = siteSeriesRaw.map((sd, idx) => {
     const bounds = laneBounds[split ? idx : 0]
     return (sd.data || [])
-      .map((p: number[]) => toPoint(p, bounds[0], bounds[1]))
+      .map((p: number[]) => toPoint(p, bounds[0], bounds[1], sd.site))
       .filter((pt: any) => pt !== null)
   })
   // lane 口径 = grid 口径：拆分一 site 一 lane；合并模式所有 site 同画 grid 0，
@@ -171,6 +173,7 @@ function buildOption() {
       x: typeof pt.value[0] === 'number' ? pt.value[0] : (serialLabelIndex.get(pt.realSerial) ?? -1),
       y: pt.value[1] as number,
       serial: pt.realSerial as number | string,
+      site: pt.site as number | string | undefined,
     })),
   }))
   // 绘制序：最密垫底（spec §1.2）——按点数降序赋 z；数组序保持 site 升序
@@ -312,7 +315,11 @@ function buildOption() {
   // tooltip 沿用现有 formatter。品牌色读 CSS 变量，双主题自动跟随。
   if (highlightActive) {
     const brand = getComputedStyle(document.documentElement).getPropertyValue('--brand').trim() || '#409eff'
-    const hitLanes = pickHighlightPoints(laneGroups, highlight.serials.value)
+    // 点级 chips 精确匹配；子集 value_range 固化的 serials 与 legacy brush 仍 serial 级展开
+    const hitLanes = pickHighlightPoints(laneGroups, {
+      chips: highlight.chips.value,
+      serials: [...highlight.brushSerials.value, ...highlight.subsetSerials.value],
+    })
     hitLanes.forEach((pts, lane) => {
       if (!pts.length) return
       series.push({
@@ -351,7 +358,9 @@ function buildOption() {
         const pt = p.data || {}
         const anchor = pt.anchor ?? 0
         // value[0] 是轴下标（category 映射），真实序列号在 realSerial
-        let html = `${p.seriesName}<br/>${serialCol}: ${pt.realSerial ?? p.value[0]}<br/>结果: ${pt.isFail ? 'FAIL' : 'PASS'}`
+        let html = `${p.seriesName}<br/>${serialCol}: ${pt.realSerial ?? p.value[0]}`
+        if (pt.site !== undefined && p.seriesName === '高亮芯片') html += `<br/>Site: ${pt.site}`
+        html += `<br/>结果: ${pt.isFail ? 'FAIL' : 'PASS'}`
         html += `<br/>Value: ${Number(pt.realY ?? p.value[1]).toFixed(4)}`
         if (anchor === 2) html += '<br/>超出显示范围（真实值偏大）'
         if (anchor === 3) html += '<br/>超出显示范围（真实值偏小）'
@@ -386,25 +395,34 @@ const brush = reactive(useChartBrushSelect({
   enabled: () => props.enableSelection,
   getLanes: () => displayLanes.value,
   serialCol: () => props.data?.serial_col,
+  siteCol: () => props.data?.site_col,
   // Task 4：mouseup 立即消费选区 → 高亮接管（浮层只闪一次）；无选区但有高亮也可右键
   immediate: true,
   canMenu: () => highlight.serials.value.length > 0,
   // 立即消费回调就是本组件的「框选落点」：记一份原始选区给「查看数据」，
   // 高亮并集另由 useSerialHighlight 维护（子集面板仍需要并集）。
   onCreate: (sel) => {
-    if (sel.kind !== 'serials') return
+    if (sel.kind !== 'chips' && sel.kind !== 'serials') return
     lastBrushed.value = sel
     highlight.set(sel)
   },
 }))
 // 框选记录必须仍在高亮集合里才有效：切文件（高亮清空）、「清除高亮」（可能只剩
 // 子集面板的芯片）、以及任何把框选芯片移出并集的变化都要作废，否则菜单会拿着
-// 旧文件的/已被清掉的框选去拼深链。判据是「每个框选芯片仍在并集中」。
-watch(() => highlight.serials.value, (list) => {
+// 旧文件的/已被清掉的框选去拼深链。判据是「每个框选芯片仍在并集中」——
+// chips 按点级身份核对（同 serial 的其它 Site 不算），serials 仍按 serial 核对。
+watch([() => highlight.serials.value, () => highlight.chips.value], () => {
   const rec = lastBrushed.value
-  if (!rec || rec.kind !== 'serials') return
-  const live = new Set(list)
-  if (!rec.serials.every((s) => live.has(s))) lastBrushed.value = null
+  if (!rec) return
+  const liveSerials = new Set(highlight.serials.value)
+  if (rec.kind === 'serials') {
+    if (!rec.serials.every((s) => liveSerials.has(s))) lastBrushed.value = null
+    return
+  }
+  if (rec.kind !== 'chips') return
+  const liveChips = new Set(highlight.chips.value.map(chipKey))
+  const keep = rec.chips.every((c) => liveChips.has(chipKey(c)) || liveSerials.has(c.serial))
+  if (!keep) lastBrushed.value = null
 })
 // 切参数不清高亮（R5 显式例外）：选区已在 mouseup 消费为会话级 serial 集合，
 // 同一批芯片跨参数重画；切文件由 useSerialHighlight 内部 watch(fileId) 清。
@@ -426,15 +444,35 @@ function highlightSelection(): ChartSelection | null {
   if (!serials.length) return null
   const panelCols = new Set<string>()
   for (const p of subsetPanels.panels.value) {
-    if (p.selection.kind === 'serials' && p.selection.serial_col) {
+    if ((p.selection.kind === 'serials' || p.selection.kind === 'chips') && p.selection.serial_col) {
       panelCols.add(p.selection.serial_col)
     }
   }
   const panelCol = panelCols.size === 1 ? [...panelCols][0] : undefined
+  // 当前高亮并集的点级物化：brush/subset chips 原样 + value_range 固化的 serials
+  // 按本图已绘制点展开（同 serial 的每个 Site 各一颗，与视觉高亮一致）。
+  const serialSet = new Set(highlight.subsetSerials.value)
+  const chips = mergeChips([
+    highlight.chips.value,
+    ...displayLanes.value.map((lane) => lane.points
+      .filter((p) => serialSet.has(p.serial))
+      .map((p): ChipRef => (p.site === undefined
+        ? { serial: p.serial }
+        : { site: p.site, serial: p.serial }))),
+  ])
+  if (!chips.length) {
+    // 无绘制点可物化（无 Site 列/空图）→ 退回 serial 级，保持旧行为
+    return {
+      kind: 'serials',
+      serials: [...serials],
+      serial_col: highlight.serialCol.value ?? panelCol ?? props.data?.serial_col,
+    }
+  }
   return {
-    kind: 'serials',
-    serials: [...serials],
+    kind: 'chips',
+    chips,
     serial_col: highlight.serialCol.value ?? panelCol ?? props.data?.serial_col,
+    site_col: highlight.siteCol.value ?? props.data?.site_col,
   }
 }
 

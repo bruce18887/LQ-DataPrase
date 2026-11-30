@@ -104,12 +104,12 @@ function create() {
   scope.run(() => {
     // 切文件清空（R5）；换账号由 resetSubsetPanels 显式清
     watch(() => store.fileId, clearAll)
-    // 切参数不清空（本计划显式例外）：serials 面板跟随新参数重查，
+    // 切参数不清空（本计划显式例外）：serials/chips 面板跟随新参数重查，
     // value_range 面板（后端没回 serials）跳过 → 冻结在原参数原结果
     watch(() => store.selectedParam, (p) => {
       if (!p) return
       for (const panel of panels.value) {
-        if (panel.selection.kind !== 'serials') continue
+        if (panel.selection.kind === 'value_range') continue
         panel.param = p
         void load(panel)
       }

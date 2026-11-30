@@ -27,6 +27,7 @@ vi.mock('vue-router', () => ({
 import { ElMessage } from 'element-plus'
 import {
   buildViewDataLocation,
+  firstChip,
   firstSerial,
 } from '../../src/pages/analysis/composables/viewDataJumpGeometry'
 import { jumpFromSelection, useViewDataJump } from '../../src/pages/analysis/composables/useViewDataJump'
@@ -60,6 +61,26 @@ describe('firstSerial：选区里的第一颗芯片', () => {
   })
 })
 
+describe('firstChip：chips 里的第一颗（点级深链）', () => {
+  it('按 serial 排序；同 serial 优先带 site 的、再取 site 最小', () => {
+    expect(firstChip([
+      { site: 3, serial: 9 },
+      { site: 3, serial: 4 },
+      { site: 2, serial: 4 },
+      { serial: 4 },
+    ])).toEqual({ site: 2, serial: 4 })
+  })
+
+  it('同 serial 全部无 site → 返回无 site 的 chip', () => {
+    expect(firstChip([{ serial: 4 }, { serial: 4 }])).toEqual({ serial: 4 })
+  })
+
+  it('空数组 / 不可定位 serial → null', () => {
+    expect(firstChip([])).toBeNull()
+    expect(firstChip([{ serial: NaN }])).toBeNull()
+  })
+})
+
 describe('buildViewDataLocation：/data 深链', () => {
   it('带 serialCol 时五个键齐全且值全部字符串化', () => {
     expect(buildViewDataLocation({
@@ -69,6 +90,28 @@ describe('buildViewDataLocation：/data 深链', () => {
       query: {
         tab: 'view', fileId: '5', serial: '3', serialCol: 'Serial_No', param: 'Vth',
       },
+    })
+  })
+
+  it('带 site/siteCol 时追加点级定位键', () => {
+    expect(buildViewDataLocation({
+      fileId: 5, param: 'Vth', serial: 4,
+      serialCol: 'PART_ID', site: 2, siteCol: 'SITE_NUM',
+    })).toEqual({
+      path: '/data',
+      query: {
+        tab: 'view', fileId: '5', serial: '4', site: '2',
+        serialCol: 'PART_ID', siteCol: 'SITE_NUM', param: 'Vth',
+      },
+    })
+  })
+
+  it('site 为空串/undefined 时省略 site 两键', () => {
+    expect(buildViewDataLocation({
+      fileId: 5, param: 'Vth', serial: 4, site: '', siteCol: 'SITE_NUM',
+    })).toEqual({
+      path: '/data',
+      query: { tab: 'view', fileId: '5', serial: '4', param: 'Vth' },
     })
   })
 
@@ -93,6 +136,28 @@ describe('jumpFromSelection：选区 → 深链', () => {
     expect(target).toEqual({
       path: '/data',
       query: { tab: 'view', fileId: '5', serial: '3', serialCol: 'Dut_No', param: 'Vth' },
+    })
+  })
+
+  it('chips 选区不发请求，直接取第一颗并带 site 双列', async () => {
+    post.mockClear()
+    const target = await jumpFromSelection({
+      fileId: 5,
+      param: 'Vth',
+      selection: {
+        kind: 'chips',
+        chips: [{ site: 3, serial: 9 }, { site: 2, serial: 4 }],
+        serial_col: 'PART_ID', site_col: 'SITE_NUM',
+      },
+      requestBody: body,
+    })
+    expect(post).not.toHaveBeenCalled()
+    expect(target).toEqual({
+      path: '/data',
+      query: {
+        tab: 'view', fileId: '5', serial: '4', site: '2',
+        serialCol: 'PART_ID', siteCol: 'SITE_NUM', param: 'Vth',
+      },
     })
   })
 
@@ -203,6 +268,27 @@ describe('useViewDataJump().jump：store → 同口径请求体 → 提示/跳�
       path: '/data',
       query: {
         tab: 'view', fileId: '9', serial: '3', serialCol: 'Dut_No', param: 'Vth',
+      },
+    })
+  })
+
+  it('chips：不发请求，直接 push 点级深链', async () => {
+    const store = useSingleTabStore()
+    store.fileId = 9
+    store.selectedParam = 'Vth'
+
+    await useViewDataJump().jump({
+      kind: 'chips',
+      chips: [{ site: 2, serial: 4 }],
+      serial_col: 'PART_ID', site_col: 'SITE_NUM',
+    })
+
+    expect(post, 'chips 选区序列号已知，不得再发请求').not.toHaveBeenCalled()
+    expect(push).toHaveBeenCalledWith({
+      path: '/data',
+      query: {
+        tab: 'view', fileId: '9', serial: '4', site: '2',
+        serialCol: 'PART_ID', siteCol: 'SITE_NUM', param: 'Vth',
       },
     })
   })

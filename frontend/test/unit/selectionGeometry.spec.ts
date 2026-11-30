@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  normalizeRect, intersectRects, normalizeRange, pickSerials, mergeSerials,
+  normalizeRect, intersectRects, normalizeRange, pickChips, mergeChips, mergeSerials,
   valueRangeWithOverflow, fixateSelection, subsetPanelTitle, buildSubsetRequest,
   type DataPoint,
 } from '../../src/pages/analysis/composables/selectionGeometry'
@@ -33,21 +33,49 @@ describe('normalizeRange', () => {
   })
 })
 
-describe('pickSerials', () => {
+describe('pickChips', () => {
   const pts: DataPoint[] = [
     { x: 0, y: 1.0, serial: 1 },
     { x: 1, y: 2.0, serial: 2 },
     { x: 2, y: 3.0, serial: 3 },
     { x: 3, y: NaN, serial: 4 },
+    // 同 serial 跨 Site：只有 y=10 的那颗在框内
+    { x: 4, y: 10.0, serial: 5, site: 2 },
+    { x: 4, y: 1.5, serial: 5, site: 1 },
   ]
-  it('inclusive bounds on both axes', () => {
-    expect(pickSerials(pts, [1, 2], [2.0, 3.0])).toEqual([2, 3])
+  it('inclusive bounds on both axes，只返回框内点', () => {
+    expect(pickChips(pts, [1, 2], [2.0, 3.0]))
+      .toEqual([{ serial: 2 }, { serial: 3 }])
+  })
+  it('保留 site 点级身份（同 serial 不同 site 互不串联）', () => {
+    expect(pickChips(pts, [4, 4], [9, 11])).toEqual([{ serial: 5, site: 2 }])
   })
   it('skips non-finite y', () => {
-    expect(pickSerials(pts, [0, 3], [0, 10])).toEqual([1, 2, 3])
+    expect(pickChips(pts, [0, 4], [0, 11]).map((c) => c.serial)).toEqual([1, 2, 3, 5, 5])
   })
   it('empty when out of range', () => {
-    expect(pickSerials(pts, [10, 20], [0, 10])).toEqual([])
+    expect(pickChips(pts, [10, 20], [0, 10])).toEqual([])
+  })
+})
+
+describe('mergeChips', () => {
+  it('按 (site, serial) 去重并保留首见顺序', () => {
+    expect(mergeChips([
+      [{ site: 1, serial: 4 }],
+      [{ site: 1, serial: 4 }, { site: 2, serial: 4 }],
+      [{ site: 1, serial: 5 }],
+    ])).toEqual([
+      { site: 1, serial: 4 }, { site: 2, serial: 4 }, { site: 1, serial: 5 },
+    ])
+  })
+  it('number 与 string 身份互不相等（严格类型）', () => {
+    expect(mergeChips([
+      [{ site: 1, serial: 4 }], [{ site: '1', serial: 4 }],
+      [{ site: 1, serial: '4' }], [{ serial: 4 }, { serial: '4' }],
+    ])).toEqual([
+      { site: 1, serial: 4 }, { site: '1', serial: 4 },
+      { site: 1, serial: '4' }, { serial: 4 }, { serial: '4' },
+    ])
   })
 })
 
@@ -122,6 +150,12 @@ describe('subsetPanelTitle', () => {
     expect(subsetPanelTitle('P1', { kind: 'serials', serials: [1, 2, 3] }, 3))
       .toBe('P1 子集 · n=3 · 3 颗序列')
   })
+  it('chips count（点级身份按芯片计）', () => {
+    expect(subsetPanelTitle('P1', {
+      kind: 'chips',
+      chips: [{ site: 1, serial: 4 }, { site: 2, serial: 4 }, { site: 1, serial: 5 }],
+    }, 3)).toBe('P1 子集 · n=3 · 3 颗芯片')
+  })
   it('null n while loading', () => {
     expect(subsetPanelTitle('P1', { kind: 'value_range', lo: 0, hi: 1 }, null))
       .toBe('P1 子集 · [0, 1]')
@@ -152,6 +186,16 @@ describe('buildSubsetRequest', () => {
     expect(body.ignore_no_test_value).toBe(true)
     expect(body.only_fail_test_item).toBe(true)
     expect(body.only_low_cpk).toBe(true)
+    expect(body.selection).toEqual(sel)
+  })
+  it('chips 选区原样携带（点级载荷不丢 site/site_col）', () => {
+    const sel = {
+      kind: 'chips' as const,
+      chips: [{ site: 1, serial: 4 }, { site: 2, serial: 4 }],
+      serial_col: 'PART_ID',
+      site_col: 'SITE_NUM',
+    }
+    const body = buildSubsetRequest(ctx, 'P1', sel)
     expect(body.selection).toEqual(sel)
   })
   it('kde_variant all when kde_full checked', () => {

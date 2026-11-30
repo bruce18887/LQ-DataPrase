@@ -43,6 +43,23 @@ describe('gotoQuery', () => {
   it('数字序列号字符串化（路由 query 一律是字符串）', () => {
     expect(gotoQuery(target({ serial: '0' }))).toEqual({ locate_serial: '0' })
   })
+
+  it('带 site 时同时产出 locate_site 与 locate_site_col（点级定位）', () => {
+    expect(gotoQuery(target({ site: '2', siteCol: 'Site_No' }))).toEqual({
+      locate_serial: '4',
+      locate_site: '2',
+      locate_site_col: 'Site_No',
+    })
+  })
+
+  it('空/缺失 site 不产出 site 键（回退 serial 级定位）', () => {
+    expect(gotoQuery(target({ site: '  ', siteCol: 'Site_No' }))).toEqual({ locate_serial: '4' })
+    expect(gotoQuery(target({ siteCol: 'Site_No' }))).toEqual({ locate_serial: '4' })
+    expect(gotoQuery(target({ site: '2' }))).toEqual({
+      locate_serial: '4',
+      locate_site: '2',
+    })
+  })
 })
 
 describe('paramColumnMissing', () => {

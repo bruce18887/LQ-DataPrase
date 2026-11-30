@@ -6,12 +6,22 @@
 import { toRequestExclusions, type ExclusionRule } from '../exclusionRules'
 
 export interface PxRect { x0: number; y0: number; x1: number; y1: number }
-/** x = 轴下标（category 映射后）；y = 绘制值（含 jitter/锚定，D5 WYSIWYG） */
-export interface DataPoint { x: number; y: number; serial: number | string }
+/** x = 轴下标（category 映射后）；y = 绘制值（含 jitter/锚定，D5 WYSIWYG）；site = 原生站点值 */
+export interface DataPoint { x: number; y: number; serial: number | string; site?: number | string }
+
+/** 点级芯片身份：真实数据同一 serial 跨多 Site（(site, serial) 才唯一） */
+export interface ChipRef { site?: number | string; serial: number | string }
 
 export type ChartSelection =
   | { kind: 'value_range'; lo: number | null; hi: number | null }
   | { kind: 'serials'; serials: (number | string)[]; serial_col?: string }
+  | { kind: 'chips'; chips: ChipRef[]; serial_col?: string; site_col?: string }
+
+/** chips 去重键：site 缺省用 'u'；number/string 严格区分（与前端同源类型口径一致）。 */
+export function chipKey(c: ChipRef): string {
+  const s = c.site === undefined ? 'u' : `${typeof c.site}:${String(c.site)}`
+  return `${s}\u0000${typeof c.serial}:${String(c.serial)}`
+}
 
 export function normalizeRect(a: { x: number; y: number }, b: { x: number; y: number }): PxRect {
   return {
@@ -32,14 +42,26 @@ export function normalizeRange(a: number, b: number): [number, number] {
   return a <= b ? [a, b] : [b, a]
 }
 
-export function pickSerials(
+export function pickChips(
   points: DataPoint[], xRange: [number, number], yRange: [number, number],
-): (number | string)[] {
-  const out: (number | string)[] = []
+): ChipRef[] {
+  const out: ChipRef[] = []
   for (const p of points) {
     if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue
     if (p.x >= xRange[0] && p.x <= xRange[1] && p.y >= yRange[0] && p.y <= yRange[1]) {
-      out.push(p.serial)
+      out.push(p.site === undefined ? { serial: p.serial } : { site: p.site, serial: p.serial })
+    }
+  }
+  return out
+}
+
+export function mergeChips(groups: ChipRef[][]): ChipRef[] {
+  const seen = new Set<string>()
+  const out: ChipRef[] = []
+  for (const g of groups) {
+    for (const c of g) {
+      const k = chipKey(c)
+      if (!seen.has(k)) { seen.add(k); out.push(c) }
     }
   }
   return out
@@ -94,6 +116,7 @@ export function subsetPanelTitle(param: string, sel: ChartSelection, n: number |
     const hi = sel.hi != null ? fmtBound(sel.hi) : '+∞'
     return `${base} · [${lo}, ${hi}]`
   }
+  if (sel.kind === 'chips') return `${base} · ${sel.chips.length} 颗芯片`
   return `${base} · ${sel.serials.length} 颗序列`
 }
 

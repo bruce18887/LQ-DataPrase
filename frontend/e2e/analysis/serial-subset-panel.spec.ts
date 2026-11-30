@@ -138,16 +138,21 @@ test.describe('serial 高亮开子集直方图', { tag: ['@p1', '@analysis'] }, 
       .toEqual([4, 5, 6])
 
     // 右键只开 highlight 菜单；R2①：waitForResponse 必须在触发点击之前注册。
+    // 点级身份：框选产出 chips（3 颗 site=2 的芯片），子集请求体必须原样携带。
+    const isChipSubset = (r: any) => {
+      if (!r.url().includes('/analysis/histogram/') || r.request().method() !== 'POST') return false
+      let body: any = {}
+      try { body = JSON.parse(r.request().postData() || '{}') } catch { return false }
+      const sel = body?.selection
+      return sel?.kind === 'chips'
+        && Array.isArray(sel.chips) && sel.chips.length === 3
+        && sel.chips.every((c: any) => Number(c.site) === 2
+          && [4, 5, 6].includes(Number(c.serial)))
+    }
     await page.locator(chartB).evaluate((el) => el.scrollIntoView({ block: 'start' }))
     const box = await page.locator(chartB).boundingBox()
     expect(box).not.toBeNull()
-    const requery = page.waitForResponse(
-      (r) => r.url().includes('/analysis/histogram/')
-        && r.request().method() === 'POST'
-        && r.request().postData()?.includes('"kind":"serials"') === true
-        && r.request().postData()?.includes('"serials":[4,5,6]') === true,
-      { timeout: 20_000 },
-    )
+    const requery = page.waitForResponse(isChipSubset, { timeout: 20_000 })
     await page.mouse.click(box!.x + box!.width * 0.75, box!.y + box!.height * 0.25,
       { button: 'right' })
     const menu = page.locator('[data-chart-context-menu]')
@@ -165,7 +170,7 @@ test.describe('serial 高亮开子集直方图', { tag: ['@p1', '@analysis'] }, 
     await expect(panel).toHaveAttribute('data-subset-n', '3', { timeout: 15_000 })
     const title = panel.locator('.subset-panel__title')
     await expect(title).toContainText('KELVIN_VIN 子集')
-    await expect(title).toContainText('3 颗序列')
+    await expect(title).toContainText('3 颗芯片')
     // 面板展示即贡献高亮（并集语义）；开子图后高亮不得丢。
     await expect.poll(async () => {
       const s = await highlightSerials(host)
@@ -187,13 +192,7 @@ test.describe('serial 高亮开子集直方图', { tag: ['@p1', '@analysis'] }, 
       return [...s].sort((a, b) => Number(a) - Number(b))
     }, { timeout: 10_000 }).toEqual([4, 5, 6])
 
-    const requery2 = page.waitForResponse(
-      (r) => r.url().includes('/analysis/histogram/')
-        && r.request().method() === 'POST'
-        && r.request().postData()?.includes('"kind":"serials"') === true
-        && r.request().postData()?.includes('"serials":[4,5,6]') === true,
-      { timeout: 20_000 },
-    )
+    const requery2 = page.waitForResponse(isChipSubset, { timeout: 20_000 })
     await page.mouse.click(box2!.x + box2!.width * 0.75, box2!.y + box2!.height * 0.25,
       { button: 'right' })
     await expect(page.locator('[data-menu-open-subset]')).toBeVisible({ timeout: 20_000 })

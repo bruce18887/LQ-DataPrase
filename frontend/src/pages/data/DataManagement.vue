@@ -343,6 +343,8 @@ function readGotoQuery() {
   tab.goto = {
     serial,
     serialCol: route.query.serialCol ? String(route.query.serialCol) : undefined,
+    site: route.query.site ? String(route.query.site) : undefined,
+    siteCol: route.query.siteCol ? String(route.query.siteCol) : undefined,
     param: String(route.query.param ?? ''),
   }
 }

@@ -7,6 +7,7 @@
  * `/data?tab=view&fileId=…&serial=…&serialCol=…&param=…`，序列列未知时省略该键。
  */
 import type { RouteLocationRaw } from 'vue-router'
+import type { ChipRef } from './selectionGeometry'
 
 export type Serial = number | string
 
@@ -51,12 +52,31 @@ export function firstSerial(serials: readonly Serial[]): Serial | null {
   return valid[best]
 }
 
+/**
+ * 点级第一颗芯片：先按 serial 排序（复用 firstSerial），同 serial 优先带 site
+ * 的 chip、再取 site 字符串最小；空/不可定位 → null。
+ */
+export function firstChip(chips: readonly ChipRef[]): ChipRef | null {
+  const serial = firstSerial(chips.map((c) => c.serial))
+  if (serial === null) return null
+  const same = chips.filter((c) => c.serial === serial)
+  const withSite = same.filter((c) => c.site !== undefined && c.site !== '')
+  const pool = withSite.length ? withSite : same
+  return pool.reduce((best, c) => (
+    String(c.site ?? '') < String(best.site ?? '') ? c : best
+  ))
+}
+
 export interface ViewDataLocationInput {
   fileId: number
   param: string
   serial: Serial
   /** 序列列名；未知/空串 → 深链省略 serialCol 键 */
   serialCol?: string | null
+  /** 站点值（点级定位）；缺省/空串 → 省略 site 两键 */
+  site?: Serial | null
+  /** Site 列名；未知/空串 → 深链省略 siteCol 键 */
+  siteCol?: string | null
 }
 
 /** 选区 → `/data` 查看标签深链（query 值一律字符串化，路由序列化不依赖数字型）。 */
@@ -68,6 +88,12 @@ export function buildViewDataLocation(input: ViewDataLocationInput): RouteLocati
   }
   const col = input.serialCol?.trim()
   if (col) query.serialCol = col
+  const site = input.site == null ? '' : String(input.site).trim()
+  if (site) {
+    query.site = site
+    const siteCol = input.siteCol?.trim()
+    if (siteCol) query.siteCol = siteCol
+  }
   query.param = input.param
   return { path: '/data', query }
 }

@@ -259,7 +259,9 @@ class DataBrowserView(APIView):
         locate_index, locate_col = resolve_locate_index(
             df, locate_serial,
             request.query_params.get('locate_serial_col', ''),
-            serial_column) if locate_requested else (None, '')
+            serial_column,
+            request.query_params.get('locate_site', ''),
+            request.query_params.get('locate_site_col', '')) if locate_requested else (None, '')
 
         # fail_row_count 为「当前筛选集内」的 fail 行数（IRM 下前端无法本地计算，
         # 原文件级全量语义改为筛选集语义；pass_filter=FAIL 时 == total、PASS 时 0）

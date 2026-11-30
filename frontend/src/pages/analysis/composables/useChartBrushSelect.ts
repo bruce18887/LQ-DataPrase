@@ -4,13 +4,14 @@
  * 与光标态；自有选区状态 + DOM 浮层可在重渲染后按数据坐标重定位，large 模式确定。
  *
  * value-range 模式（直方图）：只取 X 分量，浮层占满 grid 全高，D6 兜底柱无界。
- * rect 模式（散点）：逐 lane 与 grid 矩形求交 → convertFromPixel → 点集命中取 serial。
+ * rect 模式（散点）：逐 lane 与 grid 矩形求交 → convertFromPixel → 点集命中取
+ * (site, serial) 点级身份（同一 serial 跨 Site 时不再整列命中）。
  */
 import { ref, watch, onBeforeUnmount, type Ref } from 'vue'
 import type * as echarts from 'echarts'
 import {
-  normalizeRect, intersectRects, normalizeRange, pickSerials, mergeSerials,
-  valueRangeWithOverflow, type PxRect, type DataPoint, type ChartSelection,
+  normalizeRect, intersectRects, normalizeRange, pickChips, mergeChips,
+  valueRangeWithOverflow, type PxRect, type DataPoint, type ChipRef, type ChartSelection,
 } from './selectionGeometry'
 
 export type { ChartSelection } from './selectionGeometry'
@@ -29,6 +30,7 @@ export function useChartBrushSelect(opts: {
   getLanes?: () => { points: DataPoint[] }[]
   getBinCenters?: () => number[]
   serialCol?: () => string | undefined
+  siteCol?: () => string | undefined
   onCreate: (sel: ChartSelection) => void
   /** rect 模式：mouseup 算出选区后立即消费（onCreate + clearSelection），不等右键菜单；
    *  value-range 模式忽略此项（直方图仍走「框选 → 右键 → 新建子集」）。 */
@@ -199,7 +201,7 @@ export function useChartBrushSelect(opts: {
       return
     }
     const lanes = opts.getLanes?.() ?? []
-    const groups: (number | string)[][] = []
+    const chipGroups: ChipRef[][] = []
     rectLanes = []
     grids.forEach((g, i) => {
       const inter = intersectRects(r, { x0: g.x, y0: g.y, x1: g.x + g.width, y1: g.y + g.height })
@@ -210,15 +212,18 @@ export function useChartBrushSelect(opts: {
       const yRange = normalizeRange(
         chart.convertFromPixel({ yAxisIndex: i }, inter.y0) as number,
         chart.convertFromPixel({ yAxisIndex: i }, inter.y1) as number)
-      const picked = pickSerials(lanes[i].points, xRange, yRange)
+      const picked = pickChips(lanes[i].points, xRange, yRange)
       if (picked.length) {
         rectLanes.push({ lane: i, xRange, yRange })
-        groups.push(picked)
+        chipGroups.push(picked)
       }
     })
-    const serials = mergeSerials(groups)
-    if (!serials.length) { clearOverlays(); rectLanes = []; return }
-    selection.value = { kind: 'serials', serials, serial_col: opts.serialCol?.() }
+    const chips = mergeChips(chipGroups)
+    if (!chips.length) { clearOverlays(); rectLanes = []; return }
+    selection.value = {
+      kind: 'chips', chips,
+      serial_col: opts.serialCol?.(), site_col: opts.siteCol?.(),
+    }
     if (opts.immediate) {
       // rect 立即消费（Task 4）：高亮接管，浮层只在拖拽期间闪一次，mouseup 即清，
       // 不等右键菜单。等价于 createAndClose，但触发点在 mouseup（选区一次性消费）。

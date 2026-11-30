@@ -205,6 +205,9 @@ test.describe('选区右键查看数据', { tag: ['@p1', '@analysis'] }, () => {
     expect(Number(q.get('fileId'))).toBeGreaterThan(0)
     expect(q.get('serial')).toBe('4')
     expect(q.get('serialCol')).toBe('Serial_No')
+    // 点级深链：同一 serial 跨 Site 时带 site 双键，数据页按 (serial, site) 定位
+    expect(q.get('site')).toBe('2')
+    expect(q.get('siteCol')).toBe('Site_No')
   })
 })
 
