@@ -149,7 +149,13 @@ class AnalysisLoadDbCountTests(TestCase):
                 wrapper.assert_not_called()
 
     def test_single_invalid_id_never_queries_or_calls_wrapper(self):
-        for file_id in ('abc', '1.5', ['1'], {'id': 1}):
+        # ANALYSIS-5/S9 追加的三格：过去 `1.9`/`True` 被 `int()` 截成主键 1 直接进
+        # 查询（`assertNumQueries(0)` 当场红），`10**1000` 让下面的 pk__in/filter
+        # 撞 SQLite 整型范围。字面量 `Infinity` 进不了 JSON body（DRF renderer 是
+        # strict=True），那一格在 test.backend.test_strict_request_params 里用手写
+        # 请求体覆盖。
+        for file_id in ('abc', '1.5', ['1'], {'id': 1}, 1.9, True,
+                        10 ** 1000):
             with self.subTest(file_id=file_id), patch.object(
                 _helpers, 'get_cached_parsed_file', wraps=services.get_cached_parsed_file,
             ) as wrapper:

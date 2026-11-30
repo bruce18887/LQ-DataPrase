@@ -235,3 +235,45 @@ class WaferMapSubmitTests(APITestCase):
                                 {'file_ids': [foreign.id]}, format='json')
         self.assertEqual(resp.status_code, 404)
         self.assertEqual(resp.json()['code'], 'file_not_found')
+
+    def test_file_ids_reject_ambiguous_numbers_on_the_guard_sentence(self):
+        """ANALYSIS-5/S9：`1.9` 过去被 `int()` 截成 1 直接进作业，`10**1000` 过去 500。
+
+        断言钉的是**这道闸门的句子**，不是「反正都 400」（lessons 2026-11-15 同形）：
+        闸门一删，`True → 1` 会撞「主键 1 不是你的」那条旁路（404 file_not_found），
+        `10**1000` 会撞 SQLite 的 `pk__in` 溢出（500 internal_error），两者都不是
+        ``invalid_file_ids``；只断状态码就能被旁路蒙过去。
+        """
+        mine = self._file('g1.csv')          # 真实存在的自有行 ⇒ 拒绝只能来自形状
+        for value in (1.9, 2.5, True, 10 ** 1000, str(10 ** 1000),
+                      'Infinity', '-Infinity', 'NaN', '1.9', '1e3', -5, 0,
+                      [1], {'id': 1}):
+            with self.subTest(value=repr(value)[:40]):
+                resp = self.client.post('/api/v1/jobs/export_wafer_maps/',
+                                        {'file_ids': [value]}, format='json')
+                self.assertEqual(resp.status_code, 400, repr(value))
+                body = resp.json()
+                self.assertEqual(body['code'], 'invalid_file_ids', repr(value))
+                self.assertEqual(body['detail'], 'file_ids 必须是文件 id 列表')
+
+        # 字面量 `Infinity` 进不了 JSON body（DRF 的 renderer 与 parser 都是 strict，
+        # 两个方向都拦），可达形态是字符串 —— 而 `float('Infinity')` 是合法转换，
+        # 所以旧写法的 `int()` 只是**碰巧**在这儿抛了 ValueError。
+        for literal in ('Infinity', '-Infinity', 'NaN', 'inf', '-inf', 'nan'):
+            with self.subTest(literal=literal):
+                resp = self.client.post('/api/v1/jobs/export_wafer_maps/',
+                                        {'file_ids': [literal]}, format='json')
+                self.assertEqual(resp.status_code, 400, literal)
+                self.assertEqual(resp.json()['code'], 'invalid_file_ids')
+
+        # 控制格：同一支请求把 id 换成合法整数就穿过这道闸（回落到同步导出，
+        # 响应体是 xlsx 流而不是 JSON —— 能拿到 200 就说明没被 invalid_file_ids 拦）
+        with mock.patch.object(runner, 'get_parser', _fake_get_parser), \
+                mock.patch.object(executor, 'executor_available', lambda: False), \
+                self.settings(MEDIA_ROOT=os.path.join(self.tmp, 'media')):
+            resp = self.client.post('/api/v1/jobs/export_wafer_maps/',
+                                    {'file_ids': [mine.id]}, format='json')
+        self.assertEqual(resp.status_code, 200)   # FileResponse：没有 .content 可读
+        self.assertEqual(resp['X-Job-Fallback'], '1')
+        wb = _load(b''.join(resp.streaming_content))
+        self.assertEqual(len(wb.sheetnames), 2)   # Summary + 那一片 GOOD

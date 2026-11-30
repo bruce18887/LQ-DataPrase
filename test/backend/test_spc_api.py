@@ -319,6 +319,15 @@ class SpcOwnershipApiTests(TestCase):
             {'param': 'P'},
             {'file_id': 'bad', 'param': 'P'},
             {'file_id': [], 'param': 'P'},
+            # ANALYSIS-5/S8/S9：这些形状过去**不会**被判无效 —— `1.9`/`True` 被
+            # `int()` 折成主键 1（本夹具里没有那一行，于是走 404 旁路，`cache 未
+            # 被调用` 也一起失效），`10**1000` 同。`Infinity` 字面量进不了 JSON body
+            # （DRF 的 renderer strict=True，发送侧就抛），这里用它可达的字符串形。
+            {'file_id': 1.9, 'param': 'P'},
+            {'file_id': True, 'param': 'P'},
+            {'file_id': 'Infinity', 'param': 'P'},
+            {'file_id': 10 ** 1000, 'param': 'P'},
+            {'file_id': str(10 ** 1000), 'param': 'P'},
         )
         for payload in payloads:
             for action in ('spc_capability', 'spc_imr'):

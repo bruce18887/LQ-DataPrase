@@ -25,6 +25,7 @@ from apps.common.admission import heavy_slot
 from apps.common.errors import error_response
 from apps.common.exceptions import ServerBusy
 from apps.common.export_naming import base_export_context, render_export_filename
+from apps.common.params import parse_positive_int
 from apps.datafiles.models import DataFile
 from apps.datafiles.utils import resolve_file_path
 from apps.jobs import executor
@@ -203,11 +204,14 @@ class JobSubmitView(APIView):
             return error_response('param_required', '缺少 file_ids 参数')
         ids = []
         for value in raw:
-            if isinstance(value, bool):
-                return error_response('invalid_file_ids', 'file_ids 必须是文件 id 列表')
-            try:
-                fid = int(value)
-            except (TypeError, ValueError):
+            # 同一道严格解析闸门（ANALYSIS-5/S9，与 analysis 侧 `_load_df_from_request`
+            # 共用 `parse_positive_int`）。旧的 `isinstance(value, bool)` + 裸 `int()`
+            # 只挡住了 bool：`1.9` 被截成主键 1 静默导出别的片，`inf` 抛
+            # OverflowError（不在 except 里）→ 500，`10**1000` 是合法 int 却把
+            # 下面那条 `pk__in` 整条 SELECT 打成 OverflowError → 500（实测）。
+            # 句子保持原样 —— 判据钉的就是这句，换成「也是 400」会被旁路防线蒙过。
+            fid = parse_positive_int(value)
+            if fid is None:
                 return error_response('invalid_file_ids', 'file_ids 必须是文件 id 列表')
             if fid not in ids:
                 ids.append(fid)
@@ -242,8 +246,14 @@ class JobSubmitView(APIView):
 
     # ── 导出类（输入是本库里的一个文件）────────────────────────────
     def _submit_export(self, request, kind):
-        datafile = get_object_or_404(DataFile, pk=request.data.get('file_id'),
-                                     owner=request.user)
+        # 同一道严格解析（ANALYSIS-5/S9 的同族第四处，计划只点了 `_submit_wafer_maps`）：
+        # 原始值直接进 `get_object_or_404(pk=...)` 时，`'abc'` / `'1.9'` / `[1]` 在
+        # Django 的 `IntegerField.to_python` 里抛 ValueError → 500，`10**1000` 撞
+        # SQLite 的整型范围，而 `1.9` / `True` 会被静默折成主键 1 —— 导出用户没选的那份数据。
+        file_id = parse_positive_int(request.data.get('file_id'))
+        if file_id is None:
+            return error_response('file_id_invalid', 'file_id 必须是文件 id（正整数）')
+        datafile = get_object_or_404(DataFile, pk=file_id, owner=request.user)
         abs_path = resolve_file_path(datafile.file_path)
         if not os.path.exists(abs_path):
             return error_response('file_not_found', '源文件已不在磁盘上', 404)

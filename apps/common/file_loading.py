@@ -8,6 +8,7 @@ data_correlation, and datafiles views.
 import os
 
 from django.shortcuts import get_object_or_404
+from apps.common.params import parse_positive_int
 from apps.datafiles.models import DataFile
 from apps.datafiles.services import get_cached_parsed_file
 from apps.datafiles.utils import resolve_file_path
@@ -35,9 +36,11 @@ def load_user_file(request, file_id=None, *, check_exists=False):
     if not file_id:
         raise FileLoadError('file_id_required')
 
-    try:
-        file_id = int(file_id)
-    except (ValueError, TypeError):
+    # 严格正整数（ANALYSIS-5/S9，与 views/_helpers._load_df_from_request 同一函数）：
+    # 裸 ``int()`` 把 ``1.9`` / ``True`` 折成主键 1（导出别人的行、或导出用户没选的那份
+    # 数据），把 ``inf`` 抛成未被接住的 OverflowError → 500。
+    file_id = parse_positive_int(file_id)
+    if file_id is None:
         raise FileLoadError('file_id_invalid')
     datafile = get_object_or_404(DataFile, pk=file_id, owner=request.user)
 

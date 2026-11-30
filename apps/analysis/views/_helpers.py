@@ -9,7 +9,7 @@ import pandas as pd
 
 from apps.analysis.services.statistics import detect_fail_data
 from apps.common.keyed_lru import KeyedLRU
-from apps.common.params import get_param
+from apps.common.params import get_param, parse_positive_int
 from apps.datafiles.lookup import owned_files_by_pk, valid_file_ids
 from apps.datafiles.models import DataFile
 from apps.datafiles.services import get_cached_fail_data, get_cached_parsed_file
@@ -247,10 +247,14 @@ def _load_df_from_request(request):
     file_id = request.data.get('file_id') or request.query_params.get('file_id')
     if not file_id:
         return None, None, None, 'file_id_required'
-    try:
-        file_id = int(file_id)
-    except (TypeError, ValueError):
-        # 直连 API / 被篡改的 URL 可绕过前端下拉，非数字 id 是客户端错误不是 500
+    # 严格正整数（ANALYSIS-5/S9）：裸 ``int()`` 会把 ``1.9`` 截成主键 1、把 ``True``
+    # 当主键 1（``isinstance(True, int)``）—— 用户指的 A 文件被静默换成 B 文件，
+    # 比报错更糟；而 ``int(inf)`` 抛 OverflowError，旧写法只接 TypeError/ValueError，
+    # 于是 500。真值为假的那一族（``0`` / ``''`` / ``None``）留在上面的
+    # ``file_id_required``，那是 test_analysis_load_db_count 已钉住的既有契约。
+    file_id = parse_positive_int(file_id)
+    if file_id is None:
+        # 直连 API / 被篡改的 URL 可绕过前端下拉，形状不对的 id 是客户端错误不是 500
         return None, None, None, 'file_id_invalid'
     datafile = DataFile.objects.filter(pk=file_id, owner=request.user).first()
     if datafile is None:
