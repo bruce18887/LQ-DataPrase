@@ -402,4 +402,25 @@ describe('双主题红线', () => {
       expect(tag, `${rel} 的 <el-icon> 带了 color 字面量`).not.toMatch(/\bcolor=/)
     }
   })
+
+  /**
+   * Global Constraint 6 的下半句：图标**不许弱于 --text-2**。目视（light + night 双主题截图）
+   * 撞到的那两处：`.trend-divider` 与 `.dash-footer-note` 的正文本来就是 `--text-3`
+   * （2026-11-29 实测白底 2.54:1），emoji 换成 SVG 后图标会一起继承那个低对比色——
+   * 图形对象的门槛是 3:1（WCAG 1.4.11），比正文更严。所以这两处只把**图标位**提到
+   * `--text-2`，正文口径不动。这条钉住「提色」这个动作本身，别哪天被当成多余样式删掉。
+   */
+  it.each([
+    [BYT, 'trend-divider'],
+    [EFOOT, 'dash-footer-note'],
+  ])('%s 的 .%s：正文留 --text-3，图标位单独走 --text-2', (rel, cls) => {
+    const style = /<style[\s\S]*?<\/style>/.exec(read(rel))?.[0] ?? ''
+    const host = new RegExp(`\\.${cls}\\s*\\{[^}]*\\}`).exec(style)?.[0] ?? ''
+    expect(host, `找不到 .${cls} 规则（结构变了这条要跟着改，别让它空跑）`).toContain('--text-3')
+    const bump = new RegExp(`\\.${cls}\\s+\\.el-icon\\s*\\{[^}]*\\}`).exec(style)?.[0] ?? ''
+    expect(bump, `.${cls} 里的图标位缺 --text-2 出口（2.54:1 的 --text-3 过不了图形对象 3:1）`).toMatch(
+      /color:\s*var\(--text-2\)/,
+    )
+    expect(bump, '提色又提回硬编码色值，等于没走 token').not.toMatch(/#[0-9a-f]{3,8}/i)
+  })
 })

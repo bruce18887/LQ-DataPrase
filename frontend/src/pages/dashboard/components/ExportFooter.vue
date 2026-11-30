@@ -54,4 +54,8 @@ async function exportHtml() {
   color: var(--text-3);
   font-size: var(--p-fs-dense);
 }
+/* 同上：正文留 --text-3，Calendar 图标位提到 --text-2（图形对象 3:1，Global Constraint 6） */
+.dash-footer-note .el-icon {
+  color: var(--text-2);
+}
 </style>

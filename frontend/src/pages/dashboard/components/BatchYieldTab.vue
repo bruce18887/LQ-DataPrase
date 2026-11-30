@@ -422,6 +422,12 @@ defineExpose({ handleResize })
   color: var(--text-3);
 }
 
+/* 正文维持 --text-3 口径，但图标是**图形对象**（WCAG 1.4.11 要 3:1，--text-3 白底实测
+   只有 2.54:1，2026-11-29 教训），所以只提图标位到 --text-2。双主题同一 token 出口。 */
+.trend-divider .el-icon {
+  color: var(--text-2);
+}
+
 /* 表格主题统一走全局 element-plus-theme.css（与单文件表一致），
    不再局部覆写 --el-table-*（2026-08-30 用户反馈：风格与主题不一致） */
 
