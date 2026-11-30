@@ -72,7 +72,7 @@ test.describe('密码生命周期', { tag: ['@auth'] }, () => {
         storageState: { cookies: [], origins: [] },
       })
       const userPage = await userCtx.newPage()
-      // /auth/settings/ 的请求计数必须在**任何 goto 之前**装上（R2⑤：监听器晚于
+      // /auth/settings/ 的请求计数必须在**任何 goto 之前**装上（R2④：监听器晚于
       // 页面加载就漏计）。判据：强制改密会话不得请求它 —— 那条端点会被后端 gate
       // 403，守卫必须跳过 ensureChartRenderer。
       const settingsRequests: number[] = []
@@ -358,7 +358,7 @@ test.describe('密码生命周期', { tag: ['@auth'] }, () => {
       '账号已过期，请联系管理员延长有效期',
     )
 
-    // R2③：waitForResponse 必须先于触发动作注册（同一个 Promise.all 里）。
+    // R2①：waitForResponse 必须先于触发动作注册（同一个 Promise.all 里）。
     const [resp] = await Promise.all([
       page.waitForResponse((r) => SOURCE_RE.test(r.url()), { timeout: 30_000 }),
       viewScope(page).locator('button').filter({ hasText: '导出原始CSV' }).click(),

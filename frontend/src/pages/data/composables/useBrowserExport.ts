@@ -83,9 +83,11 @@ export function useBrowserExport(ctx: BrowserExportContext) {
       const resp = await api.get('/export/to_source/', {
         params: { file_id: id },
         responseType: 'blob',
-        // silent：失败时后端回的是 JSON，但被 responseType 读成了 Blob，拦截器
-        // 同步取不到 message（只会弹 "Request failed with status code 404"）。
-        // 这里用 parseBlobError 读后端中文（如「源文件不存在」）再提示。
+        // silent：这一发的失败文案由这里自己取，拦截器那条全局 toast 不响（单声源，判据不变）。
+        // 后端回的是 JSON，但被 responseType 读成了 Blob。自 UI-1 起拦截器会先把信封解回对象再抛错，
+        // 于是 formatError 就读得到后端中文（如「源文件不存在」）；下面的 parseBlobError 是留给
+        // 「到这里体仍是 Blob」那一形的第二道手（拦截器读体失败 / 未经拦截器的错误）。
+        // 两者都拿不到文案时才退化成英文状态行 "Request failed with status code 404"。
         silent: true,
         // 大文件从磁盘读同样可能超全局 30s（老机械盘/网络盘），沿用「导出超时」设置
         timeout: await getExportTimeoutMs(),

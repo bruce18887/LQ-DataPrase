@@ -94,8 +94,11 @@ function pickMessage(d: Record<string, unknown>): string | null {
  * 作业提交（`api/jobs.ts` 的 `submitJob`）刻意用 arraybuffer 接同步降级的文件流，
  * 代价是失败响应也被读成字节：429 / 503 时后端那份 `{code, message, detail}` 原样躺在
  * `error.response.data`（ArrayBuffer），不解包就只能回退到英文
- * `Request failed with status code 429`。同步解码（TextDecoder）是刻意的——
- * formatError 是同步函数，拦截器与调用方都不 await。
+ * `Request failed with status code 429`。同步解码（TextDecoder）是刻意的 —— `formatError` 是同步函数，
+ * 调用方不 await 它。自 UI-1 起响应拦截器已 `await normalizeErrorData` 解好 blob/arraybuffer 信封、
+ * 且只在解出**对象**时回写 `error.response.data`，所以这里通常直接收到解好的对象；这条同步解码留着，
+ * 是给「拦截器没把体换成对象」的两条形路兜底：`axios.isCancel` 在解码之前就早退（`api/index.ts`
+ * 的取消分支，抛出的还是 axios 原样给的体），以及解码失败/解出非对象时按契约保留的原值。
  * 非 ArrayBuffer、非 UTF-8 JSON、或解出来不是对象时**保持原值**，
  * 让下面的回退链继续走 `err.message` / fallback。
  */

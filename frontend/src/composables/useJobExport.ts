@@ -151,7 +151,8 @@ export function useJobExport() {
       // 文案必须走 formatError：提交那一发带 responseType:'arraybuffer'，后端那句
       // {code,message,detail} 留在 error.response.data 里；只读 err.message 会把它吞成
       // 英文 `Request failed with status code 429`（拦截器与这里各说一种话）。
-      // 取文件那一发是 blob（formatError 读不进去），仍回退 err.message，与改动前一致。
+      // 取文件那一发是 blob：自 UI-1 起，JSON 信封已被响应拦截器解回对象，formatError 读得到
+      // 后端中文；非 JSON 体（网关错误页那类）按契约保持原值，仍回退 err.message，与改动前一致。
       return fail('download-failed', formatError(err, '导出失败'))
     } finally {
       exporting.value = false

@@ -205,7 +205,8 @@ function forceLogout(reason?: 'expired') {
  * Blob 那一路必须 await（`Blob.text()` 是异步的），ArrayBuffer 用同步 TextDecoder。
  * 与 `utils/error.ts::unwrapArrayBuffer` 同口径 —— 这条是契约而非修辞：解不出 JSON、
  * 读体失败（磁盘后备 Blob 被驱逐时 `text()` 会 reject）或解出来不是对象，都**保持原值**
- * 不回写，并安静交回原始错误，让 `formatError` 的回退链继续走 `err.message` / fallback。
+ * 不回写；读体失败那一路另往 console 补一句 warn（见下面的 catch，不弹 toast），
+ * 让 `formatError` 的回退链继续走 `err.message` / fallback。
  * 下游靠 `instanceof Blob` 分流的通路（`weightErrorText.ts` 导出 lane、`parseBlobError`）
  * 全靠这道闸不被打穿（2026-11-30 spec 评审 Finding 1）；在拒绝处理器里再抛新错则会让调用方
  * 拿到没有 `.response` 的错误、被 `formatError` 误诊成「无法连接服务器」，跳转判定一起丢
@@ -226,6 +227,8 @@ async function normalizeErrorData(error: AxiosError): Promise<unknown> {
     }
   } catch {
     // 读体本身失败（`text()` reject / decode 抛错）：不是生命周期状态，交回原值继续未解码路径。
+    // 兜底要看得见：静默交回会让「过期账号点导出却没跳转」在日志里查无此事 —— 只补开发者声道一句 warn，不另开 toast 通路。
+    console.warn('[api] 错误体解码失败，按未解码路径处理', error.config?.url)
     return original
   }
   if (error.response && data && typeof data === 'object') error.response.data = data

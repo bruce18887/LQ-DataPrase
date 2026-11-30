@@ -16,7 +16,7 @@ export function describeWeightError(e: unknown): string {
   return (err?.message ?? '权重文件处理失败')
 }
 
-/** 导出 lane 的响应体是 Blob（`responseType:'blob'` + `silent`），先解成 JSON 再复用同一套文案。 */
+/** 导出 lane 走 `responseType:'blob'` + `silent`：拦截器（UI-1 起）已把 JSON 信封解回对象时直接走 `describeWeightError`，到这里仍是 Blob 的才先解成 JSON —— 两条复用同一套文案。 */
 export async function describeExportError(e: unknown): Promise<string> {
   const err = e as { response?: { data?: unknown } }
   if (err?.response?.data instanceof Blob) {

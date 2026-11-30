@@ -104,6 +104,9 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  // 只还原下面 `vi.spyOn(console, 'warn')` 这类间谍；`vi.fn()` 造的 env 桩与
+  // element-plus 模块桩不受影响，调用计数仍由上面的 clearAllMocks 管。
+  vi.restoreAllMocks()
 })
 
 describe('生命周期 403 的二进制错误体解码', () => {
@@ -171,6 +174,7 @@ describe('生命周期 403 的二进制错误体解码', () => {
     expect(location.href).toBe('/login?reason=expired')
   })
 
+  // ⚠ toast 断言的共享前提：`src/api/index.ts:24-25` 的模块级去重本文件不重置，各处断言的文案互不相同才没被压住 —— 将来若在 2s 窗口内加两例断言**同一句**文案，后一例会假红（到那时才需要重置）。
   it('非生命周期的 blob 403：解码后交回通用提示，文案取后端中文而不是英文状态行', async () => {
     stubLocation()
     const err = httpError(403, jsonBlob(JSON.stringify({ code: 'file_not_found' })), {
@@ -213,6 +217,8 @@ describe('生命周期 403 的二进制错误体解码', () => {
 
   it('blob.text() 被拒（磁盘后备体被驱逐）：交回原始错误继续未解码路径，不跳转不抛新错', async () => {
     const location = stubLocation()
+    // 解码失败走的是开发者声道，不是用户声道 —— spy 掉并收进断言（顺带不让它刷测试输出）。
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const poison = new Blob([JSON.stringify({ code: 'account_expired' })], {
       type: 'application/json',
     })
@@ -230,6 +236,12 @@ describe('生命周期 403 的二进制错误体解码', () => {
     expect(env.invalidateProfile).not.toHaveBeenCalled()
     expect(location.href).toBe('')
     expect(env.toast).toHaveBeenCalledWith('Request failed with status code 403')
+    // 兜底必须**看得见**：静默交回未解码路径会让「磁盘后备体被驱逐 ⇒ 过期跳转被跳过」这类
+    // 事故在日志里查无此事（UI-1 评审 Item 1）。
+    expect(warn).toHaveBeenCalledWith('[api] 错误体解码失败，按未解码路径处理', '/jobs/export_excel/')
+    expect(warn).toHaveBeenCalledTimes(1)
+    // 用户声道单声源：这条兜底只补 console，不许再多弹一个 toast。
+    expect(env.toast).toHaveBeenCalledTimes(1)
   })
 
   it('401 带 arraybuffer 体仍进刷新管线（无 refresh token → 直接登出），不被生命周期分支截走', async () => {
