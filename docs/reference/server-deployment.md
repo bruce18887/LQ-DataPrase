@@ -266,27 +266,41 @@ journalctl -u lqdp-backup.service --no-pager     # 看到 [backup] ok 才算数
 
 `RandomizedDelaySec` 避开整点、`Persistent=true` 让关机错过的日子在开机后补跑（两条都在 timer 模板里）。
 
-`media/` 的调度是 `deploy/lqdp-backup-media.service` + `.timer`（每天 03:50、`RandomizedDelaySec=600`、
-`Persistent=true`，模板用 `--keep 7`），安装与首跑同形态：
+`media/` 的备份从 OPS-6 起**并入上面那个 `lqdp-backup.service` 的 `backup_all`**（库 + media
+同锁同代、03:30 一次跑完，并写 `backup-all-latest.json` 把两个产物绑成同一代；media 写入
+（上传发布/解压/落盘/删除）在同一把 `BASE_DIR/.media-coordinator.lock` 上排队，等锁超时对 API
+答 503（`code=server_busy`、`detail.reason=media_lock`））。
+`deploy/lqdp-backup-media.service` + `.timer`（每天 03:50、`RandomizedDelaySec=600`、
+`Persistent=true`、`--keep 7`）已标 **DEPRECATED**：新装机器**只安装、不 enable**，已 enable 的
+机器切换时必须 disable —— 两侧轮转共用 `media-*.tar.gz` 这一个 glob，不会翻倍占盘，但 03:30 与
+03:50 各出一只会把 `--keep 7` 的实际保留天数砍半。
+
+**顺序不能反：先上代码 → 装 unit → `systemctl daemon-reload` → disable media timer。**
+`backup_all` 是新代码才有的管理命令；unit 先上而代码没上，03:30 那一档会以
+`Unknown command: 'backup_all'` 失败，**那一晚一个备份都没有**（库和 media 一起没）。落后较多
+的机器要先现证命令存在再动 unit —— 公网那台 2026-11-11 实测落后 86 个提交（见
+`deployment-tls-termination-runbook-2026-11-11.md` §Task 2），别假设它已经有 `backup_all`。
 
 ```
+cd /srv/lqdp-src && .venv/bin/python manage.py help | grep -c backup_all   # 必须是 1；为 0 先上代码
 install -m 644 deploy/lqdp-backup-media.service /etc/systemd/system/lqdp-backup-media.service
 install -m 644 deploy/lqdp-backup-media.timer /etc/systemd/system/lqdp-backup-media.timer
-systemctl daemon-reload
-systemctl enable --now lqdp-backup-media.timer
-systemctl start lqdp-backup-media.service
-journalctl -u lqdp-backup-media.service --no-pager   # 看到 [backup_media] 才算数
+systemctl daemon-reload                              # 让 systemd 读到改过的 ExecStart（backup_all）
+systemctl disable --now lqdp-backup-media.timer 2>/dev/null || true   # 从没 enable 过 = 无害的空操作
+systemctl list-unit-files 'lqdp-backup-media*'       # 两行都应是 disabled/static（新机器是 static）
+systemctl start lqdp-backup.service                  # 先手跑一次，别等第二天
+journalctl -u lqdp-backup.service --no-pager         # 看到 [backup_all] 同代备份完成 才算数
 ```
 
-OPS-6 起备份的**单一入口是 `backup_all`**：`lqdp-backup.service` 已在同一把
-`BASE_DIR/.media-coordinator.lock` 里依次跑 backup_db + backup_media，并写
-`backup-all-latest.json` 把两个产物绑成同代；media 写入（上传发布/解压/落盘/删除）在同一把锁上排队，
-等锁超时对 API 答 503（`code=server_busy`、`detail.reason=media_lock`）。上面
-`lqdp-backup-media.service/.timer` 模板已标 **DEPRECATED**：新装机器不要再 enable，
-已装的切换后执行一次 `systemctl disable --now lqdp-backup-media.timer`；unit 文件与
-旧平铺备份按 1.0 修复总计划 §6 的共存约定保留至少一个保留周期，恢复演练确认无误后再清理。
+回滚要**两条一起**才等价于旧行为：`systemctl enable --now lqdp-backup-media.timer`，并把
+`lqdp-backup.service` 的 `ExecStart` 换回 `manage.py backup_db --dest /srv/lqdp-backup` 后
+`systemctl daemon-reload`（只回滚其中一条 = 两份 media 归档或零份 media 归档）。unit 文件与
+旧平铺归档按 1.0 修复总计划 §6 的共存约定保留至少一个保留周期，恢复演练确认无误后再清理。
 
 作业产物清理用同一形态的 oneshot timer：`deploy/lqdp-prune-jobs.service` + `.timer`（见 §4.4-6）。
+OPS-6 C2 起它的 `rmtree` 也在同一把 media 锁里排队：撞上还在跑的备份会以
+`media 协调锁等待超时…` **非零退出**，行与目录都原样留给下一轮（不是丢数据，但那一晚没清盘，
+`journalctl -u lqdp-prune-jobs.service` 里要看得见这一句）。
 
 - **没做过恢复演练的备份等于没有备份**。
 
