@@ -2851,3 +2851,15 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
   留给收尾的三件：解码失败处补一条 `console.warn`（不是 toast，保持单声源）；另外两条被这次改动写旧了的注释在
   `useBrowserExport.ts:86-88` 与 `weightErrorText.ts:19`（原列表漏了）；`password-lifecycle.spec.ts:361` 把 R2① 误标成 R2③。
 - 计划文档回写（待我做）：AUTH-1 Step-2 label、UI-1 的 `interceptors.response.rejected`、DATA-1 的 D1 只覆盖 PATCH 半边。
+- GATE-1 三轮 `6fba398d`：skip 对账改成有**硬下限**（仅全量轮判：无 stats.skipped 基准 / 收集 0 而分桶 >0 / 两数不等 ⇒ 拦退出码；
+  收窄轮明说「未对账，不代表对账通过」，白名单外的 skip 在两种轮里都照拦）。`[` 禁令按复审建议收窄到只限 `file`（`title` 放行，
+  矩阵实测 title 带 `[` 放行、file 带 `[` 仍拒、两字段的 `*`/`?` 都拒）；`expected-skips.json` 不改（3 个带 `[B3A-…]` 的标题今天不 skip，
+  登记只会造 unused 噪音，放宽是为了「将来真 skip 时能登记」）。协调者本人复跑 119 passed。
+- **Wave 1 收口清单（逐条要做，别漏）**：
+  ① 真全量池必须现证 `merged.skips.length == merged.stats.skipped`（floor=null、drift=0）——硬下限至今只在 013950-61200 的产物上重放过，
+     没由一轮真池产出过；② UI-1 两条新 e2e 判据的变异红（按语句定位，见上文修正过的 ②）；
+  ③ 收口前补一笔小提交：把 `fullRun`/`skipFloor` 落进 `merged.json` 或让夜跑从 `skips`+`stats.skipped`+`partial` 重算
+     （现状：判定只活在池的退出码里，台账事后看不出来）；④ 全量后端 + `python -m pytest test/backend`（那 71 例 Django runner 收不到）；
+  ⑤ `npm run build` / `vue-tsc -b` 与 `lint:e2e`（今晚些文件被别的代理改过时必须重跑，别沿用轮中间的证据）；
+  ⑥ 计划正文回写三处：AUTH-1 Step-2 label 缺 `_interlock`、UI-1 的 `interceptors.response.rejected` 在 axios 1.20 不存在、
+     DATA-1 的 D1 只覆盖 PATCH 半边。
