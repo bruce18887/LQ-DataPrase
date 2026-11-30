@@ -198,7 +198,10 @@ def compute_yield_trend(file_data_list: List[Dict[str, Any]]) -> Dict[str, Any]:
             'yield': yield_pct,
             'total_count': total_count,
             'pass_count': pass_count,
-            'fail_count': total_count - pass_count
+            # fail 必须取 bin_stats 的判定结果，不能回算成 total_count - pass：
+            # 无 bin 结果的记录既不是 pass 也不是 fail（A2），而 total_count 在
+            # ``_bin_stats_and_total`` 里还有「调用方 total」的回落（无 bin 列）。
+            'fail_count': yield_result['fail_count']
         })
 
         yield_values.append(yield_pct)

@@ -14,6 +14,7 @@ from pandas.api.types import is_bool_dtype, is_numeric_dtype
 from .helpers import (
     NON_NUMERIC_KEYWORDS,
     false_mask,
+    finite_values,
     get_bin_column_name,
     ensure_numeric,
     get_1d_from,
@@ -150,7 +151,14 @@ def _scan_limit_cells(df: pd.DataFrame, metadata: Dict, columns: Optional[List[s
         if min_val is None or max_val is None:
             continue
         col_data = ensure_numeric(df, col)
-        fail_mask = fail_row_mask & ((col_data < min_val) | (col_data > max_val))
+        # 非有限读数（NaN/±inf）不是超限红格：它们与 `valid_count` 的灰色口径
+        # 一致——既不是 pass 也不是 fail，只是「数据缺失」。±inf 会穿过裸比较的
+        # `> max` 被涂红，而同一份文件的普查分子/分母早已把它排除
+        # （ANALYSIS-4）；红格与表头 `Fail N` 因此要落在同一个有限框上。
+        # 谓词与坐标/普查共用 finite_values（helpers.py 的唯一实现）。
+        finite = finite_values(col_data.to_numpy(dtype=float))
+        fail_mask = fail_row_mask & finite & (
+            (col_data < min_val) | (col_data > max_val))
         fail_rows = df.index[fail_mask].tolist()
         for idx in fail_rows:
             fail_indices.append(idx)
@@ -212,7 +220,11 @@ def calculate_fail_bin_statistics(df: pd.DataFrame, metadata: Dict) -> Dict:
         return {}
 
     bin_counts = get_1d_from(df, target_bin_col).value_counts().sort_index()
-    total_count = len(df)
+    # 分母 = 有 bin 结果的行数，而不是 len(df)：``value_counts`` 丢 NaN 键，
+    # 旧写法用 len(df) 会让一条 1/3 行无 bin 的文件百分比只加到 66.7%。
+    # 与 ``_scan_limit_cells``（NaN bin 行既非 pass 也非 fail）和
+    # ``compute_pass_yield`` 同一个有限框（A2，2026-11-30）。
+    total_count = int(bin_counts.sum())
 
     result = {}
     for bin_value, count in bin_counts.items():
@@ -249,19 +261,28 @@ def compute_pass_yield(bin_stats: dict, total_rows: int) -> dict:
         Output of ``calculate_fail_bin_statistics`` —
         ``{bin_value: {'count': int, 'percentage': float}}``.
     total_rows : int
-        Total number of rows in the dataframe.
+        Total number of rows in the dataframe. **只作账本参考，不进良率分母**：
+        ``bin_stats`` 只覆盖有 bin 结果的记录，NaN bin 行既不是 pass 也不是
+        fail（与 ``_scan_limit_cells`` 同口径）；把它们算成 fail 正是 A2 修的
+        旧缺陷（1/3 行无 bin 时 fail = total - pass 多算 1 份）。
 
     Returns
     -------
     dict with keys: ``pass_count``, ``fail_count``, ``yield_pct``.
+    ``yield_pct`` 的分母 = ``pass_count + fail_count``（判定过的记录数）：
+    没有任何记录有 bin 结果时为 0.0，而不是拿总行数去凑一个「全 fail」。
     """
     pass_count = 0
+    fail_count = 0
     for bin_value, info in bin_stats.items():
+        count = info.get('count', 0)
         if is_pass_bin(bin_value):
-            pass_count += info.get('count', 0)
-    fail_count = total_rows - pass_count
+            pass_count += count
+        else:
+            fail_count += count
+    judged = pass_count + fail_count
     # 6 位小数：49999/50000 = 99.998 不显示成误导性的 100.0（0.002% fail 被吞）
-    yield_pct = round((pass_count / total_rows * 100), 6) if total_rows > 0 else 0.0
+    yield_pct = round((pass_count / judged * 100), 6) if judged > 0 else 0.0
     return {'pass_count': pass_count, 'fail_count': fail_count, 'yield_pct': yield_pct}
 
 
@@ -394,7 +415,7 @@ def _finite_array(df, param):
         values = series.to_numpy(dtype=float, na_value=np.nan)
     else:
         values = ensure_numeric(df, param).to_numpy(dtype=float)
-    return np.isfinite(values)
+    return finite_values(values)
 
 
 def _finite_fail_count(index, labels, finite):

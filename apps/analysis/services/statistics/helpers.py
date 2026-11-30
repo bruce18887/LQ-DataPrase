@@ -124,9 +124,21 @@ def coordinate_axes(df: pd.DataFrame, x_col: str,
             ensure_numeric(df, y_col).to_numpy())
 
 
+def finite_values(values) -> np.ndarray:
+    """一列数值的有限性判据：**NaN 与 ±inf 都不算有效读数**。
+
+    全仓唯一实现：坐标谓词 :func:`coordinate_finiteness` 与
+    ``limits._finite_array``（Fail 普查/红格）都委派到这里。
+    输入须是已经数值化的一维数组/Series（``ensure_numeric`` 或
+    ``to_numpy(dtype=float)``）；``np.isfinite`` 对 object 数组会抛错，
+    这正是「先数值化、再判有限」的原因（lessons R4①）。
+    """
+    return np.isfinite(values)
+
+
 def coordinate_finiteness(xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
     """两轴都有限才算一个真实 die 位置（NaN 与 ±inf 都不算）。"""
-    return np.isfinite(xs) & np.isfinite(ys)
+    return finite_values(xs) & finite_values(ys)
 
 
 def finite_coordinate_mask(df: pd.DataFrame, x_col: Optional[str],

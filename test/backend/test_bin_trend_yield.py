@@ -174,12 +174,18 @@ class YieldTrendPrecomputedInputTests(SimpleTestCase):
         （``apps/analysis/services/statistics/limits.py`` 的那条早退）。
         ⇒ 一个有行、无 bin 列的批次文件，``bin_stats`` 是空的但 ``total`` 不是 0：
         少了这条回落，趋势会把它报成 0 颗而不是真实行数。
+
+        ``fail_count`` 自 A2（2026-11-30）起不再是 ``total - pass``：没有 bin 结果
+        的记录既不是 pass 也不是 fail，只从良率分母剔除 ⇒ 5 行全部「未判定」，
+        pass/fail 都是 0；``total_count`` 仍如实报 5（那是记录数，不是分母）。
         """
         out = compute_yield_trend([
             {'bin_stats': {}, 'total': 5, 'file_id': 1,
              'filename': 'nb.csv', 'timestamp': ''}])
         self.assertEqual(out['trend_data'][0]['total_count'], 5)
-        self.assertEqual(out['trend_data'][0]['fail_count'], 5)
+        self.assertEqual(out['trend_data'][0]['pass_count'], 0)
+        self.assertEqual(out['trend_data'][0]['fail_count'], 0)
+        self.assertEqual(out['trend_data'][0]['yield'], 0.0)
 
     def test_frame_shape_is_rejected_there_is_no_second_dialect(self):
         """反垫片判据：只认 ``bin_stats``/``total``，``df``+``metadata`` 与缺 ``total`` 都要炸。

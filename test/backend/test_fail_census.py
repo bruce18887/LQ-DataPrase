@@ -83,7 +83,9 @@ class CensusTests(SimpleTestCase):
         })
         census = calculate_test_item_census(df, _meta())
         self.assertEqual(census['B'], {'valid_count': 0, 'only_item_fail_count': 0})
-        self.assertEqual(census['A']['valid_count'], 1)
+        # A1（2026-11-30）起 inf 不再判红：这一行没有测试项失败，只剩 Bin!=1
+        # ⇒ 按既有「bin_only 行不到达测试项」规则，A 也不再算 valid（旧值 1）。
+        self.assertEqual(census['A']['valid_count'], 0)
 
     def test_no_fail_frame(self):
         df = pd.DataFrame({
@@ -115,8 +117,9 @@ class CensusTests(SimpleTestCase):
         census = calculate_test_item_census(df, _meta(), include_total_fail=True)
         self.assertEqual(census['A']['total_fail_count'], 2)
         self.assertEqual(census['A']['total_fail_percentage'], 50.0)
-        # 行0(A,B) 与 行1(A,C=inf) 都是多因失败 ⇒ 没有「仅 A」的芯片
-        self.assertEqual(census['A']['only_item_fail_count'], 0)
+        # 行0(A,B) 是多因失败；行1 的 C=inf 自 A1（2026-11-30）起不再是红格，
+        # 于是行1 只剩 A 一项 ⇒ 是一颗「仅 A」的芯片（旧值 0）。
+        self.assertEqual(census['A']['only_item_fail_count'], 1)
         self.assertEqual(census['B']['total_fail_count'], 1)
         self.assertEqual(census['B']['total_fail_percentage'], 25.0)
         self.assertEqual(census['B']['only_item_fail_count'], 0)
@@ -142,12 +145,12 @@ class CensusTests(SimpleTestCase):
             'B': [1.0, 1.0, 1.0],
             'C': [float('inf'), float('inf'), float('inf')],
         })
-        # 对照组：夹具本身确实带毒 —— inf 越限在红格判定里是真的红（每格都是
-        # ['C','SW_Bin']：C 越限 + Bin!=1）。没有这一句，本用例可能只是在验一列
-        # 干净的帧，改了实现也不会变红。
+        # 对照组：夹具本身确实带毒 —— inf 越限在 A1（2026-11-30）**之前**是真红；
+        # 现在非有限读数按「数据缺失」处理，只剩 Bin!=1 那一格。普查侧的有限分母
+        # 口径不变：整列 inf ⇒ 有限读数 0 ⇒ 比率 None（本用例继续钉这一条）。
         _idx, _cols, fail_cells = detect_fail_data(df, _meta())
         self.assertEqual([sorted(fail_cells[i]) for i in (0, 1, 2)],
-                         [['C', 'SW_Bin']] * 3)
+                         [['SW_Bin']] * 3)
 
         census = calculate_test_item_census(df, _meta(), include_total_fail=True)
         self.assertEqual(census['C']['total_fail_count'], 0,
@@ -195,11 +198,12 @@ class CensusTests(SimpleTestCase):
             index=[10, 3, 77, 5],
         )
         _idx, _cols, fail_cells = detect_fail_data(df, _meta())
-        # A 判红的两行是标签 10（3.0，位置 0）与标签 3（inf，位置 1）——
-        # 标签≠行号，计数只有走「标签→位置」换算才对得上有限掩码。
+        # A 判红的只剩标签 10（3.0，位置 0）；标签 3 的 inf 自 A1（2026-11-30）
+        # 起不再红，但它仍因 Bin!=1 留在红格表里（只剩 SW_Bin）——标签≠行号仍
+        # 承重：若把标签当位置，A 的有限越限会数到位置 3/2 上。
         self.assertEqual(sorted(fail_cells), [3, 10])
-        self.assertTrue(all(cols == ['A', 'SW_Bin'] for cols in fail_cells.values()),
-                        '两行都只红 A 项 + Bin（Bin=1 的两行不进红格表）')
+        self.assertEqual(sorted(fail_cells[3]), ['SW_Bin'])
+        self.assertEqual(sorted(fail_cells[10]), ['A', 'SW_Bin'])
         census = calculate_test_item_census(df, _meta(), include_total_fail=True)
         self.assertEqual(census['A']['total_fail_count'], 1)
         self.assertEqual(census['A']['total_fail_percentage'], 33.333333)
