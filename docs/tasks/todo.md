@@ -2814,3 +2814,17 @@ e2e 断言边界：后端金值（15103 / 2056 / Pass/Fail / Yield）由 T1/T2 �
   `scripts/intro/check.mjs` 自己改动不排 intro-check。
 - **CI 后端档在 master 上本就是红的**（`OSError: read-only filesystem` + `UnicodeEncodeError`，
   run 46329062206）——与本批无关，但任何「CI 绿」的说法都要先扣掉这条。
+- GATE-3 残留 `d3f04cf5`：`pyproject.toml` / `.python-version` 现在排 backend 档、`scripts/intro/**` 排 intro-check（双向钉住，反向断言 `frontend/pyproject.toml`、`pyproject.toml.bak`、`scripts/icon-lib.cjs` 不 gains）；
+  CI 与本地壳统一 check-first；四处「第三份数字副本」改成命令自证。协调者本人复跑 45 passed，dry-run 实测 5 档全排。
+- UI-1 `061fe81d`（blob/arraybuffer 生命周期 403 解码）：计划正文两条缺陷——`api.interceptors.response!.rejected!` 在 axios 1.20 不存在（`handlers` 才是公开面），
+  `rejects.toBeDefined()` 不可伪证。拦截器**本来就是 async**，所以「改成 async」是空改动。复审抓到一条真伤（写回无条件 ⇒ `weightErrorText.ts:22` 的 `instanceof Blob` 被跳过、
+  重量页退化成英文），与一处硬伤（`data.text()` 无 try/catch，磁盘态 Blob 读失败会让生命周期跳转整条被跳过 + 误诊成「无法连接服务器」）⇒ 修复轮已派。
+- **Wave 1 收口必做（别忘）**：UI-1 的两条新 e2e 判据至今只有「绿」没有「红」——池自己的 `npm run build` 当时死在别人在改的 `e2eAffectedDecide.spec.ts(280,33) TS2554`。
+  收口时**必须单写者**跑这段（`e2e_pool.mjs:444` 会 `vue-tsc -b && vite build` 覆盖 src + test/unit，任何在途文件都会造假红）：
+  ① 基线 `node scripts/e2e_pool.mjs --slots=1 -- e2e/auth/password-lifecycle.spec.ts`（期望 计划用例 5 / unexpected 0 / MEASURED）；
+  ② 最小变异 `frontend/src/api/index.ts:271` 改成 `const errorData = status === 403 && false ? await normalizeErrorData(error) : error.response?.data`
+     （保住符号仍被引用，免得 `--noUnusedLocals` 造 BUILD-BROKEN 假红），期望 **unexpected 2**（不是 flaky 2 —— `playwright.config.ts:66` 有 retries:1）；
+  ③ 还原重跑 ⇒ unexpected 0。变异只改 275 行的入参不算证（写回本身已把 `.code` 露出来）。
+- Wave 1 遗留（不改码，记账）：blob 生命周期 403 现在「拦截器导航 + 页面 catch 仍弹 toast」双声（Electron hash 模式下会并排）；
+  正解是抽 `isLifecycleError(err)` 单一判据给三处 `silent` blob catch 用，属导出泳道，不在 UI-1 里做。
+  另两处待订正的注释：`composables/useJobExport.ts:154`（「与改动前一致」已不成立）、`utils/error.ts:97-98`（「拦截器与调用方都不 await」已不成立）。
