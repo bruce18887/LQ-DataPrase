@@ -55,6 +55,28 @@ const SRT = '../../src/pages/sftp/components/SearchResultsTable.vue'
 const CHIPS = '../../src/pages/weight/components/WeightFilterChips.vue'
 const FILES = [MATRIX, COLSEL, SERIAL, PARAM, BATCH, SRT, CHIPS]
 
+/**
+ * Task 7 的写域：卡片编辑 / 排序 / 跳转类小按钮（8 个文件）。
+ * 与 Task 6 的 selector 族共用本闸的四要素 + 承接层判据，但**站点形状多一档**
+ * （见 `SITES` 的 `kind: 'text'`）：这一族里有 7 颗按计划「加图标不删文字」，
+ * 文案仍在正文里，所以既不需要 aria-label 也不需要 tooltip 承接层。
+ *
+ * 这一族的**附加**判据（字形不许串族 / 旧文案不许回来 / 假字形清零 / e2e 契约 /
+ * FileRowActions 的 Step 0 迁移）住在兄弟文件 `cardActionIconGate.spec.ts`：
+ * 全塞进本文件会顶破 600 行红线（计划约束 7 不许往 EXEMPT 加条目），
+ * 但**四要素与承接层的逐站点检查只在这里有一份**——两族共用同一个 `SITES` 循环。
+ *
+ * 文件名里的 `selector` 在 Task 7 之后已是历史名（两族共用），Task 10 收口时收拾。
+ */
+const EGC = '../../src/pages/data/components/export/ExportGroupingCard.vue'
+const FLT = '../../src/pages/data/components/FileListTab.vue'
+const SSP = '../../src/pages/sftp/SftpSearchPage.vue'
+const CTB = '../../src/pages/data/components/combination/CombinationToolbar.vue'
+const PSEL = '../../src/pages/analysis/components/ParamSelector.vue'
+const ADLG = '../../src/components/layout/AccountDialog.vue'
+const FFC = '../../src/pages/data/components/correlation/FileCorrelationControls.vue'
+const DBAG = '../../src/pages/data/DataBrowserAgGrid.vue'
+
 /** 四个 selector footer：同一族，缺一个就是半屏改造。 */
 const FOOTERS = [MATRIX, COLSEL, SERIAL, PARAM]
 
@@ -63,6 +85,9 @@ const FOOTERS = [MATRIX, COLSEL, SERIAL, PARAM]
  * - `el`：`text circle size="small"` + aria-label + data-testid + `<el-tooltip>` 同文案
  * - `native`：原生 `<button>` 保持元素语义（Task 6 裁定：别为了套 el-button 范式改 DOM），
  *   「同文案」改由 `title` 承担，尺寸沿用 `.text-action` 既有样式
+ * - `text`：图标 + **保留文字**（Task 7 加的那一档：破坏性/确认类、工具条 CTA、导航按钮）。
+ *   文案还在正文里 ⇒ 不需要 aria-label（可访问名就是那段文字，e2e 的 `getByRole(name)` 照旧成立），
+ *   也不该套承接层（承接层存在的理由是「文案被搬走了」）。这一档**钉住文字不许删**。
  * `handler` 钉的是「点下去仍接原来的动作」——只画不接是约束 9 点名的失败方式。
  */
 const SITES = [
@@ -80,6 +105,43 @@ const SITES = [
   { file: SRT, tid: 'sftp-results-select-all', icon: 'Select', kind: 'el', handler: 'toggleSelectAll' },
   { file: CHIPS, tid: 'weight-action-select-all', icon: 'Select', kind: 'native', handler: 'selectAll' },
   { file: CHIPS, tid: 'weight-action-clear', icon: 'Remove', kind: 'native', handler: 'clearAll' },
+
+  // ── Task 7：卡片编辑 / 排序 / 跳转 ──────────────────────────────────
+  // 分类卡的行内可逆动作：排序与删除（`gi === 0` / 末项 的禁用态靠承接层兜文案）
+  { file: EGC, tid: 'export-group-move-up', icon: 'ArrowUpBold', kind: 'el', handler: 'moveGroup(gi, -1)' },
+  {
+    file: EGC,
+    tid: 'export-group-move-down',
+    icon: 'ArrowDownBold',
+    kind: 'el',
+    handler: 'moveGroup(gi, 1)',
+  },
+  { file: EGC, tid: 'export-group-remove', icon: 'Delete', kind: 'el', handler: 'removeGroup(gi)' },
+  { file: EGC, tid: 'export-group-remove-pattern', icon: 'Delete', kind: 'el', handler: 'removePattern(gi, pi)' },
+  { file: EGC, tid: 'export-group-add-pattern', icon: 'Plus', kind: 'el', handler: 'addPattern(gi)' },
+  { file: EGC, tid: 'export-group-add', icon: 'Plus', kind: 'el', handler: 'addGroup' },
+  { file: FLT, tid: 'filelist-clear-filters', icon: 'Delete', kind: 'el', handler: 'clearFilters' },
+  { file: SSP, tid: 'sftp-search-clear-finished', icon: 'Delete', kind: 'el', handler: 'store.clearFinished()' },
+  { file: CTB, tid: 'combination-rename', icon: 'EditPen', kind: 'el', handler: "emit('rename')" },
+  { file: CTB, tid: 'combination-open-gage', icon: 'SetUp', kind: 'el', handler: "emit('open-report', 'gage')" },
+  {
+    file: CTB,
+    tid: 'combination-open-buyoff',
+    icon: 'Tools',
+    kind: 'el',
+    handler: "emit('open-report', 'buyoff')",
+  },
+  { file: PSEL, tid: 'param-action-prev', icon: 'ArrowLeft', kind: 'el', handler: 'onPrev' },
+  { file: PSEL, tid: 'param-action-next', icon: 'ArrowRight', kind: 'el', handler: 'onNext' },
+
+  // 加图标不删文字（破坏性/确认类、工具条 CTA、导航）
+  { file: CTB, tid: 'combination-delete', icon: 'Delete', kind: 'text', handler: "emit('delete')" },
+  { file: ADLG, tid: 'account-avatar-change', icon: 'CameraFilled', kind: 'text', handler: 'pickAvatar' },
+  { file: ADLG, tid: 'account-avatar-remove', icon: 'Delete', kind: 'text', handler: 'removeAvatar' },
+  { file: FFC, tid: 'correlation-action-analyze', icon: 'DataAnalysis', kind: 'text', handler: "emit('analyze')" },
+  { file: FFC, tid: 'correlation-action-export', icon: 'Download', kind: 'text', handler: "emit('export')" },
+  { file: SSP, tid: 'sftp-search-goto-connect', icon: 'Right', kind: 'text', handler: 'goConnect' },
+  { file: DBAG, tid: 'browser-goto-files', icon: 'Right', kind: 'text', handler: "emit('goto-files')" },
 ]
 
 /** 本批被换成图标的纯文字 label（只用于「按钮正文里不许再出现」的反向判据） */
@@ -91,18 +153,29 @@ function siteOf(code: string, tid: string, kind: string) {
   return blocks.find((b) => attrOf(b.attrs, 'data-testid') === tid)
 }
 
-describe('四要素齐：逐站点钉 text circle + aria-label + data-testid + 同文案 tooltip', () => {
+describe('四要素齐：逐站点钉图标位 + 可访问名 + data-testid + 同文案出口（Task 7 起多一档图标+文字）', () => {
   for (const site of SITES) {
-    it(`${site.tid} 四要素齐、图标就位、正文不留字、handler 不变`, () => {
+    it(`${site.tid} 图标就位、文案有出口、handler 不变`, () => {
       const code = uiCodeOf(read(site.file))
       const block = siteOf(code, site.tid, site.kind)
       expect(block, `${site.file} 里没有 data-testid="${site.tid}" 的按钮`).toBeDefined()
       const attrs = block!.attrs
 
-      const label = attrOf(attrs, 'aria-label')
-      expect(label, `${site.tid} 缺 aria-label（图标按钮没有可访问名）`).toBeTruthy()
-
-      if (site.kind === 'el') {
+      if (site.kind === 'text') {
+        /**
+         * 图标 + 文字那一档（Task 7）：文字**必须还在**——它同时是本档三颗的全部理由
+         * （删除组合=破坏性确认位、分析/导出=工具条 CTA、去连接/去列表=导航）
+         * 和 e2e `getByRole(name)` 的可访问名来源。删了文字就同时坏掉 UI 与 e2e，
+         * 所以判据是「正文非空」这个**形状**，不是某句中文（注释里也有这些词）。
+         */
+        expect(visibleText(block!.body), `${site.tid} 的文字被删了——它是加图标不删文字的那一档`)
+          .not.toBe('')
+        expect(block!.body, `${site.tid} 的图标没有 <el-icon> 尺寸宿主`).toContain('<el-icon>')
+        expect(attrOf(attrs, 'aria-label'), `${site.tid} 保留了文字，不该再写死 aria-label`)
+          .toBeNull()
+      } else if (site.kind === 'el') {
+        const label = attrOf(attrs, 'aria-label')
+        expect(label, `${site.tid} 缺 aria-label（图标按钮没有可访问名）`).toBeTruthy()
         for (const cls of ['text', 'circle']) {
           expect(hasBareAttr(attrs, cls), `${site.tid} 少了 ${cls}（行内范式的四要素口径）`).toBe(true)
         }
@@ -120,19 +193,23 @@ describe('四要素齐：逐站点钉 text circle + aria-label + data-testid + �
         const wording = wrap ? attrOf(wrap.attrs, 'label') : attrOf(tip!.attrs, 'content')
         expect(wording, `${site.tid} 的承接层没有 label/content 属性（文案没有出口）`).toBeTruthy()
         expect(wording, `${site.tid}：tooltip 文案与 aria-label 不是同一串`).toBe(label!)
+        expect(visibleText(block!.body),
+          `${site.tid} 正文还剩文字（图标化=视觉删字，文案进 aria-label）`).toBe('')
       } else {
         // 原生 button：尺寸走 .text-action 既有样式，同文案走 title
+        const label = attrOf(attrs, 'aria-label')
+        expect(label, `${site.tid} 缺 aria-label（图标按钮没有可访问名）`).toBeTruthy()
         expect(attrOf(attrs, 'class'), `${site.tid} 丢了 text-action 类（它才是尺寸出口）`)
           .toContain('text-action')
         expect(attrOf(attrs, 'title'), `${site.tid} 缺 title（原生按钮的 tooltip 通道）`).toBe(label!)
         expect(attrs, `${site.tid} 用内联 :size / style 造尺寸（Task 6 裁定：不新写 px）`)
           .not.toMatch(/:size=|\bstyle="/)
+        expect(visibleText(block!.body),
+          `${site.tid} 正文还剩文字（图标化=视觉删字，文案进 aria-label）`).toBe('')
       }
 
       expect(iconForm(site.icon).test(block!.body), `${site.tid} 图标位不是 <${site.icon} />`)
         .toBe(true)
-      expect(visibleText(block!.body),
-        `${site.tid} 正文还剩文字（图标化=视觉删字，文案进 aria-label）`).toBe('')
       expect(attrOf(attrs, 'click'), `${site.tid} 的 @click 不再是 ${site.handler}`)
         .toBe(site.handler)
     })
@@ -154,8 +231,16 @@ describe('禁用态必须有 tooltip 承接层（Finding 2：图标化后 toolti
       expect(block, `${site.file} 里没有 ${site.tid}`).toBeDefined()
       const disabled = attrOf(block!.attrs, 'disabled')
       const wrap = actionTipWrapping(code, site.tid)
-      if (!disabled) {
-        expect(wrap, `${site.tid} 不带 :disabled，不该套 <ActionTip>`).toBeUndefined()
+      if (!disabled || site.kind === 'text') {
+        /**
+         * 两种「不该有承接层」：
+         * - 不带 `:disabled`：兜底没有对象（白多一层 span，也让「谁需要兜底」不可读）
+         * - **图标+文字那一档**：文案还在正文里，禁用态也读得到，承接层没有存在理由。
+         *   这一条同时防止把「加图标不删文字」悄悄改成图标化（改了就两处一起红）。
+         */
+        expect(wrap, `${site.tid} 不该套 <ActionTip>` +
+          (site.kind === 'text' ? '（文案还在正文里，禁用态也读得到）' : '（不带 :disabled，兜底无对象）'))
+          .toBeUndefined()
         return
       }
       expect(wrap, `${site.tid} 带 :disabled="${disabled}" 却没有承接层——禁用的 el-button ` +

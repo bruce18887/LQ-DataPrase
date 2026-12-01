@@ -1,0 +1,281 @@
+/**
+ * T2：卡片编辑 / 排序 / 跳转类小按钮的**族内附加**判据（计划 2026-11-30 Task 7）。
+ *
+ * **为什么与 `selectorIconGate.spec.ts` 分开**：那一份已有 418 行，Task 7 的 21 个站点
+ * 进它的 `SITES` 表后整文件逼近 600 行红线（`.claude/CLAUDE.md` / `scripts/line-limit.mjs`），
+ * 而计划约束 7 明写「不许往 EXEMPT 加新条目」。所以按**判据种类**切，不按家族复制实现：
+ * - 四要素 + 禁用态承接层的**逐站点**判据（含 Task 7 的 21 站）留在 `selectorIconGate` ——
+ *   那张 `SITES` 表只能有一份，两族共用同一个 `siteOf` 循环（别在这里再抄一遍）。
+ * - 本文件只放**这一族特有的附加**判据：字形不许串族、旧文案不许回来、假字形清零、
+ *   具名 import、e2e 契约、以及 Step 0 的 FileRowActions 迁移。
+ *
+ * 判据 helper 一律从 `scripts/vue-source-scan.mjs` 取（Task 6 起的规矩：四份旧闸各抄一份
+ * 且 range 互不一致，别再交第五份拷贝）。
+ *
+ * 跑：`cd frontend && npx vitest run test/unit/cardActionIconGate.spec.ts`
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+import {
+  BAD_GLYPH,
+  actionTipWrapping,
+  attrOf,
+  buttonBlocks,
+  epNamedImports,
+  iconForm,
+  nativeButtonBlocks,
+  reEscape,
+  uiCodeOf,
+  visibleText,
+} from '../../../scripts/vue-source-scan.mjs'
+
+const read = (rel: string) => {
+  const url = new URL(rel, import.meta.url)
+  if (!existsSync(url)) throw new Error(`缺少文件 ${rel}`)
+  return readFileSync(url, 'utf8')
+}
+
+/** 本批 8 个写域文件。路径与 `selectorIconGate` 的 `SITES` 同源；写错会由 `read()` 抛错报红。 */
+const EGC = '../../src/pages/data/components/export/ExportGroupingCard.vue'
+const FLT = '../../src/pages/data/components/FileListTab.vue'
+const SSP = '../../src/pages/sftp/SftpSearchPage.vue'
+const CTB = '../../src/pages/data/components/combination/CombinationToolbar.vue'
+const PSEL = '../../src/pages/analysis/components/ParamSelector.vue'
+const ADLG = '../../src/components/layout/AccountDialog.vue'
+const FFC = '../../src/pages/data/components/correlation/FileCorrelationControls.vue'
+const DBAG = '../../src/pages/data/DataBrowserAgGrid.vue'
+const FILES7 = [EGC, FLT, SSP, CTB, PSEL, ADLG, FFC, DBAG]
+
+/** 按 data-testid 取该站点那颗按钮（`kind` 与 `selectorIconGate` 同义：el / native） */
+function siteOf(code: string, tid: string, kind: string) {
+  const blocks = kind === 'native' ? nativeButtonBlocks(code) : buttonBlocks(code)
+  return blocks.find((b) => attrOf(b.attrs, 'data-testid') === tid)
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Task 7：卡片编辑 / 排序 / 跳转类小按钮
+// ────────────────────────────────────────────────────────────────────────────
+
+describe('字形语义全站唯一（约束 5）：这一族别借邻族的字形', () => {
+  /**
+   * 上移/下移只能 `ArrowUpBold`/`ArrowDownBold`。数据表排序已占 `SortUp`/`SortDown`
+   * （计划约束 5 + 主控裁定），借过来同一屏两种「上移」语义会互读。
+   * 裸 `ArrowUp`/`ArrowDown` 是四向箭头那一族，也不许 —— 与 Bold 版同屏会像两套字号。
+   */
+  it('上移/下移 用 ArrowUpBold/ArrowDownBold，不用排序族', () => {
+    const code = uiCodeOf(read(EGC))
+    for (const [tid, want] of [['export-group-move-up', 'ArrowUpBold'], ['export-group-move-down', 'ArrowDownBold']] as const) {
+      const body = siteOf(code, tid, 'el')!.body
+      expect(iconForm(want).test(body), `${tid} 不是 <${want} />`).toBe(true)
+      for (const bad of ['SortUp', 'SortDown', 'ArrowUp', 'ArrowDown', 'Top', 'Bottom']) {
+        expect(iconForm(bad).test(body), `${tid} 用了 ${bad}（数据表排序族，见约束 5）`).toBe(false)
+      }
+    }
+  })
+
+  /**
+   * 删除/清除族统一 `Delete`：`Close`=关闭、`Remove`(⊖)=清空（selector footer 已占）、
+   * `CircleClose`=错误态。三种都不许出现在这一族。
+   */
+  it('删除/清除族用 Delete，不用 Close/Remove/CircleClose', () => {
+    const TIDS: Array<[string, string]> = [
+      [EGC, 'export-group-remove'],
+      [EGC, 'export-group-remove-pattern'],
+      [FLT, 'filelist-clear-filters'],
+      [SSP, 'sftp-search-clear-finished'],
+    ]
+    for (const [file, tid] of TIDS) {
+      const body = siteOf(uiCodeOf(read(file)), tid, 'el')!.body
+      expect(iconForm('Delete').test(body), `${tid} 不是 <Delete />`).toBe(true)
+      for (const bad of ['Close', 'Remove', 'CircleClose', 'CircleCloseFilled']) {
+        expect(iconForm(bad).test(body), `${tid} 用了 ${bad}（Close=关闭 / Remove=清空）`).toBe(false)
+      }
+    }
+  })
+
+  /**
+   * 加号族统一 `Plus`（与 `FileListTable.vue:199` 已 import 的那颗同族）。
+   * `CirclePlus` 是另一种画法（外加圈），与实心 `+` 同屏会像两个不同组件库。
+   */
+  it('+ 条件 / + 添加分类 用 Plus，不用 CirclePlus', () => {
+    const code = uiCodeOf(read(EGC))
+    for (const tid of ['export-group-add-pattern', 'export-group-add']) {
+      const body = siteOf(code, tid, 'el')!.body
+      expect(iconForm('Plus').test(body), `${tid} 不是 <Plus />`).toBe(true)
+      expect(iconForm('CirclePlus').test(body), `${tid} 用了 CirclePlus（与 Plus 不同画法）`).toBe(false)
+    }
+  })
+
+  /** 上一项/下一项是**线性方向**，不是「展开」也不是「返回」 */
+  it('上一个/下一个 用 ArrowLeft/ArrowRight，不用 Back/CaretLeft/ArrowLeftBold 族', () => {
+    const code = uiCodeOf(read(PSEL))
+    const expectPair: Array<[string, string]> = [
+      ['param-action-prev', 'ArrowLeft'],
+      ['param-action-next', 'ArrowRight'],
+    ]
+    for (const [tid, want] of expectPair) {
+      const body = siteOf(code, tid, 'el')!.body
+      expect(iconForm(want).test(body), `${tid} 不是 <${want} />`).toBe(true)
+      for (const bad of ['Back', 'Right', 'CaretLeft', 'CaretRight', 'DArrowLeft', 'DArrowRight']) {
+        expect(iconForm(bad).test(body), `${tid} 用了 ${bad}`).toBe(false)
+      }
+    }
+  })
+})
+
+describe('被收走的纯文字 label 不许回来（反向钉形状，不钉某句中文出现在哪）', () => {
+  /**
+   * 判据是「**按钮正文整串等于**这个旧文案」——只出现在注释/标题/aria-label 里不算。
+   * 这一族与 Task 6 的族词反向判据同源：一处留文字，同屏就长出两种按钮。
+   * 刻意按文件分局，不做全仓清单：Task 10 的全站版才吃 `walkSources()`。
+   */
+  const REMOVED: Record<string, string[]> = {
+    [EGC]: ['上移', '下移', '删除分类', '删除条件', '+ 条件', '+ 添加分类'],
+    [FLT]: ['清除全部'],
+    [SSP]: ['清除已结束'],
+    [CTB]: ['重命名', 'Gage 配置', 'Buyoff 配置'],
+    [PSEL]: ['上一个', '下一个', '◀ 上一个', '下一个 ▶'],
+  }
+  for (const [file, words] of Object.entries(REMOVED)) {
+    it(`${file.split('/').pop()} 的图标按钮正文里不再有旧文案`, () => {
+      const code = uiCodeOf(read(file))
+      const texts = [...buttonBlocks(code), ...nativeButtonBlocks(code)].map((b) => visibleText(b.body))
+      for (const word of words) {
+        expect(texts.filter((t) => t === word),
+          `${file} 还留着正文为「${word}」的按钮（这一族必须一起换成图标）`).toEqual([])
+      }
+    })
+  }
+})
+
+describe('假字形清零（Task 7 八文件；`◀`/`▶` 是这一批唯一的两颗）', () => {
+  for (const file of FILES7) {
+    it(`${file.split('/').pop()} 正文里没有位图/几何假字形`, () => {
+      const hits = (uiCodeOf(read(file)).match(BAD_GLYPH) ?? [])
+        .map((c: string) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`)
+      expect(hits, `${file} 仍含 ${hits.join(' ')}`).toEqual([])
+    })
+  }
+})
+
+describe('图标与承接层都按名具名 import（不全局注册、不吃自动导入）', () => {
+  const REQUIRED: Record<string, string[]> = {
+    [EGC]: ['ArrowUpBold', 'ArrowDownBold', 'Delete', 'Plus'],
+    [FLT]: ['Delete'],
+    [SSP]: ['Delete', 'Right'],
+    [CTB]: ['Delete', 'EditPen', 'SetUp', 'Tools'],
+    [PSEL]: ['ArrowLeft', 'ArrowRight'],
+    [ADLG]: ['CameraFilled', 'Delete'],
+    [FFC]: ['DataAnalysis', 'Download'],
+    [DBAG]: ['Right'],
+  }
+  for (const [rel, icons] of Object.entries(REQUIRED)) {
+    it(`${rel.split('/').pop()} 具名 import 了 ${icons.join('/')}`, () => {
+      const names = epNamedImports(uiCodeOf(read(rel)))
+      expect(names, `${rel} 没有任何 @element-plus/icons-vue 具名 import`).not.toBeNull()
+      for (const icon of icons) expect(names!, `${rel} 没 import ${icon}`).toContain(icon)
+    })
+  }
+
+  /** 承接层不是全局组件：用了它的文件必须自己 import，否则模板静默渲染成未知元素 */
+  for (const rel of [EGC, SSP, CTB, PSEL]) {
+    it(`${rel.split('/').pop()} 自己 import 了 ActionTip`, () => {
+      expect(/import\s+ActionTip\s+from\s+'[^']*components\/common\/ActionTip\.vue'/.test(read(rel)),
+        `${rel} 用了 <ActionTip> 却没 import 它`).toBe(true)
+    })
+  }
+})
+
+describe('e2e 锚点：图标+文字那一档的可访问名仍被 spec 按字面取值', () => {
+  /**
+   * 这一档**不写 aria-label**（可访问名就是正文文字），所以契约换了个方向：
+   * 从产品码读出该站点正文的整串文字，再去 spec 里要求同一个字面量仍被当 `name:`
+   * 或 `hasText:` 用。两边一起改照样绿，单边改红 —— 正是要的性质。
+   *
+   * 为什么这比「钉住产品里某个中文词」强：那句中文在这里不是需求，而是两边共用的那个值。
+   */
+  const PAIRS = [
+    { file: FFC, tid: 'correlation-action-analyze', spec: '../../e2e/data/file-correlation.spec.ts' },
+    { file: FFC, tid: 'correlation-action-export', spec: '../../e2e/data/file-correlation.spec.ts' },
+    { file: DBAG, tid: 'browser-goto-files', spec: '../../e2e/data/view-data.spec.ts' },
+  ]
+  for (const pair of PAIRS) {
+    it(`${pair.spec.split('/').pop()} 仍按 ${pair.tid} 的正文整串取值`, () => {
+      const block = siteOf(uiCodeOf(read(pair.file)), pair.tid, 'text')
+      expect(block, `${pair.tid} 站点不在了`).toBeDefined()
+      const text = visibleText(block!.body)
+      expect(text, `${pair.tid} 的正文是空的（图标+文字那一档被改成图标化了）`).not.toBe('')
+
+      const spec = uiCodeOf(read(pair.spec))
+      const shape = new RegExp(`(?:name|hasText):\\s*'${reEscape(text)}'`)
+      expect(shape.test(spec),
+        `${pair.spec.split('/').pop()} 里再没有把「${text}」整串当 name/hasText 字面量的断言` +
+        '（放宽成正则就是放行改文案）').toBe(true)
+    })
+  }
+
+  /**
+   * combination 三个 spec 本来就用 `getByTestId` 取重命名/删除组合（可访问名归图标之后
+   * testid 才是唯一稳的锚），改造前后都绿 —— 但**必须钉住它们还是这个形状**：
+   * 谁把它改成按正文文字取，图标化之后就永远点不到那颗了。
+   */
+  it('combination 三个 spec 仍按 testid 取 重命名 / 删除组合', () => {
+    const SPECS = [
+      '../../e2e/data/combination-data.spec.ts',
+      '../../e2e/data/combination-final-fixes.spec.ts',
+      '../../e2e/data/combination-management.spec.ts',
+    ]
+    for (const rel of SPECS) {
+      const spec = uiCodeOf(read(rel))
+      expect(/getByTestId\(\s*'combination-delete'\s*\)/.test(spec),
+        `${rel.split('/').pop()} 没按 testid 取删除组合`).toBe(true)
+    }
+    expect(/getByTestId\(\s*'combination-rename'\s*\)/.test(uiCodeOf(read(SPECS[0]))),
+      'combination-data.spec.ts 没按 testid 取重命名').toBe(true)
+  })
+})
+
+describe('FileRowActions 的禁用态承接层收进共享组件（Task 7 Step 0）', () => {
+  /**
+   * 这颗是全仓最后一份手抄的「span 兜禁用态 tooltip」：Task 6 把共享层做出来之后
+   * `FileRowActions.vue:19–35` 就成了第二个实现。手抄两份的代价是**兜底条件会各写各的**
+   * （这里是 `!canAnalyze`，共享层的调用点写的是自己的表达式），改一处漏一处时两边都不报红。
+   * 所以判据不只判「有承接层」，还判「手抄的那份真的没了」。
+   */
+  const FRA = '../../src/pages/data/components/FileRowActions.vue'
+  it('分析那颗由 <ActionTip> 承接，手抄的 span.action-hover 已消失', () => {
+    const code = uiCodeOf(read(FRA))
+    const wrap = actionTipWrapping(code, 'file-action-analyze')
+    expect(wrap, '分析那颗没有 <ActionTip> 承接层（禁用态 hover 什么都不弹）').toBeDefined()
+    expect(attrOf(wrap!.attrs, 'label'), 'ActionTip 的 label 不是「分析」').toBe('分析')
+    expect(attrOf(wrap!.attrs, 'disabled'), 'ActionTip 的 :disabled 与按钮不同源')
+      .toBe('!canAnalyze')
+    expect(/class="action-hover"/.test(code), '还留着第二份手抄的 action-hover 承接层').toBe(false)
+    expect(/class="action-hover"/.test(read(FRA)), '样式表里还留着 .action-hover 的死规则').toBe(false)
+  })
+
+  it('四颗按钮仍是四要素（迁移只换承接层，不动可读名与 testid）', () => {
+    const code = uiCodeOf(read(FRA))
+    for (const tid of ['file-action-view', 'file-action-analyze', 'file-action-hide', 'file-action-delete']) {
+      const b = siteOf(code, tid, 'el')
+      expect(b, `FileRowActions 少了 ${tid}`).toBeDefined()
+      expect(attrOf(b!.attrs, 'aria-label'), `${tid} 丢了 aria-label`).toBeTruthy()
+      expect(visibleText(b!.body), `${tid} 正文不该有文字`).toBe('')
+    }
+  })
+
+  /**
+   * 承接层会让 EP 的 `.el-button + .el-button{margin-left:12px}` 失效（按钮不再是 DOM 兄弟），
+   * 而 `ActionTip.vue` 又用一条 `:where()` 全局规则把 12px 补回来了 —— 这对**行内密排**是反向的：
+   * 这一行原本靠 `.file-row-actions` 的 `gap: 2px` 收紧、并把 EP 的外边距清零，
+   * 只清 `.el-button + .el-button` 的话 `... + .action-tip` 那一对会凭空多 12px，
+   * 4 颗 24px 圆钮 + 12px 会把 140px 的「操作」列撑出横向滚动条。
+   * 判据取**原始文件**（`uiCodeOf` 会把 `<style>` 整块抹平，CSS 断言必须读原文）。
+   */
+  it('间距钩子覆盖到承接层（不只 .el-button，也管 .action-tip）', () => {
+    const raw = read(FRA)
+    expect(/:deep\([^)]*\.action-tip/.test(raw),
+      'FileRowActions 没有把间距钩子覆盖到 .action-tip —— 承接层会让 EP 的 12px 相邻外边距复活').toBe(true)
+  })
+})
