@@ -185,6 +185,23 @@ export function readSource(file) {
 export const BAD_GLYPH =
   /[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{25A0}-\u{25FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{2800}-\u{28FF}\u{2900}-\u{297F}\u{2B00}-\u{2BFF}\u{2139}\u{FE0F}]/u
 
+/**
+ * `BAD_GLYPH` 的**正向样本**：每支都是上面某个 range 的代表字，必须被判成假字形。
+ *
+ * **来历**：Task 4 的 `dataIconGate.spec.ts:198` 有一条「匹配器本身有牙」的清单，但它住在
+ * 一份本域闸里——谁把 `BAD_GLYPH` 的 range 收窄（比如只留 `▲▼` 放掉 `● ◆`），六份闸会
+ * **一起静默绿**，那一份单独红也没人看。Task 10 Step 0 ③ 把它收进内核并配内核自测，
+ * 于是「range 有没有牙」这件事只有一个事实来源。
+ *
+ * 为什么这 9 支：📊 打 emoji 块；● ◆ 打几何块**上半段**（只写 `▲▼` 会漏，Task 1 实测的漏法）；
+ * ▶ 打装饰三角；▾ 打几何块**下半段的近形三角**（`▴▾` U+25B4/25BE，`▲▼` 是 U+25B2/25BC）；
+ * ⣿ 打布莱尔块（豆腐风险全站最高）；⤢ 打 Supplemental Arrows-A；⚠ 打杂项符号的**裸码位**
+ * （写 `⚠️` 会放过裸 `⚠`）；最后一支是变体选择符**本体**（不在上面任何段里，单列）。
+ *
+ * 全部写成单码位字面量，不要写成 `\u{...}` 拼接：这样读的人一眼能认出是哪支字形。
+ */
+export const BAD_GLYPH_PROBES = ['📊', '●', '◆', '▶', '▾', '⣿', '⤢', '⚠', '\uFE0F']
+
 /** 图标名必须是 PascalCase 标识符：这两个函数把它拼进 RegExp，别放过任意字符串进来。 */
 function assertIconName(icon) {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(icon)) {
@@ -276,6 +293,34 @@ export function nativeButtonBlocks(code) {
   }))
 }
 
+/**
+ * 按 `data-testid` 取该站点那颗按钮；取不到返回 undefined（站点被删就是红）。
+ *
+ * **来历**：`selectorIconGate.spec.ts:189` 与 `cardActionIconGate.spec.ts:52` 曾逐字抄了
+ * 两遍（Task 10 Step 0 ② 的收口项）。`kind` 决定读哪一族块：`'native'` 读原生 `<button>`，
+ * 其余读 `<el-button>`——两族共用同一套四要素判据，取块口径必须只有一处。
+ */
+export function siteOf(code, tid, kind) {
+  const blocks = kind === 'native' ? nativeButtonBlocks(code) : buttonBlocks(code)
+  return blocks.find((b) => attrOf(b.attrs, 'data-testid') === tid)
+}
+
+/**
+ * `h()` 渲染点附近的定长窗口（标记前后各取一段）。
+ *
+ * 为什么不能复用 `iconForm`：`h()` 出来的图标位在 `<script>` 里，模板里既没有
+ * `<CaretRight />` 也没有 `<component :is>`，两种模板写法恒不命中——拿 `iconForm` 判它
+ * 等于一条恒假判据。所以按「标记附近」取块，再由调用方在窗口里判 `h(X)` 调用形态。
+ *
+ * 取窗口而不是正则：`class: 'srt-twisty'` 既可能在 `h(ElIcon` 之前也可能在其后
+ * （属性顺序不是需求），硬钉顺序就是无谓的脆弱。标记不在时返回空串——那是
+ * 「站点被搬走了」的信号，调用方据此判红，别静默给全文件。
+ */
+export function hSiteWindow(code, marker, { before = 220, after = 300 } = {}) {
+  const i = code.indexOf(marker)
+  return i < 0 ? '' : code.slice(Math.max(0, i - before), i + after)
+}
+
 /** 某文件从 EP 具名 import 的名字清单；没有该语句返回 null（空判据的反面教材） */
 export function epNamedImports(code) {
   const all = [
@@ -333,6 +378,23 @@ export function actionTipWrapping(code, tid) {
 export function hasBareAttr(attrs, name) {
   if (!/^[A-Za-z][-\w]*$/.test(name)) throw new TypeError(`属性名不合法，收到 ${JSON.stringify(name)}`)
   return new RegExp(`(?:^|\\s)${name}(?:\\s|"|$)`).test(attrs)
+}
+
+/**
+ * `text circle` 这一对裸属性 = 行内图标按钮范式（Global Constraint 4 的行内操作列）。
+ * 两个标志位都**无值**，所以只能按裸属性名判：`class="text-circle"`、`:text="…"` 都不算
+ * （`hasBareAttr` 的前导 `(?:^|\s)` 已经挡住它们，这里只是把「两个都要」收成一处）。
+ *
+ * 为什么它值得一个具名函数：Task 10 Step 4 的全站 aria-label 闸要按这个范式列站点，
+ * 而 `selectorIconGate.spec.ts:352` 的两处判据各写了一遍 `&&`——写两份就会一份改了另一份没改。
+ */
+export function isTextCircle(attrs) {
+  return hasBareAttr(attrs, 'text') && hasBareAttr(attrs, 'circle')
+}
+
+/** 全文件里所有 `text circle` 的 `<el-button>` 块（全站追问「这些有没有可访问名」的站点来源） */
+export function textCircleButtons(code) {
+  return buttonBlocks(code).filter((b) => isTextCircle(b.attrs))
 }
 
 

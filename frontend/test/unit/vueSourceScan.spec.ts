@@ -120,6 +120,161 @@ describe('按 SFC 区块选注释语法（Finding 1）', () => {
   })
 })
 
+/**
+ * Task 10 Step 0 ②③④ 收进来的内核原语。
+ *
+ * 同样用动态 import：内核还没有这些导出时，本组每条断言各自红，而不是整份 spec
+ * 因静态 import 报错连累上面那组区块判据读不到结果（与下面 `walkSources` 同一先例）。
+ */
+type Kernel = {
+  uiCodeOf: (text: string) => string
+  buttonBlocks: (code: string) => { attrs: string; body: string }[]
+  attrOf: (tagText: string, name: string) => string | null
+  hasBareAttr: (attrs: string, name: string) => boolean
+  isTextCircle: (attrs: string) => boolean
+  textCircleButtons: (code: string) => { attrs: string; body: string }[]
+  siteOf: (code: string, tid: string, kind: string) => { attrs: string; body: string } | undefined
+  hSiteWindow: (code: string, marker: string, opts?: { before?: number; after?: number }) => string
+  BAD_GLYPH: RegExp
+  BAD_GLYPH_PROBES: string[]
+}
+const kernel = async () =>
+  (await import('../../../scripts/vue-source-scan.mjs')) as unknown as Kernel
+
+describe('`<el-button-group>` 不是 `<el-button>`（Task 8 修过、Task 10 补自测）', () => {
+  it('组标签不被读成一颗按钮，组内首颗的属性区与内层都拿得到', async () => {
+    // 旧写法 `<el-button\\b` 的 `\\b` 在 `-` 前面同样成立（`n` 是词字符、`-` 不是），
+    // 于是整组被当成一颗按钮、非贪婪到组内第一颗的 `</el-button>` 就收尾 ——
+    // 首颗按钮被整块吞掉（`siteOf` 返回 undefined，看着像「没做」）。Task 8 实测
+    // `AdminFiles.vue:83–86` 的「查询」就是这么消失的，当时只有间接覆盖。
+    const sfc =
+      '<template>\n' +
+      '  <el-button-group>\n' +
+      '    <el-button data-testid="q">查询</el-button>\n' +
+      '    <el-button data-testid="r">刷新</el-button>\n' +
+      '  </el-button-group>\n' +
+      '</template>\n'
+    const { buttonBlocks, attrOf, uiCodeOf } = await kernel()
+    const blocks = buttonBlocks(uiCodeOf(sfc))
+    expect(blocks.map((b) => attrOf(b.attrs, 'data-testid'))).toEqual(['q', 'r'])
+    expect(blocks.map((b) => b.body.trim())).toEqual(['查询', '刷新'])
+  })
+
+  it('单颗 `<el-button>` 与 `<el-button-group>` 混排时各归各位', async () => {
+    const sfc =
+      '<template>\n' +
+      '  <el-button data-testid="solo">a</el-button>\n' +
+      '  <el-button-group><el-button data-testid="g1">b</el-button></el-button-group>\n' +
+      '</template>\n'
+    const { buttonBlocks, attrOf, uiCodeOf } = await kernel()
+    expect(buttonBlocks(uiCodeOf(sfc)).map((b) => attrOf(b.attrs, 'data-testid'))).toEqual([
+      'solo',
+      'g1',
+    ])
+  })
+})
+
+describe('siteOf / hSiteWindow / text circle（Task 10 Step 0 ② 收进来的三个原语）', () => {
+  it('siteOf 按 data-testid 取站点，el 与 native 两种宿主各走各的块', async () => {
+    // `selectorIconGate.spec.ts:189` 与 `cardActionIconGate.spec.ts:52` 曾逐字抄了两遍。
+    const { siteOf, uiCodeOf } = await kernel()
+    const code = uiCodeOf(
+      '<template>\n' +
+        '  <el-button text circle data-testid="el-one" aria-label="一"><el-icon><X /></el-icon></el-button>\n' +
+        '  <button class="text-action" data-testid="native-one" aria-label="二"><el-icon><Y /></el-icon></button>\n' +
+        '</template>\n',
+    )
+    expect(siteOf(code, 'el-one', 'el')?.body).toContain('<el-icon>')
+    expect(siteOf(code, 'native-one', 'native')?.attrs).toContain('text-action')
+    // 类型错配就是 undefined（`kind` 决定读哪一族块，别让 el 站点被 native 分支取到）
+    expect(siteOf(code, 'el-one', 'native')).toBeUndefined()
+    expect(siteOf(code, 'no-such-tid', 'native')).toBeUndefined()
+  })
+
+  it('hSiteWindow 以标记为中心取窗口，标记不在时返回空串', async () => {
+    // `h()` 出来的渲染点没有模板标签，`iconForm` 恒不命中，只能按「标记附近」取块。
+    // 先例：`selectorIconGate.spec.ts` 的 twisty（`SearchResultsTable.vue:298`）。
+    const { hSiteWindow } = await kernel()
+    const code = 'const a = 1\nh(ElIcon, null, () => h(CaretRight))\nconst cls = { class: \'srt-twisty\' }\n'
+    const win = hSiteWindow(code, "'srt-twisty'")
+    expect(win).toContain('h(CaretRight)')
+    expect(win).toContain("'srt-twisty'")
+    expect(hSiteWindow(code, "'no-such-marker'")).toBe('')
+    // 标记在最前面时不得因负下标丢掉开头（slice 的负值会从尾部数）
+    expect(hSiteWindow("'m'\nh(X)", "'m'")).toContain('h(X)')
+  })
+
+  it('isTextCircle 只认裸属性 text + circle 的合体，near-miss 一律不认', async () => {
+    const { isTextCircle } = await kernel()
+    expect(isTextCircle(' text circle size="small"')).toBe(true)
+    expect(isTextCircle(' size="small" circle text')).toBe(true)
+    expect(isTextCircle(' text')).toBe(false)
+    expect(isTextCircle(' circle')).toBe(false)
+    expect(isTextCircle(' class="text-circle"')).toBe(false)
+    expect(isTextCircle(' :text="true" circle')).toBe(false)
+    expect(isTextCircle(' plain')).toBe(false)
+  })
+
+  it('textCircleButtons 只列 text circle 的 el-button（全站 aria-label 闸的站点来源）', async () => {
+    const { textCircleButtons, uiCodeOf } = await kernel()
+    const code = uiCodeOf(
+      '<template>\n' +
+        '  <el-button text circle aria-label="a"><el-icon><X /></el-icon></el-button>\n' +
+        '  <el-button text aria-label="b"><el-icon><Y /></el-icon> 文字</el-button>\n' +
+        '  <el-button text circle aria-label="c"><el-icon><Z /></el-icon></el-button>\n' +
+        '</template>\n',
+    )
+    const sites = textCircleButtons(code)
+    expect(sites.length).toBe(2)
+    expect(sites.map((b) => b.body.includes('<X />'))).toEqual([true, false])
+  })
+})
+
+describe('BAD_GLYPH 的正向 breadth 清单（Task 10 Step 0 ③，从 dataIconGate:198 收进来）', () => {
+  it('清单本身是非空且逐支单码位（收窄成空数组就等于拔掉六份闸的牙）', async () => {
+    const { BAD_GLYPH_PROBES } = await kernel()
+    expect(Array.isArray(BAD_GLYPH_PROBES)).toBe(true)
+    expect(BAD_GLYPH_PROBES.length).toBeGreaterThanOrEqual(9)
+    for (const p of BAD_GLYPH_PROBES) {
+      expect([...p].length, `${JSON.stringify(p)} 应是单个码位（别写带 VS16 的组合序列）`).toBe(1)
+    }
+  })
+
+  it.each([
+    ['📊', 'U+1F4CA', 'emoji 块（U+1F000–1FAFF）'],
+    ['●', 'U+25CF', '几何块上半段（只写 ▲▼ 会漏）'],
+    ['◆', 'U+25C6', '几何块上半段'],
+    ['▶', 'U+25B6', '装饰三角'],
+    ['▾', 'U+25BE', '几何块下半段的近形三角'],
+    ['⣿', 'U+28BF', '布莱尔点字（豆腐风险最高）'],
+    ['⤢', 'U+2922', 'Supplemental Arrows-A'],
+    ['⚠', 'U+26A0', '杂项符号（裸码位，不带 VS16）'],
+    ['\uFE0F', 'U+FE0F', '变体选择符本体'],
+  ])('BAD_GLYPH 必须抓住 %s（%s，%s）', async (glyph, code, why) => {
+    const { BAD_GLYPH, BAD_GLYPH_PROBES } = await kernel()
+    expect(BAD_GLYPH.test(glyph), `${glyph} ${code} 未被判成假字形（${why}）`).toBe(true)
+    expect(BAD_GLYPH_PROBES, `${code} 不在正向清单里`).toContain(glyph)
+  })
+
+  it('刻意不在禁则里的三段：× 数学乘号 / › 面包屑 / → 说明文字', async () => {
+    // 三处都是**产品正文**，不是图标位，由主控逐一裁定：
+    // - `×` U+00D7：实测 15 处「行数 × 列数」，只有两处是 UI 且 Task 1 已换成 `Close`
+    // - `›` U+203A：`Topbar.vue:15` 的面包屑分隔符（Task 1 ruling）
+    // - `→` U+2192：`GageSummary.vue:9` 的「S1→Site 1 … S8→Site 8」（Task 4 实测推翻「一并禁」）
+    const { BAD_GLYPH } = await kernel()
+    for (const [ch, why] of [
+      ['\u00D7', '数学乘号'],
+      ['\u203A', '面包屑分隔符'],
+      ['\u2192', '说明文字里的箭头'],
+    ] as const) {
+      expect(BAD_GLYPH.test(ch), `${ch}（${why}）不该进禁则集`).toBe(false)
+    }
+    // 但装饰性三角仍在 U+25A0–U+25FF 里被禁：豁免没有给它们开口子
+    expect(BAD_GLYPH.test('\u25C0'), '◀ 装饰箭头必须留在禁则内').toBe(true)
+    expect(BAD_GLYPH.test('\u25B6'), '▶ 装饰箭头必须留在禁则内').toBe(true)
+  })
+})
+
 describe('walkSources / readSource（Task 10 Step 1 的内核交付项）', () => {
   let root = ''
   // 动态 import：内核还没有这两个导出时，本 describe 的每条断言各自红，
