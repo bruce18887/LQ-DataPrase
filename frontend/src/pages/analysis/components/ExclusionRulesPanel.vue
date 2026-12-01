@@ -11,7 +11,7 @@
         class="exclusion-trigger"
         data-testid="exclusion-rules-trigger"
       >
-        排除数据 ({{ rules.length }})
+        <el-icon aria-hidden="true"><Filter /></el-icon> 排除数据 ({{ rules.length }})
       </button>
     </template>
     <div class="exclusion-panel" data-exclusion-panel>
@@ -129,7 +129,7 @@
  * 前端不自己数——规则对行的映射只有后端（含序列列 dtype 归一）知道。
  */
 import { computed, ref } from 'vue'
-import { Close } from '@element-plus/icons-vue'
+import { Close, Filter } from '@element-plus/icons-vue'
 import {
   appendExclusionRule, createLimitFailRule, createRangeRule, exclusionLabel,
   parseSerialInput, removeExclusionAt,

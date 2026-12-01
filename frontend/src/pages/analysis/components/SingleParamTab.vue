@@ -1,7 +1,7 @@
 <template>
   <AnalysisTabLayout :loading="histLoading" class="single-param-tab">
     <template #toolbar>
-      <!-- 冻结行（sticky）：文件选择 + 参数选择 + 图表勾选，向下滚动始终可见 -->
+      <!-- 冻结行（sticky）：文件选择 + 参数选择 + 图表勾选，向下滚动始终可见。勾选文案=图名、图标与 ChartDock 同源 -->
       <div class="control-panel__main">
         <AnalysisFilePicker
           v-model="fileId"
@@ -16,11 +16,11 @@
           inline
         />
         <div class="chart-toggles">
-          <el-checkbox v-model="showHistogram" size="small">显示直方图</el-checkbox>
-          <el-checkbox v-model="showSerial" size="small">显示序列分布</el-checkbox>
-          <el-checkbox v-model="showQQPlot" size="small">显示QQ图</el-checkbox>
-          <el-checkbox v-model="showBoxPlot" size="small">显示箱线图</el-checkbox>
-          <el-checkbox v-model="showSite3D" size="small">显示3D柱状图</el-checkbox>
+          <el-checkbox v-model="showHistogram" size="small" data-testid="chart-toggle-hist"><el-icon aria-hidden="true"><Histogram /></el-icon> 直方图</el-checkbox>
+          <el-checkbox v-model="showSerial" size="small" data-testid="chart-toggle-serial"><el-icon aria-hidden="true"><Share /></el-icon> 序列分布</el-checkbox>
+          <el-checkbox v-model="showQQPlot" size="small" data-testid="chart-toggle-qq"><el-icon aria-hidden="true"><QQPlot /></el-icon> QQ图</el-checkbox>
+          <el-checkbox v-model="showBoxPlot" size="small" data-testid="chart-toggle-box"><el-icon aria-hidden="true"><BoxPlot /></el-icon> 箱线图</el-checkbox>
+          <el-checkbox v-model="showSite3D" size="small" data-testid="chart-toggle-site3d"><el-icon aria-hidden="true"><Site3D /></el-icon> 3D柱状图</el-checkbox>
         </div>
       </div>
     </template>
@@ -273,6 +273,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import { Histogram, Share } from '@element-plus/icons-vue'
 import { useSingleTabStore } from '../../../stores/analysisTabs'
 import type { DataFile } from '../../../types'
 import { getMaxBarWidthPercent } from '../../../utils/chart-bar'
@@ -299,6 +300,9 @@ import { useSubsetPanels } from '../composables/useSubsetPanels'
 import { useDockVisibility } from '../composables/useDockVisibility'
 import { useViewDataJump } from '../composables/useViewDataJump'
 import ErrorBanner from '../../../components/common/ErrorBanner.vue'
+import QQPlot from '../../../components/icons/QQPlot.vue'
+import BoxPlot from '../../../components/icons/BoxPlot.vue'
+import Site3D from '../../../components/icons/Site3D.vue'
 import { useHistogram } from '../composables/useHistogram'
 import { useSerialDistribution } from '../composables/useSerialDistribution'
 import { useSiteStats } from '../composables/useSiteStats'
@@ -582,14 +586,11 @@ watch(fileId, () => {
   flex: 1;
   min-width: 0;
 }
-
 /* dock 布局接管图表区的高度/宽度/排列；这里仅保留被 slot 注入的两处样式 */
-
 /* 全部图表取消勾选时的占位 */
 .chart-empty {
   margin-top: 40px;
 }
-
 /* 序列无列等错误提示：作为 ChartPanel 网格单元，贴顶不铺满 */
 .serial-error-alert {
   align-self: start;

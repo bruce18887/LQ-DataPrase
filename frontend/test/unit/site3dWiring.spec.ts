@@ -105,8 +105,9 @@ describe('SingleParamTab.vue 的五图接线', () => {
     expect(vue).toMatch(/<template #controls-site3d>/)
   })
 
-  it('勾选文案沿用「显示」前缀（e2e 的 CHART_TOGGLE_LABELS 按文本定位）', () => {
-    expect(vue).toContain('显示3D柱状图')
+  it('勾选文案是图名本身（与 dock 标题同词汇；e2e 改按 data-testid 定位）', () => {
+    expect(vue).toContain('3D柱状图')
+    expect(vue).not.toContain('显示3D柱状图')
   })
 
   it('组件只经 defineAsyncComponent 进入（出现静态 import 就把 gl 分包拉进冷启动）', () => {
