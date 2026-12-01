@@ -382,33 +382,42 @@ export async function selectParamWithSpecLimits(page: Page, maxTries = 20): Prom
 const SERIAL_CANVAS = '.single-param-tab .serial-chart-wrapper div[_echarts_instance_]'
 
 /**
- * 单文件分析页的五个图表开关。标签是**固定文案**（不随勾选状态变），所以
- * `getByText('显示QQ图').click()` 是「翻」而不是「开」；而它们**账号级持久**
+ * 单文件分析页的五个图表开关。文案是**图名本身**（与面板标题同一套词汇，不随勾选状态变），
+ * 所以点击是「翻」而不是「开」；而它们**账号级持久**
  * （`analysis_chart_memory` 默认 true，组件 watch 到变化就写回 `analysis_chart_state`），
  * 于是「上一条用例把它点开了」会让本条的点击变成关掉 → 不发请求 → `waitForResponse` 超时。
  * 2026-10-13 全量实测 5 条用例同一形状（analysis.spec 箱线图数条 / axis-label-precision
  * QQ+箱线 / dock-resize enterAll / chart-filter-switches 柱宽 slider），`retries=2` 下
  * 表现为「这次点成关掉、重试就过」的 flake，`retries=0` 下就是硬红。
+ *
+ * 定位一律走 `data-testid`：改名后 `getByText('直方图')` 会同时命中勾选框与**面板标题**，
+ * 而 EP 把原生 input 收成 0×0，`getByRole('checkbox').click()` 又点不到（`e2e/analysis/
+ * subset-drilldown.spec.ts:212` 的既有结论）——只有根 label 可点，且它带 testid。
  */
 const CHART_TOGGLE_LABELS = {
-  hist: '显示直方图',
-  serial: '显示序列分布',
-  qq: '显示QQ图',
-  box: '显示箱线图',
-  site3d: '显示3D柱状图',
+  hist: '直方图',
+  serial: '序列分布',
+  qq: 'QQ图',
+  box: '箱线图',
+  site3d: '3D柱状图',
 } as const
 
 export type ChartToggleKey = keyof typeof CHART_TOGGLE_LABELS
 
-function chartToggle(page: Page, key: ChartToggleKey): Locator {
-  return page
-    .locator('.single-param-tab .chart-toggles .el-checkbox')
-    .filter({ hasText: CHART_TOGGLE_LABELS[key] })
-    .first()
+/** 勾选框根 label（属性透传落在 ElCheckbox 的单根节点上）。 */
+export function chartToggle(page: Page, key: ChartToggleKey): Locator {
+  return page.locator(`.single-param-tab [data-testid="chart-toggle-${key}"]`)
 }
 
+/**
+ * 勾选态从 role=checkbox 的 input 读：它顺带证明**可访问名就是图名**
+ * （图标位 aria-hidden，名字只可能来自文本节点）。点击仍走 `chartToggle` 的 label。
+ */
 function isChartToggled(page: Page, key: ChartToggleKey): Promise<boolean> {
-  return chartToggle(page, key).evaluate((el) => el.classList.contains('is-checked'))
+  return page
+    .locator('.single-param-tab')
+    .getByRole('checkbox', { name: CHART_TOGGLE_LABELS[key], exact: true })
+    .isChecked()
 }
 
 /**
@@ -452,7 +461,7 @@ export async function enableChartAndWait(
 }
 
 /**
- * 打开「显示序列分布」并返回**这一次**的 serial_distribution 响应与 canvas。
+ * 打开「序列分布」并返回**这一次**的 serial_distribution 响应与 canvas。
  * 走 `enableChartAndWait` 而不是直接点（见上面那段注释）——2026-10-13 实测
  * `serial-overlap.spec.ts` 「按 Site 拆分」在文件内排第 4 时必红 40.4s、
  * 单独作为第 1 条跑则 12.2s 绿。收尾状态与旧实现一致（开着），不给后面留新携带。

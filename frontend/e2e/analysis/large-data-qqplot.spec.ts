@@ -17,7 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { gotoApp } from '../helpers/nav'
 import { uploadFile, expectUploadSuccess } from '../helpers/upload'
-import { selectAnalysisFile, selectParam } from '../helpers/params'
+import { selectAnalysisFile, selectParam, chartToggle } from '../helpers/params'
 import { waitLoadingGone } from '../helpers/charts'
 import { cleanupQuiet } from '../helpers/cleanup'
 
@@ -79,7 +79,7 @@ test.describe('大数据文件 QQ 图：不栈溢出 + 正常渲染（回归）'
     await expect(page.getByRole('tab', { name: /单文件分析/ })).toBeVisible({ timeout: 20_000 })
     await waitLoadingGone(page.locator(SINGLE))
 
-    await page.getByText('显示QQ图').click()
+    await chartToggle(page, 'qq').click()
 
     const respPromise = page.waitForResponse(
       (r) =>

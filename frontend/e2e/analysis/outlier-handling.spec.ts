@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { gotoApp } from '../helpers/nav'
-import { selectAnalysisFile, selectParam, listParams, filterControl, pickOutlierMode, ensureChartToggles } from '../helpers/params'
+import { selectAnalysisFile, selectParam, listParams, filterControl, pickOutlierMode, ensureChartToggles, chartToggle } from '../helpers/params'
 import { waitLoadingGone } from '../helpers/charts'
 import { RECOMMENDED } from '../fixtures/test-data'
 
@@ -400,7 +400,7 @@ test.describe('@p1 异常值处理', { tag: ['@p1', '@analysis'] }, () => {
       (r) => r.url().includes('/analysis/qqplot/') && r.request().method() === 'POST' && r.status() < 500,
       { timeout: 25_000 },
     )
-    await page.getByText('显示QQ图').click()
+    await chartToggle(page, 'qq').click()
     const body = await (await qqResp).json()
     const info = body.outlier_info
     expect(info?.has_outliers, 'qqplot 响应应携带 has_outliers').toBe(true)

@@ -169,7 +169,7 @@ test.describe('@p1 图表配置数据筛选开关', { tag: ['@p1', '@analysis'] 
     await expect(page.getByRole('tab', { name: /单文件分析/ })).toBeVisible({ timeout: 20_000 })
     await waitLoadingGone(page.locator(SINGLE))
 
-    // 勾选「显示序列分布」（序列图现叠加显示在直方图下方，非互斥模式）
+    // 勾选「序列分布」（序列图现叠加显示在直方图下方，非互斥模式）
     // 收敛而不是翻动：这个开关账号级持久，盲点可能把它关掉（2026-10-13 全量实测）
     await ensureChartToggles(page, { serial: true })
     await waitLoadingGone(page.locator(SINGLE))

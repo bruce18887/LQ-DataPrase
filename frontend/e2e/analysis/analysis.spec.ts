@@ -185,7 +185,7 @@ test.describe('@p1 默认配置', { tag: ['@p1', '@analysis'] }, () => {
 
 test.describe('@p1 各分析 Tab 可达', { tag: ['@p1', '@analysis'] }, () => {
   // 注意：UI 已改版——箱线图不再是独立 tab，而是「单文件分析」tab 内的
-  // 复选框（显示箱线图），2026-08-26 从 TABS 移除（此前该用例稳定失败）
+  // 复选框（箱线图），2026-08-26 从 TABS 移除（此前该用例稳定失败）
   const TABS = ['晶圆图', '多文件分析', '相关性对比']
 
   for (const name of TABS) {

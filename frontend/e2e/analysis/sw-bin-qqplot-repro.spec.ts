@@ -9,7 +9,7 @@
  */
 import { test, expect } from '@playwright/test'
 import { gotoApp } from '../helpers/nav'
-import { selectAnalysisFile, selectParam } from '../helpers/params'
+import { selectAnalysisFile, selectParam, chartToggle } from '../helpers/params'
 import { SEEDED_FILES } from '../fixtures/test-data'
 
 test.describe('@regression QQ plot for SW_Bin', () => {
@@ -37,7 +37,7 @@ test.describe('@regression QQ plot for SW_Bin', () => {
     await page.waitForTimeout(1500)
 
     // 2) Enable QQ plot
-    await page.getByText('显示QQ图').click()
+    await chartToggle(page, 'qq').click()
     await page.waitForTimeout(2500)
 
     console.log('========== Page errors ==========')

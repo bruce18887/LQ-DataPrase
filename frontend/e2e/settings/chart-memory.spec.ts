@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
 import { gotoApp } from '../helpers/nav'
-import { selectAnalysisFile } from '../helpers/params'
+import { selectAnalysisFile, chartToggle } from '../helpers/params'
 import { expectChartRendered, waitLoadingGone } from '../helpers/charts'
 import { SAMPLE_DATA_DIR, USER_STATE } from '../fixtures/test-data'
 
@@ -100,11 +100,11 @@ async function deleteSeedFile(page: Page, id: number) {
 }
 
 function serialToggle(page: Page) {
-  return page.locator(`${SINGLE} .chart-toggles .el-checkbox`).filter({ hasText: '显示序列分布' })
+  return chartToggle(page, 'serial')
 }
 
 function histToggle(page: Page) {
-  return page.locator(`${SINGLE} .chart-toggles .el-checkbox`).filter({ hasText: '显示直方图' })
+  return chartToggle(page, 'hist')
 }
 
 /** dock 第 index 行的渲染高度。行不保证是 hist 那一行，所以按序号取、不叫 histRowHeight */
