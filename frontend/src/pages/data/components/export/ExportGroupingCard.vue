@@ -85,9 +85,12 @@
            `AccountDialog` 的「更换头像 / 移除头像」同一形态。文案仍在正文里，可访问名
            由它承担（`getByRole(name:'添加分类')` 与改造前的 aria-label 同串），所以这里
            **不写 aria-label**：两份同值就是两处会漂的名字来源。同屏的「+ 条件」是行内可逆
-           动作，保持 `text circle` 四要素，两颗不是同一档。 -->
+           动作，保持 `text circle` 四要素，两颗不是同一档。
+           follow-up（评审 ¶Fix 4）：补 `type="primary"`——`AccountDialog` 那颗是
+           `text type="primary"`，只抄「图标 + 文字」会让这张卡的主入口落在默认色上，
+           读着像次级动作。行内三颗仍是默认色，主次靠色档分开。 -->
       <el-button
-        text size="small" data-testid="export-group-add"
+        text type="primary" size="small" data-testid="export-group-add"
         @click="addGroup"
       ><el-icon><Plus /></el-icon> 添加分类</el-button>
 
