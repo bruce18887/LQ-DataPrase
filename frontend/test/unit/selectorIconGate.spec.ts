@@ -133,7 +133,13 @@ const SITES = [
   { file: EGC, tid: 'export-group-remove', icon: 'Delete', kind: 'el', handler: 'removeGroup(gi)' },
   { file: EGC, tid: 'export-group-remove-pattern', icon: 'Delete', kind: 'el', handler: 'removePattern(gi, pi)' },
   { file: EGC, tid: 'export-group-add-pattern', icon: 'Plus', kind: 'el', handler: 'addPattern(gi)' },
-  { file: EGC, tid: 'export-group-add', icon: 'Plus', kind: 'el', handler: 'addGroup' },
+  /**
+   * Task 12b（A2）：`+ 添加分类` 是这张卡的**主入口**（新建一个分类），
+   * 一颗 24px 圆钮太轻——退回「图标 + 文字」档（约束 4 的工具条 CTA），与
+   * `AccountDialog` 的「更改头像 / 移除头像」同一形态。同屏的 `+ 条件` 是行内
+   * 可逆动作，保持 `kind: 'el'`，两颗不是同一档。
+   */
+  { file: EGC, tid: 'export-group-add', icon: 'Plus', kind: 'text', handler: 'addGroup' },
   { file: FLT, tid: 'filelist-clear-filters', icon: 'Delete', kind: 'el', handler: 'clearFilters' },
   { file: SSP, tid: 'sftp-search-clear-finished', icon: 'Delete', kind: 'el', handler: 'store.clearFinished()' },
   { file: CTB, tid: 'combination-rename', icon: 'EditPen', kind: 'el', handler: "emit('rename')" },

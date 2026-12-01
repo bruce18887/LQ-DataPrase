@@ -80,12 +80,16 @@
         </el-tooltip>
       </div>
 
-      <el-tooltip content="添加分类" placement="top">
-        <el-button
-          text circle size="small" aria-label="添加分类" data-testid="export-group-add"
-          @click="addGroup"
-        ><el-icon><Plus /></el-icon></el-button>
-      </el-tooltip>
+      <!-- 2026-11-30 Task 12b（A2）：「添加分类」是这张卡的**主入口**（新建一个分类），
+           一颗 24px 圆钮太轻 —— 退回「图标 + 文字」档（约束 4 的工具条 CTA），与
+           `AccountDialog` 的「更换头像 / 移除头像」同一形态。文案仍在正文里，可访问名
+           由它承担（`getByRole(name:'添加分类')` 与改造前的 aria-label 同串），所以这里
+           **不写 aria-label**：两份同值就是两处会漂的名字来源。同屏的「+ 条件」是行内可逆
+           动作，保持 `text circle` 四要素，两颗不是同一档。 -->
+      <el-button
+        text size="small" data-testid="export-group-add"
+        @click="addGroup"
+      ><el-icon><Plus /></el-icon> 添加分类</el-button>
 
       <!-- 预览：每个已命名分类都出一行（0 命中也不例外），「其他」恒在最后。
            条件有效但 0 命中 → 正常计数行（用户据此发现规则没匹配上）；
