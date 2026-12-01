@@ -121,6 +121,67 @@ describe('按 SFC 区块选注释语法（Finding 1）', () => {
 })
 
 /**
+ * 数字字符引用先解码、再判字形（Task 12b）。
+ *
+ * **漏法**：`pages/analysis/AnalysisPage.vue:19/24/29/34` 的四个页签把图标写成
+ * `label="&#128202; 单文件分析"`。`&#128202;` 是**纯 ASCII 文本**，按码位匹配的
+ * `BAD_GLYPH` 一个字节都命中不到 —— 全站闸、六份本域闸、内核自测当时**全绿**，
+ * 而产品里渲染的是真的 📊。Vue 的模板解析器会把这些引用解成码位再去渲染
+ * （实测 `@vue/compiler-dom`：`&#128202;`、`&#x1F4CA;`、甚至连分号都不带的
+ * `&#128202` 都解），所以扫描器必须先做同一件事。
+ *
+ * **为什么探针必须成对**：只有「解出假字形要报」这一半，把解码器删掉照样绿不了；
+ * 但只有「良性实体不报」这一半，把解码器写成「凡 `&#` 就报」也绿——两条一起才钉住
+ * 「解的是码位，报的是字形」。lessons 2026-12-01 规则②：判据每加一条款都要有探针。
+ *
+ * 命名实体（`&amp;` / `&lt;` / `&times;`）**不解**：别名表固定且不含图标码位
+ * （`&times;` 是 `×` U+00D7，本就不在禁则里）。数字引用才是「任意码位」的入口。
+ */
+describe('数字字符引用（`&#N;` / `&#xN;`）先解码再判字形（Task 12b）', () => {
+  it('十进制引用解出的假字形必须被判到', () => {
+    // 真实漏法原文：`AnalysisPage.vue:19` 的 `label="&#128202; 单文件分析"`
+    expect(glyphLeaks('<template>\n  <span>&#128202; 单文件分析</span>\n</template>\n')).toBe(true)
+  })
+
+  it('十六进制引用解出的假字形必须被判到', () => {
+    expect(glyphLeaks('<template>\n  <span>&#x1F4CA; 单文件分析</span>\n</template>\n')).toBe(true)
+  })
+
+  it('不带分号的引用同样解（Vue 解析器就解 `&#128202`，别留同族第二个洞）', () => {
+    // 实测 `@vue/compiler-dom`：`&#128202`（无分号）渲染出来仍是 📊。
+    // 只认带分号的写法等于把漏法改成「少打一个分号就能穿过闸」。
+    expect(glyphLeaks('<template>\n  <span>&#128202 单文件分析</span>\n</template>\n')).toBe(true)
+    expect(glyphLeaks('<template>\n  <span>&#x1F4CA</span>\n</template>\n')).toBe(true)
+  })
+
+  it('零宽变体选择符（U+FE0F）藏在引用里也要判到', () => {
+    // 变体选择符本体在禁则里（`BAD_GLYPH_PROBES` 最后一支），引用写法不能成为旁路。
+    expect(glyphLeaks('<template>\n  <span>&#xFE0F;</span>\n</template>\n')).toBe(true)
+  })
+
+  it('良性实体不解出假字形：`&amp;` 与 `&#65;`（A）都不报', () => {
+    // 解码器不能写成「凡 `&#` 就报」——那会把 `&#39;`（`'` 的转义）一类正常转义判红。
+    expect(glyphLeaks('<template>\n  <span>A &amp; B &#65; C</span>\n</template>\n')).toBe(false)
+    expect(glyphLeaks('const ESC = { "\'": "&#39;" }\n')).toBe(false)
+  })
+
+  it('注释里的引用随注释一起剥掉（模板与脚本各一条语法）', () => {
+    expect(
+      glyphLeaks('<template>\n  <!-- &#128202; 说明 -->\n  <b />\n</template>\n'),
+    ).toBe(false)
+    expect(
+      glyphLeaks('<template>\n  <b />\n</template>\n<script setup>\n// &#128202; 注释里的旧图标\nconst a = 1\n</script>\n'),
+    ).toBe(false)
+  })
+
+  it('控制字符引用不解：行数不变，报违规的行号仍真实', () => {
+    // `&#10;` 解出来是换行：解了就把「输出与源码逐行对齐」这条性质破掉（报违规会指错行）。
+    const src = '<template>\n  <b>&#10;x</b>\n</template>\n'
+    expect(uiCodeOf(src).split('\n').length).toBe(src.split('\n').length)
+  })
+})
+
+/**
  * `sfcRegionKinds` 单独成组：全站闸（`noEmojiGate.spec.ts`）吃它断言「每个 `.vue` 都产出了
  * template 区」。下面两支一起说明这条断言为什么必须有——缩进的根 `<template>` 不是
  * 「少扫一块」，而是整份文件退回脚本注释语法，`//` 同行的字形静默漏网（fail-open）。

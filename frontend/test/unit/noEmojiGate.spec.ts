@@ -127,6 +127,22 @@ describe('自证：扫描器抓得住该抓的，也不冤枉该放过的', () =
       '<template>\n  <el-button text aria-label="关闭"><el-icon><X /></el-icon> 关闭</el-button>\n</template>\n'
     expect(ariaHits(withText)).toEqual([])
   })
+
+  /**
+   * 全站 walk 这一侧的承重（Task 12b）：扫描面吃的是**字符串**，而 `it.each(FILES)` 只喂
+   * 真实文件——真实文件里已经没有引用了，那条 `it.each` 无法证明「引用会被看见」。
+   * 这里注入的是**内存字符串**（不落真实文件），走的是与 `it.each` 完全同一个 `glyphHits`。
+   *
+   * 漏法原文：`AnalysisPage.vue:19` 的 `label="&#128202; 单文件分析"`。它是纯 ASCII，
+   * `BAD_GLYPH` 按码位匹配永远碰不到 —— 修复前这条断言在 208 条全绿里是**红不起来的**。
+   */
+  it('模板正文里的数字字符引用（`&#128202;`）算违规：全站闸看得见实体写法', () => {
+    const dirty = '<template>\n  <label>&#128202; 单文件分析</label>\n</template>\n'
+    const hits = glyphHits(dirty)
+    expect(hits, '实体编码的 📊 没被报出来——全站闸对 `&#N;` 又瞎了').toHaveLength(1)
+    // 报的行号要指到真实那一行（解码不增删换行，行号才可信）
+    expect(hits[0]).toContain('line 2')
+  })
 })
 
 // ────────────────────────────────────────────────────────────────────────────

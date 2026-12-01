@@ -111,6 +111,38 @@ function stripBetween(text) {
 }
 
 /**
+ * HTML **数字**字符引用 → 它渲染出来的那个码位（`&#128202;` / `&#x1F4CA;` → 📊）。
+ *
+ * **为什么必须有这一步**（Task 12b 的漏法）：`pages/analysis/AnalysisPage.vue:19–34`
+ * 的四个页签把图标写成 `label="&#128202; 单文件分析"`。`&#128202;` 是**纯 ASCII 文本**，
+ * 按码位匹配的 `BAD_GLYPH` 一个字节都碰不到它 —— 全站闸 208 条当时全绿，产品里渲染的
+ * 却是真的 📊。Vue 模板解析器会把这些引用解成码位再渲染（实测 `@vue/compiler-dom`：
+ * `&#128202;`、`&#x1F4CA;`、连**不带分号**的 `&#128202` 都解），扫描器要先做同一件事。
+ *
+ * **为什么分号可选**：只认带分号的写法，等于把漏法降级成「少打一个分号就能穿过闸」。
+ * 尾随的十六进制/十进制数字一律并进引用（`&#128202abc` 的 `abc` 不是数字，自然终止，
+ * 与 Vue 实测一致）。
+ *
+ * **刻意不解的两类**：
+ * - **控制字符**（`&#10;` 换行、`&#9;` 制表）：解了会改行数，`uiCodeOf` 的「输出与源码
+ *   逐行对齐」当场失效（报违规会指错行）；它们本来也不是字形。
+ * - **命名实体**（`&amp;` / `&lt;` / `&times;`）：别名表固定、不含图标码位
+ *   （`&times;` 是 `×` U+00D7，本就不在禁则里），解它们只会引入 `&amp;#128202;`
+ *   这种「转义过的引用」被二次解码的错读。
+ *
+ * 越界码位（> U+10FFFF）与代理区（D800–DFFF）原样返回：它们解不出字形，
+ * 改写成替换字符反而让「输出的正文」与源码失真。
+ */
+const NUMERIC_CHAR_REF = /&#(?:[xX]([0-9a-fA-F]+)|(\d+));?/g
+const decodeCharRefs = (text) =>
+  text.replace(NUMERIC_CHAR_REF, (match, hex, dec) => {
+    const cp = hex ? parseInt(hex, 16) : Number(dec)
+    if (!Number.isFinite(cp) || cp < 0x20 || cp > 0x10ffff) return match
+    if (cp >= 0xd800 && cp <= 0xdfff) return match
+    return String.fromCodePoint(cp)
+  })
+
+/**
  * 只留「可能是 UI 出口」的正文：**按 SFC 区块分别选注释语法**——
  * template 区只剥 `<!-- … -->`，script 区剥 `//` 与 `/* … *\/`，`<style>` 区整块抹平，
  * 区块之外的文本两条语法都剥（`stripBetween`，整份非 SFC 文件也走这条）。
@@ -140,7 +172,12 @@ export function uiCodeOf(text) {
     cursor = region.end
   }
   parts.push(stripBetween(text.slice(cursor)))
-  return parts.join('')
+  // **解码放在剥注释之后**（而不是之前）：剥的是源码里的 `<!-- -->` / `//` 原文，
+  // 引用写在真注释里就随注释一起消失（与「注释不是 UI 出口」同口径）；
+  // 反过来先解再剥，`&#60;!-- … --&#62;` 这种「用引用写出注释符」的正文会被当成
+  // 注释整段剥掉——浏览器渲染的是可见的 `<!-- … -->` 字面量，那是真的漏。
+  // 也正因如此，`files 无实体时输出逐字节不变`：解码器不改任何非引用字符。
+  return decodeCharRefs(parts.join(''))
 }
 
 /** walk 默认跳过的目录：依赖与产物，不是源码适用面。 */
