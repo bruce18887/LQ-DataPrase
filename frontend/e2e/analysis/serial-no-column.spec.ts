@@ -446,7 +446,10 @@ test.describe('序列分布：无序列号列错误提示 + Site12358 修复验�
       .toBeGreaterThanOrEqual(0)
     if (idxBefore >= paramNames.length - 1) test.skip(true, '当前参数已是末项，无法验「前进一格」')
 
-    await page.locator('.param-selector button').filter({ hasText: '下一个' }).first().click()
+    // 2026-11-30 图标化 Task 7：`下一个 ▶` 的正文收成 ArrowRight 字形，按 hasText 取不到任何东西，
+    // 改按 testid 取（同批 selectorIconGate 钉着这颗的形状）；`.first()` 随之去掉 ——
+    // 单文件 tab 只挂一个 `.param-selector`，原本的 .first() 是为了躲多 tab 常驻 DOM。
+    await page.locator(`${SINGLE} .param-selector`).getByTestId('param-action-next').click()
     await expect(wrapper).toBeVisible({ timeout: 15_000 })
     await waitLoadingGone(page.locator(SINGLE))
     const after = await page.locator(`${SINGLE} .param-selector .el-select__placeholder`).innerText()

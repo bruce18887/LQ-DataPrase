@@ -90,16 +90,20 @@
     </div>
 
     <div class="fc-actions">
-      <el-button type="primary" :loading="loading" @click="emit('analyze')">分析</el-button>
-      <el-button :loading="exporting" :disabled="!file1 || !file2" @click="emit('export')">
-        导出Excel
-      </el-button>
+      <!-- 2026-11-30 Task 7：工具条 CTA 加图标、**不删文字**（计划约束 4）——
+           e2e/data/file-correlation.spec.ts 按 `getByRole('button', { name: '分析' })` 取值，
+           可访问名继续来自正文。DataAnalysis 与点亮出的「分析」语义同源；导出走 Download。 -->
+      <el-button type="primary" :loading="loading" data-testid="correlation-action-analyze"
+                 @click="emit('analyze')"><el-icon><DataAnalysis /></el-icon> 分析</el-button>
+      <el-button :loading="exporting" :disabled="!file1 || !file2" data-testid="correlation-action-export"
+                 @click="emit('export')"><el-icon><Download /></el-icon> 导出Excel</el-button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { DataAnalysis, Download } from '@element-plus/icons-vue'
 import FileSelect from '../../../../components/common/FileSelect.vue'
 import SerialSelector from './SerialSelector.vue'
 import type { DiffRule } from '../../../../types'

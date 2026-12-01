@@ -29,10 +29,30 @@
             <el-input :model-value="group.name" size="small" placeholder="分类名，如 LKG"
                       aria-label="分类名" @update:model-value="updateGroup(gi, { name: $event })" />
           </span>
-          <el-button size="small" link :disabled="gi === 0" @click="moveGroup(gi, -1)">上移</el-button>
-          <el-button size="small" link :disabled="gi === modelValue.groups.length - 1"
-                     @click="moveGroup(gi, 1)">下移</el-button>
-          <el-button size="small" link @click="removeGroup(gi)">删除分类</el-button>
+          <!-- 2026-11-30 UI 图标化 Task 7：行内可逆动作（排序/删除）收成
+               `text circle size="small"` 四要素按钮，文案进 aria-label + tooltip。
+               上移/下移只能 ArrowUpBold/ArrowDownBold —— 数据表表头排序已占 SortUp/SortDown，
+               同屏两套「上移」语义会互读（计划约束 5）。
+               两个排序钮带 `:disabled`（首/末项），所以套 <ActionTip>：禁用的 el-button 不派发
+               鼠标事件、EP tooltip 不弹，承接层是禁用态唯一还能解释「为什么点不了」的通道。 -->
+          <ActionTip label="上移" :disabled="gi === 0">
+            <el-button
+              text circle size="small" aria-label="上移" data-testid="export-group-move-up"
+              :disabled="gi === 0" @click="moveGroup(gi, -1)"
+            ><el-icon><ArrowUpBold /></el-icon></el-button>
+          </ActionTip>
+          <ActionTip label="下移" :disabled="gi === modelValue.groups.length - 1">
+            <el-button
+              text circle size="small" aria-label="下移" data-testid="export-group-move-down"
+              :disabled="gi === modelValue.groups.length - 1" @click="moveGroup(gi, 1)"
+            ><el-icon><ArrowDownBold /></el-icon></el-button>
+          </ActionTip>
+          <el-tooltip content="删除分类" placement="top">
+            <el-button
+              text circle size="small" aria-label="删除分类" data-testid="export-group-remove"
+              @click="removeGroup(gi)"
+            ><el-icon><Delete /></el-icon></el-button>
+          </el-tooltip>
         </div>
         <div v-for="(pattern, pi) in group.patterns" :key="pi" class="pattern-row">
           <el-select :model-value="pattern.type" size="small" aria-label="条件类型" class="pattern-type"
@@ -45,12 +65,27 @@
             <el-input :model-value="pattern.text" size="small" placeholder="匹配文本"
                       aria-label="匹配文本" @update:model-value="updatePattern(gi, pi, { text: $event })" />
           </span>
-          <el-button size="small" link @click="removePattern(gi, pi)">删除条件</el-button>
+          <el-tooltip content="删除条件" placement="top">
+            <el-button
+              text circle size="small" aria-label="删除条件" data-testid="export-group-remove-pattern"
+              @click="removePattern(gi, pi)"
+            ><el-icon><Delete /></el-icon></el-button>
+          </el-tooltip>
         </div>
-        <el-button size="small" link data-testid="export-group-add-pattern" @click="addPattern(gi)">+ 条件</el-button>
+        <el-tooltip content="添加条件" placement="top">
+          <el-button
+            text circle size="small" aria-label="添加条件" data-testid="export-group-add-pattern"
+            @click="addPattern(gi)"
+          ><el-icon><Plus /></el-icon></el-button>
+        </el-tooltip>
       </div>
 
-      <el-button size="small" data-testid="export-group-add" @click="addGroup">+ 添加分类</el-button>
+      <el-tooltip content="添加分类" placement="top">
+        <el-button
+          text circle size="small" aria-label="添加分类" data-testid="export-group-add"
+          @click="addGroup"
+        ><el-icon><Plus /></el-icon></el-button>
+      </el-tooltip>
 
       <!-- 预览：每个已命名分类都出一行（0 命中也不例外），「其他」恒在最后。
            条件有效但 0 命中 → 正常计数行（用户据此发现规则没匹配上）；
@@ -84,6 +119,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ArrowDownBold, ArrowUpBold, Delete, Plus } from '@element-plus/icons-vue'
+import ActionTip from '../../../../components/common/ActionTip.vue'
 
 import {
   DEFAULT_MAX_ITEMS, MAX_ITEMS_OPTIONS, newGroupId, previewGroups,
@@ -163,6 +200,9 @@ const instanceCount = computed(() => preview.value.rows.reduce((sum, row) => sum
 .bw-label { font-size: var(--p-fs-dense); color: var(--text-2); }
 .group-row { border: 1px dashed var(--border); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .group-head, .pattern-row { display: flex; align-items: center; gap: 6px; }
+/* 承接层之间：ActionTip 的 :where() 全局规则会给「承接层 + 承接层」补 12px，
+   但 .group-head 自己用 gap: 6px 定距（Task 6 对 .col-actions / .seri-actions 同因）。 */
+.group-head :deep(.action-tip + .action-tip) { margin-left: 0; }
 .group-name { display: block; width: 180px; }
 .pattern-type { width: 90px; }
 .pattern-text { display: block; width: 220px; }

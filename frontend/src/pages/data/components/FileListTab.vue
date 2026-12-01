@@ -48,7 +48,14 @@
     <div v-if="hasActiveFilters" class="active-filters">
       <span class="filter-hint">
         已启用 {{ activeFilterCount }} 项表头筛选
-        <el-button size="small" text type="primary" @click="clearFilters">清除全部</el-button>
+        <!-- 图标化（2026-11-30 Task 7）：清除类统一 Delete，文案进 aria-label + tooltip；
+             同一族在 ExportGroupingCard / SftpSearchPage 同批改，留一处文字就长出两种按钮。 -->
+        <el-tooltip content="清除全部" placement="top">
+          <el-button
+            text circle size="small" aria-label="清除全部" data-testid="filelist-clear-filters"
+            @click="clearFilters"
+          ><el-icon><Delete /></el-icon></el-button>
+        </el-tooltip>
       </span>
     </div>
 
@@ -86,6 +93,7 @@
 <script setup lang="ts">
 import { ref, computed, reactive, watch, onActivated } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete } from '@element-plus/icons-vue'
 import { datafilesApi, type FileUsage } from '../../../api/datafiles'
 import { useFilesStore } from '../../../stores/files'
 import { useCoalescedCall } from '../../../composables/useCoalescedCall'
