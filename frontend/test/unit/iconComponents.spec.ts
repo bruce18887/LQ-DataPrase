@@ -124,7 +124,7 @@ describe('src/components/icons/ 自制图标（EP 无对等语义位）', () => 
 
   /**
    * `⤢`/`⤡` 这对字形是 2026-09-06 定稿的「字形不动」：一支对角杆 + 两个直角折头，
-   * 展开态朝右上 + 左下（U+2922），收拢态是它的镜像、朝左上 + 右下（U+2923）。
+   * 展开态朝右上 + 左下（U+2922 `⤢`），收拢态是它的镜像、朝左上 + 右下（U+2921 `⤡`）。
    *
    * 这里钉**几何方向**而不是钉 `d="…"` 字面量：字面量会把「调一下端点」变成假红，
    * 而方向反了（两支互换、或重画成四向箭头）是真正会误导用户的那种错——
@@ -153,6 +153,51 @@ describe('src/components/icons/ 自制图标（EP 无对等语义位）', () => 
     const [cx1, cy1, cx2, cy2] = shaft('CollapseGlyph.vue')
     expect(cx1, 'CollapseGlyph 的杆应从左侧起笔').toBeLessThan(cx2)
     expect(cy1, 'CollapseGlyph 是镜像：杆应从上方起笔（右下向）').toBeLessThan(cy2)
+
+    // 只钉杆的方向抓不住「箭朝哪边」：把两个折头改成反向开口（箭尖朝杆中点）时，
+    // 杆一个字都不用动，那支图标却从「最大化」翻成了「还原」的意思，上面的断言全绿。
+    // 所以还要钉折头本身：① 折头的拐点必须落在杆端（箭尖长在杆上，不是飘在旁边）；
+    // ② 拐点是整条折头离杆中点**最远**的那一点（箭尖在外、开口朝内 = 向外指）。
+    const headPoints = (svg: string): [number, number][][] =>
+      Array.from(svg.matchAll(/<polyline\s+points="([^"]+)"/g)).map((m) => {
+        const n = m[1].match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? []
+        expect(n.length, '折头应是三个坐标点（x y ×3）').toBe(6)
+        return [
+          [n[0], n[1]],
+          [n[2], n[3]],
+          [n[4], n[5]],
+        ] as [number, number][]
+      })
+    const dist = (a: [number, number], b: [number, number]) =>
+      Math.hypot(a[0] - b[0], a[1] - b[1])
+    for (const file of ['ExpandGlyph.vue', 'CollapseGlyph.vue']) {
+      const [sx1, sy1, sx2, sy2] = shaft(file)
+      const ends: [number, number][] = [
+        [sx1, sy1],
+        [sx2, sy2],
+      ]
+      const mid: [number, number] = [(sx1 + sx2) / 2, (sy1 + sy2) / 2]
+      const hs = headPoints(read(ICON_DIR + file))
+      expect(hs.length, `${file} 的折头应成对`).toBe(2)
+      const onEnds = new Set<number>()
+      for (const [p0, corner, p2] of hs) {
+        const at = ends.findIndex((e) => dist(e, corner) <= 0.75)
+        expect(
+          at,
+          `${file} 有折头的拐点 (${corner}) 不在杆端 ${JSON.stringify(ends)} 上——` +
+            '箭尖脱离了杆，或整体换了走向',
+        ).not.toBe(-1)
+        onEnds.add(at)
+        for (const barb of [p0, p2]) {
+          expect(
+            dist(corner, mid),
+            `${file} 的折头是反向开口（箭尖不比两翼更靠外）：` +
+              '语义从「展开到四角」翻成了「向中心收拢」',
+          ).toBeGreaterThan(dist(barb, mid))
+        }
+      }
+      expect([...onEnds].sort(), `${file} 两端都应长出箭尖`).toEqual([0, 1])
+    }
   })
 })
 
@@ -279,7 +324,7 @@ describe('向后兼容与不越界', () => {
   })
 
   /**
-   * Task 9：`⤢`/`⤡` 是 2026-09-06 定稿的「字形不动」，但 `⤢`(U+2922)/`⤡`(U+2923)
+   * Task 9：`⤢`/`⤡` 是 2026-09-06 定稿的「字形不动」，但 `⤢`(U+2922)/`⤡`(U+2921)
    * 不在 `e2e/global/fonts.spec.ts:24` 声明的字体栈里（没有 Segoe UI Symbol），
    * 今天能显示全靠字体回退——换台机器就是豆腐块。所以只换载体（文本 → 同形 SVG），
    * 不换形状、不换可访问名。
