@@ -38,7 +38,7 @@
     ```bash
     cd frontend && npx vitest run && npm run lint:e2e && npm run build
     ```
-    再跑本 task 点名的 e2e 文件：`node scripts/e2e_pool.mjs --slots=2 -- <spec 路径...>`（**一条 bash 只跑一个 playwright 档位**，testing-gates §1；跑前 `netstat -ano | grep LISTENING` 确认端口空闲；判绿取日志末行 `RESULT:`，不取 `$?`）。
+    再跑本 task 点名的 e2e 文件：`node scripts/e2e_pool.mjs --slots=2 -- <spec 路径...>`（**一条 bash 只跑一个 playwright 档位**，testing-gates §1；跑前 `netstat -ano | grep LISTENING` 确认端口空闲；    **判绿取的结论行随命令不同**（Task 6 实测纠正）：`npm run test:e2e:affected` 与夜跑打的是末行 **`RESULT:`**；**直连 `node scripts/e2e_pool.mjs` 打的是 `[pool] 结论 <verdict>`**（如 `MEASURED`），它不打印 `RESULT:`。两者的 `$?` 都不可信。
     ⚠ **spec 路径必须写成裸 `e2e/<模块>/<文件>.spec.ts`，不是 `frontend/e2e/...`**（Task 1 实测：`e2e_pool.mjs:58` 的 `bare()` 只剥 `^e2e/`，带 `frontend/` 前缀会让 `--list` 数出 0 计划、fail-closed 拒起跑）。命令从仓库根跑。
     ⚠ **而且必须是逐个摊开的 spec 文件路径，不能给目录**（Task 2 实测，2026-12-01）：`node scripts/e2e_pool.mjs --slots=2 -- e2e/settings` 里 `bare()` 把 `e2e/settings` 剥成 `settings`，`listPlan` 按 `sp.file` 精确集合对账数不出任何计划 → 同样 fail-closed。摊目录的 `expandPoolFiles()` 住在 `scripts/affected-rules.mjs:483`，**只有 `e2e_affected.mjs:109` 用它**，池自己不摊。要跑整个模块档就二选一：把该模块的 spec 文件逐条列出，或者用 `npm run test:e2e:affected`。
     端口撞车时换 `E2E_PORT`/`E2E_FRONTEND_PORT`，**别杀占端口的进程**——本机 22112 是无关的 ASUS 服务，不是残留 slot。
@@ -350,7 +350,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 
 ---
 
-### Task 7: 卡片编辑 / 排序 / 跳转类小按钮
+- [ ] **Step 0:** Task 6 新加了共享承接层 `frontend/src/components/common/ActionTip.vue`（禁用态 `el-button` 不派发鼠标事件，EP tooltip 不弹，故用 `span`+`:title` 兜底）。**锚点 `frontend/src/pages/data/components/FileRowActions.vue:19-35` 至今还是手写的 `span.action-hover`，全站并存两种同义写法** —— 本 task 顺手把它迁到 `ActionTip`（写域扩到这一处），并目视确认 `matrix`/`export` 两页套层后的按钮间距没塌（Task 6 只用 `:where()` + 两条 `:deep` 按原口径接回，无截图证据）。
 
 **Files:**
 - Modify: `frontend/src/pages/data/components/export/ExportGroupingCard.vue:32,33,35,48,50,53`
