@@ -3188,5 +3188,9 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 
 ## 收口时的门禁结果
 
-（全量池与后端套件结果见本条目末尾回填）
+- **后端全套**：`manage.py test test.backend apps.<各含 __init__.py 的 app>` → `Ran 3565 tests in 854.036s · OK (skipped=17)`，exit 0。
+- **前端单元**：`npx vitest run` → `133 files / 2203 passed`；`lineLimit.spec.ts` 15 passed；`lint:e2e` 干净；`npm run build` 通过。
+- **全量 e2e 池**（`node scripts/e2e_pool.mjs --slots=4`，权重取自父检出 `tasks/e2e-nightly`）：`657 例 / 12.6min / 效率 2.38 / skipped 21`，**复跑判级：真红 0 · 负载抖动 4 · 悬而未决 0**。抖动 4 例经独占复跑转绿（含既有的 `exports/grouped-export`、`settings/settings` 两处老抖动文件）。
+- **未解释项 1 条**：`analysis/jump-to-view-data.spec.ts::序列图矩形选区 → 查看数据（序列号已知，不发请求）` 是白名单外的 skip，需登记进 `frontend/e2e/helpers/expected-skips.json`。已核**非本批引入**（本分支从未改动该 spec 及其页面控件）。
+- 说明：首轮全量池曾报 `unexpected 5`，那一轮与后端全套并跑、且同时段有 spec 改写，产物已被后续单 spec 轮覆盖而无法归因；按「重跑才是结论」在安静树上重跑，以上为重跑结果。
 
