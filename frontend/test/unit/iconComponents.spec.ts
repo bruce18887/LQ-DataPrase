@@ -37,7 +37,26 @@ const read = (rel: string) => readSource(fileURLToPath(new URL(rel, import.meta.
  * 几何与布莱尔整段。
  */
 const ICON_DIR = '../../src/components/icons/'
-const ICON_FILES = ['Grip.vue', 'TierMark.vue', 'CpkGauge.vue', 'ExpandGlyph.vue', 'CollapseGlyph.vue']
+/**
+ * 清单即**落盘清单**：Task 9 的八支领域图标原先只是 `tasks/ui-icon-proposal.html` 里的
+ * 提案（不参与构建），本批才真正建文件并接线。新增一支图标而不进这张表，它就不受
+ * 五属性 / 无字面色 / 无 px 三条判据保护——「提案页看着对」不等于「组件合规」。
+ */
+const ICON_FILES = [
+  'Grip.vue',
+  'TierMark.vue',
+  'CpkGauge.vue',
+  'ExpandGlyph.vue',
+  'CollapseGlyph.vue',
+  'Wafer.vue',
+  'BoxPlot.vue',
+  'Scatter.vue',
+  'QQPlot.vue',
+  'SpcChart.vue',
+  'Site3D.vue',
+  'Gage.vue',
+  'Preset.vue',
+]
 
 describe('src/components/icons/ 自制图标（EP 无对等语义位）', () => {
   it.each(ICON_FILES)('%s 存在且遵守 24 栅格 stroke 规范', (file) => {

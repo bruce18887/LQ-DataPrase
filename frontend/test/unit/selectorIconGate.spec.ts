@@ -88,6 +88,9 @@ const ANLP = '../../src/pages/analysis/AnalysisPage.vue'
 const SPCP = '../../src/pages/spc/SpcPage.vue'
 const ALS = '../../src/pages/settings/components/AnalysisLayoutSettings.vue'
 
+/** Task 12a：SFTP 搜索条件的「存为预设」——自制 Preset（书签绶带），D 档文字必须留。 */
+const SC = '../../src/pages/sftp/components/SearchCriteria.vue'
+
 /** 四个 selector footer：同一族，缺一个就是半屏改造。 */
 const FOOTERS = [MATRIX, COLSEL, SERIAL, PARAM]
 
@@ -184,6 +187,35 @@ const SITES = [
   },
   { file: ALS, tid: 'chart-memory-reset', icon: 'RefreshLeft', kind: 'text', handler: 'onResetLayout' },
 ]
+
+/**
+ * Task 12a 的「存为预设」**不进上面的 SITES 循环**：它同屏前面有一颗自闭合的
+ * `<el-button … />`（预设删除），而 `buttonBlocks` 的正则要求有 `</el-button>` 收尾，
+ * 那颗自闭合标签会把下一个 `</el-button>` 当成自己的闭合——`siteOf` 在这个文件里
+ * 取不到 preset-save 这个 tid。改内核（让 `buttonBlocks` 认 `/>`）会同时动五份闸的
+ * 判据口径，不在本批写域内；这里改为按**整颗按钮**取块，判据内容与四要素那一档等价。
+ */
+describe('Task 12a：SFTP「存为预设」加自制书签图标（D 档文字与 handler 不动）', () => {
+  const buttonOf = () => {
+    const m = /<el-button\b[^>]*data-testid="sftp-search-preset-save"[^>]*>([\s\S]*?)<\/el-button>/.exec(
+      uiCodeOf(read(SC)),
+    )
+    expect(m, '「存为预设」那颗按钮不见了（或 data-testid 被改名）').toBeTruthy()
+    return { attrs: m![0].slice(0, m![0].indexOf('>')), body: m![1] }
+  }
+
+  it('图标位是带 aria-hidden 的 <el-icon> + <Preset />，文字「存为预设」仍在', () => {
+    const { body } = buttonOf()
+    expect(body, '图标没有 <el-icon> 尺寸宿主').toMatch(/<el-icon\b[^>]*aria-hidden="true"/)
+    expect(iconForm('Preset').test(body), '图标不是 <Preset />').toBe(true)
+    expect(visibleText(body), '这是 D 档按钮：文字不许删').toBe('存为预设')
+  })
+
+  it('@click 仍接原来的动作', () => {
+    const { attrs } = buttonOf()
+    expect(attrOf(attrs, 'click'), '存为预设的 @click 被改了').toBe('onSavePreset')
+  })
+})
 
 /** 本批被换成图标的纯文字 label（只用于「按钮正文里不许再出现」的反向判据） */
 const FAMILY_WORDS = ['全选', '清空', '反选', '全部展开', '全部折叠']
@@ -446,6 +478,16 @@ describe('图标按名具名 import（空判据的反面教材是 toContain("@el
       for (const icon of icons) expect(names!, `${rel} 没 import ${icon}`).toContain(icon)
     })
   }
+
+  /**
+   * 自制件不在 EP 包里，`epNamedImports` 看不见 `Preset`：只钉 `<Preset />` 形状的话，
+   * 「谁用谁 import」没有任何判据。这里钉相对 import 路径（本仓无 `@` 别名）。
+   */
+  it('SearchCriteria 的 Preset 走 icons/ 相对 import（EP 包外，具名判据看不见）', () => {
+    expect(uiCodeOf(read(SC)), 'SearchCriteria 没 import components/icons/Preset.vue').toContain(
+      'components/icons/Preset.vue',
+    )
+  })
 })
 
 describe('e2e 锚点形状：可访问名是本批与 T3 的契约', () => {

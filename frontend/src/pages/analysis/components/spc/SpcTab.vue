@@ -2,7 +2,7 @@
   <div class="spc-tab" data-testid="spc-tab">
     <div class="spc-toolbar dp-analysis-toolbar" data-testid="spc-toolbar">
       <div class="spc-toolbar__identity">
-        <span class="spc-toolbar__title">SPC 控制台</span>
+        <span class="spc-toolbar__title"><el-icon aria-hidden="true"><SpcChart /></el-icon> SPC 控制台</span>
         <el-tag type="warning" effect="plain" size="small" data-testid="spc-beta-badge">Beta</el-tag>
       </div>
       <SpcControls
@@ -129,6 +129,8 @@ import CapabilityTrendChart from './CapabilityTrendChart.vue'
 import ImrChart from './ImrChart.vue'
 import SpcDetailTable from './SpcDetailTable.vue'
 import SpcSummaryStrip from './SpcSummaryStrip.vue'
+// 自制：SPC 控制图语义（`DataLine` 已被侧栏占用）；本文件原先零图标位，这颗是新开
+import SpcChart from '../../../../components/icons/SpcChart.vue'
 import './spc.css'
 
 const props = defineProps<{ files: DataFile[] }>()

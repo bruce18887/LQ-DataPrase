@@ -1,7 +1,7 @@
 <!-- frontend/src/pages/analysis/components/distribution/BoxPlotStatsTable.vue -->
 <template>
   <el-card v-if="rows.length" shadow="hover" class="boxplot-stats-table" :body-style="{ padding: '8px' }">
-    <div class="table-header"><el-icon aria-hidden="true"><Histogram /></el-icon> 箱线图统计</div>
+    <div class="table-header"><el-icon aria-hidden="true"><BoxPlot /></el-icon> 箱线图统计</div>
     <el-table
       :data="rows"
       size="small"
@@ -23,7 +23,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Histogram } from '@element-plus/icons-vue'
+// 自制：箱线图语义（`Histogram` 与同屏「直方图」同形）
+import BoxPlot from '../../../../components/icons/BoxPlot.vue'
 
 interface BoxGroup {
   min: number | null; q1: number | null; median: number | null; q3: number | null; max: number | null

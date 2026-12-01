@@ -91,20 +91,23 @@ const SITE = '../../src/pages/analysis/components/SiteStatsTable.vue'
 const QQ = '../../src/pages/analysis/components/QQPlotStatsTable.vue'
 const BOX = '../../src/pages/analysis/components/distribution/BoxPlotStatsTable.vue'
 const DMGT = '../../src/pages/data/DataManagement.vue'
+const SPC = '../../src/pages/analysis/components/spc/SpcTab.vue'
+const WST = '../../src/pages/analysis/components/WaferStatTables.vue'
 const EXPORTS_SPEC = '../../e2e/exports/exports.spec.ts'
 
 /** 拼 RegExp 前转义字面量由内核的 `reEscape` 提供（闸不该赌调用方写的 label 里不含 `(`） */
 
 const TARGETS = [BATCH, TOOLBAR, FILETABLE, BANNER, DIRCARD, CORRS, ACTIONS, EMPTY, GAGE, BUYOFF,
-  CHARTCFG, EXPORTTAB, CONFIGPANEL, RANGE, SITE, QQ, BOX, DMGT] as const
+  CHARTCFG, EXPORTTAB, CONFIGPANEL, RANGE, SITE, QQ, BOX, DMGT, SPC, WST] as const
 
 /** 卡头/区块标题站点：块正文含 label ⇒ 块内必须有该图标（第 5 列是块标签名，默认 div） */
 const HEAD_SITES: ReadonlyArray<readonly [string, string, string, string, string?]> = [
   [BATCH, 'section-label', 'SFTP 下载目录（未导入）', 'Folder'],
   [BATCH, 'section-label', '已导入批次', 'Box'],
   [TOOLBAR, 'section-title', '文件列表', 'List', 'span'],
-  [CORRS, 'card-title-group', '文件相关性对比', 'Folder'],
-  [GAGE, 'tab-title-group', 'Gage Summary 生成', 'Histogram'],
+  // 自制领域图标（Task 12a）：散点比「文件夹」多画了「相关性」，箱线/QQ 各有自己的统计图语义。
+  [CORRS, 'card-title-group', '文件相关性对比', 'Scatter'],
+  [GAGE, 'tab-title-group', 'Gage Summary 生成', 'Gage'],
   [GAGE, 'card-title-group', 'Site 槽位分配', 'Connection'],
   [GAGE, 'card-title-group', '已分配摘要', 'List'],
   [BUYOFF, 'tab-title-group', 'Buyoff Form 生成', 'Memo'],
@@ -114,9 +117,9 @@ const HEAD_SITES: ReadonlyArray<readonly [string, string, string, string, string
   [EXPORTTAB, 'card-title-group', '批量导出参数分布图', 'Histogram'],
   [CONFIGPANEL, 'config-header', '图表显示', 'Setting'],
   [RANGE, 'table-header', '范围对比', 'Histogram'],
-  [SITE, 'table-header', 'Site统计', 'Position'],
-  [QQ, 'table-header', 'QQ图统计', 'TrendCharts'],
-  [BOX, 'table-header', '箱线图统计', 'Histogram'],
+  [SITE, 'table-header', 'Site统计', 'Site3D'],
+  [QQ, 'table-header', 'QQ图统计', 'QQPlot'],
+  [BOX, 'table-header', '箱线图统计', 'BoxPlot'],
 ]
 
 /** 纯图标位站点（块内没有正文，只有那颗图标）：块存在且块内是该图标 */
@@ -194,12 +197,16 @@ describe('卡头与区块标题：图标位与正文按站点配对（不是「�
     expect(blockByLabel(buyoff, 'card-title-group', '测试项分析')!.includes('Stamp')).toBe(false)
   })
 
-  it('Site 统计两支不撞车：analysis 的 Site统计 与 dashboard 的 Site 良率同为 Position', () => {
-    // Global Constraint 5：一个概念一个字形。实测修正推翻的「自制 Site3D」不得复活。
+  it('Site 统计两支不撞车：analysis 的 Site统计 → 自制 Site3D，dashboard 的 Site 良率仍 Position', () => {
+    // Global Constraint 5：一个概念一个字形。Task 12a 把「analysis 的 Site统计」扶正为
+    // 自制 `Site3D`（那张表就是 3D 站点柱阵的配套统计表）；dashboard 的「Site 良率」是
+    // 柱线组合图，仍走 `Position`（`SiteYieldAnalysis.vue:8` 的注释是那次实测修正的出处）。
     const code = uiCodeOf(read(SITE))
-    expect(epNamedImports(code), 'SiteStatsTable 缺 EP 具名 import').toContain('Position')
+    expect(iconForm('Site3D').test(code), 'Site统计 的卡头不是自制 <Site3D />').toBe(true)
+    expect(epNamedImports(code) ?? [], 'Site统计 又退回 EP 的 Position 了').not.toContain('Position')
     expect(iconForm('Iphone').test(code), 'Site统计 退回了 Iphone（原分析的错误映射）').toBe(false)
-    expect(iconForm('Site3D').test(code), 'Site统计 引用了未建立的自制 Site3D').toBe(false)
+    // 同屏两支不许同形：analysis 这张与 dashboard 那张必须不同字形
+    expect(iconForm('Site3D').test(code)).toBe(true)
   })
 })
 
@@ -295,18 +302,15 @@ describe('图标按名 import，不写空判据', () => {
     [FILETABLE]: ['Document'],
     [BANNER]: ['Document'],
     [DIRCARD]: ['Folder'],
-    [CORRS]: ['Folder'],
     [ACTIONS]: ['Histogram', 'Film'],
     [EMPTY]: ['Download'],
-    [GAGE]: ['Histogram', 'Connection', 'List', 'Download'],
+    // 卡头换成自制件之后，GageSummary 的 EP 依赖只剩这三支（Histogram 已退场）
+    [GAGE]: ['Connection', 'List', 'Download'],
     [BUYOFF]: ['Memo', 'Stamp', 'Histogram', 'Search', 'Download'],
     [CHARTCFG]: ['Setting'],
     [EXPORTTAB]: ['Histogram'],
     [CONFIGPANEL]: ['Setting'],
     [RANGE]: ['Histogram'],
-    [SITE]: ['Position'],
-    [QQ]: ['TrendCharts'],
-    [BOX]: ['Histogram'],
     [DMGT]: ['List', 'Box', 'Search', 'Download', 'Folder', 'Histogram', 'Memo'],
   }
   for (const [rel, icons] of Object.entries(REQUIRED)) {
@@ -316,6 +320,47 @@ describe('图标按名 import，不写空判据', () => {
       for (const icon of icons) expect(names!, `${rel} 没 import ${icon}`).toContain(icon)
     })
   }
+})
+
+/**
+ * 自制领域图标（Task 12a 建文件并接线）。它们是 EP 包外的名字，`epNamedImports` 看不见，
+ * 所以光钉 `<X />` 形状会漏掉「谁用谁 import」：一处写错的 import 会红在「组件未定义」，
+ * 而约定本身没有任何静态判据。这里逐站点钉**相对 import 路径**（本仓无 `@` 别名）。
+ */
+const SELF_MADE_SITES: ReadonlyArray<readonly [string, string]> = [
+  [CORRS, 'Scatter.vue'],
+  [GAGE, 'Gage.vue'],
+  [SITE, 'Site3D.vue'],
+  [QQ, 'QQPlot.vue'],
+  [BOX, 'BoxPlot.vue'],
+  [SPC, 'SpcChart.vue'],
+  [WST, 'Wafer.vue'],
+]
+
+describe('自制图标按相对路径 import（EP 包外的名字，具名 import 判据看不见）', () => {
+  for (const [rel, file] of SELF_MADE_SITES) {
+    it(`${rel.split('/').pop()} import 了 icons/${file}`, () => {
+      expect(uiCodeOf(read(rel)), `${rel} 没 import components/icons/${file}`).toContain(
+        `components/icons/${file}`,
+      )
+    })
+  }
+})
+
+/**
+ * `spc/SpcTab.vue` 原本**零图标位**（Task 9 的审计修正：早先记的 `:6` 是 `<el-tag>Beta</el-tag>`），
+ * 所以「SPC 控制台」这颗图标是**新开的一个图标位**，不是替换：文案必须逐字还在，
+ * 图标必须是带 aria-hidden 的 el-icon 宿主（装饰位不进可访问名）。
+ */
+describe('SpcTab 的「SPC 控制台」是新开图标位，不是替换', () => {
+  it('标题里有 el-icon + <SpcChart />，且「SPC 控制台」文案原样', () => {
+    const code = uiCodeOf(read(SPC))
+    expect(visibleText(code), 'SPC 控制台 文案被改写了').toContain('SPC 控制台')
+    expect(code, '标题图标不是带 aria-hidden 的 <el-icon>').toMatch(
+      /<span class="spc-toolbar__title">\s*<el-icon aria-hidden="true">/,
+    )
+    expect(iconForm('SpcChart').test(code), '标题图标不是 <SpcChart />').toBe(true)
+  })
 })
 
 /**

@@ -179,7 +179,8 @@ describe('DashboardPage 两个页签走 <template #label> + el-icon', () => {
  */
 const SECTIONS: [string, string, string][] = [
   [BYT, '阶段明细表', 'Histogram'],
-  [BYT, '各 Site 良率矩阵', 'Position'],
+  // 晶圆图语义：「各 Site 良率矩阵」的列就是晶圆上的 Site，自制 Wafer 替代 Position（定位）。
+  [BYT, '各 Site 良率矩阵', 'Wafer'],
   [BBS, 'Bin 分布', 'List'],
 ]
 
@@ -354,7 +355,7 @@ describe('脚本里的字形出口', () => {
 /** 每颗图标都必须从具名 import 走出来（`toContain('@element-plus/icons-vue')` 是空判据）。 */
 const IMPORTS: [string, string[]][] = [
   [DASH, ['Box', 'DataAnalysis', 'List']],
-  [BYT, ['Box', 'Document', 'Download', 'Histogram', 'List', 'Position', 'Search', 'TrendCharts']],
+  [BYT, ['Box', 'Document', 'Download', 'Histogram', 'List', 'Search', 'TrendCharts']],
   [TIO, ['MagicStick', 'WarningFilled']],
   [UPH, ['Lightning']],
   [EFOOT, ['Calendar', 'Download']],
@@ -362,6 +363,21 @@ const IMPORTS: [string, string[]][] = [
   [SYA, ['Position']],
   [BBS, ['Lightning', 'List']],
 ]
+
+/**
+ * 自制图标不是 EP 包里的名字，`epNamedImports` 看不见它们：只钉 `<Wafer />` 形状的话，
+ * 一处 `import { Wafer } from …` 的笔误会红在「未定义」，而「谁用谁 import」这条约定
+ * 没有任何判据。所以自制件单独钉**相对 import 路径**（本仓无 `@` 别名）。
+ */
+const OWN_ICON_IMPORTS: [string, string][] = [
+  [BYT, 'components/icons/Wafer.vue'],
+]
+
+describe('自制图标按相对路径 import（EP 包外的名字不在 epNamedImports 里）', () => {
+  it.each(OWN_ICON_IMPORTS)('%s import 了 %s', (rel, path) => {
+    expect(uiCodeOf(read(rel)), `${rel} 没 import ${path}`).toContain(path)
+  })
+})
 
 describe('图标按名 import，不写空判据', () => {
   it.each(IMPORTS)('%s 具名 import 了 %j', (rel, icons) => {

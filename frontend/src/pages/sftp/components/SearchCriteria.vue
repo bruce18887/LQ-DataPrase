@@ -48,7 +48,7 @@
             :maxlength="PRESET_NAME_MAX"
           />
           <el-button data-testid="sftp-search-preset-save" size="small" :disabled="!presetName.trim()" @click="onSavePreset">
-            存为预设
+            <el-icon aria-hidden="true"><Preset /></el-icon><span>存为预设</span>
           </el-button>
           <!-- 收起只压高度、不动条件值（表单 v-show 不卸载），摘要行替它说话 -->
           <el-button
@@ -333,6 +333,8 @@
  */
 import { computed, ref } from 'vue'
 import { Aim, ArrowDown, ArrowUp, Delete, FolderOpened, Search } from '@element-plus/icons-vue'
+// 自制：书签绶带（EP 无 bookmark，`Star` 已被「行高亮」占用）
+import Preset from '../../../components/icons/Preset.vue'
 import { ElMessage } from 'element-plus'
 import type { SearchPresetItem, SearchSpec } from '../../../api/sftpSearch'
 import { COLUMN_MATCH_NOTE, CONTENT_ENGINE_NOTE } from './searchHints'

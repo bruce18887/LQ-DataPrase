@@ -145,7 +145,7 @@
 
       <!-- 6. Site Yield Matrix（每 Site 合并单列：良率徽章 + Pass/Total 小字） -->
       <CollapsibleSection title="各 Site 良率矩阵" default-open>
-        <template #title><el-icon aria-hidden="true"><Position /></el-icon> 各 Site 良率矩阵</template>
+        <template #title><el-icon aria-hidden="true"><Wafer /></el-icon> 各 Site 良率矩阵</template>
         <el-table :data="filteredSiteMatrix" size="small" max-height="350" class="matrix-table">
           <el-table-column prop="phase" label="阶段" min-width="80" fixed show-overflow-tooltip />
           <template v-for="site in batchData.sorted_sites" :key="site">
@@ -195,10 +195,11 @@ import {
   Download,
   Histogram,
   List,
-  Position,
   Search,
   TrendCharts,
 } from '@element-plus/icons-vue'
+// 自制领域图标：矩阵的列是晶圆上的 Site，`Position`（定位）只对上一半语义
+import Wafer from '../../../components/icons/Wafer.vue'
 import { useBatchExport } from '../composables/useBatchExport'
 import { useFilesStore } from '../../../stores/files'
 import StageFilterBar from './batch/StageFilterBar.vue'

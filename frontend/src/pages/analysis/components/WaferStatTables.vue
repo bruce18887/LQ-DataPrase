@@ -23,7 +23,7 @@
 
     <!-- 该片统计：stats + wafer 几何（坐标列/die_size 后端已下发） -->
     <div class="stat-card" data-wafer-stat-table>
-      <div class="stat-card-h">该片统计</div>
+      <div class="stat-card-h"><el-icon aria-hidden="true"><Wafer /></el-icon> 该片统计</div>
       <table class="stat-table">
         <tbody>
           <tr><td>总 die</td><td class="n">{{ stats?.total ?? '-' }}</td></tr>
@@ -40,6 +40,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+// 自制：晶圆片（这张卡是「这一片」的统计；分区良率那张按环带，不挂片形）
+import Wafer from '../../../components/icons/Wafer.vue'
 
 const props = defineProps<{
   zones: { name: string; total: number; pass: number; fail: number; yield: number | null }[]
@@ -76,6 +78,10 @@ function zoneYieldClass(v: number | null): Record<string, boolean> {
   overflow: hidden;
 }
 .stat-card-h {
+  /* 图标 + 文字同一行：1em 的片形吃 12px 卡头字号，间距 6px 与页签图标口径一致 */
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 7px 10px;
   background: var(--bg-3);
   border-bottom: 1px solid var(--border);
