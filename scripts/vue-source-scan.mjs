@@ -24,24 +24,36 @@ import { join } from 'node:path'
 const blankOut = (match) => match.replace(/[^\n]/g, '')
 
 /**
+ * 等长掩码：把 `<!-- … -->` 逐个字符换成空格（换行保留），**长度与原文逐字相同**，
+ * 所以下标可以直接拿来切原文。只给「找区块边界」的深度配平用，不参与输出。
+ */
+const maskComments = (text) => text.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '))
+
+/**
  * 根级 SFC 区块（`<template>` / `<script>` / `<style>`）的位置。
  *
  * 「根级」= 开标签顶格（行首无缩进），本仓 188 个 `.vue` 全是这个形状（prettier 出口）。
  * 缩进的 `<template v-if>` / `<template #footer>` 是模板**内部**的具名插槽与条件包裹，
  * 不是区块边界，所以闭合靠同标签的嵌套深度配平，而不是「遇第一个 `</template>` 就收」。
  * 未配平（写法异常）时整段不当区块，退回按脚本语法处理，宁可多扫也不静默漏。
+ *
+ * **深度配平必须在「注释已掩码」的副本上做**：真实文件把 `<template #label>` 写在模板
+ * HTML 注释里（`DashboardPage.vue:4` / `SettingsPage.vue:4`），数到它深度就永远回不到 0，
+ * 根 `<template>` 整块被丢弃、退回脚本语法 → 模板里 `宽//高 ▲` 静默漏、`<!-- ▲ -->` 误报。
+ * `maskComments` 只换字符不删字符，掩码与原文等长，切原文时下标仍一一对应。
  */
 function regionsOf(text) {
+  const masked = maskComments(text)
   const found = []
   for (const tag of ['template', 'script', 'style']) {
     const open = new RegExp(`^<${tag}\\b[^>]*>`, 'gm')
     let m
-    while ((m = open.exec(text))) {
+    while ((m = open.exec(masked))) {
       const scan = new RegExp(`<(/?)${tag}\\b`, 'g')
       scan.lastIndex = m.index + m[0].length
       let depth = 1
       let s
-      while ((s = scan.exec(text))) {
+      while ((s = scan.exec(masked))) {
         depth -= s[1] === '/' ? 1 : -1
         if (depth === 0) break
       }
@@ -76,8 +88,20 @@ function stripTemplate(text) {
 }
 
 /**
+ * 区块之外（前导 / 尾部 / 整份非 SFC）的文本：两条语法都要剥。
+ *
+ * 为什么不是只剥脚本注释：SFC 的 `<template>` 之前常有一整块 HTML 注释说明来历
+ * （`ChartDock.vue:1-8` 的正文就含 `⠿` / `⤢`），而 `.ts` / e2e spec 整份都走这条路径。
+ * 顺序不能反：先剥 `<!-- -->`（HTML 注释里可以出现 `//`），再按脚本语法剥 `//` 与块注释。
+ */
+function stripBetween(text) {
+  return stripScript(stripTemplate(text))
+}
+
+/**
  * 只留「可能是 UI 出口」的正文：**按 SFC 区块分别选注释语法**——
- * template 区只剥 `<!-- … -->`，script 区剥 `//` 与 `/* … *\/`，`<style>` 区整块抹平。
+ * template 区只剥 `<!-- … -->`，script 区剥 `//` 与 `/* … *\/`，`<style>` 区整块抹平，
+ * 区块之外的文本两条语法都剥（`stripBetween`，整份非 SFC 文件也走这条）。
  *
  * 为什么必须分区（Task 10 Step 3 原文的洞）：模板文本里的 `//` 是**正文**（`宽//高`、
  * URL、`a // b` 的字面量），一个通吃的行注释正则会把那一行整行豁免，同行字形静默漏网——
@@ -93,7 +117,7 @@ export function uiCodeOf(text) {
   const parts = []
   let cursor = 0
   for (const region of regionsOf(text)) {
-    parts.push(stripScript(text.slice(cursor, region.start)))
+    parts.push(stripBetween(text.slice(cursor, region.start)))
     parts.push(
       region.kind === 'template'
         ? stripTemplate(region.body)
@@ -103,7 +127,7 @@ export function uiCodeOf(text) {
     )
     cursor = region.end
   }
-  parts.push(stripScript(text.slice(cursor)))
+  parts.push(stripBetween(text.slice(cursor)))
   return parts.join('')
 }
 

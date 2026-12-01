@@ -40,6 +40,44 @@ describe('按 SFC 区块选注释语法（Finding 1）', () => {
     ).toBe(false)
   })
 
+  it('模板注释里的 `<template #label>` 不吞掉根区块：模板正文 `//` 后的字形仍被抓（N-1 静默漏）', () => {
+    // 真实形状：`pages/dashboard/DashboardPage.vue:4` / `pages/settings/SettingsPage.vue:4`
+    // 的页签说明把 `<template #label>` 写在模板 HTML 注释里。深度配平若数到这个开标签，
+    // 深度永远回不到 0，根 template 整块被丢弃、退回脚本语法，`宽//高` 那一行就被当注释豁免。
+    const sfc =
+      '<template>\n' +
+      '  <div>\n' +
+      '    <!-- 页签图标走 `<template #label>`，label 装不下组件 -->\n' +
+      '    <span>宽//高 ▲</span>\n' +
+      '  </div>\n' +
+      '</template>\n'
+    expect(glyphLeaks(sfc)).toBe(true)
+  })
+
+  it('模板里合法的 `<!-- ▲ -->` 不被误报（N-1 假阳，同一个注释触发根区块被丢的形态）', () => {
+    // 上一类文件一旦退回脚本语法，模板里的 `<!-- -->` 就不再是注释 → 合法装饰注释报红。
+    const sfc =
+      '<template>\n' +
+      '  <div>\n' +
+      '    <!-- 页签图标走 `<template #label>` -->\n' +
+      '    <!-- 装饰说明 ▲ 不算图标位 -->\n' +
+      '    <span>x</span>\n' +
+      '  </div>\n' +
+      '</template>\n'
+    expect(glyphLeaks(sfc)).toBe(false)
+  })
+
+  it('区块之外的前导 `<!-- … -->` 也要剥掉（N-2：ChartDock 的 8 行头注释）', () => {
+    // `pages/analysis/components/ChartDock.vue:1-8` 在 `<template>` 之前有整块 HTML 注释，
+    // 正文含 `⠿` / `⤢`。区块之间只剥脚本注释（`//`、`/* */`）会把它当正文报两处违规。
+    const sfc =
+      '<!-- 拖拽手柄 ⠿ · 最大化 ⤢ -->\n' +
+      '<!-- 跨行注释\n     第二行也有 ⤢ -->\n' +
+      '<script setup>\nconst a = 1\n</script>\n' +
+      '<template>\n  <b />\n</template>\n'
+    expect(glyphLeaks(sfc)).toBe(false)
+  })
+
   it('脚本区的行注释与块注释都剥掉', () => {
     const sfc =
       '<template>\n  <b />\n</template>\n' +
