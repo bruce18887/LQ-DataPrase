@@ -78,7 +78,7 @@
               class="admin-filter-date"
             />
           </el-form-item>
-          <el-button @click="resetFilters">重置</el-button>
+          <el-button data-testid="audit-reset" @click="resetFilters"><el-icon><RefreshLeft /></el-icon><span>重置</span></el-button>
         </template>
         <template #right>
           <!-- 快捷区间只填日期两格再复用同一条 applyFilters：另开一条“按区间查”的通路就等于
@@ -88,7 +88,7 @@
             <el-button size="small" @click="setQuickRange(7)">近 7 天</el-button>
             <el-button size="small" @click="setQuickRange(30)">近 30 天</el-button>
           </el-button-group>
-          <el-button type="primary" native-type="submit">查询</el-button>
+          <el-button type="primary" native-type="submit" data-testid="audit-query"><el-icon><Search /></el-icon><span>查询</span></el-button>
         </template>
       </AdminPageToolbar>
     </el-form>
@@ -98,7 +98,7 @@
            管理员滚到第一屏时看不见它，而“共 N 条”恰恰决定要不要继续往下翻。 -->
       <div class="audit-table-header">
         <span>审计记录 <em>共 {{ total }} 条</em></span>
-        <el-button size="small" :loading="loading" @click="refresh">刷新</el-button>
+        <el-button size="small" :loading="loading" data-testid="audit-refresh" @click="refresh"><el-icon><Refresh /></el-icon><span>刷新</span></el-button>
       </div>
 
       <el-table v-loading="loading" :data="rows" class="audit-table" data-testid="audit-table" row-key="id" scrollbar-always-on>
@@ -180,6 +180,10 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+
+// 工具条三颗：重置=RefreshLeft（对齐 FileSearchBar.vue:33）、查询=Search（留文字）、
+// 刷新=Refresh（对齐 BatchSummaryBar.vue:20）
+import { Refresh, RefreshLeft, Search } from '@element-plus/icons-vue'
 
 import { auditApi, type AuditEventRow, type AuditSummary } from '../../api/audit'
 import {

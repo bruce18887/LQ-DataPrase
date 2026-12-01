@@ -62,7 +62,7 @@
             <el-button size="small" text bg data-testid="sftp-results-download"
                        :disabled="!selectedPaths.length || actionsDisabled"
                        @click="emit('download', selectedPaths)">
-              下载
+              <el-icon><Download /></el-icon><span>下载</span>
             </el-button>
           </span>
         </el-tooltip>
@@ -187,7 +187,7 @@ function isGroupRow(row: unknown): row is SearchGroupRow {
 import { computed, defineComponent, h, markRaw, ref, watch, type VNode } from 'vue'
 import { AgGridVue } from 'ag-grid-vue3'
 import { ElIcon } from 'element-plus'
-import { CaretBottom, CaretRight, CaretTop, Select } from '@element-plus/icons-vue'
+import { CaretBottom, CaretRight, CaretTop, Download, Select } from '@element-plus/icons-vue'
 import ActionTip from '../../../components/common/ActionTip.vue'
 import { ModuleRegistry, AllCommunityModule, type ColDef } from 'ag-grid-community'
 import 'ag-grid-community/styles/ag-grid.css'

@@ -12,15 +12,16 @@
       size="small"
       type="primary"
       plain
+      data-testid="error-banner-retry"
       @click="emit('retry')"
     >
-      重试
+      <el-icon><RefreshRight /></el-icon><span>重试</span>
     </el-button>
   </div>
 </template>
 
 <script setup lang="ts">
-import { CircleCloseFilled } from '@element-plus/icons-vue'
+import { CircleCloseFilled, RefreshRight } from '@element-plus/icons-vue'
 
 withDefaults(defineProps<{
   message: string

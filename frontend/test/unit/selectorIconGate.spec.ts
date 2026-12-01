@@ -77,6 +77,14 @@ const ADLG = '../../src/components/layout/AccountDialog.vue'
 const FFC = '../../src/pages/data/components/correlation/FileCorrelationControls.vue'
 const DBAG = '../../src/pages/data/DataBrowserAgGrid.vue'
 
+/** Task 8 的写域：刷新 / 重试 / 重置 / 下载族（6 个页面 + 共享错误横幅）。 */
+const AFILES = '../../src/pages/admin/AdminFiles.vue'
+const AUDIT = '../../src/pages/admin/AuditLogPage.vue'
+const ERRB = '../../src/components/common/ErrorBanner.vue'
+const ANLP = '../../src/pages/analysis/AnalysisPage.vue'
+const SPCP = '../../src/pages/spc/SpcPage.vue'
+const ALS = '../../src/pages/settings/components/AnalysisLayoutSettings.vue'
+
 /** 四个 selector footer：同一族，缺一个就是半屏改造。 */
 const FOOTERS = [MATRIX, COLSEL, SERIAL, PARAM]
 
@@ -142,6 +150,36 @@ const SITES = [
   { file: FFC, tid: 'correlation-action-export', icon: 'Download', kind: 'text', handler: "emit('export')" },
   { file: SSP, tid: 'sftp-search-goto-connect', icon: 'Right', kind: 'text', handler: 'goConnect' },
   { file: DBAG, tid: 'browser-goto-files', icon: 'Right', kind: 'text', handler: "emit('goto-files')" },
+
+  // ── Task 8：刷新 / 重试 / 重置 / 下载族 ────────────────────────────
+  /**
+   * 全族走 `kind: 'text'`（图标 + 文字），**不是**行内的 `text circle`：
+   * - 刷新对齐页面里已存在的 `BatchSummaryBar.vue:20`（`Refresh` + 刷新），
+   *   重置/恢复默认对齐 `FileSearchBar.vue:33`（`RefreshLeft` + 重置）——
+   *   同屏长出第二种形态正是 Task 8 派单 Step 2 明令要避免的；
+   * - 查询是工具条主 CTA（约束 4：加图标不删文字）；
+   * - 重试与刷新同族，选同一形态（`SystemPathsSettings` 的 `RefreshRight` + 立即重启
+   *   已是 Task 2 落地的图标+文字先例）。
+   *
+   * 两颗查询按钮没有 `@click`——它们的动作通道是表单提交（`native-type="submit"`），
+   * 所以 handler 钉 `null`，提交语义由 `cardActionIconGate` 的族内附加判据单独钉。
+   */
+  { file: AFILES, tid: 'admin-files-query', icon: 'Search', kind: 'text', handler: null },
+  { file: AFILES, tid: 'admin-files-refresh', icon: 'Refresh', kind: 'text', handler: 'refresh' },
+  { file: AUDIT, tid: 'audit-reset', icon: 'RefreshLeft', kind: 'text', handler: 'resetFilters' },
+  { file: AUDIT, tid: 'audit-query', icon: 'Search', kind: 'text', handler: null },
+  { file: AUDIT, tid: 'audit-refresh', icon: 'Refresh', kind: 'text', handler: 'refresh' },
+  { file: ERRB, tid: 'error-banner-retry', icon: 'RefreshRight', kind: 'text', handler: "emit('retry')" },
+  { file: ANLP, tid: 'analysis-files-retry', icon: 'RefreshRight', kind: 'text', handler: 'loadFiles' },
+  { file: SPCP, tid: 'spc-files-retry', icon: 'RefreshRight', kind: 'text', handler: 'loadFiles' },
+  {
+    file: SRT,
+    tid: 'sftp-results-download',
+    icon: 'Download',
+    kind: 'text',
+    handler: "emit('download', selectedPaths)",
+  },
+  { file: ALS, tid: 'chart-memory-reset', icon: 'RefreshLeft', kind: 'text', handler: 'onResetLayout' },
 ]
 
 /** 本批被换成图标的纯文字 label（只用于「按钮正文里不许再出现」的反向判据） */

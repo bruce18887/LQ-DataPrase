@@ -21,6 +21,7 @@ import {
   BAD_GLYPH,
   actionTipWrapping,
   attrOf,
+  blockWrapping,
   buttonBlocks,
   epNamedImports,
   iconForm,
@@ -282,4 +283,189 @@ describe('FileRowActions 的禁用态承接层收进共享组件（Task 7 Step 0
     expect(/:deep\([^)]*\.action-tip/.test(raw),
       'FileRowActions 没有把间距钩子覆盖到 .action-tip —— 承接层会让 EP 的 12px 相邻外边距复活').toBe(true)
   })
+})
+
+// ────────────────────────────────────────────────────────────────────────────
+// Task 8：刷新 / 重试 / 重置 / 下载族
+// ────────────────────────────────────────────────────────────────────────────
+/**
+ * 全族走「图标 + 文字」而不是行内的 `text circle`（四要素 + 承接层由 `selectorIconGate`
+ * 的共享 `SITES` 循环按站点钉），所以本段只放**这一族特有的附加判据**：
+ * 三颗 Refresh 系字形不许串族、两颗查询仍是表单提交、D 档文字没被顺手图标化、
+ * 「恢复默认」两处同字形、以及 e2e 按名取值的字面量关系。
+ */
+const AFILES = '../../src/pages/admin/AdminFiles.vue'
+const AUDIT = '../../src/pages/admin/AuditLogPage.vue'
+const ERRB = '../../src/components/common/ErrorBanner.vue'
+const ANLP = '../../src/pages/analysis/AnalysisPage.vue'
+const SPCP = '../../src/pages/spc/SpcPage.vue'
+const ALS = '../../src/pages/settings/components/AnalysisLayoutSettings.vue'
+const SETP = '../../src/pages/settings/SettingsPage.vue'
+const ETS = '../../src/pages/settings/components/ExportTemplateSettings.vue'
+
+/** 约束 5：`Refresh`=刷新、`RefreshRight`=重试、`RefreshLeft`=重置/恢复默认，站内唯一。 */
+const REFRESH_FAMILY = ['Refresh', 'RefreshLeft', 'RefreshRight']
+const TASK8_ICONS = [
+  { file: AFILES, tid: 'admin-files-refresh', icon: 'Refresh' },
+  { file: AUDIT, tid: 'audit-refresh', icon: 'Refresh' },
+  { file: AUDIT, tid: 'audit-reset', icon: 'RefreshLeft' },
+  { file: ALS, tid: 'chart-memory-reset', icon: 'RefreshLeft' },
+  { file: ERRB, tid: 'error-banner-retry', icon: 'RefreshRight' },
+  { file: ANLP, tid: 'analysis-files-retry', icon: 'RefreshRight' },
+  { file: SPCP, tid: 'spc-files-retry', icon: 'RefreshRight' },
+]
+
+describe('Task 8 字形语义：三颗 Refresh 系按站点配对，不串族（约束 5）', () => {
+  for (const site of TASK8_ICONS) {
+    it(`${site.tid} 用 <${site.icon} />，不借另外两颗`, () => {
+      const block = siteOf(uiCodeOf(read(site.file)), site.tid, 'text')
+      expect(block, `${site.file} 里没有 data-testid="${site.tid}" 的按钮`).toBeDefined()
+      expect(iconForm(site.icon).test(block!.body), `${site.tid} 不是 <${site.icon} />`).toBe(true)
+      for (const bad of REFRESH_FAMILY.filter((n) => n !== site.icon)) {
+        expect(iconForm(bad).test(block!.body),
+          `${site.tid} 用了 ${bad}——同屏出现两种「刷新/重试/重置」语义会互读`).toBe(false)
+      }
+    })
+  }
+})
+
+describe('Task 8 工具条形态：查询留文字、刷新贴同一形态', () => {
+  /**
+   * `AdminFiles.vue:83–86` 的两颗在**同一个** `el-button-group` 里。一颗改「图标+文字」、
+   * 另一颗改成 24px 圆钮，这一组就会一半高一半矮 —— 派单 Step 2 的「同屏不出现两种形态」
+   * 在这里是几何事实，不是风格偏好。判据取 `el-button-group` 块，同时验两颗都在里面。
+   */
+  it('AdminFiles 的 查询 / 刷新 同在一个按钮组内，两颗都还读得到文字', () => {
+    const code = uiCodeOf(read(AFILES))
+    const group = blockWrapping(code, 'admin-files-query', 'el-button-group')
+    expect(group, '查询不在 el-button-group 里（两颗已不再并排）').toBeDefined()
+    expect(group!.body, '刷新没有和查询待在同一个按钮组里').toContain('data-testid="admin-files-refresh"')
+    for (const tid of ['admin-files-query', 'admin-files-refresh']) {
+      const block = siteOf(code, tid, 'text')
+      expect(block, `AdminFiles 缺 ${tid}`).toBeDefined()
+      expect(visibleText(block!.body), `${tid} 的文字被删了（工具条 CTA 是约束 4 的留文字档）`)
+        .not.toBe('')
+    }
+  })
+
+  /**
+   * 两颗查询按钮没有 `@click`：它们是表单的提交口。图标化只许动外观，
+   * 把 `native-type="submit"` 丢了（或改成 @click）就是「只画不接」——
+   * 约束 9 点名的失败方式，且 e2e 的「点查询发出列表请求」会红得比这里晚一步。
+   */
+  it('两颗查询仍是 native-type="submit" + Search 图标', () => {
+    for (const [file, tid] of [[AFILES, 'admin-files-query'], [AUDIT, 'audit-query']] as const) {
+      const block = siteOf(uiCodeOf(read(file)), tid, 'text')
+      expect(block, `${file} 缺 ${tid}`).toBeDefined()
+      expect(attrOf(block!.attrs, 'native-type'), `${tid} 不再是表单提交按钮`).toBe('submit')
+      expect(iconForm('Search').test(block!.body), `${tid} 不是 <Search />`).toBe(true)
+    }
+  })
+})
+
+describe('Task 8 D 档文字没被顺手图标化（计划 §5 / 约束 3）', () => {
+  /**
+   * `AuditLogPage` 里有两档**明确留文字**的按钮：时间快捷档（今日/近 7 天/近 30 天，
+   * `:87–89`）与筛选浮层/空态页脚的「重置筛选」（`:114`）。它们与本次图标化同页同屏，
+   * 「顺手一起改」是最容易发生的越界 —— 这里按**形状**钉住，不钉中文：
+   * ① 快捷档三颗都不得有 `<el-icon>`；② 同 `resetFilters` 的另一颗（空态那颗）不得有图标；
+   * ③ 整页不得出现 aria-label（本族全部图标+文字，出现 aria-label 就说明有颗被改成了图标化）。
+   */
+  it('快捷档三颗与空态的「重置筛选」仍是无图标纯文字', () => {
+    const code = uiCodeOf(read(AUDIT))
+    const blocks = buttonBlocks(code)
+
+    const quick = blocks.filter((b) => /setQuickRange\(\d+\)/.test(attrOf(b.attrs, 'click') ?? ''))
+    expect(quick.length, '时间快捷档不是三颗（结构变了就重判这一条，别静默放过）').toBe(3)
+    for (const b of quick) {
+      expect(visibleText(b.body), '快捷档有一颗没了文字').not.toBe('')
+      expect(b.body, '快捷档被图标化了——计划 §5 明写这一档留文字').not.toContain('<el-icon')
+    }
+
+    const resets = blocks.filter((b) => attrOf(b.attrs, 'click') === 'resetFilters')
+    expect(resets.length, '同 resetFilters 的按钮不是两颗（工具条一颗 + 空态一颗）').toBe(2)
+    const dTier = resets.find((b) => attrOf(b.attrs, 'data-testid') !== 'audit-reset')
+    expect(dTier, '空态的「重置筛选」不见了').toBeDefined()
+    expect(visibleText(dTier!.body), '空态的「重置筛选」没了文字').not.toBe('')
+    expect(dTier!.body, '空态的「重置筛选」被图标化了——计划 §5 的 D 档').not.toContain('<el-icon')
+
+    expect(attrOf(blocks.map((b) => b.attrs).join(' '), 'aria-label'),
+      'AuditLogPage 出现了 aria-label：本族全是图标+文字，有颗被改成了图标化').toBeNull()
+  })
+})
+
+describe('Task 8「恢复默认」两处同字形（页级 + 导出模板行内）', () => {
+  /**
+   * 行内那 10 颗在 `v-for="key in templateKeys"` 里，源码只有**一处**
+   * `<el-button :data-testid="`template-reset-${key}`">`；页级那颗在 `SettingsPage`。
+   * 两处是同一个动作（恢复默认），字形必须都是 `RefreshLeft`，且**不许**再长出第二颗页级同名按钮
+   * （Task 2 为此加了 `settings-actions` 收窄锚点，e2e 按 role+name 取的是页级那颗）。
+   */
+  it('导出模板行内那颗带 <RefreshLeft /> 且文案留在正文里', () => {
+    const code = uiCodeOf(read(ETS))
+    const rows = buttonBlocks(code).filter((b) => (attrOf(b.attrs, 'data-testid') ?? '')
+      .includes('template-reset-'))
+    expect(rows.length, '导出模板行内「恢复默认」不是 v-for 里那唯一一处（结构变了）').toBe(1)
+    expect(rows[0].body, '行内「恢复默认」没有 <el-icon> 尺寸宿主').toContain('<el-icon>')
+    expect(iconForm('RefreshLeft').test(rows[0].body), '行内「恢复默认」不是 <RefreshLeft />').toBe(true)
+    const label = visibleText(rows[0].body)
+    expect(label, '行内「恢复默认」的文字被删了').not.toBe('')
+    /**
+     * 页级那颗**不许**在这张卡里再出现一颗：Task 2 之所以给 `SettingsPage` 加
+     * `settings-actions` 收窄锚点，就是因为「摘掉 emoji 前缀后同名同 role 的两处
+     * 顶成 strict mode 歧义」。判据用行内那颗自己的文案去找同文按钮——文案是文件里的值，
+     * 不是需求，改名时两边一起动。
+     */
+    const lookalikes = buttonBlocks(code).filter((b) => visibleText(b.body) === label)
+    expect(lookalikes.length, '导出模板卡里长出了第二颗同名的页级按钮（e2e 会 strict mode 歧义）')
+      .toBe(1)
+  })
+
+  it('SettingsPage 页级那颗仍是 RefreshLeft（两处同字形）', () => {
+    const block = buttonBlocks(uiCodeOf(read(SETP)))
+      .filter((b) => attrOf(b.attrs, 'click') === 'resetDefaults')
+    expect(block.length, 'SettingsPage 的页级「恢复默认」不是唯一一颗').toBe(1)
+    expect(iconForm('RefreshLeft').test(block[0].body), '页级「恢复默认」不再是 <RefreshLeft />')
+      .toBe(true)
+  })
+})
+
+describe('Task 8 e2e 锚点：按名取值的那几颗，字面量仍在 spec 里', () => {
+  /**
+   * 这一族全部是「图标 + 文字」，可访问名就是正文；`ErrorBanner` 的重试与审计页的
+   * 查询/重置都被 e2e 直接按名点（`chart-error-state.spec.ts:55`、
+   * `audit.spec.ts` 的 `{ name: '查询'|'重置', exact: true }`）。契约与 Task 7 同向：
+   * 从产品码读出正文整串，再去 spec 里要求同一个字面量 —— 两边一起改照样绿，单边改红。
+   */
+  const PAIRS = [
+    {
+      file: ERRB,
+      tid: 'error-banner-retry',
+      spec: '../../e2e/analysis/chart-error-state.spec.ts',
+      shape: (t: string) => new RegExp(`name:\\s*'${reEscape(t)}'`),
+    },
+    {
+      file: AUDIT,
+      tid: 'audit-query',
+      spec: '../../e2e/admin/audit.spec.ts',
+      shape: (t: string) => new RegExp(`name:\\s*'${reEscape(t)}',\\s*exact:\\s*true`),
+    },
+    {
+      file: AUDIT,
+      tid: 'audit-reset',
+      spec: '../../e2e/admin/audit.spec.ts',
+      shape: (t: string) => new RegExp(`name:\\s*'${reEscape(t)}',\\s*exact:\\s*true`),
+    },
+  ]
+  for (const pair of PAIRS) {
+    it(`${pair.spec.split('/').pop()} 仍按 ${pair.tid} 的正文整串取值`, () => {
+      const block = siteOf(uiCodeOf(read(pair.file)), pair.tid, 'text')
+      expect(block, `${pair.tid} 站点不在了`).toBeDefined()
+      const text = visibleText(block!.body)
+      expect(text, `${pair.tid} 的正文是空的（图标+文字那一档被改成图标化了）`).not.toBe('')
+      expect(pair.shape(text).test(uiCodeOf(read(pair.spec))),
+        `${pair.spec.split('/').pop()} 里再没有把「${text}」整串当 name 用的断言` +
+        '（放宽成正则或删掉 exact 就是放行改文案）').toBe(true)
+    })
+  }
 })

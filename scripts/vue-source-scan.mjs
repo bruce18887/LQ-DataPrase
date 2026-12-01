@@ -254,7 +254,15 @@ export function blockByLabel(code, cls, label, tag = 'div') {
  * size/aria-label/data-testid`，它们全在开标签上，从内层取不到。
  */
 export function buttonBlocks(code) {
-  return [...code.matchAll(/<el-button\b([^>]*)>([\s\S]*?)<\/el-button>/g)].map((m) => ({
+  /**
+   * `<el-button-group>` **不是** `<el-button>`：`\b` 在 `-` 前面同样成立（`n` 是词字符、
+   * `-` 不是 ⇒ 有边界），于是整组会被读成一颗「按钮」，且非贪婪到组内第一颗的
+   * `</el-button>` 就收尾 —— 组内**第一颗按钮被整块吞掉**，`siteOf` 返回 undefined。
+   * Task 8 实测：`AdminFiles.vue:83–86` 的「查询」就是这么消失的（站点被静默漏检，
+   * 判据红在「没有这个 testid」上，看着像没做，其实做了）。用「后面不许是词字符/连字符」
+   * 把组标签排除；`nativeButtonBlocks` 的 `<button\b` 没有这个撞名，保持原样。
+   */
+  return [...code.matchAll(/<el-button(?![\w-])([^>]*)>([\s\S]*?)<\/el-button>/g)].map((m) => ({
     attrs: m[1],
     body: m[2],
   }))
