@@ -27,7 +27,9 @@
               />
               <div class="account-avatar__actions">
                 <!-- 2026-11-30 Task 7：两颗都**保留文字**（头像的增删是账号级一次性动作，
-                     与页面级 CTA 同档），只加图标；可访问名继续来自正文，e2e 按正文/测试名取值不受影响。 -->
+                     与页面级 CTA 同档），只加图标；可访问名继续来自正文，e2e 按正文/测试名取值不受影响。
+                     2026-11-30 Task 12b（B4）：「移除头像」带 `:loading`，加载中让出前缀图标，
+                     否则 EP 的转圈会与它并排（更换头像没有加载态，图标不动）。 -->
                 <el-button
                   text
                   type="primary"
@@ -44,7 +46,7 @@
                   data-testid="account-avatar-remove"
                   @click="removeAvatar"
                 >
-                  <el-icon><Delete /></el-icon> 移除头像
+                  <el-icon v-if="!removingAvatar"><Delete /></el-icon> 移除头像
                 </el-button>
               </div>
               <!-- 隐藏的 file input：按钮代点，Playwright 直接 setInputFiles -->

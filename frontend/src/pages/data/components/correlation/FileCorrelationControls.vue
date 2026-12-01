@@ -92,11 +92,14 @@
     <div class="fc-actions">
       <!-- 2026-11-30 Task 7：工具条 CTA 加图标、**不删文字**（计划约束 4）——
            e2e/data/file-correlation.spec.ts 按 `getByRole('button', { name: '分析' })` 取值，
-           可访问名继续来自正文。DataAnalysis 与点亮出的「分析」语义同源；导出走 Download。 -->
+           可访问名继续来自正文。DataAnalysis 与点亮出的「分析」语义同源；导出走 Download。
+           2026-11-30 Task 12b（B4）：`:loading` 期间让出前缀图标 —— EP 把加载转圈插在默认插槽
+           **之前**，不关掉就是「转圈 + 原图标 + 文字」并排，而「分析」的加载态持续整段计算。
+           `v-if` 只包尺寸宿主，内层 `<X />` 原样留着（静态闸按内层组件名配对）。 -->
       <el-button type="primary" :loading="loading" data-testid="correlation-action-analyze"
-                 @click="emit('analyze')"><el-icon><DataAnalysis /></el-icon> 分析</el-button>
+                 @click="emit('analyze')"><el-icon v-if="!loading"><DataAnalysis /></el-icon> 分析</el-button>
       <el-button :loading="exporting" :disabled="!file1 || !file2" data-testid="correlation-action-export"
-                 @click="emit('export')"><el-icon><Download /></el-icon> 导出Excel</el-button>
+                 @click="emit('export')"><el-icon v-if="!exporting"><Download /></el-icon> 导出Excel</el-button>
     </div>
   </div>
 </template>

@@ -185,6 +185,52 @@ describe('图标与承接层都按名具名 import（不全局注册、不吃自
   }
 })
 
+// ────────────────────────────────────────────────────────────────────────────
+// Task 12b（B4）：`:loading` 的站点在加载中让出前缀图标
+// ────────────────────────────────────────────────────────────────────────────
+describe('Task 12b（B4）：加载中不许 spinner 与前缀图标并排', () => {
+  /**
+   * 三颗都同时带 `:loading` 与「前缀图标 + 文字」。EP 的按钮渲染把加载图标插在
+   * **默认插槽之前**（`button.vue_vue_type_script_setup_true_lang.mjs` 的
+   * `props.loading ? <ElIcon class="is-loading"> : <icon?>`），所以不关掉前缀图标
+   * 就是「转圈 + 原图标 + 文字」三件并排；「分析」那颗的加载态持续整段计算，
+   * 用户看到的是两颗图标互读。
+   *
+   * 判据钉**形状**：`<el-icon>` 尺寸宿主带 `v-if="!<该颗自己的 loading 标志>"`，
+   * 且内层 `<X />` 原样不动 —— 静态闸按 `iconForm` 认的是内层组件名，把 `v-if`
+   * 挪进内层或换成 `<component :is>` 都会连带失掉配对。
+   *
+   * 几何为什么不用再补定宽槽：EP 的加载图标占的正是前缀图标那个位置（同为 1em 的
+   * `ElIcon`），而它落进 `.el-button [class*=el-icon]+span{margin-left:6px}` 之后，
+   * 正文起点与「图标 + 一个空格」相差 ~2px；反过来加一个定宽空槽才会把正文推远
+   * （spinner 另占 1em + 6px，前缀槽再留 1em）。
+   */
+  const LOADING_ICON_SITES = [
+    { file: FFC, tid: 'correlation-action-analyze', flag: 'loading', icon: 'DataAnalysis' },
+    { file: FFC, tid: 'correlation-action-export', flag: 'exporting', icon: 'Download' },
+    { file: ADLG, tid: 'account-avatar-remove', flag: 'removingAvatar', icon: 'Delete' },
+  ]
+  for (const site of LOADING_ICON_SITES) {
+    it(`${site.tid} 的图标位带 v-if="!${site.flag}"，内层图标不动`, () => {
+      const block = siteOf(uiCodeOf(read(site.file)), site.tid, 'text')
+      expect(block, `${site.file} 里没有 ${site.tid} 这颗`).toBeDefined()
+      const slot = /<el-icon\b[^>]*>/.exec(block!.body)
+      expect(slot, `${site.tid} 的图标不在 <el-icon> 尺寸宿主里`).not.toBeNull()
+      expect(attrOf(slot![0], 'v-if'),
+        `${site.tid} 加载中仍会让前缀图标与 spinner 并排（图标没让位）`).toBe(`!${site.flag}`)
+      expect(iconForm(site.icon).test(block!.body), `${site.tid} 内层不再是 <${site.icon} />`)
+        .toBe(true)
+    })
+  }
+
+  it('没有 :loading 的那颗（更换头像）不跟着条件化——图标不该无故消失', () => {
+    const block = siteOf(uiCodeOf(read(ADLG)), 'account-avatar-change', 'text')
+    expect(block, '更换头像那颗不在了').toBeDefined()
+    expect(block!.body, '更换头像没有加载态，图标位却被 v-if 条件化了')
+      .not.toMatch(/<el-icon\b[^>]*\bv-if=/)
+  })
+})
+
 describe('e2e 锚点：图标+文字那一档的可访问名仍被 spec 按字面取值', () => {
   /**
    * 这一档**不写 aria-label**（可访问名就是正文文字），所以契约换了个方向：
