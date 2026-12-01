@@ -234,7 +234,7 @@ describe('BAD_GLYPH 的正向 breadth 清单（Task 10 Step 0 ③，从 dataIcon
   it('清单本身是非空且逐支单码位（收窄成空数组就等于拔掉六份闸的牙）', async () => {
     const { BAD_GLYPH_PROBES } = await kernel()
     expect(Array.isArray(BAD_GLYPH_PROBES)).toBe(true)
-    expect(BAD_GLYPH_PROBES.length).toBeGreaterThanOrEqual(9)
+    expect(BAD_GLYPH_PROBES.length).toBeGreaterThanOrEqual(10)
     for (const p of BAD_GLYPH_PROBES) {
       expect([...p].length, `${JSON.stringify(p)} 应是单个码位（别写带 VS16 的组合序列）`).toBe(1)
     }
@@ -249,6 +249,7 @@ describe('BAD_GLYPH 的正向 breadth 清单（Task 10 Step 0 ③，从 dataIcon
     ['⣿', 'U+28BF', '布莱尔点字（豆腐风险最高）'],
     ['⤢', 'U+2922', 'Supplemental Arrows-A'],
     ['⚠', 'U+26A0', '杂项符号（裸码位，不带 VS16）'],
+    ['─', 'U+2500', '箱线块（本仓 736 处分节线全在注释里，剥完剩 0）'],
     ['\uFE0F', 'U+FE0F', '变体选择符本体'],
   ])('BAD_GLYPH 必须抓住 %s（%s，%s）', async (glyph, code, why) => {
     const { BAD_GLYPH, BAD_GLYPH_PROBES } = await kernel()
