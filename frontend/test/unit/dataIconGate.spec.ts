@@ -209,7 +209,7 @@ describe('卡头与区块标题：图标位与正文按站点配对（不是「�
     expect(iconForm('Position').test(dock), '3D 面板退回 Position（与左栏 Site统计 撞形）').toBe(false)
     expect(dock, 'TITLES 里 site3d 的标题被改了').toContain("site3d: '3D柱状图'")
     expect(dock, 'site3d 没接上自制 Site3D').toMatch(/const ICONS[^\n]*=\s*\{[^}]*\bsite3d:\s*Site3D\b/)
-    expect(dock, 'ChartDock 没把 ICONS 交给面板（只 import 不用 = 假接线）').toMatch(/:icon="ICONS\[/)
+    expect(dock, 'ChartDock 没把图标交给面板（只 import 不用 = 假接线）').toMatch(/:icon="iconOf\(/)
     const panel = uiCodeOf(read(PANEL))
     expect(panel, 'ChartPanel 没把 icon 渲染成 aria-hidden 的图标位')
       .toMatch(/<el-icon\b[^>]*aria-hidden="true"[^>]*>\s*<component\b[^>]*:is="icon"/)

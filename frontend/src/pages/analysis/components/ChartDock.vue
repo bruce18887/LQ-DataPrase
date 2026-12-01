@@ -24,7 +24,7 @@
             v-if="row.length === 1"
             :chart-key="row[0]"
             :title="titleOf(row[0])"
-            :icon="ICONS[row[0] as ChartKey]"
+            :icon="iconOf(row[0])"
             :variant="row[0] === 'hist' ? 'top' : 'bottom'"
             :closable="true"
             :maximized="maxKey === row[0]"
@@ -56,7 +56,7 @@
               <ChartPanel
                 :chart-key="key"
                 :title="titleOf(key)"
-                :icon="ICONS[key as ChartKey]"
+                :icon="iconOf(key)"
                 :variant="key === 'hist' ? 'top' : 'bottom'"
                 :closable="true"
                 :maximized="maxKey === key"
@@ -117,9 +117,12 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
+import { Histogram, Share } from '@element-plus/icons-vue'
 import ChartPanel from './ChartPanel.vue'
 import SubsetPanelBody from './SubsetPanelBody.vue'
 import Site3D from '../../../components/icons/Site3D.vue'
+import QQPlot from '../../../components/icons/QQPlot.vue'
+import BoxPlot from '../../../components/icons/BoxPlot.vue'
 import { useChartDock, pctFromPx, isGuestKey, guestIdOf, DOCK_BODY_MIN_H, DOCK_BODY_MAX_H, type ChartKey, type DockKey } from '../composables/useChartDock'
 import { useSubsetPanels } from '../composables/useSubsetPanels'
 import { subsetPanelTitle } from '../composables/selectionGeometry'
@@ -135,10 +138,20 @@ const subsetPanels = useSubsetPanels()
 const TITLES: Record<ChartKey, string> = {
   hist: '直方图', serial: '序列分布', qq: 'QQ 图', box: '箱线图', site3d: '3D柱状图',
 }
-// 标题栏图标与标题同源（同一个 ChartKey）：只有 3D 站点柱阵有专属字形，
-// 其余四张是通用统计图语义，不硬凑（Global Constraint 5：一个概念一个字形）。
-// 左栏那张常驻的「Site统计」是站点统计表，走 EP 的 `Position`，不占这支。
-const ICONS: Partial<Record<ChartKey, Component>> = { site3d: Site3D }
+// 标题栏图标与标题同源（同一个 ChartKey），五支各归其概念（Global Constraint 5：一个概念一个字形）：
+// - hist：EP `Histogram`（实心柱状），与同屏左栏「范围对比」同一概念、同一形；
+// - serial：EP `Share`。EP 没有「点沿序列铺开」的语义位：`TrendCharts` / `DataLine` / `DataAnalysis`
+//   分别是侧栏「数据分析 / SPC 分析 / 权重画图」的常驻字形（同一屏里就在旁边），复用会把导航与图种
+//   读混；`Sort` 读作排序控件、`ScaleToOriginal` 在 1em 下与 `Histogram` 同读成柱状。`Share` 是
+//   EP 里唯一「离散点成序列」的几何（3 点 + 2 连线），与另外四支互不撞形；
+// - qq / box：自制 `QQPlot` / `BoxPlot`，与左栏两张统计表卡头同形（同一概念在整页只有一支字形）；
+// - site3d：自制 `Site3D`（左栏那张常驻「Site统计」是站点统计表，走 EP `Position`，不占这支）。
+// 全量 `Record`（不是 `Partial`）：加一张图就补一支字形，漏了由类型直接报错，不靠人眼。
+const ICONS: Record<ChartKey, Component> = {
+  hist: Histogram, serial: Share, qq: QQPlot, box: BoxPlot, site3d: Site3D,
+}
+// 子集面板（guest key）一律不配标题图标：它借用的是宿主图的标题语义，塞一支具体图种的字形会指错概念。
+const iconOf = (k: DockKey) => isGuestKey(k) ? undefined : ICONS[k]
 const panelOf = (k: DockKey) => isGuestKey(k) ? subsetPanels.panels.value.find((p) => p.id === guestIdOf(k)) ?? null : null
 const titleOf = (k: DockKey) => {
   if (isGuestKey(k)) {

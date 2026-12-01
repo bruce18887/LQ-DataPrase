@@ -23,7 +23,8 @@
         @pointerdown="onGripDown"
         @keydown="onGripKey"
       ><Grip /></span>
-      <!-- 标题栏图标（可选）：3D 那支走自制 Site3D；装饰位不进可访问名，名字仍只由正文承担 -->
+      <!-- 标题栏图标（可选）：五张图各一支（来源与选型见 ChartDock 的 ICONS）；
+           装饰位不进可访问名，名字仍只由正文承担 -->
       <el-icon v-if="icon" class="chart-h__icon" aria-hidden="true"><component :is="icon" /></el-icon>
       <span class="chart-h__title" :class="{ 'subset-panel__title': subsetId != null }">{{ title }}</span>
       <span class="chart-h__grow" />
@@ -61,7 +62,7 @@ import type { DockKey } from '../composables/useChartDock'
 const props = withDefaults(defineProps<{
   chartKey: DockKey
   title: string
-  /** 标题栏前缀图标（可选）：只有 3D 面板有专属字形，子集面板（guest）一律不传 */
+  /** 标题栏前缀图标（可选）：五张图各一支（选型与反例见 ChartDock 的 ICONS）；子集面板（guest）一律不传 */
   icon?: Component
   /** 直方图用 --top、其余用 --bottom，兼容 e2e `.chart-wrapper--top/--bottom svg` */
   variant?: 'top' | 'bottom'
