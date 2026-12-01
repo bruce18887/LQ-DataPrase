@@ -24,6 +24,7 @@
             v-if="row.length === 1"
             :chart-key="row[0]"
             :title="titleOf(row[0])"
+            :icon="ICONS[row[0] as ChartKey]"
             :variant="row[0] === 'hist' ? 'top' : 'bottom'"
             :closable="true"
             :maximized="maxKey === row[0]"
@@ -55,6 +56,7 @@
               <ChartPanel
                 :chart-key="key"
                 :title="titleOf(key)"
+                :icon="ICONS[key as ChartKey]"
                 :variant="key === 'hist' ? 'top' : 'bottom'"
                 :closable="true"
                 :maximized="maxKey === key"
@@ -114,9 +116,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import ChartPanel from './ChartPanel.vue'
 import SubsetPanelBody from './SubsetPanelBody.vue'
+import Site3D from '../../../components/icons/Site3D.vue'
 import { useChartDock, pctFromPx, isGuestKey, guestIdOf, DOCK_BODY_MIN_H, DOCK_BODY_MAX_H, type ChartKey, type DockKey } from '../composables/useChartDock'
 import { useSubsetPanels } from '../composables/useSubsetPanels'
 import { subsetPanelTitle } from '../composables/selectionGeometry'
@@ -132,6 +135,10 @@ const subsetPanels = useSubsetPanels()
 const TITLES: Record<ChartKey, string> = {
   hist: '直方图', serial: '序列分布', qq: 'QQ 图', box: '箱线图', site3d: '3D柱状图',
 }
+// 标题栏图标与标题同源（同一个 ChartKey）：只有 3D 站点柱阵有专属字形，
+// 其余四张是通用统计图语义，不硬凑（Global Constraint 5：一个概念一个字形）。
+// 左栏那张常驻的「Site统计」是站点统计表，走 EP 的 `Position`，不占这支。
+const ICONS: Partial<Record<ChartKey, Component>> = { site3d: Site3D }
 const panelOf = (k: DockKey) => isGuestKey(k) ? subsetPanels.panels.value.find((p) => p.id === guestIdOf(k)) ?? null : null
 const titleOf = (k: DockKey) => {
   if (isGuestKey(k)) {

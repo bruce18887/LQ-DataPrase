@@ -1,7 +1,7 @@
 <template>
   <el-card shadow="hover" :body-style="{ padding: '8px' }" data-site-stats>
     <div class="table-header">
-      <span><el-icon aria-hidden="true"><Site3D /></el-icon> Site统计</span>
+      <span><el-icon aria-hidden="true"><Position /></el-icon> Site统计</span>
       <ChartSettingsPopover
         title="SITE 统计设置"
         popper-class="dp-site-stats-popper"
@@ -78,8 +78,10 @@
 
 <script setup lang="ts">
 import ChartSettingsPopover from './ChartSettingsPopover.vue'
-// 自制：这张表是 3D 站点柱阵的配套统计（`Position` 读作定位、`Iphone` 读作手机）
-import Site3D from '../../../components/icons/Site3D.vue'
+// 站点统计语义 = `Position`（与 dashboard 的 Site 良率同形：一站一形）。
+// 这张表是左栏常驻的 `useSiteStats(histResult)` 统计表，**不是** 3D 图的配套表；
+// 3D 那支自制 `Site3D` 挂在 ChartDock 的「3D柱状图」标题上（follow-up 评审修正）。
+import { Position } from '@element-plus/icons-vue'
 
 interface SiteStatRow {
   Site: string | number

@@ -131,7 +131,8 @@
 import { ref, shallowRef, computed, onActivated, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { List, Box, Search, Download, Folder, Histogram, Memo } from '@element-plus/icons-vue'
+import { List, Box, Search, Download, Folder, Memo } from '@element-plus/icons-vue'
+import Gage from '../../components/icons/Gage.vue'
 import api from '../../api'
 import { useFilesStore } from '../../stores/files'
 import { useAnalysisStore } from '../../stores/analysis'
@@ -260,13 +261,14 @@ function selectTab(key: string) {
 // 页签图标走 Sidebar 同款范式（Global Constraint 4）：数组存组件、渲染点 `<component :is>`。
 // 旧写法 `icon: '📋'` 是字符串，装不下组件（实测补充第 1 行）；图标位 aria-hidden，
 // 可访问名由 .tab-label 的纯中文正文承担，e2e 的按名断言不带图标名。
+// `gage` 换自制 `Gage`：与 `GageSummary.vue` 卡头同一概念，同屏两形会互读。
 const tabs = [
   { key: 'files', label: '文件列表', icon: List },
   { key: 'batch', label: '组合管理', icon: Box },
   { key: 'view', label: '查看数据', icon: Search },
   { key: 'export', label: '导出工具', icon: Download },
   { key: 'compare', label: '文件对比', icon: Folder },
-  { key: 'gage', label: 'Gage Summary', icon: Histogram },
+  { key: 'gage', label: 'Gage Summary', icon: Gage },
   { key: 'buyoff', label: 'Buyoff Form', icon: Memo },
 ]
 

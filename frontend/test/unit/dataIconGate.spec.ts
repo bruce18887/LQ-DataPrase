@@ -1,20 +1,17 @@
 /**
  * T2：data / analysis 域图标化的静态绊线（计划 2026-11-30 Task 4）。
  *
- * 层选 T2 而不是 T1/jsdom：判据全是「源码里那串假字形还在不在、那个图标位开没开、
- * 图标与文案配没配对」，`fs` + 正则读文件就能钉死（testing-gates §2；同族先例
- * `settingsIconGate.spec.ts`、`dashboardIconGate.spec.ts`）。真实渲染与卡头朗读名由
- * `e2e/data` `e2e/exports` 在 T3 兜。
+ * 层选 T2 而不是 T1/jsdom：判据全是「源码里那串假字形还在不在、那个图标位开没开、图标与文案配没配对」，
+ * `fs` + 正则读文件就能钉死（testing-gates §2；同族 `settingsIconGate` / `dashboardIconGate`）。
+ * 真实渲染与卡头朗读名由 `e2e/data` `e2e/exports` 在 T3 兜。
  *
- * **本文件只管 data/analysis 这一域**：Task 10 会把三个域的 `TARGETS` 取并集换成全站
- * walk，所以这里的字形 range 一开始就写宽（Task 2/3 评审实测：三份 range 不一致，
- * settings 那份漏 `● ◆`）。别往清单里加豁免——豁免的归宿是 Task 10 的剥离规则。
+ * **本文件只管 data/analysis 这一域**：字形 range 一开始就写宽（Task 2/3 评审实测：三份 range 不一致，
+ * settings 那份漏 `● ◆`）；别往清单里加豁免——豁免的归宿是 Task 10 的剥离规则。
  *
- * **为什么要按站点配对，而不是「文件里出现过某图标」**：本批 17 个文件里有 5 个用
- * `Histogram`（GageSummary 卡头 / BuyoffForm 分析卡 / ExportActions 那颗 / ExportToolsTab /
- * 两张统计表）。只判「文件里有一个 Histogram」，把「范围对比」的图标挪到「Site统计」
- * 照样绿灯；同理只判 `toBeGreaterThan(0)` 时一处站点就能替全站过关（Task 3 评审 M-5
- * 同源）。所以每条判据都先按**正文文案**定位到它自己那个块，再验块内的图标。
+ * **为什么按站点配对，而不是「文件里出现过某图标」**：本批 17 个文件里有 5 个用 `Histogram`
+ * （GageSummary / BuyoffForm / ExportActions / ExportToolsTab / 两张统计表）。只判「文件里有一个
+ * Histogram」，把「范围对比」的图标挪到「Site统计」照样绿灯；只判 `toBeGreaterThan(0)` 时一处站点
+ * 就能替全站过关（Task 3 评审 M-5）。所以每条判据都先按**正文文案**定位到它自己那个块，再验块内图标。
  *
  * 跑：`cd frontend && npx vitest run test/unit/dataIconGate.spec.ts`
  */
@@ -37,23 +34,17 @@ import {
 } from '../../../scripts/vue-source-scan.mjs'
 
 /**
- * 判据与 IO 一律从 `scripts/vue-source-scan.mjs` 取（Task 10 Step 0 ①）。
- *
- * 本文件原先自带一份 `uiCodeOf`（一个正则通吃注释）、一份 `BAD_GLYPH`、一份 `iconForm`、
- * 一份 `blocksOf`/`blockByLabel`、一份 `buttonBlocks`（还带着 `<el-button\b` 误吞
- * `<el-button-group>` 首颗的 bug，Task 8 修了内核却没修这份副本）、一份 `epNamedImports`
- * 与一份 `reEscape`。Task 10 把它们全删掉——四份旧闸各抄一份、range 还互不一致，
- * 这正是「五份闸一起静默绿」的成因。
+ * 判据与 IO 一律从 `scripts/vue-source-scan.mjs` 取（Task 10 Step 0 ①）：本文件原先自带一份
+ * `uiCodeOf`/`BAD_GLYPH`/`iconForm`/`blocksOf`/`buttonBlocks`/`epNamedImports`/`reEscape`，
+ * 四份旧闸各抄一份、range 还互不一致——那正是「五份闸一起静默绿」的成因，现已收成单源。
  */
 const read = (rel: string) => readSource(fileURLToPath(new URL(rel, import.meta.url)))
 
 /** `<el-button>` 的内层文案串（本文件只读文案，属性区的判据在 `selectorIconGate`） */
 const buttonBodies = (code: string) => buttonBlocks(code).map((b) => b.body)
 
-/**
- * 某文件 `<style>` 区的**规则**文本（CSS 注释剥掉）。判「有没有这条规则」时必须用它：
- * 指路注释里提到某个选择器名或色值，会让裸字符串判据自己咬自己。
- */
+/** 某文件 `<style>` 区的**规则**文本（CSS 注释剥掉）。判「有没有这条规则」时必须用它：指路注释里
+ * 提到某个选择器名或色值，会让裸字符串判据自己咬自己。 */
 function styleOf(rel: string): string {
   return (read(rel).match(/<style[\s\S]*?<\/style>/g)?.join('\n') ?? '').replace(
     /\/\*[\s\S]*?\*\//g,
@@ -62,11 +53,10 @@ function styleOf(rel: string): string {
 }
 
 /**
- * 取一条 CSS 规则里 `color: var(--text…)` 的**强弱序号**（序号越小对比越高）：
- * `design-tokens.css:63` light 实测 `--text` slate-800 > `--text-2` slate-500 > `--text-3`
- * slate-400，`:107` night 同序；无后缀的 `--text` 记 1。没有该形状的声明返回 null——
- * 硬编码色值不算走 token。判据要的是**关系**而不是某个字面值（Task 3 评审 M-2 同源：
- * 钉死 `--text-3` 会让「按 2026-11-29 教训把它提到 --text-2」这个正确下一步红在错误的理由上）。
+ * 取一条 CSS 规则里 `color: var(--text…)` 的**强弱序号**（序号越小对比越高）：`design-tokens.css:63`
+ * light 实测 `--text` slate-800 > `--text-2` slate-500 > `--text-3` slate-400，`:107` night 同序；
+ * 无后缀的 `--text` 记 1；硬编码色值不算走 token。判据要的是**关系**而不是某个字面值
+ * （Task 3 评审 M-2：钉死 `--text-3` 会让「按 2026-11-29 教训提到 --text-2」这个正确下一步红错理由）。
  */
 function textTier(rule: string): number | null {
   const m = /(?<![-\w])color:\s*var\(--text(?:-(\d+))?\)/.exec(rule)
@@ -94,6 +84,8 @@ const BOX = '../../src/pages/analysis/components/distribution/BoxPlotStatsTable.
 const DMGT = '../../src/pages/data/DataManagement.vue'
 const SPC = '../../src/pages/analysis/components/spc/SpcTab.vue'
 const WST = '../../src/pages/analysis/components/WaferStatTables.vue'
+const DOCK = '../../src/pages/analysis/components/ChartDock.vue'
+const PANEL = '../../src/pages/analysis/components/ChartPanel.vue'
 const EXPORTS_SPEC = '../../e2e/exports/exports.spec.ts'
 
 /** 拼 RegExp 前转义字面量由内核的 `reEscape` 提供（闸不该赌调用方写的 label 里不含 `(`） */
@@ -118,9 +110,12 @@ const HEAD_SITES: ReadonlyArray<readonly [string, string, string, string, string
   [EXPORTTAB, 'card-title-group', '批量导出参数分布图', 'Histogram'],
   [CONFIGPANEL, 'config-header', '图表显示', 'Setting'],
   [RANGE, 'table-header', '范围对比', 'Histogram'],
-  [SITE, 'table-header', 'Site统计', 'Site3D'],
+  // Site统计 是左栏常驻的 `useSiteStats(histResult)` 站点统计表，**不是** 3D 的那张配套表 →
+  // `Position`（site statistics/yield 同一形）；Site3D 归 ChartDock 的「3D柱状图」标题。
+  [SITE, 'table-header', 'Site统计', 'Position'],
   [QQ, 'table-header', 'QQ图统计', 'QQPlot'],
   [BOX, 'table-header', '箱线图统计', 'BoxPlot'],
+  [WST, 'stat-card-h', '该片统计', 'Wafer'],
 ]
 
 /** 纯图标位站点（块内没有正文，只有那颗图标）：块存在且块内是该图标 */
@@ -198,16 +193,27 @@ describe('卡头与区块标题：图标位与正文按站点配对（不是「�
     expect(blockByLabel(buyoff, 'card-title-group', '测试项分析')!.includes('Stamp')).toBe(false)
   })
 
-  it('Site 统计两支不撞车：analysis 的 Site统计 → 自制 Site3D，dashboard 的 Site 良率仍 Position', () => {
-    // Global Constraint 5：一个概念一个字形。Task 12a 把「analysis 的 Site统计」扶正为
-    // 自制 `Site3D`（那张表就是 3D 站点柱阵的配套统计表）；dashboard 的「Site 良率」是
-    // 柱线组合图，仍走 `Position`（`SiteYieldAnalysis.vue:8` 的注释是那次实测修正的出处）。
-    const code = uiCodeOf(read(SITE))
-    expect(iconForm('Site3D').test(code), 'Site统计 的卡头不是自制 <Site3D />').toBe(true)
-    expect(epNamedImports(code) ?? [], 'Site统计 又退回 EP 的 Position 了').not.toContain('Position')
-    expect(iconForm('Iphone').test(code), 'Site统计 退回了 Iphone（原分析的错误映射）').toBe(false)
-    // 同屏两支不许同形：analysis 这张与 dashboard 那张必须不同字形
-    expect(iconForm('Site3D').test(code)).toBe(true)
+  /**
+   * Site 概念按**真实表面**分形（Global Constraint 5）。前提修正（评审 ¶Fix 1）：`SiteStatsTable`
+   * 是左栏常驻的 `useSiteStats(histResult)` 统计表，不是 3D 的配套表；3D 出口是 ChartDock 的
+   * 「3D柱状图」标题 ⇒ Site3D 挂那里，这张表回到 `Position`。「同屏两支不许同形」指同一页的
+   * 这两支：3D 退回 Position 红，Site3D 又塞回左栏也红（旧版复读上一行，同屏那支没被比对）。
+   */
+  it('Site 三处出口各归其位：统计 / 良率 → Position，3D 面板 → 自制 Site3D', () => {
+    const site = uiCodeOf(read(SITE))
+    expect(iconForm('Position').test(site), 'Site统计 卡头不是 Position').toBe(true)
+    expect(epNamedImports(site) ?? [], 'Site统计 没 import EP 的 Position').toContain('Position')
+    expect(iconForm('Site3D').test(site), 'Site统计 又装上了 3D 面板的字形（它只是左栏统计表）').toBe(false)
+    // 3D 面板：标题走 TITLES、图标走 ICONS，同一个 key 配对；图标还必须真交给 ChartPanel
+    const dock = uiCodeOf(read(DOCK))
+    expect(iconForm('Position').test(dock), '3D 面板退回 Position（与左栏 Site统计 撞形）').toBe(false)
+    expect(dock, 'TITLES 里 site3d 的标题被改了').toContain("site3d: '3D柱状图'")
+    expect(dock, 'site3d 没接上自制 Site3D').toMatch(/const ICONS[^\n]*=\s*\{[^}]*\bsite3d:\s*Site3D\b/)
+    expect(dock, 'ChartDock 没把 ICONS 交给面板（只 import 不用 = 假接线）').toMatch(/:icon="ICONS\[/)
+    const panel = uiCodeOf(read(PANEL))
+    expect(panel, 'ChartPanel 没把 icon 渲染成 aria-hidden 的图标位')
+      .toMatch(/<el-icon\b[^>]*aria-hidden="true"[^>]*>\s*<component\b[^>]*:is="icon"/)
+    expect(panel, '标题正文不再是 {{ title }}').toMatch(/chart-h__title[^>]*>\{\{\s*title\s*\}\}/)
   })
 })
 
@@ -312,7 +318,7 @@ describe('图标按名 import，不写空判据', () => {
     [EXPORTTAB]: ['Histogram'],
     [CONFIGPANEL]: ['Setting'],
     [RANGE]: ['Histogram'],
-    [DMGT]: ['List', 'Box', 'Search', 'Download', 'Folder', 'Histogram', 'Memo'],
+    [DMGT]: ['List', 'Box', 'Search', 'Download', 'Folder', 'Memo'],
   }
   for (const [rel, icons] of Object.entries(REQUIRED)) {
     it(`${rel.split('/').pop()} 具名 import 了 ${icons.join('/')}`, () => {
@@ -331,7 +337,8 @@ describe('图标按名 import，不写空判据', () => {
 const SELF_MADE_SITES: ReadonlyArray<readonly [string, string]> = [
   [CORRS, 'Scatter.vue'],
   [GAGE, 'Gage.vue'],
-  [SITE, 'Site3D.vue'],
+  [DMGT, 'Gage.vue'],
+  [DOCK, 'Site3D.vue'],
   [QQ, 'QQPlot.vue'],
   [BOX, 'BoxPlot.vue'],
   [SPC, 'SpcChart.vue'],
@@ -381,7 +388,9 @@ const TABS: ReadonlyArray<readonly [string, string, string]> = [
   ['view', '查看数据', 'Search'],
   ['export', '导出工具', 'Download'],
   ['compare', '文件对比', 'Folder'],
-  ['gage', 'Gage Summary', 'Histogram'],
+  // follow-up（评审 ¶Fix 1）：页签与 `GageSummary.vue:6` 卡头同一概念 —— 卡头已换自制 `Gage`，
+  // 页签还挂 EP 的 `Histogram` 就是同屏两形。文件对比的 `Folder` 不动：它说的是「文件比对」。
+  ['gage', 'Gage Summary', 'Gage'],
   ['buyoff', 'Buyoff Form', 'Memo'],
 ]
 
@@ -465,10 +474,14 @@ describe('DataManagement 页签：icon 进数组，渲染点走 <component :is>'
     )
   })
 
-  it('七支图标全部具名 import，不走全局注册', () => {
-    const names = epNamedImports(code())
+  it('七支图标都有来源：EP 具名 import 或自制件按相对路径 import（不走全局注册）', () => {
+    const c = code()
+    const names = epNamedImports(c)
     expect(names, 'DataManagement 没有任何 @element-plus/icons-vue 具名 import').not.toBeNull()
-    for (const [, , icon] of TABS) expect(names!, `没 import ${icon}`).toContain(icon)
+    for (const [key, , icon] of TABS) {
+      const from = names!.includes(icon) || c.includes(`components/icons/${icon}.vue`)
+      expect(from, `页签 ${key} 的 ${icon} 既没具名 import、也没接自制件`).toBe(true)
+    }
   })
 
   it('页签间距不新抄一份（全站唯一出口在 utilities.css:275）', () => {

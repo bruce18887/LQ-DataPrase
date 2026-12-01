@@ -23,6 +23,8 @@
         @pointerdown="onGripDown"
         @keydown="onGripKey"
       ><Grip /></span>
+      <!-- 标题栏图标（可选）：3D 那支走自制 Site3D；装饰位不进可访问名，名字仍只由正文承担 -->
+      <el-icon v-if="icon" class="chart-h__icon" aria-hidden="true"><component :is="icon" /></el-icon>
       <span class="chart-h__title" :class="{ 'subset-panel__title': subsetId != null }">{{ title }}</span>
       <span class="chart-h__grow" />
       <!-- controls 在 grow 之后 = 标题栏右上角（齿轮设置 / 箱线图控件） -->
@@ -48,7 +50,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, type Component } from 'vue'
 import { Close } from '@element-plus/icons-vue'
 import Grip from '../../../components/icons/Grip.vue'
 // 最大化 / 还原两态的对角双箭头替身（2026-09-06「字形不动」，只摆脱字体回退）
@@ -59,6 +61,8 @@ import type { DockKey } from '../composables/useChartDock'
 const props = withDefaults(defineProps<{
   chartKey: DockKey
   title: string
+  /** 标题栏前缀图标（可选）：只有 3D 面板有专属字形，子集面板（guest）一律不传 */
+  icon?: Component
   /** 直方图用 --top、其余用 --bottom，兼容 e2e `.chart-wrapper--top/--bottom svg` */
   variant?: 'top' | 'bottom'
   /** 拖拽中：半透明化（本图正在被拖） */
@@ -145,6 +149,8 @@ function onGripKey(ev: KeyboardEvent) {
 .chart-h__grip:hover { color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, transparent); }
 .chart-h__grip:active { cursor: grabbing; }
 .chart-h__title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 标题栏图标吃标题的 currentColor（.chart-h 的 --text），两支主题都不另配色。 */
+.chart-h__icon { display: inline-flex; align-items: center; font-size: var(--p-fs-base); }
 .chart-h__controls { display: inline-flex; align-items: center; gap: 8px; margin-left: 4px; }
 .chart-h__grow { flex: 1; }
 .chart-h__btn {
