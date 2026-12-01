@@ -15,8 +15,8 @@
     aria-hidden="true"
   >
     <path d="M5.5 18.5 18.5 5.5" />
-    <polyline points="11.5 5.5 18.5 5.5 18.5 12.5" />
-    <polyline points="12.5 18.5 5.5 18.5 5.5 11.5" />
+    <polyline points="13.5 5.5 18.5 5.5 18.5 10.5" />
+    <polyline points="10.5 18.5 5.5 18.5 5.5 13.5" />
   </svg>
 </template>
 
