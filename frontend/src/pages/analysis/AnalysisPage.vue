@@ -15,23 +15,32 @@
 
     <!-- 每个 tab 各自选文件、各自筛数据：页头不再有全局文件选择 -->
     <el-tabs v-else v-model="activeTab" type="border-card">
+      <!-- 页签图标走 `<template #label>`：`label` 是字符串属性，装不下组件（实测补充第 1 行）。
+           图标位一律 aria-hidden ⇒ 可访问名只剩正文，与 DashboardPage / SettingsPage 同范式；
+           6px 间距来自 styles/utilities.css 的全站唯一出口，不在本页再抄一份。
+           本页曾把图标写成 `label="&#128202; 单文件分析"`（数字字符引用）：渲染出来是真的 📊，
+           但按码位匹配的字形闸看不见纯 ASCII 的引用——Task 12b 才补上解码，别写回实体形式。 -->
       <!-- ========== 单参数分析 tab ========== -->
-      <el-tab-pane label="&#128202; 单文件分析" name="single-param">
+      <el-tab-pane name="single-param">
+        <template #label><el-icon aria-hidden="true"><DataAnalysis /></el-icon>单文件分析</template>
         <SingleParamTab :files="files" />
       </el-tab-pane>
 
       <!-- ========== 晶圆图 tab ========== -->
-      <el-tab-pane label="&#128309; 晶圆图" name="wafer" lazy>
+      <el-tab-pane name="wafer" lazy>
+        <template #label><el-icon aria-hidden="true"><Wafer /></el-icon>晶圆图</template>
         <WaferMapPanel :files="files" />
       </el-tab-pane>
 
       <!-- ========== 多文件分析 tab ========== -->
-      <el-tab-pane label="&#128200; 多文件分析" name="multi-file" lazy>
+      <el-tab-pane name="multi-file" lazy>
+        <template #label><el-icon aria-hidden="true"><Files /></el-icon>多文件分析</template>
         <MultiFileTab :files="files" />
       </el-tab-pane>
 
       <!-- ========== 相关性工具 tab ========== -->
-      <el-tab-pane label="&#128279; 相关性对比" name="correlation-tools" lazy>
+      <el-tab-pane name="correlation-tools" lazy>
+        <template #label><el-icon aria-hidden="true"><Scatter /></el-icon>相关性对比</template>
         <CorrelationToolsTab :files="files" :active="activeTab === 'correlation-tools'" />
       </el-tab-pane>
     </el-tabs>
@@ -48,8 +57,14 @@
  * `selectedFileId` 会让任一 tab 改选择时静默换掉其他 tab 的数据源。
  */
 import { ref, onActivated, watch } from 'vue'
-// 文件列表加载失败的重试（RefreshRight：重试族，与刷新/重置分开）
-import { RefreshRight } from '@element-plus/icons-vue'
+// 页签与重试按钮图标：单文件分析 ↔ DashboardPage 的同一页签同形（DataAnalysis）；
+// 多文件分析用 Files（多份文档，EP 里没有更近的语义位，且本屏未被占用）；
+// RefreshRight 是重试族（与刷新/重置分开）。
+// 晶圆图 / 相关性对比用本批自制件——前者与 WaferMapPanel / 各 Site 良率矩阵是同一个
+// 「片」的语义，后者就是文件相关性卡上的同一个散点。
+import { DataAnalysis, Files, RefreshRight } from '@element-plus/icons-vue'
+import Wafer from '../../components/icons/Wafer.vue'
+import Scatter from '../../components/icons/Scatter.vue'
 import { datafilesApi } from '../../api/datafiles'
 import { formatError } from '../../utils/error'
 import { useAnalysisStore } from '../../stores/analysis'
