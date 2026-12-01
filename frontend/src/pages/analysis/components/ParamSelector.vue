@@ -182,6 +182,18 @@ function onNext() {
   margin-left: 0;
 }
 
+/* 24px 圆钮原本没有任何边界，不悬停时看不出可点范围。给方边框把点击区域画出来：
+   颜色与底色全走 token，light/night 各一套；悬停才染品牌色，避免静态下多出两种强调。 */
+.nav-buttons :deep(.el-button.is-circle) {
+  border: 1px solid var(--border-2);
+  border-radius: 4px;
+  background: var(--bg-2);
+}
+.nav-buttons :deep(.el-button.is-circle:hover:not(.is-disabled)) {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
 /* inline：单行不换行、按钮自适应宽度（不撑满） */
 .param-selector--inline {
   flex-direction: row;
