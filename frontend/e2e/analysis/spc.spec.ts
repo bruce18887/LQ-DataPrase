@@ -469,6 +469,28 @@ test.describe('@p1 SPC 独立页面', { tag: ['@p1', '@analysis'] }, () => {
     ])
   })
 
+  test('图表帧最大化 / 还原：控制真正切换覆盖态与可访问名', async ({ page }) => {
+    // 这颗是本批改成 SVG 双箭头的那颗（原来 `⤢ ⤡`），此前全站 0 条 e2e 覆盖 ——
+    // 只改载体不改行为，所以判据落在「点了会怎样」：类名（CSS 的 position:fixed 覆盖层）
+    // 与可访问名成对翻转。锚点用 testid：`aria-label` 是文案（会随状态变），不是稳定 id。
+    await isolateChartSettings(page, 'svg')
+    await gotoSpc(page)
+    await loadSpcFile(page)
+    const frame = page.getByTestId('spc-capability-frame')
+    const toggle = frame.getByTestId('spc-chart-frame-max')
+    await expect(toggle).toHaveAttribute('aria-label', '最大化图表')
+    await expect(frame).not.toHaveClass(/is-maximized/)
+
+    await toggle.click()
+    await expect(frame).toHaveClass(/is-maximized/)
+    await expect(frame).toHaveCSS('position', 'fixed')
+    await expect(toggle).toHaveAttribute('aria-label', '还原图表')
+
+    await toggle.click()
+    await expect(frame).not.toHaveClass(/is-maximized/)
+    await expect(toggle).toHaveAttribute('aria-label', '最大化图表')
+  })
+
   test('恒定列：真实渲染 I/MR 控制线、无超限点且两轴保持非零轴域', async ({ page }) => {
     test.slow()
     await page.route('**/analysis/spc/imr/', async (route) => {

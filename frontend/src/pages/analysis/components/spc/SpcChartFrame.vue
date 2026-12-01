@@ -13,6 +13,7 @@
         v-if="maximizable"
         type="button"
         class="spc-chart-frame__max"
+        data-testid="spc-chart-frame-max"
         :title="maximized ? '还原图表' : '最大化图表'"
         :aria-label="maximized ? '还原图表' : '最大化图表'"
         @click="maximized = !maximized"
