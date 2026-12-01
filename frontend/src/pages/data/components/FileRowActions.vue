@@ -13,12 +13,14 @@
     <!-- 只有 ready 且未被软隐藏的文件能进分析页候选面（`/files/options/` 恒 `is_hidden=False`、
         且 status 只取 ready/error）：隐藏行若放行，跳过去会被 useTabFileParams 的
         「已选文件不在列表里就回退记忆/最新」静默换成另一个文件 —— 用户点 A 却看到 B。 -->
-    <!-- 外层 span 承接禁用态的 hover：禁用的 el-button 不派发鼠标事件，EP tooltip 不会弹，
-         原生 `title` 是这里唯一还能解释「为什么点不了」的通道（启用态 title 为空，
-         避免与 EP tooltip 重影）。aria-label 始终保留给读屏。 -->
-    <span
-      class="action-hover"
-      :title="canAnalyze ? undefined : '分析'"
+    <!-- 禁用态的 hover 兜底走共享承接层 `ActionTip`（2026-11-30 Task 7 Step 0）：禁用的
+         el-button 不派发鼠标事件，EP tooltip 不会弹，原生 `title` 是这里唯一还能解释
+         「为什么点不了」的通道。这层原先在本文件里手抄成 `span.action-hover`，是 Task 6
+         做出 `ActionTip` 之后全仓最后一份副本；手抄两份的代价是兜底条件会各写各的。
+         外层 span 上的 data-testid 靠属性透传落在承接层根节点上（e2e 钉着它）。 -->
+    <ActionTip
+      label="分析"
+      :disabled="!canAnalyze"
       data-testid="file-action-analyze-wrap"
     >
       <el-tooltip content="分析" placement="top">
@@ -32,7 +34,7 @@
           @click.stop="emit('analyze')"
         ><el-icon><TrendCharts /></el-icon></el-button>
       </el-tooltip>
-    </span>
+    </ActionTip>
     <!-- 隐藏态换 View 图标 + 「取消隐藏」：与改造前两颗文字按钮同义，只是收成一颗 -->
     <el-tooltip :content="hidden ? '取消隐藏' : '隐藏'" placement="top">
       <el-button
@@ -76,6 +78,7 @@
  * EP 主题文件已各自定义），此处**不写任何十六进制颜色**。
  */
 import { View, TrendCharts, Hide, Delete } from '@element-plus/icons-vue'
+import ActionTip from '../../../components/common/ActionTip.vue'
 
 defineProps<{
   /** 该行是否已软隐藏（决定第三颗按钮的图标、tooltip 与可读名） */
@@ -100,13 +103,14 @@ const emit = defineEmits<{
   gap: 2px;
 }
 
-/* 分析钮的 hover 承接层：inline-flex 让按钮保持原尺寸与对齐 */
-.action-hover {
-  display: inline-flex;
-}
-
-/* EP 给相邻按钮 12px 的左外边距：4 颗 24px 圆钮 + 3 份 12px 会把 140px 的列撑出滚动条 */
-.file-row-actions :deep(.el-button + .el-button) {
+/* EP 给相邻按钮 12px 的左外边距：4 颗 24px 圆钮 + 3 份 12px 会把 140px 的列撑出滚动条。
+   Task 7 Step 0 之后分析钮外面多了一层 `<ActionTip>` 承接层（替代本文件原先手抄的
+   span.action-hover），按钮不再是 DOM 兄弟 —— `.el-button + .el-button` 覆盖不到
+   「上一颗按钮 → 承接层」那一对；而 `ActionTip.vue` 里那条 `:where()` 全局规则
+   又把 12px 补了回来（它按「前一个兄弟是按钮或承接层」匹配）。所以相邻组合必须一起清零。 */
+.file-row-actions :deep(.el-button + .el-button),
+.file-row-actions :deep(.el-button + .action-tip),
+.file-row-actions :deep(.action-tip + .action-tip) {
   margin-left: 0;
 }
 </style>
