@@ -24,6 +24,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BAD_GLYPH,
   BAD_GLYPH_PROBES,
+  attrOf,
   blockByLabel,
   blocksOf,
   buttonBlocks,
@@ -494,6 +495,51 @@ describe('DataManagement 页签：icon 进数组，渲染点走 <component :is>'
     )
     expect(iconRule).not.toMatch(/#[0-9a-fA-F]{3,8}/)
   })
+})
+
+/**
+ * Task 12b（B5）：tab / tabpanel 的语义配对。
+ *
+ * 七个 `role="tab"` 此前既没有容器 `role="tablist"`，也没有 `aria-controls` / `id` 配对——
+ * 读屏器只能看到七个孤立按钮，读不出「这块面板属于哪颗页签」。
+ * 判据钉**配对**（按 `TABS` 的 key 七对各自成立），不是「文件里出现过这些字符串」。
+ * `aria-controls`/`id` 不参与名字计算，所以上面「页签不补 aria-label」那条与 e2e 的
+ * `name: '文件列表12'` 都不受影响。
+ */
+describe('Task 12b（B5）：页签容器与面板的 tab 语义成对', () => {
+  const code = () => uiCodeOf(read(DMGT))
+
+  it('页签容器是 role="tablist" 且带组名', () => {
+    const open = /<div\b[^>]*class="tabs-nav"[^>]*>/.exec(code())
+    expect(open, '.tabs-nav 容器不在了').not.toBeNull()
+    expect(attrOf(open![0], 'role'), '.tabs-nav 没有 role="tablist"').toBe('tablist')
+    expect(attrOf(open![0], 'aria-label'), 'tablist 没有组名（读屏器只会念「标签页列表」）')
+      .toBeTruthy()
+  })
+
+  it('面板数与页签数相等（少一块就是某颗页签指向空）', () => {
+    expect((code().match(/role="tabpanel"/g) ?? []).length, '面板数与页签数不等')
+      .toBe(TABS.length)
+  })
+
+  for (const [key] of TABS) {
+    it(`${key}：页签 id/aria-controls 与面板 id/aria-labelledby 成对`, () => {
+      const c = code()
+      const btn = /<button\b[^>]*role="tab"[^>]*>/.exec(c)![0]
+      // v-for 里只能按 key 拼，所以取的是**插值原文**：`:id="`tab-${tab.key}`"`
+      expect(attrOf(btn, 'id'), '页签没有按 key 拼的 id').toBe('`tab-${tab.key}`')
+      expect(attrOf(btn, 'aria-controls'), '页签没有指向自己那块面板的 aria-controls')
+        .toBe('`panel-${tab.key}`')
+      const panel = new RegExp(
+        `<div\\b(?=[^>]*\\bv-show="activeTab === '${key}'")[^>]*>`,
+      ).exec(c)
+      expect(panel, `没有 activeTab === '${key}' 那块面板`).not.toBeNull()
+      expect(attrOf(panel![0], 'role'), `panel-${key} 不是 tabpanel`).toBe('tabpanel')
+      expect(attrOf(panel![0], 'id'), `面板缺 id="panel-${key}"`).toBe(`panel-${key}`)
+      expect(attrOf(panel![0], 'aria-labelledby'), `面板缺 aria-labelledby="tab-${key}"`)
+        .toBe(`tab-${key}`)
+    })
+  }
 })
 
 describe('双主题红线', () => {
