@@ -75,6 +75,18 @@ function regionsOf(text) {
   return found.sort((a, b) => a.start - b.start)
 }
 
+/**
+ * 该文本识别到的根级 SFC 区块种类（按源码顺序）。
+ *
+ * 全站闸靠它断言「每个 `.vue` 都真的产出了 template 区」：`regionsOf` 只认**顶格**的根级
+ * 开标签，某份 `.vue` 的根 `<template>` 一旦缩进或未配平，整份文件退回脚本注释语法，
+ * 模板正文里的 `//` 会把那一行整行豁免（`宽//高 ▲` 静默漏网）——扫描器在这一步是 fail-open 的，
+ * 没有这条断言，这个洞无声无息。失红时调用方要点名没产出 template 区的文件。
+ */
+export function sfcRegionKinds(text) {
+  return regionsOf(text).map((region) => region.kind)
+}
+
 /** 脚本语法的注释：`/* … *\/` 与 `//…`。 */
 function stripScript(text) {
   return text

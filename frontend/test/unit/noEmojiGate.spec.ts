@@ -45,6 +45,7 @@ import {
   BAD_GLYPH_PROBES,
   attrOf,
   readSource,
+  sfcRegionKinds,
   textCircleButtons,
   uiCodeOf,
   walkSources,
@@ -156,6 +157,23 @@ describe('全站 UI 出口零假字形（前端 src 下全部 .vue）', () => {
     ]) {
       expect(FILES, `walk 漏了 ${rel}`).toContain(rel)
     }
+  })
+
+  /**
+   * 扫描器的 fail-open 必须有人拦：`regionsOf` 只认**顶格**的根级开标签，某份 `.vue` 的
+   * 根 `<template>` 一旦缩进或未配平，整份文件退回脚本注释语法 —— 模板正文里的 `//`
+   * 会把那一行整行豁免（`宽//高 ▲`），正是分区剥离当初要关的那个洞。
+   * 没有这条断言时，这种文件的字形是**静默漏网**的（下面 `it.each` 只会绿）。
+   * 失红时点名文件，让下一位知道去查哪一份的 `<template>` 缩进/配平。
+   */
+  it('每个 .vue 都产出了 template 区（缩进/未配平会让剥离退回脚本语法而静默漏字）', () => {
+    const missing = FILES.filter((rel) => !sfcRegionKinds(readVue(rel)).includes('template'))
+    expect(
+      missing,
+      '这些 .vue 没识别出根级 <template>（整块缩进或标签未配平？）——' +
+        '它们会退回脚本注释语法，模板里 `//` 同行的字形静默漏网：\n' +
+        missing.join('\n'),
+    ).toEqual([])
   })
 
   it.each(FILES)('%s 剥掉注释与 style 后不含任何假字形', (rel) => {

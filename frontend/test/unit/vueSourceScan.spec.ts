@@ -121,6 +121,33 @@ describe('按 SFC 区块选注释语法（Finding 1）', () => {
 })
 
 /**
+ * `sfcRegionKinds` 单独成组：全站闸（`noEmojiGate.spec.ts`）吃它断言「每个 `.vue` 都产出了
+ * template 区」。下面两支一起说明这条断言为什么必须有——缩进的根 `<template>` 不是
+ * 「少扫一块」，而是整份文件退回脚本注释语法，`//` 同行的字形静默漏网（fail-open）。
+ */
+describe('sfcRegionKinds：没产出 template 区的文件要能被全站闸指名道姓', () => {
+  it('顶格根级区块按源码顺序列出', async () => {
+    const { sfcRegionKinds } = await kernel()
+    expect(
+      sfcRegionKinds('<script setup>\nconst a = 1\n</script>\n<template>\n  <b />\n</template>\n'),
+    ).toEqual(['script', 'template'])
+    expect(sfcRegionKinds('<template>\n  <b />\n</template>\n')).toEqual(['template'])
+  })
+
+  it('缩进的根 `<template>` 产出空区块表，同行字形静默漏（全站闸拦的就是这种文件）', async () => {
+    const { sfcRegionKinds } = await kernel()
+    const indented = '  <template>\n    <span>宽//高 ▲</span>\n  </template>\n'
+    expect(
+      sfcRegionKinds(indented),
+      '该形状若已被内核支持，请更新本样本；全站闸「每个 .vue 都产出 template 区」的断言仍要保留',
+    ).toEqual([])
+    // 真正要防的不是「少一个区块」，而是下面这条：`<!-- -->` 之外的整份文本按脚本语法剥，
+    // `宽//高 ▲` 的 `//` 及其后面被当行注释删掉，▲ 永远不会被报出来。
+    expect(glyphLeaks(indented), 'fail-open 形态变了：缩进模板里的 ▲ 不再被静默漏，可移除本断言').toBe(false)
+  })
+})
+
+/**
  * Task 10 Step 0 ②③④ 收进来的内核原语。
  *
  * 同样用动态 import：内核还没有这些导出时，本组每条断言各自红，而不是整份 spec
@@ -137,6 +164,7 @@ type Kernel = {
   hSiteWindow: (code: string, marker: string, opts?: { before?: number; after?: number }) => string
   BAD_GLYPH: RegExp
   BAD_GLYPH_PROBES: string[]
+  sfcRegionKinds: (text: string) => string[]
 }
 const kernel = async () =>
   (await import('../../../scripts/vue-source-scan.mjs')) as unknown as Kernel
@@ -240,7 +268,15 @@ describe('BAD_GLYPH 的正向 breadth 清单（Task 10 Step 0 ③，从 dataIcon
     }
   })
 
-  it.each([
+  /**
+   * 逐支探针表：每行 = `BAD_GLYPH` 里一条 range 子句的代表字 + 它钉的是哪一段。
+   *
+   * **它是 `BAD_GLYPH_PROBES` 的逐条展开，两者必须集合相等**（本组末尾有一条断言钉住）。
+   * 删掉一行探针、或内核收窄 range 却忘了同步清单，都会在那里指名道姓地红，
+   * 而不是「13 支探针跑绿」——lessons 2026-12-01 规则②：7 支探针挡 11 条禁则时，
+   * 删掉的那 4 条永远静默。
+   */
+  const PROBE_ROWS = [
     ['📊', 'U+1F4CA', 'emoji 块（U+1F000–1FAFF）'],
     ['●', 'U+25CF', '几何块上半段（只写 ▲▼ 会漏）'],
     ['◆', 'U+25C6', '几何块上半段'],
@@ -255,10 +291,23 @@ describe('BAD_GLYPH 的正向 breadth 清单（Task 10 Step 0 ③，从 dataIcon
     ['⭐', 'U+2B50', '杂项箭头与符号块（设计师最可能粘贴的「收藏/推荐」星标）'],
     ['ℹ', 'U+2139', '字母式符号的**单列码点**（不在任何段里，`iconComponents` 旧清单成员）'],
     ['\uFE0F', 'U+FE0F', '变体选择符本体'],
-  ])('BAD_GLYPH 必须抓住 %s（%s，%s）', async (glyph, code, why) => {
+  ]
+
+  it.each(PROBE_ROWS)('BAD_GLYPH 必须抓住 %s（%s，%s）', async (glyph, code, why) => {
     const { BAD_GLYPH, BAD_GLYPH_PROBES } = await kernel()
     expect(BAD_GLYPH.test(glyph), `${glyph} ${code} 未被判成假字形（${why}）`).toBe(true)
     expect(BAD_GLYPH_PROBES, `${code} 不在正向清单里`).toContain(glyph)
+  })
+
+  it('探针表与 BAD_GLYPH_PROBES 是同一集合（删一行不靠人眼发现）', async () => {
+    const { BAD_GLYPH_PROBES } = await kernel()
+    const tableGlyphs = PROBE_ROWS.map(([glyph]) => glyph)
+    // 排序数组而不是 Set：重复行也要被看见；失红时两侧长度与排序结果直接指出漂移在哪一端。
+    expect(
+      [...tableGlyphs].sort(),
+      `探针表 ${tableGlyphs.length} 支 ≠ 内核清单 ${BAD_GLYPH_PROBES.length} 支 —— ` +
+        '逐支探针与禁则集必须一一对应（lessons 2026-12-01 规则②）',
+    ).toEqual([...BAD_GLYPH_PROBES].sort())
   })
 
   it('刻意不在禁则里的三段：× 数学乘号 / › 面包屑 / → 说明文字', async () => {
