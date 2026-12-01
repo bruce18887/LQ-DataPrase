@@ -253,7 +253,20 @@ test.describe('组合管理', { tag: ['@p2', '@data'] }, () => {
         await expect(row.getByTestId('managed-tag').filter({ hasText: `${name}_lab` })).toBeVisible()
         await expect(row.getByTestId('manual-tag')).toHaveText('manual')
 
-        await page.getByRole('tab', { name: /文件列表/ }).click()
+        // 页签可访问名 = 常驻正文 + `.tab-badge` 计数（`DataManagement.vue` 头注释与
+        // `test/unit/dataIconGate.spec.ts` 都记录过 Chromium 实测「文件列表 12」）。
+        // 原断言是子串 `/文件列表/`：`List 文件列表` 这种把图标名漏进可访问名的形态照样绿，
+        // 而它恰是本批「图标位 aria-hidden、可访问名只有正文」的唯一浏览器侧证据。
+        // 这里按 DOM 实际产出的全名做 exact 匹配——多出图标名/任何前后缀都会 0 命中。
+        const filesTab = page.getByRole('tab', { name: /^文件列表/ })
+        const badge = filesTab.locator('.tab-badge')
+        const badgeText = (await badge.count()) ? ` ${(await badge.innerText()).trim()}` : ''
+        const filesTabExact = page.getByRole('tab', { name: `文件列表${badgeText}`, exact: true })
+        await expect(
+          filesTabExact,
+          '「文件列表」页签的可访问名必须逐字等于「正文 + 计数」：图标名不得混入',
+        ).toHaveCount(1)
+        await filesTabExact.click()
         const listRow = page.locator('.file-list-tab .el-table__row').filter({ hasText: filename })
         await expect(listRow).toBeVisible()
         await expect(listRow.getByTestId('manual-tag')).toHaveText('manual')

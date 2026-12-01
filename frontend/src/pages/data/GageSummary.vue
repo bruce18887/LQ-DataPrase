@@ -3,7 +3,7 @@
     <!-- 标题区 -->
     <header class="tab-header">
       <div class="tab-title-group">
-        <span class="tab-title-icon" aria-hidden="true">📊</span>
+        <span class="tab-title-icon" aria-hidden="true"><el-icon><Gage /></el-icon></span>
         <h3 class="tab-title">Gage Summary 生成</h3>
       </div>
       <p class="tab-subtitle">为 8 个 Site 槽位分配文件：每个槽位对应其工位编号（S1→Site 1 … S8→Site 8），仅导出该工位的数据，生成多 Site 统计对比报表</p>
@@ -20,7 +20,7 @@
     <section class="section-card">
       <div class="card-header">
         <div class="card-title-group">
-          <span class="card-icon" aria-hidden="true">🔌</span>
+          <span class="card-icon" aria-hidden="true"><el-icon><Connection /></el-icon></span>
           <span class="card-title">Site 槽位分配 (_S1 ~ _S8)</span>
         </div>
       </div>
@@ -51,7 +51,7 @@
     <section v-if="assignedSlots.length > 0" class="section-card">
       <div class="card-header">
         <div class="card-title-group">
-          <span class="card-icon" aria-hidden="true">📋</span>
+          <span class="card-icon" aria-hidden="true"><el-icon><List /></el-icon></span>
           <span class="card-title">已分配摘要</span>
         </div>
       </div>
@@ -81,7 +81,7 @@
           :disabled="assignedFileIds.length < 2"
           @click="generate"
         >
-          📥 生成 Gage Summary
+          <el-icon aria-hidden="true"><Download /></el-icon> 生成 Gage Summary
         </el-button>
       </div>
     </div>
@@ -100,6 +100,9 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Connection, List, Download } from '@element-plus/icons-vue'
+// 自制：Gage（量具）语义——`Histogram` 是柱状，`Odometer` 已被侧栏「仪表板」占用
+import Gage from '../../components/icons/Gage.vue'
 import { gageApi } from '../../api/gage'
 import { downloadBlob, extractFilenameFromContentDisposition } from '../../utils/download'
 import { formatError, parseBlobError } from '../../utils/error'

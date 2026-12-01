@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
 import { gotoApp } from '../helpers/nav'
-import { selectAnalysisFile } from '../helpers/params'
+import { selectAnalysisFile, chartToggle } from '../helpers/params'
 import { expectChartRendered, waitLoadingGone } from '../helpers/charts'
 import { SAMPLE_DATA_DIR, USER_STATE } from '../fixtures/test-data'
 
@@ -100,11 +100,11 @@ async function deleteSeedFile(page: Page, id: number) {
 }
 
 function serialToggle(page: Page) {
-  return page.locator(`${SINGLE} .chart-toggles .el-checkbox`).filter({ hasText: '显示序列分布' })
+  return chartToggle(page, 'serial')
 }
 
 function histToggle(page: Page) {
-  return page.locator(`${SINGLE} .chart-toggles .el-checkbox`).filter({ hasText: '显示直方图' })
+  return chartToggle(page, 'hist')
 }
 
 /** dock 第 index 行的渲染高度。行不保证是 hist 那一行，所以按序号取、不叫 histRowHeight */
@@ -133,7 +133,7 @@ test.describe('@p1 图表布局账号记忆', { tag: ['@p1', '@settings'] }, () 
       await putSettings(page, { analysis_chart_memory: false, analysis_chart_state: {} })
       seedId = await uploadSeedFile(page, seedName)
       await gotoApp(page, '/settings')
-      await page.getByRole('tab', { name: '📊 显示设置' }).click()
+      await page.getByRole('tab', { name: '显示设置' }).click()
       const memorySwitch = page.getByTestId('chart-memory-switch')
       await expect(memorySwitch).toBeVisible()
       await expect(memorySwitch).not.toHaveClass(/is-checked/)
@@ -141,7 +141,7 @@ test.describe('@p1 图表布局账号记忆', { tag: ['@p1', '@settings'] }, () 
       await expect(memorySwitch).toHaveClass(/is-checked/)
       const [resp] = await Promise.all([
         page.waitForResponse((r) => /\/auth\/settings\//.test(r.url()) && r.request().method() === 'PUT'),
-        page.getByRole('button', { name: '💾 保存设置' }).click(),
+        page.getByRole('button', { name: '保存设置' }).click(),
       ])
       expect(resp.status()).toBe(200)
 

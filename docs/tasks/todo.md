@@ -3156,4 +3156,112 @@ unique(site,part)=1945）；框选命中的点被压缩成 serial 集合，高�
   `|realY|` 46.28–10213.44（只含高值离群点，未混入 ~0 常态点），console 0 错误；
   截图 `tasks/verify-serial-chips-deploy.png`。
 - 结论：用户反馈的「框选几个 fail 点却整列高亮」已在服务器修复并复测通过。
+# 任务：UI 图标化（emoji / 伪字形 → 真 SVG）与全局静态闸（2026-11-30，`feat/ui-iconization`）
 
+用户批准：把 `frontend/src` 的 emoji 前缀与 Unicode 伪字形换成 `@element-plus/icons-vue` 真 SVG 或少量自制 SVG；
+行内操作改「图标 + `aria-label` + tooltip 同文案」，工具条 CTA 与页签保留文字；并把「零 emoji + 图标按钮必带
+`aria-label`」提成 T2 静态闸。计划与逐 task 验收见 `docs/superpowers/plans/2026-11-30-ui-iconization.md`。
+
+## 四批交付
+
+- [x] **批A（Task 1–5）**：全站状态字形（⛔ ⚠️ ℹ️ ✓ 🔴）+ settings 七页签与按钮 + dashboard / batch 卡头与树形展开指示
+      + data 域卡头 / 空态 / 导出按钮 + `DataManagement` 页签改 `icon:` 组件数组；新建 `src/components/icons/`
+      （`Grip` / `TierMark` / `CpkGauge`）与 `CollapsibleSection` 的 `#title` 出口。
+- [x] **批B（Task 6–8）**：selector 族全选 / 清空 / 反选 / 展开折叠；卡片编辑 / 排序 / 跳转 / 删除类小按钮（20 站点）；
+      刷新 / 重试 / 重置 / 下载族。新增 `components/common/ActionTip.vue`，承接「禁用的 `el-button` 不派发鼠标事件
+      ⇒ EP tooltip 不弹」。
+- [x] **批C（Task 9）**：`⤢⤡` 字体无关化（`ExpandGlyph` / `CollapseGlyph`，同形 SVG，**形状未改**）；八支 ATE 领域图标
+      **只出提案、未接线**（`tasks/ui-icon-proposal.html`，gitignored，等用户按支拍板）。
+- [x] **批D（Task 10）**：六份本域闸收归共用内核 `scripts/vue-source-scan.mjs`；新增全站零假字形闸与
+      「`text circle` 必带 `aria-label`」闸。
+
+## 结果
+
+- `frontend/src` **191 个 `.vue`，假字形 0 命中**；禁则集是六份本域闸的并集，**无文件级白名单**（`×` U+00D7、
+  `›` U+203A、箭头块 U+2190–21FF 按裁定不在禁则内）。
+- **37 颗 `text circle` 按钮（15 个文件）全部带 `aria-label`**，0 颗缺失。
+- 六份本域闸收口后**净减 131 行**（2680 → 2549），断言条数逐文件相等。
+- 单元用例 **1978 → 2199**（Task 10 回报时 2195，其 fix round 1 补四支禁则探针后 2199）。
+- 批B 的 affected 收口档按 ledger 裁定**没有跑**（657 例串行会立刻被收口轮取代）：改以「单元 1975 + build +
+  三次按 task 的池轮（49 / 四轮 / 43 例，全 `[pool] 结论 MEASURED`）+ Task 7 的四个定向点击」作证据，权威全量留给本轮。
+- 介绍书同步（本轮）：`docs/intro` 里**扫不到**「emoji 前缀 + 标签」的引用（现有文本只写标签文字，与摘除后的应用文案一致）；
+  实际改的是 4 处**引用了旧字形**的说明（`⠿` 握柄、`⤢/⤡` 最大化、`×` 关闭、`▶` 下一个），改为按控件描述；
+  `index.md` 的 `icon:` 前置元数据是 VitePress 自用图标，按约定不动。`cd frontend && npm run intro:build` ✓、
+  `node scripts/intro/check.mjs` → `INTRO-CHECK PASS`。截图未重拍，见下。
+
+## 遗留
+
+原文逐条在 `.superpowers/sdd/2026-11-30-ui-iconization/progress.md`（本机 gitignored，clone 后只能读本节）；
+fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2139、`<el-icon>` 字面匹配、内核 breadth 自测）不在此列。
+
+**内核与闸（收窄即静默绿 / 判据空转）**
+
+- 「探针清单 ↔ 禁则条款」现为 14/14，但仍是**两份手工清单**（探针数组 + `it.each` 表），没有集合相等的断言；
+  「部分收窄但保留该探针」不可见（如 `U+2B00–2BFF` 收成只剩 `2B50`）。
+- `regionsOf` 要求根 `<template>` 顶格，且**没有断言 191 个文件都产出了 template 区**——真出现缩进 / 不配对 SFC 会
+  静默退回 script 语法，等于重开「`//` 吞行」那个洞；`maskComments` 在 `<script>` 字符串含 `'<!--'` 时也会 fail-open。
+- `dataIconGate.spec.ts:93` 的私有 `buttonBlocks` 副本仍带 `\b` bug（会把 `<el-button-group>` 当按钮）；内核的
+  `el-button-group` 修复**没有自测**，只有间接覆盖。
+- `textTier` / `tabPaneOf` / `buttonLabels` / `siteOf` 仍在闸之间逐字重复（`cardActionIconGate` 的 `siteOf` 是
+  `selectorIconGate:189` 的副本）。
+- `/<el-icon\b/` 也会匹配 `<el-icon-foo>`（EP 无此标签，无实害）；`buttonBlocks` 跳过自闭合 `<el-button … />`、
+  属性值含 `>` 时截断；`hasBareAttr` 按整词匹配 class（`class="danger circle"` 会误要求 aria-label）；
+  `attrOf(attrs,'disabled')` 对裸 `disabled` 返回 null（当前 11 处全是 `:disabled`，属潜伏）。
+- 闸正则对引号风格 / 属性顺序 / 换行 / 注释里的字面量敏感（`iconComponents.spec.ts:171` 钉 108 字符精确串、
+  `settingsIconGate:148` 钉 class+testid、Task 4/5 的 per-key 正则、Task 9 的 polyline 正则）：纯格式化即红，
+  方向是 fail-safe；`iconComponents.spec.ts:178` 的 import 断言只查包名串，删 `CaretTop/CaretBottom` 仍绿（靠 vue-tsc 兜）。
+- `settingsIconGate:114/:172` 读原始文件而非 `uiCodeOf()`（被注释掉的 import 也能过）；`:64` 与 `:114` 的 pane 正则
+  重复；配对不拒「自己图标 + 一个 TABS 之外的杂图标」；`:46` 的窄 range 仍是已知待修点（全站闸已覆盖，本域闸自身仍窄）。
+- `iconComponents.spec.ts:204-206` 把 13 条逐字形 expect 合成一条并集匹配（更强，但失败不再指名）；
+  `cardActionIconGate:2/:40` 文件头仍自称 Task 7 家族；`TASK8_ICONS` 与 `SITES` 是同一配对的第二份真源；
+  AuditLogPage 的 aria-label 禁令是整页级而非站点级；Task 3 的闸 `:442` 把 `--text-3` 冻成要求（宿主文字仍在
+  2.54:1 那档），其 e2e 扫描只盯 3 个 spec 且只查单引号字面量。
+- 全站闸只覆盖 `.vue`，`src/**/*.ts` 里的 UI 字符串不在扫描面内（计划范围如此）；`U+2500–257F` 收进禁则后，
+  将来做 ASCII 表格导出数据串会被判红（无白名单是设计选择）。
+
+**行为 / 可访问性缺口（本批明确不做，各给归属）**
+
+- `DataManagement` 的 tab 缺 `role="tablist"` / `aria-controls`（存量，非本批引入）——留给下一轮。
+- 浏览器侧可访问名断言仍是子串匹配（`combination-data.spec.ts:256`），图标名漏进 tab 名也不会红；修它要动断言，
+  与「批A 零 e2e 改动」的口径冲突，留给下一轮。
+- 本批新 `<el-icon>` 宿主多数没加 `aria-hidden`（EP 不自带，且图标 SVG 不贡献 accname）；要统一需先改闸判据。
+- `分析` / `导出Excel` / `移除头像` 带 `:loading`：加载期 EP 转圈图标与新前缀图标并存。
+- `+ 添加分类` / `Gage 配置` / `Buyoff 配置` 是 icon-only（按计划 §3 的口径，未标 `+ 文字`）；若目视觉得太隐晦，
+  回退是一行（`aria-label` / tooltip 已在位）。
+
+**行数与措辞**
+
+- Task 1 净 +408 行、settings 净 +25、dashboard 净 ~+55、`DataManagement` 520→534、`AdminFiles` 501→504、
+  `AuditLogPage` 507→511：均在线内，但与「净零增行」措辞不符；`TestItemOverviewSection` 511、`FileListTab` 594、
+  `DataBrowserAgGrid` 599 已是头寸近零的文件。
+- `chart-renderer.spec.ts:6` / `page-size.spec.ts:6` / `cpk-thresholds.spec.ts:7` 头部注释仍在讲已删的页签 emoji；
+  `settingsIconGate:46` 把 `⠿` 标成 U+28BF（实为 U+283F）；`vue-source-scan.mjs` 注释「本仓 191 个 .vue」实指
+  扫描面（全仓 227）。
+- 提交 `6dd58092` 单独不可二分（Task 2 的 3 条 strict-mode 红在 `5a15cf34` 才修）；Task 7 / Task 9 的定向小跑只留
+  最后一次 `playwright-report`，其余以静态满足性佐证。
+
+**提案与证据留档**
+
+- 八支 ATE 领域图标只有自包含提案页（57KB，gitignored），无持久化截图；Task 6 的 light / night 截图拍在 `ActionTip`
+  之前，对套层后的布局不构成签收；Task 9 的工装截图同样落在 gitignored `tasks/`，**clone 后不可复现**。
+
+## 待人工目视（本机无浏览器 / 无 SFTP 目标的部分只有静态闸证据）
+
+- matrix / export 两页：`ActionTip` 套层后的按钮间距（Task 6 只用 `:where()` + `:deep` 按原口径接回，无截图）。
+- sftp 两处：`SearchResultsTable` 工具条三颗 + `SftpBatchActions` 反选（本机无可达 SFTP 连接）；同页 SRT 的
+  `:28/:33/:43` 是否该保留文字，按计划 §4 的工具条范式定夺。
+- `SpcChartFrame` 的最大化按钮（`spc-chart-frame` / 「最大化图表」全仓零 e2e 覆盖）。
+- 全批 light / night 双主题 + 420px。
+- `+ 添加分类` 成了唯一「单图标主入口」：tooltip 可达性与 night 对比度。
+- 三处间距变化：`SftpSearchPage` 再搜→清除已结束（约 20px→8px）、`CombinationToolbar` 重命名→删除组合、
+  `ExportGroupingCard` 下移→删除分类。
+- 介绍书截图：`docs/intro` 30 张里**除 01-login（Electron 专属）外的 29 张都含改过的页签条 / 卡头 / 工具条**，
+  需按 `docs/superpowers/specs/2026-11-12-intro-booklet-design.md` 的配方重拍（禁止真实数据入镜；本轮未重拍）。
+
+## 收口时的门禁结果
+
+- **后端全套**：`manage.py test test.backend apps.<各含 __init__.py 的 app>` → `Ran 3565 tests in 854.036s · OK (skipped=17)`，exit 0。
+- **前端单元**：`npx vitest run` → `133 files / 2203 passed`；`lineLimit.spec.ts` 15 passed；`lint:e2e` 干净；`npm run build` 通过。
+- **全量 e2e 池**（`node scripts/e2e_pool.mjs --slots=4`，权重取自父检出 `tasks/e2e-nightly`）：`657 例 / 12.6min / 效率 2.38 / skipped 21`，**复跑判级：真红 0 · 负载抖动 4 · 悬而未决 0**。抖动 4 例经独占复跑转绿（含既有的 `exports/grouped-export`、`settings/settings` 两处老抖动文件）。
+- **未解释项 1 条**：`analysis/jump-to-view-data.spec.ts::序列图矩形选区 → 查看数据（序列号已知，不发请求）` 是白名单外的 skip，需登记进 `frontend/e2e/helpers/expected-skips.json`。已核**非本批引入**（本分支从未改动该 spec 及其页面控件）。
+- 说明：首轮全量池曾报 `unexpected 5`，那一轮与后端全套并跑、且同时段有 spec 改写，产物已被后续单 spec 轮覆盖而无法归因；按「重跑才是结论」在安静树上重跑，以上为重跑结果。

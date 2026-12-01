@@ -1,41 +1,57 @@
 <template>
   <div class="settings-page">
     <el-tabs v-model="activeTab" tab-position="left" class="settings-tabs">
-      <el-tab-pane name="display" label="📊 显示设置">
+      <!-- 页签图标走 `<template #label>`：`label` 是字符串属性，装不下组件（实测补充第 1 行）。
+           图标位一律 aria-hidden ⇒ 可访问名只剩正文，e2e 的 getByRole('tab',{name}) 与
+           Sidebar 的导航范式同口径（Global Constraint 4）。 -->
+      <el-tab-pane name="display">
+        <template #label><el-icon aria-hidden="true"><DataBoard /></el-icon>显示设置</template>
         <ChartSettingsForm :settings="settings" />
         <AnalysisLayoutSettings :settings="settings" />
       </el-tab-pane>
-      <el-tab-pane name="table" label="📋 表格设置">
+      <el-tab-pane name="table">
+        <template #label><el-icon aria-hidden="true"><List /></el-icon>表格设置</template>
         <TableSettingsForm :settings="settings" />
       </el-tab-pane>
-      <el-tab-pane name="cpk" label="📐 CPK 阈值">
+      <el-tab-pane name="cpk">
+        <template #label><el-icon aria-hidden="true"><CpkGauge /></el-icon>CPK 阈值</template>
         <CpkSettingsForm :settings="settings" />
       </el-tab-pane>
-      <el-tab-pane name="export" label="📄 导出模板">
+      <el-tab-pane name="export">
+        <template #label><el-icon aria-hidden="true"><Document /></el-icon>导出模板</template>
         <ExportTimeoutSettings v-model:timeout="settings.export_timeout" />
         <ExportTemplateSettings v-model:templates="settings.export_filename_templates" />
       </el-tab-pane>
-      <el-tab-pane name="sftp" label="🔌 SFTP 设置">
+      <el-tab-pane name="sftp">
+        <template #label><el-icon aria-hidden="true"><Connection /></el-icon>SFTP 设置</template>
         <SftpTimeoutSettings v-model:timeout="settings.sftp_download_timeout" />
       </el-tab-pane>
-      <el-tab-pane name="connection" label="🔗 连接">
+      <el-tab-pane name="connection">
+        <template #label><el-icon aria-hidden="true"><Link /></el-icon>连接</template>
         <ConnectionSettings />
       </el-tab-pane>
-      <el-tab-pane name="paths" label="📁 存储路径">
+      <el-tab-pane name="paths">
+        <template #label><el-icon aria-hidden="true"><Folder /></el-icon>存储路径</template>
         <SystemPathsSettings />
       </el-tab-pane>
     </el-tabs>
 
-    <div class="settings-actions">
+    <!-- data-testid 是 e2e 的收窄锚点：摘掉 emoji 后「恢复默认」这颗页级按钮与
+         「导出模板」卡里 10 颗同名行内按钮同处一个 DOM（el-tab-pane 常驻），
+         按名断言必须靠它区分页级与行内。 -->
+    <div class="settings-actions" data-testid="settings-actions">
       <!-- 脏追踪（Task 6b）：没有改动就不发 PUT，按钮同时置灰。
            disabled 视觉走 Element Plus 自己的 --el-button-disabled-*（本仓 light/night
            两块都定义了 --el-color-primary-light-5/7，见 styles/element-plus-theme.css:35-38
            与 :189-192），提示文案复用已主题化的 .text-secondary ⇒ 不加一行 CSS。 -->
       <el-button type="primary" size="large" :disabled="!hasChanges" @click="saveSettings">
-        💾 保存设置
+        保存设置
       </el-button>
+      <!-- 恢复默认 → RefreshLeft（映射总表第 82 行：重置/恢复默认族统一这颗）。
+           文案进 <span> 才吃得到 EP 自己的 `.el-button [class*=el-icon]+span{margin-left:6px}`
+           ——`.el-button` 是 inline-flex，模板里的裸空格会被折成匿名项而消失。 -->
       <el-button size="large" @click="resetDefaults">
-        🔄 恢复默认
+        <el-icon aria-hidden="true"><RefreshLeft /></el-icon><span>恢复默认</span>
       </el-button>
       <span v-if="!hasChanges" class="text-secondary">没有需要保存的改动</span>
     </div>
@@ -45,6 +61,9 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+// 页签/按钮图标：EP 件谁用谁 import，不全局注册（Global Constraint 8）
+import { Connection, DataBoard, Document, Folder, Link, List, RefreshLeft } from '@element-plus/icons-vue'
+import CpkGauge from '../../components/icons/CpkGauge.vue'
 import { setChartRenderer } from '../../utils/echarts-theme'
 import { useUserSettingsStore } from '../../stores/userSettings'
 import type { UserSettings } from '../../stores/userSettings'
@@ -231,6 +250,10 @@ onMounted(() => {
   color: var(--text-2);
   justify-content: flex-start;
 }
+
+/* 页签图标与正文之间的 6px 由全站唯一出口 `.el-tabs__item .el-icon` 承担
+   （styles/utilities.css）。这里不再抄一份 scoped 副本——Task 3 的仪表板页签
+   与 Task 5 的数据管理页签共用同一条规则，写两处必然漂。 */
 
 :deep(.el-tabs__item.is-active) {
   color: var(--brand);

@@ -3,7 +3,19 @@
     <el-checkbox :model-value="allSelected" :indeterminate="isIndeterminate" @change="emit('select-all', $event)">
       全选
     </el-checkbox>
-    <el-button size="small" @click="emit('invert')">反选</el-button>
+    <!-- Task 6：反选收成图标按钮（SemiSelect，与 Select/Remove 同属勾选三态那一族字形）。
+         左边那颗 el-checkbox 的「全选」正文**不在本批写域**——它是勾选控件的标签，
+         不是图标按钮，删掉它等于把 checkbox 变成哑的（selectorIconGate 末段钉着这条）。 -->
+    <el-tooltip content="反选" placement="top">
+      <el-button
+        text
+        circle
+        size="small"
+        aria-label="反选"
+        data-testid="batch-action-invert"
+        @click="emit('invert')"
+      ><el-icon><SemiSelect /></el-icon></el-button>
+    </el-tooltip>
     <template v-if="selectedCount > 0">
       <el-divider direction="vertical" />
       <el-tag type="info" size="small">已选 {{ selectedCount }} 个文件</el-tag>
@@ -29,7 +41,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Download, DataAnalysis } from '@element-plus/icons-vue'
+import { Download, DataAnalysis, SemiSelect } from '@element-plus/icons-vue'
 
 const props = defineProps<{
   selectedCount: number

@@ -1,7 +1,7 @@
 <template>
   <el-card class="settings-section">
     <template #header>
-      <span class="section-title">📄 导出文件名</span>
+      <span class="section-title"><el-icon aria-hidden="true"><Document /></el-icon> 导出文件名</span>
     </template>
     <el-form label-width="160px" class="export-template-form">
       <div
@@ -42,7 +42,7 @@
               type="primary"
               @click="resetRow(key)"
             >
-              恢复默认
+              <el-icon><RefreshLeft /></el-icon><span>恢复默认</span>
             </el-button>
           </div>
           <div class="template-preview" :data-testid="`template-preview-${key}`">
@@ -62,6 +62,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+// 区块标题图标（EP 件按名 import，不全局注册）；RefreshLeft = 恢复默认族（与页级那颗同形）
+import { Document, RefreshLeft } from '@element-plus/icons-vue'
 import type { ExportTypeKey } from '../../../types'
 import {
   EXPORT_TEMPLATE_META,

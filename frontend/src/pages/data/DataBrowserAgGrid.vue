@@ -60,7 +60,7 @@
       </p>
       <div class="ag-grid-wrapper" :style="gridWrapperStyle" @contextmenu="onGridContextMenu">
         <el-empty v-if="!fileId" description="请先在上方选择文件" :image-size="80">
-          <el-button type="primary" @click="emit('goto-files')">去文件列表选择</el-button>
+          <el-button type="primary" data-testid="browser-goto-files" @click="emit('goto-files')"><el-icon><Right /></el-icon> 去文件列表选择</el-button>
         </el-empty>
         <!-- 服务端分页（Infinite Row Model）：fileId 存在即挂载（不能门控 dataLoaded——否则 datasource 鸡生蛋）；
              空态由 overlayNoRowsTemplate 呈现（筛选后 0 行 / 加载完成无匹配） -->
@@ -146,7 +146,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { AgGridVue } from 'ag-grid-vue3'
-import { Refresh, Download, Document } from '@element-plus/icons-vue'
+import { Refresh, Download, Document, Right } from '@element-plus/icons-vue'
 import { datafilesApi } from '../../api/datafiles'
 import { useUserSettingsStore } from '../../stores/userSettings'
 import { useThemeStore } from '../../stores/theme'

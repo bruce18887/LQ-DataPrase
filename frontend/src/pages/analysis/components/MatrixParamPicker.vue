@@ -4,8 +4,35 @@
     <div class="matrix-param-header">
       <label class="section-label">选择参数（已选 {{ selected.length }}/{{ params.length }}）</label>
       <div class="matrix-param-actions">
-        <el-button link type="primary" size="small" :disabled="visibleParams.length === 0" @click="selectAllVisible">全选</el-button>
-        <el-button link type="primary" size="small" :disabled="selected.length === 0" @click="emit('update:selected', [])">清空</el-button>
+        <!-- 2026-11-30 UI 图标化 Task 6：footer 两颗从纯文字收成图标按钮，走 FileRowActions
+             那套四要素（`text circle size="small"` + `aria-label` + `data-testid` + tooltip 同文案）。
+             「全选/清空」的文案搬进 aria-label，视觉只剩字形——四处 selector footer 同族同批改，
+             留两处文字会让同屏长出两种 footer。
+             外层 `<ActionTip>` 是禁用态的兜底（Task 6 修复轮）：两颗本就带 `:disabled`，
+             而禁用的 el-button 不派发鼠标事件，不接这层的话空列表时 hover 什么都弹不出来。 -->
+
+        <ActionTip label="全选" :disabled="visibleParams.length === 0">
+          <el-button
+            text
+            circle
+            size="small"
+            aria-label="全选"
+            data-testid="matrix-action-select-all"
+            :disabled="visibleParams.length === 0"
+            @click="selectAllVisible"
+          ><el-icon><Select /></el-icon></el-button>
+        </ActionTip>
+        <ActionTip label="清空" :disabled="selected.length === 0">
+          <el-button
+            text
+            circle
+            size="small"
+            aria-label="清空"
+            data-testid="matrix-action-clear"
+            :disabled="selected.length === 0"
+            @click="emit('update:selected', [])"
+          ><el-icon><Remove /></el-icon></el-button>
+        </ActionTip>
       </div>
     </div>
     <el-input
@@ -33,6 +60,8 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import { Select, Remove } from '@element-plus/icons-vue'
+import ActionTip from '../../../components/common/ActionTip.vue'
 
 import { copyOptionName } from '../../../utils/clipboard'
 

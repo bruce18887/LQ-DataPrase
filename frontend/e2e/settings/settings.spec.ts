@@ -11,16 +11,20 @@ import { gotoApp } from '../helpers/nav'
  * canvas 会泄漏到依赖 SVG 断言的 analysis 用例（multi-file/kde-curve 等）。
  */
 
+/**
+ * 页签可访问名 = 正文（图标位 `<el-icon aria-hidden="true">` 不进无障碍树，
+ * 见 `SettingsPage.vue` 的 `<template #label>`）。emoji 前缀随图标化一起摘掉。
+ */
 const TABS = [
-  { label: '📊 显示设置', content: 'ECharts 渲染器' },
-  { label: '📋 表格设置', content: '默认每页行数' },
-  { label: '📐 CPK 阈值', content: 'CPK A 级阈值' },
-  { label: '📄 导出模板', content: '导出文件名' },
-  { label: '🔌 SFTP 设置', content: 'SFTP 下载超时' },
+  { label: '显示设置', content: 'ECharts 渲染器' },
+  { label: '表格设置', content: '默认每页行数' },
+  { label: 'CPK 阈值', content: 'CPK A 级阈值' },
+  { label: '导出模板', content: '导出文件名' },
+  { label: 'SFTP 设置', content: 'SFTP 下载超时' },
   // 批 4 新增：浏览器形态下没有 electronAPI，连接 tab 应显示「由你打开的地址决定」
   // 而不是 Electron 专属的切换按钮（当前后端这一行描述项始终在）。
-  { label: '🔗 连接', content: '当前后端' },
-  { label: '📁 存储路径', content: '数据目录' },
+  { label: '连接', content: '当前后端' },
+  { label: '存储路径', content: '数据目录' },
 ]
 
 /**
@@ -97,7 +101,7 @@ test.describe('@p1 系统设置页', { tag: ['@p1', '@settings'] }, () => {
 
     await gotoApp(page, '/settings')
     await expect(page.getByTestId('page-identity')).toContainText('系统设置')
-    await expect(page.getByRole('button', { name: '💾 保存设置' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '保存设置' })).toBeVisible()
     // 留 2s：loadSettings 若仍在自取，第 2 条会在这段时间落地
     await page.waitForTimeout(2_000)
 
@@ -115,9 +119,12 @@ test.describe('@p1 系统设置页', { tag: ['@p1', '@settings'] }, () => {
       await expect(page.getByRole('tab', { name: tab.label })).toBeVisible()
     }
 
-    // 操作按钮（全局，不随 tab 切换）
-    await expect(page.getByRole('button', { name: '💾 保存设置' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '🔄 恢复默认' })).toBeVisible()
+    // 页级按钮（全局，不随 tab 切换）。收窄到 settings-actions：「导出模板」卡里有 10 颗
+    // 同名行内「恢复默认」，el-tab-pane 常驻 DOM ⇒ 不按容器收窄就是 strict mode 多命中。
+    await expect(page.getByTestId('settings-actions').getByRole('button', { name: '保存设置' })).toBeVisible()
+    await expect(
+      page.getByTestId('settings-actions').getByRole('button', { name: '恢复默认' }),
+    ).toBeVisible()
   })
 
   test('死设置控件不再出现（曾「存了没人读」，2026-09-19 批 3 摘除）', async ({ page }) => {
@@ -128,8 +135,10 @@ test.describe('@p1 系统设置页', { tag: ['@p1', '@settings'] }, () => {
     for (const label of REMOVED_DEAD_SETTINGS) {
       await expect(page.getByText(label, { exact: true }), `应已移除：${label}`).toHaveCount(0)
     }
-    // 承载死设置的「最近文件」tab 整体摘除
-    await expect(page.getByRole('tab', { name: '🕐 最近文件' })).toHaveCount(0)
+    // 承载死设置的「最近文件」tab 整体摘除。
+    // 图标化后页签名不再带装饰前缀：`name` 是子串匹配，`'最近文件'` 比旧写法更硬——
+    // 有人加回这个 tab 时，无论带不带装饰字形都会红（旧写法只在带前缀那一种写法下承重）。
+    await expect(page.getByRole('tab', { name: '最近文件' })).toHaveCount(0)
   })
 
   test('切换各标签页 → 对应设置内容可见', async ({ page }) => {
@@ -151,7 +160,7 @@ test.describe('@p1 系统设置页', { tag: ['@p1', '@settings'] }, () => {
       await page.reload()
 
       // 进入「显示设置」标签页，修改一个安全的数值字段：图表 DPI
-      await clickTab(page, '📊 显示设置')
+      await clickTab(page, '显示设置')
       const dpiInput = page
         .getByText('图表 DPI')
         .locator('xpath=ancestor::*[contains(@class,"el-form-item")]')
@@ -173,7 +182,7 @@ test.describe('@p1 系统设置页', { tag: ['@p1', '@settings'] }, () => {
             resp.request().method() === 'PUT' &&
             /"chart_dpi":\s*200/.test(resp.request().postData() ?? ''),
         ),
-        page.getByRole('button', { name: '💾 保存设置' }).click(),
+        page.getByRole('button', { name: '保存设置' }).click(),
       ])
       expect(response.status(), '保存应返回 200').toBe(200)
 
@@ -218,7 +227,7 @@ test.describe('@p1 系统设置页', { tag: ['@p1', '@settings'] }, () => {
       // 上面那发自建的 PUT 也算进 `puts`（监听器装在 goto 之前）⇒ 清零，
       // 让 ④ 量的仍是「本次交互期间产品发出的 PUT 条数」，判据不被前置污染。
       puts.length = 0
-      const saveBtn = page.getByRole('button', { name: '💾 保存设置' })
+      const saveBtn = page.getByRole('button', { name: '保存设置' })
       const hint = page.getByText('没有需要保存的改动')
       await expect(saveBtn).toBeVisible()
 
@@ -227,7 +236,7 @@ test.describe('@p1 系统设置页', { tag: ['@p1', '@settings'] }, () => {
       await expect(hint).toBeVisible()
 
       // ② 改一个字段 ⇒ 脏（DPI 是本文件其它用例同款的安全数值字段）
-      await clickTab(page, '📊 显示设置')
+      await clickTab(page, '显示设置')
       const dpiInput = page
         .getByText('图表 DPI')
         .locator('xpath=ancestor::*[contains(@class,"el-form-item")]')
@@ -293,7 +302,7 @@ test.describe('@p1 系统设置页', { tag: ['@p1', '@settings'] }, () => {
           const isPut = /\/auth\/settings\//.test(resp.url()) && resp.request().method() === 'PUT'
           return isPut && resp.request().postData()?.includes('"chart_renderer":"canvas"')
         }),
-        page.getByRole('button', { name: '💾 保存设置' }).click(),
+        page.getByRole('button', { name: '保存设置' }).click(),
       ])
       expect(response.status()).toBe(200)
       const body = (await response.json()) as Record<string, unknown>
@@ -331,7 +340,7 @@ test.describe('@p2 恢复默认', { tag: ['@p2', '@settings'] }, () => {
     try {
       await putSetting(page, { chart_dpi: 200 })
       await page.reload()
-      await clickTab(page, '📊 显示设置')
+      await clickTab(page, '显示设置')
       const dpiInput = page
         .getByText('图表 DPI')
         .locator('xpath=ancestor::*[contains(@class,"el-form-item")]')
@@ -339,7 +348,7 @@ test.describe('@p2 恢复默认', { tag: ['@p2', '@settings'] }, () => {
       await expect(dpiInput, '前置：账号应先停在非默认值 200').toHaveValue('200', { timeout: 15_000 })
 
       // 触发 ElMessageBox.confirm（teleport 到 body，.el-message-box）
-      await page.getByRole('button', { name: '🔄 恢复默认' }).click()
+      await page.getByTestId('settings-actions').getByRole('button', { name: '恢复默认' }).click()
       const messageBox = page.locator('.el-message-box')
       await expect(messageBox).toBeVisible()
       await expect(messageBox.getByText('确定恢复所有设置为默认值吗？')).toBeVisible()
@@ -354,7 +363,7 @@ test.describe('@p2 恢复默认', { tag: ['@p2', '@settings'] }, () => {
       ).toBe(200)
 
       // ③ 保存才落库
-      await page.getByRole('button', { name: '💾 保存设置' }).click()
+      await page.getByRole('button', { name: '保存设置' }).click()
       await expect
         .poll(async () => (await snapshotSettings(page)).chart_dpi, { timeout: 10_000 })
         .toBe(100)

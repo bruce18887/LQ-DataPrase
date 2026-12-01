@@ -34,13 +34,40 @@
           <div v-if="kw && matches.length > 0" class="match-hint">匹配 {{ matches.length }} 项，按 Enter 全选</div>
         </template>
       </el-select-v2>
-      <el-button size="small" :disabled="params.length === 0" @click="selectAll">全选</el-button>
-      <el-button size="small" :disabled="modelValue.length === 0" @click="clearAll">清空</el-button>
+      <!-- Task 6：两颗改图标按钮，与另外三处 selector footer 同族同批（四要素锚 FileRowActions）。
+           `exports.spec.ts` 走的是「输入关键词 → Enter 全选匹配」那条路，不点这两颗，
+           所以这里的契约是 aria-label 与 tooltip 同文案，而不是某个按钮名字面量。
+           外层 `<ActionTip>`（Task 6 修复轮）：两颗都带 `:disabled`，禁用的 el-button
+           不派发鼠标事件，参数为空时那刻只剩淡灰字形——文案得由原生 title 兜住。 -->
+      <ActionTip label="全选" :disabled="params.length === 0">
+        <el-button
+          text
+          circle
+          size="small"
+          aria-label="全选"
+          data-testid="param-action-select-all"
+          :disabled="params.length === 0"
+          @click="selectAll"
+        ><el-icon><Select /></el-icon></el-button>
+      </ActionTip>
+      <ActionTip label="清空" :disabled="modelValue.length === 0">
+        <el-button
+          text
+          circle
+          size="small"
+          aria-label="清空"
+          data-testid="param-action-clear"
+          :disabled="modelValue.length === 0"
+          @click="clearAll"
+        ><el-icon><Remove /></el-icon></el-button>
+      </ActionTip>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { Select, Remove } from '@element-plus/icons-vue'
+import ActionTip from '../../../../components/common/ActionTip.vue'
 import { useSelectFilter } from '../../composables/useSelectFilter'
 import { usePopperOptionCopy } from '../../composables/usePopperOptionCopy'
 

@@ -1,7 +1,7 @@
 <template>
   <div class="panel-card overview-card">
     <div class="panel-head panel-head--flex">
-      <span class="panel-title">🔬 测试项总览</span>
+      <span class="panel-title"><el-icon aria-hidden="true"><MagicStick /></el-icon> 测试项总览</span>
       <span class="panel-desc">点击参数行跳转数据分析 · 表头全列可排序</span>
       <label class="ov-check">
         <input v-model="ignoreNoLimit" type="checkbox" /> 忽略无 Limit
@@ -21,12 +21,12 @@
         :class="`cpk-seg--${seg.level.toLowerCase()}`"
         :style="{ flex: seg.count }"
         :title="`${seg.label} ${seg.count} 项 · ${seg.pct}%`"
-      ><template v-if="Number(seg.pct) >= 10">{{ seg.icon }} {{ seg.level }} · {{ seg.count }}</template></span>
+      ><template v-if="Number(seg.pct) >= 10"><TierMark :shape="seg.shape" /> {{ seg.level }} · {{ seg.count }}</template></span>
     </div>
     <div v-if="cpkSegments.length" class="cpk-legend">
       <span v-for="seg in cpkSegments" :key="`legend-${seg.level}`" class="cpk-legend-item">
         <i class="cpk-dot" :class="`cpk-seg--${seg.level.toLowerCase()}`" />
-        {{ seg.icon }} {{ seg.level }} · {{ seg.count }} ({{ seg.pct }}%)
+        <TierMark :shape="seg.shape" /> {{ seg.level }} · {{ seg.count }} ({{ seg.pct }}%)
       </span>
     </div>
 
@@ -135,7 +135,10 @@
 
     <!-- Top 10 Only Fail 测试项：信息 chip 行（取代柱状图），点击跳转数据分析 -->
     <template v-if="topFailChips.length">
-      <div class="ov-sub">🔥 Top 10 Only Fail 测试项 <span>信息形式 · 点击跳转分析</span></div>
+      <div class="ov-sub">
+        <el-icon aria-hidden="true"><WarningFilled /></el-icon> Top 10 Only Fail 测试项
+        <span>信息形式 · 点击跳转分析</span>
+      </div>
       <div class="fail-chips">
         <button
           v-for="chip in topFailChips"
@@ -156,6 +159,9 @@ import { useAnalysisStore } from '../../../stores/analysis'
 import { useSingleTabStore } from '../../../stores/analysisTabs'
 import type { TestItemOverview } from '../../../types'
 import CpkBadge from '../../../components/common/CpkBadge.vue'
+// 档位图例复用 Task 1 的 TierMark（与 CpkBadge / YieldBadge 同一出口，形状不再各写一份）
+import TierMark, { type TierShape } from '../../../components/icons/TierMark.vue'
+import { MagicStick, WarningFilled } from '@element-plus/icons-vue'
 import { formatPercent } from '../../../utils/chart-bar'
 import { overviewCapHint } from '../utils/overviewCap'
 
@@ -214,12 +220,14 @@ const pagedRows = computed(() => {
   return sortedRows.value.slice(start, start + pageSize)
 })
 
-/** CPK 等级分布（A✓ 绿 / B● 品牌 / C◆ 琥珀 / D▼ 红，段宽按计数比例） */
-const CPK_META: Record<string, { icon: string; label: string }> = {
-  A: { icon: '✓', label: 'A 级' },
-  B: { icon: '●', label: 'B 级' },
-  C: { icon: '◆', label: 'C 级' },
-  D: { icon: '▼', label: 'D 级' },
+/** CPK 等级分布（A=check 绿 / B=circle 品牌 / C=diamond 琥珀 / D=tri-down 红，段宽按计数比例。
+ *  形状走 Task 1 的共用出口 TierMark，`✓ ● ◆ ▼` 五个字符分属 U+2713/U+25CF/U+25C6/U+25BC，
+ *  既不在声明字体栈里、也全在 Task 10 零 emoji 闸的禁则 range 内。） */
+const CPK_META: Record<string, { shape: TierShape; label: string }> = {
+  A: { shape: 'check', label: 'A 级' },
+  B: { shape: 'circle', label: 'B 级' },
+  C: { shape: 'diamond', label: 'C 级' },
+  D: { shape: 'tri-down', label: 'D 级' },
 }
 const cpkSegments = computed(() => {
   const counts: Record<string, number> = {}
@@ -232,7 +240,7 @@ const cpkSegments = computed(() => {
     .filter((lv) => counts[lv])
     .map((lv) => ({
       level: lv,
-      icon: CPK_META[lv].icon,
+      shape: CPK_META[lv].shape,
       label: CPK_META[lv].label,
       count: counts[lv],
       pct: total > 0 ? ((counts[lv] / total) * 100).toFixed(1) : '0',

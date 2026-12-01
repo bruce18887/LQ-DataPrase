@@ -22,7 +22,10 @@
         title="按住拖拽以重新排列图表"
         @pointerdown="onGripDown"
         @keydown="onGripKey"
-      >⠿</span>
+      ><Grip /></span>
+      <!-- 标题栏图标（可选）：五张图各一支（来源与选型见 ChartDock 的 ICONS）；
+           装饰位不进可访问名，名字仍只由正文承担 -->
+      <el-icon v-if="icon" class="chart-h__icon" aria-hidden="true"><component :is="icon" /></el-icon>
       <span class="chart-h__title" :class="{ 'subset-panel__title': subsetId != null }">{{ title }}</span>
       <span class="chart-h__grow" />
       <!-- controls 在 grow 之后 = 标题栏右上角（齿轮设置 / 箱线图控件） -->
@@ -33,7 +36,7 @@
         type="button"
         :title="maximized ? '还原' : '最大化'"
         @click="maximized ? emit('restore') : emit('maximize')"
-      >{{ maximized ? '⤡' : '⤢' }}</button>
+      ><CollapseGlyph v-if="maximized" /><ExpandGlyph v-else /></button>
       <button
         v-if="closable"
         class="chart-h__btn"
@@ -41,19 +44,26 @@
         :title="subsetId != null ? '关闭子集面板' : '关闭'"
         :aria-label="subsetId != null ? '关闭子集面板' : '关闭图表'"
         @click="emit('close')"
-      >×</button>
+      ><el-icon aria-hidden="true"><Close /></el-icon></button>
     </div>
     <div class="chart-b"><slot /></div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, type Component } from 'vue'
+import { Close } from '@element-plus/icons-vue'
+import Grip from '../../../components/icons/Grip.vue'
+// 最大化 / 还原两态的对角双箭头替身（2026-09-06「字形不动」，只摆脱字体回退）
+import CollapseGlyph from '../../../components/icons/CollapseGlyph.vue'
+import ExpandGlyph from '../../../components/icons/ExpandGlyph.vue'
 import type { DockKey } from '../composables/useChartDock'
 
 const props = withDefaults(defineProps<{
   chartKey: DockKey
   title: string
+  /** 标题栏前缀图标（可选）：五张图各一支（选型与反例见 ChartDock 的 ICONS）；子集面板（guest）一律不传 */
+  icon?: Component
   /** 直方图用 --top、其余用 --bottom，兼容 e2e `.chart-wrapper--top/--bottom svg` */
   variant?: 'top' | 'bottom'
   /** 拖拽中：半透明化（本图正在被拖） */
@@ -129,7 +139,9 @@ function onGripKey(ev: KeyboardEvent) {
 }
 .chart-h__grip {
   cursor: grab;
-  color: var(--text-3, #9ca3af);
+  /* --text-3 在白底实测 2.54:1（lessons.md:642 记的第三次复发），换成吃 currentColor
+     的细描边 SVG 后更吃不住，按 Global Constraints 6 走 --text-2（两主题都有定义）。 */
+  color: var(--text-2);
   padding: 0 4px;
   font-size: var(--p-fs-base);
   line-height: 1;
@@ -138,10 +150,12 @@ function onGripKey(ev: KeyboardEvent) {
 .chart-h__grip:hover { color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, transparent); }
 .chart-h__grip:active { cursor: grabbing; }
 .chart-h__title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 标题栏图标吃标题的 currentColor（.chart-h 的 --text），两支主题都不另配色。 */
+.chart-h__icon { display: inline-flex; align-items: center; font-size: var(--p-fs-base); }
 .chart-h__controls { display: inline-flex; align-items: center; gap: 8px; margin-left: 4px; }
 .chart-h__grow { flex: 1; }
 .chart-h__btn {
-  border: 0; background: transparent; cursor: pointer; color: var(--text-3, #9ca3af);
+  border: 0; background: transparent; cursor: pointer; color: var(--text-2);
   font-size: var(--p-fs-base); line-height: 1; padding: 2px 6px; border-radius: 3px;
 }
 .chart-h__btn:hover { color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, transparent); }

@@ -264,3 +264,14 @@
   padding: 0 3px;
   white-space: nowrap;
 }
+
+/* ========== 页签里的图标与正文间距 ==========
+ * `el-tab-pane` 的 label 是字符串属性装不下组件，所以带图标的页签一律走
+ * `<template #label>`（Task 2 定稿，Task 3 起 dashboard / Task 5 起 data 同形）。
+ * 页签本身是 flex：图标与文字之间没有可依赖的空格（空白文本节点会被折掉），
+ * 只能显式留白。6px 与 EP 按钮自带的 `.el-button [class*=el-icon]+span` 同值。
+ * 全站唯一出口——各页 scoped 里再抄一份，Task 5 接 DataManagement 时必然漂（lessons R4）。
+ * 只写几何，颜色继续吃 .el-tabs__item 的 --text-2 / 激活态 --brand（双主题同一出口）。 */
+.el-tabs__item .el-icon {
+  margin-right: 6px;
+}

@@ -177,6 +177,37 @@ test.describe('数据管理 → 文件列表排序/筛选', { tag: ['@data'] }, 
     }
   })
 
+  test('@p2 表头筛选-清除全部：图标圆钮清筛选并恢复全量', async ({ page }) => {
+    await gotoApp(page, '/data')
+    await expect(page.locator('.el-table .el-table__row').first()).toBeVisible({ timeout: 15_000 })
+
+    const { sample } = await page.evaluate(async () => {
+      const token = localStorage.getItem('access_token')
+      const d = await fetch('/api/v1/files/?page_size=10000', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      }).then((r) => r.json())
+      const list: any[] = Array.isArray(d) ? d : (d.results ?? [])
+      return { sample: list[0]?.filename?.slice(0, 6) ?? '' }
+    })
+    test.skip(!sample, '环境无文件，跳过')
+
+    await openHeaderFilter(page, 'filename')
+    const filteredPromise = waitFilesRequest(
+      page, (url) => url.includes(`filename__icontains=${encodeURIComponent(sample)}`))
+    await page.locator('[data-testid="col-filter-input-filename"]').fill(sample)
+    await filteredPromise
+
+    // 2026-11-30 Task 7 图标化：表头筛选 chip 里的「清除全部」收成 Delete 圆钮，正文已空
+    // （旧 `hasText: '清除全部'` 取不到）。这里真点一次按 testid 取到的那颗：既证明按钮还在
+    // 原地，也证明它清的是**全部**筛选（恢复全量的请求不再带 filename__icontains）。
+    const clearBtn = page.getByTestId('filelist-clear-filters')
+    await expect(clearBtn).toBeVisible()
+    const respAllPromise = waitFilesRequest(page, (url) => !url.includes('filename__icontains='))
+    await clearBtn.click()
+    await respAllPromise
+    await expect(page.locator('.active-filters')).toBeHidden()
+  })
+
   test('@p2 表头筛选-测试程序输入：请求带 program_name__icontains', async ({ page }) => {
     await gotoApp(page, '/data')
     await expect(page.locator('.el-table .el-table__row').first()).toBeVisible({ timeout: 15_000 })

@@ -29,28 +29,41 @@
     </header>
 
     <div class="combination-detail-actions">
-      <el-button
-        :disabled="!activeCombination"
-        data-testid="combination-rename"
-        @click="emit('rename')"
-      >重命名</el-button>
+      <!-- 2026-11-30 Task 7：重命名是可逆的行内动作 ⇒ 图标化（文案进 aria-label + tooltip），
+           `:disabled="!activeCombination"` 时由 ActionTip 兜住禁用态的说明；
+           删除组合是破坏性确认位（计划 §5 D 档）⇒ 加图标、**保留文字**。 -->
+      <ActionTip label="重命名" :disabled="!activeCombination">
+        <el-button
+          text circle size="small" aria-label="重命名" data-testid="combination-rename"
+          :disabled="!activeCombination" @click="emit('rename')"
+        ><el-icon><EditPen /></el-icon></el-button>
+      </ActionTip>
       <el-button
         :disabled="!activeCombination"
         type="danger"
         plain
         data-testid="combination-delete"
         @click="emit('delete')"
-      >删除组合</el-button>
+      >
+        <el-icon><Delete /></el-icon> 删除组合
+      </el-button>
     </div>
 
     <div v-if="activeCombination && total > 0" class="combination-report-actions">
       <span class="combination-report-label">用当前组合打开</span>
-      <el-button data-testid="combination-open-gage" @click="emit('open-report', 'gage')">
-        Gage 配置
-      </el-button>
-      <el-button data-testid="combination-open-buyoff" @click="emit('open-report', 'buyoff')">
-        Buyoff 配置
-      </el-button>
+      <!-- Gage 用 SetUp（与「数据修复 / Buyoff」已占的 Tools 区分开，约束 5 语义唯一） -->
+      <el-tooltip content="Gage 配置" placement="top">
+        <el-button
+          text circle size="small" aria-label="Gage 配置" data-testid="combination-open-gage"
+          @click="emit('open-report', 'gage')"
+        ><el-icon><SetUp /></el-icon></el-button>
+      </el-tooltip>
+      <el-tooltip content="Buyoff 配置" placement="top">
+        <el-button
+          text circle size="small" aria-label="Buyoff 配置" data-testid="combination-open-buyoff"
+          @click="emit('open-report', 'buyoff')"
+        ><el-icon><Tools /></el-icon></el-button>
+      </el-tooltip>
     </div>
 
     <div v-if="isBatchActive" class="combination-batch-notice" role="note">
@@ -61,7 +74,8 @@
 </template>
 
 <script setup lang="ts">
-import { InfoFilled } from '@element-plus/icons-vue'
+import { Delete, EditPen, InfoFilled, SetUp, Tools } from '@element-plus/icons-vue'
+import ActionTip from '../../../../components/common/ActionTip.vue'
 import type { DataCombination } from '../../../../types'
 import CombinationKindBadge from './CombinationKindBadge.vue'
 

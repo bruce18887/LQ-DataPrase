@@ -1,6 +1,6 @@
 <template>
   <div class="active-file-banner">
-    <span class="banner-icon">📄</span>
+    <span class="banner-icon" aria-hidden="true"><el-icon><Document /></el-icon></span>
     <span class="banner-label">当前文件</span>
     <FileSelect
       :model-value="modelValue"
@@ -22,6 +22,7 @@
 
 <script setup lang="ts">
 import type { DataFile } from '../../../../types'
+import { Document } from '@element-plus/icons-vue'
 import FileSelect from '../../../../components/common/FileSelect.vue'
 
 interface Props {

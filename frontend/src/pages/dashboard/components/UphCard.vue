@@ -6,7 +6,7 @@
     <template v-if="!embedded">
       <div class="uph-shell">
         <div class="uph-head">
-          <h3>⚡ UPH 效率明细</h3>
+          <h3><el-icon aria-hidden="true"><Lightning /></el-icon> UPH 效率明细</h3>
           <span class="uph-head-desc">紧凑信息带：核心数字在总览条，明细/公式/来源/警告在此</span>
         </div>
         <div class="uph-body">
@@ -84,7 +84,9 @@ const UphDetail = defineComponent({
         ]),
       ]
       for (const w of data.warnings || []) {
-        nodes.push(h('span', { class: 'uph-warn' }, `⚠ ${w}`))
+        // `⚠` 是文案不是图标位（字符串进不了组件，实测补充第 4 行）：删字形留文字，
+        // 语义色由 .uph-warn 承担（--warn），读屏也不再朗读一个装饰字符。
+        nodes.push(h('span', { class: 'uph-warn' }, w))
       }
       if (data.by_site && data.by_site.length > 0) {
         nodes.push(h('span', {}, '各站点 UPH'))
@@ -122,6 +124,9 @@ const UphDetail = defineComponent({
 </script>
 
 <script setup lang="ts">
+// 卡头图标放在 `<script setup>`：模板解析走的是 setup 绑定，跨块引用不留悬（⚡ → Lightning，映射总表第 92 行）
+import { Lightning } from '@element-plus/icons-vue'
+
 const props = withDefaults(defineProps<{
   /** 页面统一下传的 UPH —— 唯一数据源（单文件模式与批次内嵌模式都走这里） */
   uphData?: UphData | null

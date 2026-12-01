@@ -1,7 +1,7 @@
 <template>
   <el-card shadow="hover" :body-style="{ padding: '12px' }">
     <div class="config-header">
-      <span class="config-title">⚙️ 图表显示</span>
+      <span class="config-title"><el-icon aria-hidden="true"><Setting /></el-icon> 图表显示</span>
     </div>
 
     <!-- 图表元素开关 -->
@@ -82,6 +82,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { Setting } from '@element-plus/icons-vue'
 
 interface Props {
   chartConfig: string[]

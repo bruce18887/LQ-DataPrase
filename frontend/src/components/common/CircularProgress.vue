@@ -21,13 +21,14 @@
         />
       </svg>
       <span v-if="!done" class="cp-text" aria-hidden="true">{{ displayPct }}%</span>
-      <span v-else class="cp-check" aria-hidden="true">✓</span>
+      <el-icon v-else class="cp-check" aria-hidden="true"><Check /></el-icon>
     </div>
   </transition>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { Check } from '@element-plus/icons-vue'
 
 const CIRCUMFERENCE = 2 * Math.PI * 42 // ≈ 263.9
 

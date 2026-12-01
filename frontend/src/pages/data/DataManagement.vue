@@ -2,16 +2,28 @@
   <div class="data-mgmt">
     <!-- Tabs -->
     <div class="tabs-wrapper">
-      <div class="tabs-nav">
+      <!-- 2026-11-30 Task 12b（B5）：容器补 role="tablist" + 组名，七对页签/面板按 key 成对
+           （id / aria-controls / aria-labelledby）——没有这三样，读屏器只看到七颗孤立按钮。
+           键序导航（roving tabindex + 左右箭头）**本批不补**，见交付报告。 -->
+      <div class="tabs-nav" role="tablist" aria-label="数据管理页签">
+        <!-- 页签范式照 Sidebar.vue:37–64（数组存组件 + `<component :is>`），但**刻意不写它的
+             `:aria-label`**（Global Constraint 4 的偏离，已记账）：那里写是因为折叠态 .menu-label
+             走 v-show，正文被移出无障碍树；这里 .tab-label 常驻，正文自己就是可访问名，且 Chromium
+             实测 name = 「文件列表 12」（正文 + .tab-badge 计数）。补一条裸 `:aria-label="tab.label"`
+             反而把计数从可访问名里挤掉。前提是图标位 aria-hidden（EP 图标本身零 title/aria-*）。
+             该性质由 test/unit/dataIconGate.spec.ts「页签不补 aria-label」那条钉住，勿改成显式 label。
+             `aria-controls`/`id` 不参与名字计算，加上它们不改变上面这条性质。 -->
         <button
           v-for="tab in tabs"
           :key="tab.key"
           role="tab"
+          :id="`tab-${tab.key}`"
+          :aria-controls="`panel-${tab.key}`"
           :aria-selected="activeTab === tab.key"
           :class="['tab-btn', { active: activeTab === tab.key }]"
           @click="selectTab(tab.key)"
         >
-          <span class="tab-icon">{{ tab.icon }}</span>
+          <el-icon class="tab-icon" aria-hidden="true"><component :is="tab.icon" /></el-icon>
           <span class="tab-label">{{ tab.label }}</span>
           <span v-if="tab.key === 'files' && fileTotal" class="tab-badge">{{ fileTotal }}</span>
           <span v-if="tab.key === 'batch' && batchTotal" class="tab-badge">{{ batchTotal }}</span>
@@ -22,7 +34,7 @@
     <!-- Content -->
     <div class="tab-content">
       <!-- 文件列表（单文件：上传、表头筛选、组合批次） -->
-      <div v-show="activeTab === 'files'" role="tabpanel" class="content-section fade-in">
+      <div v-show="activeTab === 'files'" role="tabpanel" id="panel-files" aria-labelledby="tab-files" class="content-section fade-in">
         <FileListTab
           :active="activeTab === 'files'"
           @view-file="viewFile"
@@ -34,7 +46,7 @@
       </div>
 
       <!-- 组合管理（组合文件 + 内嵌来源批次目录） -->
-      <div v-show="activeTab === 'batch'" role="tabpanel" class="content-section fade-in">
+      <div v-show="activeTab === 'batch'" role="tabpanel" id="panel-batch" aria-labelledby="tab-batch" class="content-section fade-in">
         <CombinationDataTab
           :active="activeTab === 'batch'"
           :active-file-id="activeFileId ?? undefined"
@@ -47,7 +59,7 @@
       </div>
 
       <!-- 查看文件数据（多标签：一个标签一份独立表格实例，各自的筛选/固定列/滚动位置互不影响） -->
-      <div v-show="activeTab === 'view'" role="tabpanel" class="content-section fade-in">
+      <div v-show="activeTab === 'view'" role="tabpanel" id="panel-view" aria-labelledby="tab-view" class="content-section fade-in">
         <ViewFileTabs
           :tabs="viewTabsWithLabel"
           :active-id="activeViewTabId"
@@ -82,20 +94,20 @@
       </div>
 
       <!-- 导出工具 -->
-      <div v-show="activeTab === 'export'" role="tabpanel" class="content-section fade-in">
+      <div v-show="activeTab === 'export'" role="tabpanel" id="panel-export" aria-labelledby="tab-export" class="content-section fade-in">
         <!-- 横幅是候选面（隐藏文件不该被选），下面那条 ExportToolsTab 是元数据面（要认得出隐藏文件） -->
         <ActiveFileBanner v-model="activeFileId" :files="selectableFiles" />
         <ExportToolsTab :files="files" :file-id="activeFileId" />
       </div>
 
       <!-- 文件对比 -->
-      <div v-show="activeTab === 'compare'" role="tabpanel" class="content-section fade-in">
+      <div v-show="activeTab === 'compare'" role="tabpanel" id="panel-compare" aria-labelledby="tab-compare" class="content-section fade-in">
         <!-- active 控制重型结果表格的挂载：切走即卸载 DOM，避免切 tab 卡顿 -->
         <FileCorrelationSection :files="selectableFiles" :active="activeTab === 'compare'" />
       </div>
 
       <!-- Gage Summary -->
-      <div v-show="activeTab === 'gage'" role="tabpanel" class="content-section fade-in">
+      <div v-show="activeTab === 'gage'" role="tabpanel" id="panel-gage" aria-labelledby="tab-gage" class="content-section fade-in">
         <GageSummary
           :files="selectableFiles"
           :combination-id="reportContext?.kind === 'gage' ? reportContext.combinationId : null"
@@ -104,7 +116,7 @@
       </div>
 
       <!-- Buyoff Form -->
-      <div v-show="activeTab === 'buyoff'" role="tabpanel" class="content-section fade-in">
+      <div v-show="activeTab === 'buyoff'" role="tabpanel" id="panel-buyoff" aria-labelledby="tab-buyoff" class="content-section fade-in">
         <BuyoffForm
           :files="selectableFiles"
           :combination-id="reportContext?.kind === 'buyoff' ? reportContext.combinationId : null"
@@ -119,6 +131,8 @@
 import { ref, shallowRef, computed, onActivated, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { List, Box, Search, Download, Folder, Memo } from '@element-plus/icons-vue'
+import Gage from '../../components/icons/Gage.vue'
 import api from '../../api'
 import { useFilesStore } from '../../stores/files'
 import { useAnalysisStore } from '../../stores/analysis'
@@ -244,14 +258,18 @@ function selectTab(key: string) {
   activeTab.value = key
 }
 
+// 页签图标走 Sidebar 同款范式（Global Constraint 4）：数组存组件、渲染点 `<component :is>`。
+// 旧写法 `icon: '📋'` 是字符串，装不下组件（实测补充第 1 行）；图标位 aria-hidden，
+// 可访问名由 .tab-label 的纯中文正文承担，e2e 的按名断言不带图标名。
+// `gage` 换自制 `Gage`：与 `GageSummary.vue` 卡头同一概念，同屏两形会互读。
 const tabs = [
-  { key: 'files', label: '文件列表', icon: '📋' },
-  { key: 'batch', label: '组合管理', icon: '📦' },
-  { key: 'view', label: '查看数据', icon: '🔍' },
-  { key: 'export', label: '导出工具', icon: '📥' },
-  { key: 'compare', label: '文件对比', icon: '📁' },
-  { key: 'gage', label: 'Gage Summary', icon: '📊' },
-  { key: 'buyoff', label: 'Buyoff Form', icon: '📝' },
+  { key: 'files', label: '文件列表', icon: List },
+  { key: 'batch', label: '组合管理', icon: Box },
+  { key: 'view', label: '查看数据', icon: Search },
+  { key: 'export', label: '导出工具', icon: Download },
+  { key: 'compare', label: '文件对比', icon: Folder },
+  { key: 'gage', label: 'Gage Summary', icon: Gage },
+  { key: 'buyoff', label: 'Buyoff Form', icon: Memo },
 ]
 
 async function loadFiles() {
@@ -470,6 +488,16 @@ onActivated(loadFiles)
 
 .tab-icon {
   font-size: var(--p-fs-base);
+  /* 页签正文是 --text-3（浅色底 2.54:1，2026-11-29 实测），emoji 位图不吃色看不出来，
+     换成吃 currentColor 的 SVG 后会一起淡下去，故图标位单独提到 --text-2
+     （Global Constraint 6，与 Sidebar .menu-icon 同一口径）。间距不新写规则：
+     .tab-btn 本就是 gap: 6px，全站那条 .el-tabs__item .el-icon 出口留给 el-tabs 用。 */
+  color: var(--text-2);
+}
+
+/* 激活态图标跟正文一起转品牌色，否则停在 --text-2 上看不出选中（双主题同一出口） */
+.tab-btn.active .tab-icon {
+  color: var(--brand);
 }
 
 .tab-badge {

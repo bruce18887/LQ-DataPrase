@@ -31,14 +31,14 @@ async function expectControlNotSquished(
 test.describe('@p1 设置页数值控件盒宽', { tag: ['@p1', '@settings'] }, () => {
   test('显示设置：图表 DPI 的说明文案不挤控件', async ({ page }) => {
     await gotoApp(page, '/settings')
-    await page.getByRole('tab', { name: '📊 显示设置' }).click()
+    await page.getByRole('tab', { name: '显示设置' }).click()
     await expect(page.getByText(/图表 DPI/)).toBeVisible()
     await expectControlNotSquished(page, '图表 DPI')
   })
 
   test('CPK 阈值：三行各带 .threshold-hint，都不挤控件', async ({ page }) => {
     await gotoApp(page, '/settings')
-    await page.getByRole('tab', { name: '📐 CPK 阈值' }).click()
+    await page.getByRole('tab', { name: 'CPK 阈值' }).click()
     await expect(page.getByText(/CPK A 级阈值/)).toBeVisible()
     // 三行逐条量：只量第一行等于默认相信后两行同构（普查时它们是各自独立的 flex 行）
     for (const label of ['CPK A 级阈值', 'CPK B 级阈值', 'CPK C 级阈值']) {

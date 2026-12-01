@@ -4,7 +4,11 @@
        gauge 仪表盘与最高/最低统计列已删除（overallYield 由总览条承载）。 -->
   <div class="panel-card">
     <div class="panel-head">
-      <h3>🟢 Site 良率</h3>
+      <!-- Site 概念的实际分形（follow-up 订正）：站点统计/良率标题（本卡、analysis 的
+           「Site统计」表）用 `Position`；晶圆图 / 各 Site 良率矩阵用自制 `Wafer`；
+           唯一 3D 出口（analysis 坞里的「3D柱状图」）用自制 `Site3D`。
+           卡头图标位一律 aria-hidden，可访问名由正文承担。 -->
+      <h3><el-icon aria-hidden="true"><Position /></el-icon> Site 良率</h3>
       <div v-if="siteYieldData.length" class="yield-pills">
         <span class="yield-pill yield-pill--max" title="最高 Site 良率">
           最高 {{ siteYieldStats.maxSite }} · {{ siteYieldStats.max }}%
@@ -26,6 +30,9 @@
 
 <script setup lang="ts">
 import { chartFontSize } from '../../../theme/typography'
+// Site 概念的实际分形：站点统计/良率标题用 `Position`（本卡 + analysis 的「Site统计」），
+// 晶圆图 / 各 Site 良率矩阵用自制 `Wafer`，3D 出口用自制 `Site3D`。一站一形，不是「一个 Site 一个形」。
+import { Position } from '@element-plus/icons-vue'
 import { ref, computed, watch, nextTick, onMounted, onActivated, onBeforeUnmount } from 'vue'
 import { initEchartsWhenReady, observeContainerResize, type EchartsHandle } from '../../../utils/echarts-init'
 import { useThemeStore } from '../../../stores/theme'

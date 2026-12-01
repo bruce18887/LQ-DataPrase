@@ -7,7 +7,7 @@ import { toRequestExclusions, type ExclusionRule } from '../exclusionRules'
 export function useSerialDistribution(
   getSelectedFileId: () => number | null,
   localSelectedParam: Ref<string>,
-  /** 「显示序列分布」勾选态：为 true 时才拉取/响应各 watch（原 chartMode==='serial' 模式改勾选共存） */
+  /** 「序列分布」勾选态：为 true 时才拉取/响应各 watch（原 chartMode==='serial' 模式改勾选共存） */
   serialEnabled: Ref<boolean>,
   chartConfig: Ref<string[]>,
   rangeType: Ref<string>,
@@ -64,7 +64,7 @@ export function useSerialDistribution(
   // 连切测试项时只发第一次与最后一次（与 useHistogram 同档；理由见 useCoalescedCall）
   const loadSerialDistribution = useCoalescedCall(loadSerialDistributionNow, 150)
 
-  // 「显示序列分布」勾选 → 立即拉取；取消勾选不主动清空（组件不渲染即隐藏），
+  // 「序列分布」勾选 → 立即拉取；取消勾选不主动清空（组件不渲染即隐藏），
   // 再勾回时若数据已在则复用，避免重复请求（与 useQQPlot enabled 口径一致）
   watch(serialEnabled, (val) => { if (val) loadSerialDistribution() })
   // 敏感度变化 → 重发（与 useHistogram 同口径），否则序列分布的异常值

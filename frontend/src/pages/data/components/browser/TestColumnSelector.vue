@@ -25,12 +25,33 @@
              而这两个动作只在看列表时才用得到 -->
         <div class="col-footer">
           <div class="col-actions">
-            <el-button size="small" link type="primary" :disabled="cols.length === 0" @click="selectAll">
-              全选
-            </el-button>
-            <el-button size="small" link type="primary" :disabled="modelValue.length === 0" @click="clearAll">
-              清空
-            </el-button>
+            <!-- Task 6：footer 两颗改图标按钮，四要素同 `FileRowActions.vue`。
+                 `.col-actions` 这个类名与它「只活在 popper 里」的位置都是 e2e 锚点
+                 （`view-data.spec.ts` 断常驻区 `.col-actions` 计数为 0），别顺手改。
+                 外层 `<ActionTip>`（Task 6 修复轮）：两颗都带 `:disabled`，而禁用的
+                 el-button 不派发鼠标事件——不接这层，列表为空时 hover 连「这是全选」都读不到。 -->
+            <ActionTip label="全选" :disabled="cols.length === 0">
+              <el-button
+                text
+                circle
+                size="small"
+                aria-label="全选"
+                data-testid="col-action-select-all"
+                :disabled="cols.length === 0"
+                @click="selectAll"
+              ><el-icon><Select /></el-icon></el-button>
+            </ActionTip>
+            <ActionTip label="清空" :disabled="modelValue.length === 0">
+              <el-button
+                text
+                circle
+                size="small"
+                aria-label="清空"
+                data-testid="col-action-clear"
+                :disabled="modelValue.length === 0"
+                @click="clearAll"
+              ><el-icon><Remove /></el-icon></el-button>
+            </ActionTip>
           </div>
           <div v-if="kw && matches.length > 0" class="match-hint">匹配 {{ matches.length }} 项，按 Enter 全选</div>
         </div>
@@ -40,6 +61,8 @@
 </template>
 
 <script setup lang="ts">
+import { Select, Remove } from '@element-plus/icons-vue'
+import ActionTip from '../../../../components/common/ActionTip.vue'
 import { useSelectFilter } from '../../composables/useSelectFilter'
 import { usePopperOptionCopy } from '../../composables/usePopperOptionCopy'
 
@@ -112,7 +135,11 @@ function onVisibleChangeWithCopy(visible: boolean) {
   gap: 2px;
 }
 
-.col-actions :deep(.el-button + .el-button) {
+/* 两颗外面罩了 `<ActionTip>` 的 span，EP 的 `.el-button + .el-button`（以及该组件补的
+   同权重兜底规则）按 DOM 兄弟匹配，收紧到 2px 这条必须跟着覆盖到承接层，否则回落到 12px。 */
+.col-actions :deep(.el-button + .el-button),
+.col-actions :deep(.el-button + .action-tip),
+.col-actions :deep(.action-tip + .action-tip) {
   margin-left: 2px;
 }
 

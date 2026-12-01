@@ -2,14 +2,15 @@
   <span
     v-if="value != null && !Number.isNaN(pct)"
     :class="['yield-badge', `yield-badge--${level}`, { 'yield-badge--lg': size === 'lg', 'yield-badge--compact': compact }]"
-  >{{ icon }}{{ display }}</span>
+  ><TierMark :shape="shape" />{{ display }}</span>
 </template>
 
 <script setup lang="ts">
 /**
  * YieldBadge 良率徽标（指南 §10.1 良率族 · V1 柔和底 + 形状双编码）
  *
- * ≥95 优 = --success ▲ / ≥90 警 = --warn ◆ / <90 差 = --error ▼
+ * ≥95 优 = --success 上三角 / ≥90 警 = --warn 菱形 / <90 差 = --error 下三角
+ * （形状走共用的 TierMark，见 components/icons/TierMark.vue）
  * 彩底 color-mix(语义色 13%) + 同色字，无边框；11.5px/700 r6 tabular-nums，lg=12.5px
  * compact：表格数值格用，仅语义色文字（去底色），双编码符号保留
  *
@@ -19,6 +20,7 @@
  * <YieldBadge value="N/A" compact />
  */
 import { computed } from 'vue'
+import TierMark, { type TierShape } from '../icons/TierMark.vue'
 import { formatPercent } from '../../utils/chart-bar'
 
 interface Props {
@@ -43,8 +45,9 @@ const level = computed(() => {
   return 'bad'
 })
 
-const icon = computed(() =>
-  level.value === 'good' ? '▲' : level.value === 'warn' ? '◆' : '▼',
+const shape = computed<TierShape>(
+  () =>
+    level.value === 'good' ? 'tri-up' : level.value === 'warn' ? 'diamond' : 'tri-down',
 )
 
 // 数字值统一限最多 3 位小数（2026-08-30 用户定稿）；字符串值原样透传

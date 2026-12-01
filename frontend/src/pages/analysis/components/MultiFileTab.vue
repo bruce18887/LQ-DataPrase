@@ -14,7 +14,7 @@
             label="数据文件 (最少 2 个)"
           />
           <div class="chart-toggles">
-            <el-checkbox v-model="showBoxPlot" size="small">显示箱线图</el-checkbox>
+            <el-checkbox v-model="showBoxPlot" size="small" data-testid="chart-toggle-box"><el-icon aria-hidden="true"><BoxPlot /></el-icon> 箱线图</el-checkbox>
             <el-checkbox v-model="showKde" size="small">显示KDE</el-checkbox>
           </div>
         </div>
@@ -144,7 +144,7 @@
             style="height: 100%; display: flex; align-items: center; justify-content: center;"
           />
         </div>
-        <!-- 箱线图对比：由 toolbar「显示箱线图」勾选驱动，固定高度挂在柱状图下方 -->
+        <!-- 箱线图对比：由 toolbar「箱线图」勾选驱动，固定高度挂在柱状图下方 -->
         <el-card
           v-if="showBoxPlot && lotData?.lot_data?.length"
           shadow="hover"
@@ -178,6 +178,7 @@ import MultiFileBoxPlot from './MultiFileBoxPlot.vue'
 import AnalysisTabLayout from './AnalysisTabLayout.vue'
 import CircularProgress from '../../../components/common/CircularProgress.vue'
 import ErrorBanner from '../../../components/common/ErrorBanner.vue'
+import BoxPlot from '../../../components/icons/BoxPlot.vue'
 
 const props = defineProps<{ files: any[] }>()
 

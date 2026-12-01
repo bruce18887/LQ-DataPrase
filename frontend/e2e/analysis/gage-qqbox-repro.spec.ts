@@ -14,7 +14,7 @@
  */
 import { test, expect } from '@playwright/test'
 import { gotoApp } from '../helpers/nav'
-import { selectAnalysisFile, listParams, selectParam, sampleN } from '../helpers/params'
+import { selectAnalysisFile, listParams, selectParam, sampleN, chartToggle } from '../helpers/params'
 import { waitLoadingGone } from '../helpers/charts'
 import { SEEDED_FILES, PARAM_SAMPLE_COUNT } from '../fixtures/test-data'
 
@@ -49,7 +49,7 @@ test.describe('@regression gage_m_S4 QQ/Box plot emitsOptions null bug', () => {
     console.log(`Param picks: ${picks.join(', ')}`)
 
     // 2) Enable QQ plot
-    await page.getByText('显示QQ图').click()
+    await chartToggle(page, 'qq').click()
     await page.waitForTimeout(1000)
 
     // 3) Cycle params with QQ on
@@ -62,7 +62,7 @@ test.describe('@regression gage_m_S4 QQ/Box plot emitsOptions null bug', () => {
     }
 
     // 4) Enable Box plot
-    await page.getByText('显示箱线图').click()
+    await chartToggle(page, 'box').click()
     await page.waitForTimeout(1000)
 
     // 5) Cycle params with both QQ + Box
@@ -75,9 +75,9 @@ test.describe('@regression gage_m_S4 QQ/Box plot emitsOptions null bug', () => {
     }
 
     // 6) Toggle Box off, then on, then cycle — this is where the race used to fire
-    await page.getByText('显示箱线图').click()
+    await chartToggle(page, 'box').click()
     await page.waitForTimeout(500)
-    await page.getByText('显示箱线图').click()
+    await chartToggle(page, 'box').click()
     await page.waitForTimeout(500)
 
     for (const p of picks) {
@@ -120,12 +120,12 @@ test.describe('@regression gage_m_S4 QQ/Box plot emitsOptions null bug', () => {
         .then(() => true)
         .catch(() => false),
       (async () => {
-        await page.getByText('显示箱线图').click()
+        await chartToggle(page, 'box').click()
         return false
       })(),
     ])
     if (!placeholderAppeared) {
-      await page.getByText('显示箱线图').click()
+      await chartToggle(page, 'box').click()
     }
     // After enabling, either placeholder or chart canvas must be visible.
     await expect(

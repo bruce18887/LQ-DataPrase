@@ -3,7 +3,7 @@
     <div class="export-card">
       <div class="card-header">
         <div class="card-title-group">
-          <span class="card-icon">📊</span>
+          <span class="card-icon" aria-hidden="true"><el-icon><Histogram /></el-icon></span>
           <span class="card-title">批量导出参数分布图</span>
         </div>
         <span v-if="currentFileName" class="current-file">当前文件：{{ currentFileName }}</span>
@@ -39,6 +39,7 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Histogram } from '@element-plus/icons-vue'
 import api from '../../api'
 import { useExport } from '../analysis/composables/useExport'
 import { jobFailureView } from '../../composables/jobPolling'

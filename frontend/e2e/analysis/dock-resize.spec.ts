@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { gotoApp } from '../helpers/nav'
 import { expectChartRendered, waitLoadingGone } from '../helpers/charts'
-import { selectAnalysisFile, ensureChartToggles } from '../helpers/params'
+import { selectAnalysisFile, ensureChartToggles, chartToggle } from '../helpers/params'
 import { RECOMMENDED } from '../fixtures/test-data'
 
 /**
@@ -75,10 +75,6 @@ async function expectCanvasFits(page: import('@playwright/test').Page, key: Key)
 
 async function expectAllCanvasFit(page: import('@playwright/test').Page) {
   for (const k of KEYS) await expectCanvasFits(page, k)
-}
-
-function toggle(page: import('@playwright/test').Page, label: string) {
-  return page.locator(`${SINGLE} .chart-toggles .el-checkbox`).filter({ hasText: label })
 }
 
 async function enterAll(page: import('@playwright/test').Page) {
@@ -209,8 +205,8 @@ test.describe('@p1 dock 面板缩放自适应', { tag: ['@p1', '@analysis'] }, (
       })
       await page.reload()
       await selectAnalysisFile(page, RECOMMENDED.analysis)
-      for (const label of ['显示序列分布', '显示QQ图', '显示箱线图']) {
-        await toggle(page, label).click()
+      for (const key of ['serial', 'qq', 'box'] as const) {
+        await chartToggle(page, key).click()
       }
       for (const k of KEYS) {
         await expect(page.locator(`.chart-panel[data-chart-key="${k}"]`)).toBeVisible({ timeout: 20_000 })
@@ -292,12 +288,12 @@ test.describe('@p1 dock 面板缩放自适应', { tag: ['@p1', '@analysis'] }, (
     await expectAllCanvasFit(page)
   })
 
-  test('最大化可复原：勾选变化自动退出最大化，⤡ 还原按钮可复原', async ({ page }) => {
+  test('最大化可复原：勾选变化自动退出最大化，还原按钮可复原', async ({ page }) => {
     await enterAll(page)
     const panels = page.locator('.chart-panel')
 
-    // 最大化 hist → 只剩一张；按钮翻转为还原态（title=还原；字形 ⤡ 与 ⤢ 成对，
-    // 不再用 ⤓——它与下载箭头近形，用户误读为导出）
+    // 最大化 hist → 只剩一张；按钮翻转为还原态（title=还原；两态字形由
+    // CollapseGlyph / ExpandGlyph 成对翻转，不再用下载向箭头——它与下载图标近形，用户误读为导出）
     await page.locator('.chart-panel[data-chart-key="hist"] .chart-h__btn[title="最大化"]').click()
     await expect(panels).toHaveCount(1)
     await expect(page.locator('.chart-panel[data-chart-key="hist"] .chart-h__btn[title="还原"]')).toBeVisible()
@@ -305,12 +301,12 @@ test.describe('@p1 dock 面板缩放自适应', { tag: ['@p1', '@analysis'] }, (
     // 关键回归（2026-09-06 用户卡死场景）：最大化态下取消再勾选其它图，
     // 必须自动退出最大化、四张图全部回来（旧行为：maxKey 残留，新勾的图
     // 永远不显示，勾选框怎么点都没反应，用户只能刷新页面）
-    await toggle(page, '显示序列分布').click()
+    await chartToggle(page, 'serial').click()
     await expect(panels).toHaveCount(3)
-    await toggle(page, '显示序列分布').click()
+    await chartToggle(page, 'serial').click()
     await expect(panels).toHaveCount(4)
 
-    // 显式出口：最大化 serial → 点其 ⤡ 还原按钮复原
+    // 显式出口：最大化 serial → 点其还原按钮复原
     await page.locator('.chart-panel[data-chart-key="serial"] .chart-h__btn[title="最大化"]').click()
     await expect(panels).toHaveCount(1)
     await page.locator('.chart-panel[data-chart-key="serial"] .chart-h__btn[title="还原"]').click()

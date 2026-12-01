@@ -11,7 +11,11 @@
               title="尚未建立 SFTP 连接，搜索无法开始">
       <div class="ssp-alert-body">
         <span>搜索要用已建立的 SFTP 会话。请先在 SFTP 浏览器连接，再回来点「搜索」。</span>
-        <el-button size="small" type="primary" data-testid="sftp-search-goto-connect" @click="goConnect">去连接</el-button>
+        <!-- 导航类按钮：加图标不删文字（计划约束 4「主 CTA 加图标，不删文字」；
+             同批的去文件列表选择在 DataBrowserAgGrid.vue:63） -->
+        <el-button size="small" type="primary" data-testid="sftp-search-goto-connect" @click="goConnect">
+          <el-icon><Right /></el-icon> 去连接
+        </el-button>
       </div>
     </el-alert>
     <!-- 这条只是预告（真信号是上面那条 error：400 里的 not_connected）。
@@ -90,7 +94,14 @@
           </el-button>
         </span>
       </el-tooltip>
-      <el-button size="small" :disabled="!finishedCount" @click="store.clearFinished()">清除已结束</el-button>
+      <!-- 清除类统一 Delete（与 FileListTab 的「清除全部」/ ExportGroupingCard 的删除同族）。
+           `:disabled="!finishedCount"` 时套 ActionTip：禁用态不派发鼠标事件，承接层兜文案。 -->
+      <ActionTip label="清除已结束" :disabled="!finishedCount">
+        <el-button
+          text circle size="small" aria-label="清除已结束" data-testid="sftp-search-clear-finished"
+          :disabled="!finishedCount" @click="store.clearFinished()"
+        ><el-icon><Delete /></el-icon></el-button>
+      </ActionTip>
       <span class="ssp-bar-note">切到别的页面搜索照跑（顶栏下方那条常驻条可取消）；搜索期间下载按钮禁用。</span>
     </div>
   </div>
@@ -114,7 +125,8 @@
  */
 import { computed, onActivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Back, Link, Refresh } from '@element-plus/icons-vue'
+import { Back, Delete, Link, Refresh, Right } from '@element-plus/icons-vue'
+import ActionTip from '../../components/common/ActionTip.vue'
 import { ElMessage } from 'element-plus'
 import { isNotConnectedMessage, sftpSearchApi } from '../../api/sftpSearch'
 import type { SearchPresetItem, SearchSpec } from '../../api/sftpSearch'

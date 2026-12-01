@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { gotoApp } from '../helpers/nav'
 
 /**
- * 导出超时（系统设置 → 📄 导出模板 tab → ⏱️ 导出超时）。
+ * 导出超时（系统设置 → 导出模板 tab → 导出超时）。
  *
  * 注意：admin storageState 共享 + 设置持久化，修改导出超时的用例必须在
  * finally 中恢复默认 600，避免污染后续用例（恢复助手只 PUT 单字段）。
@@ -11,7 +11,7 @@ import { gotoApp } from '../helpers/nav'
 /** 设置页为左侧竖排标签页：进入 /settings 后先点击「导出模板」tab。 */
 async function gotoExportTab(page: import('@playwright/test').Page) {
   await gotoApp(page, '/settings')
-  await page.getByRole('tab', { name: '📄 导出模板' }).click()
+  await page.getByRole('tab', { name: '导出模板' }).click()
 }
 
 async function restoreTimeout(page: import('@playwright/test').Page) {
@@ -67,13 +67,13 @@ test.describe('@p1 导出超时设置', { tag: ['@p1', '@settings'] }, () => {
         page.waitForResponse(
           (resp) => /\/auth\/settings\//.test(resp.url()) && resp.request().method() === 'PUT',
         ),
-        page.getByRole('button', { name: '💾 保存设置' }).click(),
+        page.getByRole('button', { name: '保存设置' }).click(),
       ])
       expect(response.status()).toBe(200)
       await expect(page.locator('.el-message').filter({ hasText: /保存|成功/ })).toBeVisible()
 
       await page.reload()
-      await page.getByRole('tab', { name: '📄 导出模板' }).click()
+      await page.getByRole('tab', { name: '导出模板' }).click()
       await expect(timeoutInput(page)).toHaveValue('900')
     } finally {
       await restoreTimeout(page)

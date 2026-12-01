@@ -81,8 +81,8 @@
           <!-- 查询与刷新收进右侧按钮组（设计 §5.2）：左槽只留筛选控件，两个动作聚在一处
                ——「按当前条件查」与「重取统计+列表」并排，才读得出它们不是同一件事。 -->
           <el-button-group>
-            <el-button native-type="submit">查询</el-button>
-            <el-button :loading="busy" @click="refresh">刷新</el-button>
+            <el-button native-type="submit" data-testid="admin-files-query"><el-icon><Search /></el-icon><span>查询</span></el-button>
+            <el-button :loading="busy" data-testid="admin-files-refresh" @click="refresh"><el-icon><Refresh /></el-icon><span>刷新</span></el-button>
           </el-button-group>
         </template>
       </AdminPageToolbar>
@@ -164,6 +164,9 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+
+// 工具条两颗：查询=Search（留文字，约束 4）、刷新=Refresh（对齐 BatchSummaryBar.vue:20）
+import { Refresh, Search } from '@element-plus/icons-vue'
 
 import { adminFilesApi, type AdminFileStats, type AdminUserUsage } from '../../api/adminFiles'
 import { datafilesApi } from '../../api/datafiles'

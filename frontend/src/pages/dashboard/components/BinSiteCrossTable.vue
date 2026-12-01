@@ -6,7 +6,7 @@
   <div class="bin-site-cross" :class="{ 'bin-site-cross--bare': embedded }">
     <div v-if="!embedded" class="panel-card">
       <div class="panel-head">
-        <h3>📊 Bin × Site 交叉表</h3>
+        <h3><el-icon aria-hidden="true"><Histogram /></el-icon> Bin × Site 交叉表</h3>
         <span class="panel-desc">卡内页签切换：精确读数 / 一眼定位问题 Site</span>
       </div>
       <div class="panel-body">
@@ -89,6 +89,8 @@
 
 <script setup lang="ts">
 import { chartFontSize } from '../../../theme/typography'
+// 卡头图标（映射总表第 89/143 行：📊 → Histogram，与箱线图统计同形）
+import { Histogram } from '@element-plus/icons-vue'
 import { ref, computed, watch, nextTick, onActivated, onBeforeUnmount } from 'vue'
 import { initEchartsWhenReady, observeContainerResize, type EchartsHandle } from '../../../utils/echarts-init'
 import { useThemeStore } from '../../../stores/theme'

@@ -1,7 +1,7 @@
 <template>
   <div class="chart-config-panel">
     <div class="panel-header">
-      <span class="panel-icon">⚙️</span>
+      <span class="panel-icon" aria-hidden="true"><el-icon><Setting /></el-icon></span>
       <span class="panel-title">图表配置</span>
     </div>
 
@@ -38,6 +38,8 @@
 </template>
 
 <script setup lang="ts">
+import { Setting } from '@element-plus/icons-vue'
+
 interface Props {
   chartConfig: string[]
   barWidthPercent: number

@@ -1,11 +1,24 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
+import { BAD_GLYPH, uiCodeOf } from '../../../scripts/vue-source-scan.mjs'
+
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
 /** 整行注释不参与判定：兜底理由与历史说明要能写在注释里。 */
 const codeOf = (text: string): string =>
   text.split('\n').filter((l) => !/^\s*(\/\/|\/\*|\*|<!--)/.test(l)).join('\n')
+
+/**
+ * 两条「零 emoji」断言改吃同一个内核**而不是本文件自己的正则**（Task 10 Step 0 ④ / D 项）。
+ *
+ * 本文件是全仓最早的 emoji 回归钉（`2026-11` 批4 的 KPI chip 与 roleIcon），断言对象与
+ * 历史注释一字不动，只换判据来源：原来用的 `[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]`
+ * 比内核的 `BAD_GLYPH` 窄 —— 它看不见几何块（`▲ ● ◆`）、布莱尔点（`⠿`）、
+ * `U+2900–297F`（`⤢⤡`）与裸 VS16，所以同一个字形在别的域红、在这里却绿。
+ * 另外 `codeOf` 只滤**行首**注释，行尾 `// …` 里的字形仍会被算进正文（内核按 SFC 区块选
+ * 注释语法，模板区只剥 `<!-- -->`，脚本区才剥 `//`）。
+ */
 
 const CHIPS = '../../src/pages/admin/components/UserKpiChips.vue'
 
@@ -21,10 +34,8 @@ describe('UserKpiChips：四个 chip、四个 EP 图标、零 emoji', () => {
   })
 
   it('代码行里没有 emoji（旧 KPI 的 👥✅🛡️ 不许复活）', () => {
-    const code = codeOf(read(CHIPS))
-    expect(code, 'KPI chip 里又出现了 emoji').not.toMatch(
-      /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u,
-    )
+    const code = uiCodeOf(read(CHIPS))
+    expect(code, 'KPI chip 里又出现了 emoji').not.toMatch(BAD_GLYPH)
   })
 })
 
@@ -96,8 +107,8 @@ describe('UserManagement：薄页——只有 chip 行、工具栏、表格与�
   })
 
   it('页面代码行零 emoji（旧 KPI 与 roleIcon 已换 EP 图标）', () => {
-    const code = codeOf(read(PAGE))
-    expect(code).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u)
+    const code = uiCodeOf(read(PAGE))
+    expect(code).not.toMatch(BAD_GLYPH)
   })
 
   it('页面不再自带角色下拉（唯一一个在 UserFormDialog）', () => {

@@ -3,7 +3,7 @@ import { gotoApp } from '../helpers/nav'
 import { DEFAULT_HIDDEN_COLUMNS } from '../../src/constants/hidden-columns'
 
 /**
- * 默认隐藏列（系统设置 → 📋 表格设置 tab → 默认隐藏列）。
+ * 默认隐藏列（系统设置 → 表格设置 tab → 默认隐藏列）。
  *
  * 注意：admin storageState 共享 + 设置持久化，修改默认隐藏列的用例必须在
  * finally 中恢复默认值，避免污染后续用例（恢复助手只 PUT 单字段）。
@@ -11,7 +11,7 @@ import { DEFAULT_HIDDEN_COLUMNS } from '../../src/constants/hidden-columns'
 
 async function gotoTableTab(page: import('@playwright/test').Page) {
   await gotoApp(page, '/settings')
-  await page.getByRole('tab', { name: '📋 表格设置' }).click()
+  await page.getByRole('tab', { name: '表格设置' }).click()
 }
 
 /** CTA8290D 平台分区的容器（各属性复选框可能同名，需按平台作用域） */
@@ -98,13 +98,13 @@ test.describe('@p1 默认隐藏列设置', { tag: ['@p1', '@settings'] }, () => 
         page.waitForResponse(
           (resp) => /\/auth\/settings\//.test(resp.url()) && resp.request().method() === 'PUT',
         ),
-        page.getByRole('button', { name: '💾 保存设置' }).click(),
+        page.getByRole('button', { name: '保存设置' }).click(),
       ])
       expect(response.status()).toBe(200)
       await expect(page.locator('.el-message').filter({ hasText: /保存|成功/ })).toBeVisible()
 
       await page.reload()
-      await page.getByRole('tab', { name: '📋 表格设置' }).click()
+      await page.getByRole('tab', { name: '表格设置' }).click()
       await expect(checkbox(cta8290dSection(page), 'Dut_Pass')).not.toHaveClass(/is-checked/)
       await expect(checkbox(cta8290dSection(page), 'Serial_No')).toHaveClass(/is-checked/)
     } finally {

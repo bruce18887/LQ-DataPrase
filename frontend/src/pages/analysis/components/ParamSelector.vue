@@ -49,19 +49,30 @@
       </template>
     </el-select-v2>
     <div class="nav-buttons">
-      <el-button :disabled="params.length === 0" size="small" @click="onPrev">
-        ◀ 上一个
-      </el-button>
-      <el-button :disabled="params.length === 0" size="small" @click="onNext">
-        下一个 ▶
-      </el-button>
+      <!-- 2026-11-30 Task 7：`◀ 上一个` / `下一个 ▶` 里的 `◀`/`▶` 是字体字形（U+25C0/U+25B6），
+           换成 ArrowLeft/ArrowRight 后不再依赖字体（无 Segoe UI Symbol 的机器上不再是豆腐）。
+           文案进 aria-label + tooltip；两颗都带 `:disabled`，禁用态由 ActionTip 兜住。 -->
+      <ActionTip label="上一个" :disabled="params.length === 0">
+        <el-button
+          text circle size="small" aria-label="上一个" data-testid="param-action-prev"
+          :disabled="params.length === 0" @click="onPrev"
+        ><el-icon><ArrowLeft /></el-icon></el-button>
+      </ActionTip>
+      <ActionTip label="下一个" :disabled="params.length === 0">
+        <el-button
+          text circle size="small" aria-label="下一个" data-testid="param-action-next"
+          :disabled="params.length === 0" @click="onNext"
+        ><el-icon><ArrowRight /></el-icon></el-button>
+      </ActionTip>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
 
+import ActionTip from '../../../components/common/ActionTip.vue'
 import { buildSelectView, highlightSegments } from '../../../utils/selectOptions'
 import { copyOptionName } from '../../../utils/clipboard'
 
@@ -157,15 +168,30 @@ function onNext() {
   font-weight: 500;
 }
 
+/* 两颗从「◀ 上一个 / 下一个 ▶」的宽按钮收成 24px 圆钮（Task 7）：原先 flex:1 + padding
+   让它们撑满整行，圆钮会被拉成椭圆 —— 尺寸交回 EP 的 circle 口径，这里只留定距与居中。
+   注意 flex:1 已不该落在按钮上：承接层才是 flex 项（按钮在 span 里面）。 */
 .nav-buttons {
   display: flex;
+  justify-content: center;
   gap: 8px;
 }
 
-.nav-buttons :deep(.el-button) {
-  flex: 1;
-  padding: 6px 8px;
-  font-size: var(--p-fs-dense);
+/* ActionTip 的 :where() 全局规则会给「承接层 + 承接层」补 12px；本行自己用 gap 定距 */
+.nav-buttons :deep(.action-tip + .action-tip) {
+  margin-left: 0;
+}
+
+/* 24px 圆钮原本没有任何边界，不悬停时看不出可点范围。给方边框把点击区域画出来：
+   颜色与底色全走 token，light/night 各一套；悬停才染品牌色，避免静态下多出两种强调。 */
+.nav-buttons :deep(.el-button.is-circle) {
+  border: 1px solid var(--border-2);
+  border-radius: 4px;
+  background: var(--bg-2);
+}
+.nav-buttons :deep(.el-button.is-circle:hover:not(.is-disabled)) {
+  border-color: var(--brand);
+  color: var(--brand);
 }
 
 /* inline：单行不换行、按钮自适应宽度（不撑满） */
@@ -180,10 +206,6 @@ function onNext() {
 }
 .param-selector--inline .nav-buttons {
   flex: none;
-}
-.param-selector--inline .nav-buttons :deep(.el-button) {
-  flex: none;
-  padding: 5px 8px;
 }
 
 .param-option {

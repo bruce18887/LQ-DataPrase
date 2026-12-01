@@ -31,7 +31,7 @@
 
     <!-- Unregistered batch directories (from SFTP downloads) -->
     <template v-if="filteredUnregisteredDirs.length > 0">
-      <div class="section-label">📂 SFTP 下载目录（未导入）</div>
+      <div class="section-label"><el-icon aria-hidden="true"><Folder /></el-icon> SFTP 下载目录（未导入）</div>
       <UnregisteredDirCard
         v-for="dir in filteredUnregisteredDirs"
         :key="dir.name"
@@ -45,7 +45,7 @@
     <!-- Batch files grouped (registered) -->
     <template v-if="filteredBatchGroups.length > 0">
       <div class="section-label-row">
-        <span class="section-label">📦 已导入批次</span>
+        <span class="section-label"><el-icon aria-hidden="true"><Box /></el-icon> 已导入批次</span>
         <el-button
           size="small"
           text
@@ -71,7 +71,7 @@
           <el-icon class="batch-chevron" :class="{ 'batch-chevron-open': isBatchExpanded(group.name) }">
             <ArrowRight />
           </el-icon>
-          <span class="batch-name">📦 {{ group.name }}</span>
+          <span class="batch-name"><el-icon aria-hidden="true"><Box /></el-icon> {{ group.name }}</span>
           <span class="batch-combination-status" data-testid="batch-combination-status">
             {{ groupCombinationStatus(group) }}
           </span>
@@ -152,7 +152,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
-import { Upload, Delete, Search, ArrowRight, ArrowDown, ArrowUp } from '@element-plus/icons-vue'
+import { Upload, Delete, Search, ArrowRight, ArrowDown, ArrowUp, Folder, Box } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { datafilesApi, type BatchDirInfo } from '../../../api/datafiles'
 import { useFilesStore } from '../../../stores/files'

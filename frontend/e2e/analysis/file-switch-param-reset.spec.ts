@@ -31,6 +31,7 @@ import {
   selectAnalysisFile,
   listParams,
   selectParam,
+  chartToggle,
 } from '../helpers/params'
 import { expectChartRendered, waitLoadingGone } from '../helpers/charts'
 import { SEEDED_FILES } from '../fixtures/test-data'
@@ -77,8 +78,8 @@ test.describe('@regression file switch resets selectedParam', () => {
     await waitLoadingGone(page.locator(SINGLE))
 
     // 2) Enable QQ + Box so the next file switch has live chart calls
-    await page.getByText('显示QQ图').click()
-    await page.getByText('显示箱线图').click()
+    await chartToggle(page, 'qq').click()
+    await chartToggle(page, 'box').click()
     await page.waitForTimeout(500)
 
     // 3) Switch to the ETS88 file (different format, no shared params
@@ -154,8 +155,8 @@ test.describe('@regression file switch resets selectedParam', () => {
     await waitLoadingGone(page.locator(SINGLE))
 
     // Enable QQ + Box (no param chosen yet)
-    await page.getByText('显示QQ图').click()
-    await page.getByText('显示箱线图').click()
+    await chartToggle(page, 'qq').click()
+    await chartToggle(page, 'box').click()
     await page.waitForTimeout(500)
 
     // Switch files. Expect: a chart placeholder is visible and the

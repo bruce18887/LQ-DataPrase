@@ -13,10 +13,11 @@
         v-if="maximizable"
         type="button"
         class="spc-chart-frame__max"
+        data-testid="spc-chart-frame-max"
         :title="maximized ? '还原图表' : '最大化图表'"
         :aria-label="maximized ? '还原图表' : '最大化图表'"
         @click="maximized = !maximized"
-      >{{ maximized ? '⤡' : '⤢' }}</button>
+      ><CollapseGlyph v-if="maximized" /><ExpandGlyph v-else /></button>
     </header>
     <div class="spc-chart-frame__body">
       <slot />
@@ -26,6 +27,9 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
+// 最大化 / 还原两态的对角双箭头替身（2026-09-06「字形不动」，只摆脱字体回退）
+import CollapseGlyph from '../../../../components/icons/CollapseGlyph.vue'
+import ExpandGlyph from '../../../../components/icons/ExpandGlyph.vue'
 
 withDefaults(defineProps<{
   title: string

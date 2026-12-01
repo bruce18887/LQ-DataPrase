@@ -446,7 +446,10 @@ test.describe('序列分布：无序列号列错误提示 + Site12358 修复验�
       .toBeGreaterThanOrEqual(0)
     if (idxBefore >= paramNames.length - 1) test.skip(true, '当前参数已是末项，无法验「前进一格」')
 
-    await page.locator('.param-selector button').filter({ hasText: '下一个' }).first().click()
+    // 2026-11-30 图标化 Task 7：`下一个 ▶` 的正文收成 ArrowRight 字形，按 hasText 取不到任何东西，
+    // 改按 testid 取（同批 selectorIconGate 钉着这颗的形状）；`.first()` 随之去掉 ——
+    // 单文件 tab 只挂一个 `.param-selector`，原本的 .first() 是为了躲多 tab 常驻 DOM。
+    await page.locator(`${SINGLE} .param-selector`).getByTestId('param-action-next').click()
     await expect(wrapper).toBeVisible({ timeout: 15_000 })
     await waitLoadingGone(page.locator(SINGLE))
     const after = await page.locator(`${SINGLE} .param-selector .el-select__placeholder`).innerText()
@@ -454,6 +457,15 @@ test.describe('序列分布：无序列号列错误提示 + Site12358 修复验�
       .toBe(paramNames[idxBefore + 1].trim())
     const legendSelected = await readSelected()
     expect(legendSelected['Site 1'], `切参数后图例隐藏状态应保持，实际 selected=${JSON.stringify(legendSelected)}`).toBe(false)
+
+    // 2026-11-30 Task 7 图标化（复核 Finding 2 补的一击）：`上一个 ◀` 同批收成 ArrowLeft 圆钮，
+    // 正文已空 —— 按 testid 真点一次，与上面的「前进一格」对称：若旧的「一次跳两项」双 emit
+    // 回来，这里会退到 idxBefore - 1 而不只是 idxBefore。
+    await page.locator(`${SINGLE} .param-selector`).getByTestId('param-action-prev').click()
+    await expect(wrapper).toBeVisible({ timeout: 15_000 })
+    await waitLoadingGone(page.locator(SINGLE))
+    const back = await page.locator(`${SINGLE} .param-selector .el-select__placeholder`).innerText()
+    expect(back.trim(), '点一次「上一个」应恰好回退一项').toBe(paramNames[idxBefore].trim())
   })
 
   test('无坐标列文件：晶圆图显示错误提示而非静默空白（同类裸200回归）', async ({ page }) => {

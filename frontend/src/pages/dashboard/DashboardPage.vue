@@ -1,7 +1,11 @@
 <template>
   <div class="dashboard-page">
     <el-tabs v-model="activeTab" class="dash-tabs">
-      <el-tab-pane label="📊 单文件分析" name="single">
+      <!-- 页签图标走 `<template #label>`：`label` 是字符串属性，装不下组件（实测补充第 1 行）。
+           图标位 aria-hidden ⇒ 可访问名只剩正文，与 SettingsPage / Sidebar 同范式；
+           6px 间距来自 styles/utilities.css 的全站唯一出口，不在本页再抄一份。 -->
+      <el-tab-pane name="single">
+        <template #label><el-icon aria-hidden="true"><DataAnalysis /></el-icon>单文件分析</template>
     <!-- 文件选择行（同批次页头结构） -->
     <header class="single-head">
       <!-- popper-class 是 e2e 的实例级下拉身份串（与 helpers/elplus.ts 的 DASH_FILE_POPPER 同值），改一处必须同步另一处 -->
@@ -47,7 +51,7 @@
       <!-- 图表双列：Bin 构成 Pareto + Site 良率柱线组合 -->
       <div class="dash-charts">
         <div class="sec-card">
-          <div class="sec-head"><h3>📋 Bin 构成</h3><span class="sec-desc">Pareto 降序 · 色即语义</span></div>
+          <div class="sec-head"><h3><el-icon aria-hidden="true"><List /></el-icon> Bin 构成</h3><span class="sec-desc">Pareto 降序 · 色即语义</span></div>
           <div class="sec-body">
             <BinDistribution :bin-pie-data="data?.bin_pie_data || []" />
           </div>
@@ -83,7 +87,8 @@
     </div>
       </el-tab-pane>
 
-      <el-tab-pane label="📦 批次良率" name="batch">
+      <el-tab-pane name="batch">
+        <template #label><el-icon aria-hidden="true"><Box /></el-icon>批次良率</template>
         <BatchYieldTab />
       </el-tab-pane>
     </el-tabs>
@@ -92,6 +97,8 @@
 
 <script setup lang="ts">
 import { ref, shallowRef, onActivated, watch } from 'vue'
+// 页签与卡头图标（映射总表：📊 分析 → DataAnalysis、📦 批次 → Box、📋 清单 → List）
+import { Box, DataAnalysis, List } from '@element-plus/icons-vue'
 import { useFilesStore } from '../../stores/files'
 import api from '../../api'
 import { datafilesApi } from '../../api/datafiles'

@@ -754,10 +754,10 @@ test.describe('数据管理 → 查看数据页优化', { tag: ['@data'] }, () =
       timeout: 10_000,
     })
 
-    // 清空 → 恢复全部测试列（列数回到 346，水平滚动容器可滚动）。全选/清空收进了下拉 footer
-    // （不再常驻控件下方），要先展开下拉再点；footer 在虚拟窗口之外但仍在本控件的 popper 里。
+    // 清空 → 恢复全部测试列（列数回到 346，水平滚动容器可滚动）。Task 6 后 footer 那两颗收成
+    // 图标按钮（正文为空，`hasText:'清空'` 取不到）→ 按 data-testid 取；容器锚仍是 COL_POPPER。
     await selector.locator('.el-select__wrapper').click()
-    await popperOf(page, COL_POPPER).locator('.col-actions button').filter({ hasText: '清空' }).first().click()
+    await popperOf(page, COL_POPPER).getByTestId('col-action-clear').click()
     await page.keyboard.press('Escape')
     await expect
       .poll(

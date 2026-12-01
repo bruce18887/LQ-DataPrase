@@ -3,7 +3,7 @@
     <!-- 标题区 -->
     <header class="tab-header">
       <div class="tab-title-group">
-        <span class="tab-title-icon" aria-hidden="true">📝</span>
+        <span class="tab-title-icon" aria-hidden="true"><el-icon><Memo /></el-icon></span>
         <h3 class="tab-title">Buyoff Form 生成</h3>
       </div>
       <p class="tab-subtitle">为每个文件分配 FT / QA1 / QA2 角色，生成对比分析报表</p>
@@ -20,7 +20,7 @@
     <section class="section-card">
       <div class="card-header">
         <div class="card-title-group">
-          <span class="card-icon" aria-hidden="true">🎭</span>
+          <span class="card-icon" aria-hidden="true"><el-icon><Stamp /></el-icon></span>
           <span class="card-title">角色分配</span>
         </div>
       </div>
@@ -48,7 +48,7 @@
     <section v-if="analysisResult" class="section-card">
       <div class="card-header">
         <div class="card-title-group">
-          <span class="card-icon" aria-hidden="true">📊</span>
+          <span class="card-icon" aria-hidden="true"><el-icon><Histogram /></el-icon></span>
           <span class="card-title">测试项分析</span>
         </div>
       </div>
@@ -121,7 +121,7 @@
           :disabled="assignedFileIds.length < 2"
           @click="analyze"
         >
-          🔍 分析共同测试项
+          <el-icon aria-hidden="true"><Search /></el-icon> 分析共同测试项
         </el-button>
         <el-button
           type="primary"
@@ -129,7 +129,7 @@
           :disabled="assignedFileIds.length < 2"
           @click="generate"
         >
-          📥 生成 Buyoff Form
+          <el-icon aria-hidden="true"><Download /></el-icon> 生成 Buyoff Form
         </el-button>
       </div>
     </div>
@@ -139,6 +139,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Memo, Stamp, Histogram, Search, Download } from '@element-plus/icons-vue'
 import { buyoffApi } from '../../api/buyoff'
 import { downloadBlob, extractFilenameFromContentDisposition } from '../../utils/download'
 import { filterReportFiles } from '../../utils/reportFileScope'
