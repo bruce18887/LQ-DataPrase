@@ -31,10 +31,13 @@ import {
   buttonBlocks,
   epNamedImports,
   hIconForm,
+  hSiteWindow,
   hasBareAttr,
   iconForm,
+  isTextCircle,
   nativeButtonBlocks,
   reEscape,
+  siteOf,
   tooltipWrapping,
   uiCodeOf,
   visibleText,
@@ -185,11 +188,7 @@ const SITES = [
 /** 本批被换成图标的纯文字 label（只用于「按钮正文里不许再出现」的反向判据） */
 const FAMILY_WORDS = ['全选', '清空', '反选', '全部展开', '全部折叠']
 
-/** 按 data-testid 取该站点那颗按钮；取不到返回 undefined（站点被删就是红） */
-function siteOf(code: string, tid: string, kind: string) {
-  const blocks = kind === 'native' ? nativeButtonBlocks(code) : buttonBlocks(code)
-  return blocks.find((b) => attrOf(b.attrs, 'data-testid') === tid)
-}
+/** 按 data-testid 取该站点那颗按钮由内核的 `siteOf` 提供（Task 10 Step 0 ②：两个旧闸曾逐字抄了两遍） */
 
 describe('四要素齐：逐站点钉图标位 + 可访问名 + data-testid + 同文案出口（Task 7 起多一档图标+文字）', () => {
   for (const site of SITES) {
@@ -208,7 +207,11 @@ describe('四要素齐：逐站点钉图标位 + 可访问名 + data-testid + �
          */
         expect(visibleText(block!.body), `${site.tid} 的文字被删了——它是加图标不删文字的那一档`)
           .not.toBe('')
-        expect(block!.body, `${site.tid} 的图标没有 <el-icon> 尺寸宿主`).toContain('<el-icon>')
+        // 尺寸宿主按**标签名**判，不按字面 `<el-icon>`：`<el-icon aria-hidden="true">`
+        // 是更正确的写法，旧的字面串会把它判红（Task 10 Step 0 ⑤）。
+        // 用 `\b` 而不是 `(?![\w-])` 是因为 EP 没有 `el-icon-*` 这种撞名标签，
+        // 与 `buttonBlocks` 要避的 `<el-button-group>` 不同族。
+        expect(block!.body, `${site.tid} 的图标没有 <el-icon> 尺寸宿主`).toMatch(/<el-icon\b/)
         expect(attrOf(attrs, 'aria-label'), `${site.tid} 保留了文字，不该再写死 aria-label`)
           .toBeNull()
       } else if (site.kind === 'el') {
@@ -350,7 +353,7 @@ describe('带 text circle 的按钮必须同带 aria-label 与 data-testid（本
     it(`${file.split('/').pop()} 没有裸图标按钮`, () => {
       const code = uiCodeOf(read(file))
       const circles = [...buttonBlocks(code), ...nativeButtonBlocks(code)]
-        .filter((b) => hasBareAttr(b.attrs, 'text') && hasBareAttr(b.attrs, 'circle'))
+        .filter((b) => isTextCircle(b.attrs))
       // 防空转：本批除 weight chips（原生 button，不吃 el-button 的 text circle 范式）
       // 外，每个文件都至少有一颗 text circle 图标按钮。
       if (file !== CHIPS) {
@@ -373,17 +376,13 @@ describe('h() 渲染点的树形指示（SearchResultsTable:298，原分析漏�
    * 判据根本不咬目标形态）。所以另立谓词 `hIconForm`：钉 `h(X)` 这个**调用形态**，
    * 即图标组件对象真被交给渲染函数。退回 `h('span', …, '▶')` 字符串 → 红；只 import 不接 → 红。
    *
-   * 取块用 `indexOf + 定长窗口`而不是正则，因为 `class: 'srt-twisty'` 既可能在
-   * `h(ElIcon` 之前也可能在其后（属性顺序不是需求），硬钉顺序就是无谓的脆弱。
+   * 取块用内核的 `hSiteWindow`（`indexOf + 定长窗口`）而不是正则，因为 `class: 'srt-twisty'`
+   * 既可能在 `h(ElIcon` 之前也可能在其后（属性顺序不是需求），硬钉顺序就是无谓的脆弱。
+   * Task 10 Step 0 ② 把它收进内核，本文件只传标记。
    */
-  const twistyWindow = (code: string) => {
-    const i = code.indexOf("'srt-twisty'")
-    return i < 0 ? '' : code.slice(Math.max(0, i - 220), i + 300)
-  }
+  const block = hSiteWindow(uiCodeOf(read(SRT)), "'srt-twisty'")
 
   it('twisty 走 h(ElIcon) + CaretRight/CaretBottom，与同文件展开折叠同族', () => {
-    const code = uiCodeOf(read(SRT))
-    const block = twistyWindow(code)
     expect(block, "找不到 h(...) 里的 'srt-twisty' 挂载点（改结构要同步改本判据）").not.toBe('')
     expect(block.includes('h(ElIcon'), 'twisty 没有包 h(ElIcon, …)（裸 h(CaretRight) 会丢掉尺寸宿主）')
       .toBe(true)

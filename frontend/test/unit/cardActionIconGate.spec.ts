@@ -27,6 +27,7 @@ import {
   iconForm,
   nativeButtonBlocks,
   reEscape,
+  siteOf,
   uiCodeOf,
   visibleText,
 } from '../../../scripts/vue-source-scan.mjs'
@@ -48,11 +49,7 @@ const FFC = '../../src/pages/data/components/correlation/FileCorrelationControls
 const DBAG = '../../src/pages/data/DataBrowserAgGrid.vue'
 const FILES7 = [EGC, FLT, SSP, CTB, PSEL, ADLG, FFC, DBAG]
 
-/** 按 data-testid 取该站点那颗按钮（`kind` 与 `selectorIconGate` 同义：el / native） */
-function siteOf(code: string, tid: string, kind: string) {
-  const blocks = kind === 'native' ? nativeButtonBlocks(code) : buttonBlocks(code)
-  return blocks.find((b) => attrOf(b.attrs, 'data-testid') === tid)
-}
+/** 按 data-testid 取该站点那颗按钮由内核的 `siteOf` 提供（Task 10 Step 0 ②：两个旧闸曾逐字抄了两遍） */
 
 // ────────────────────────────────────────────────────────────────────────────
 // Task 7：卡片编辑 / 排序 / 跳转类小按钮
@@ -406,7 +403,7 @@ describe('Task 8「恢复默认」两处同字形（页级 + 导出模板行内�
     const rows = buttonBlocks(code).filter((b) => (attrOf(b.attrs, 'data-testid') ?? '')
       .includes('template-reset-'))
     expect(rows.length, '导出模板行内「恢复默认」不是 v-for 里那唯一一处（结构变了）').toBe(1)
-    expect(rows[0].body, '行内「恢复默认」没有 <el-icon> 尺寸宿主').toContain('<el-icon>')
+    expect(rows[0].body, '行内「恢复默认」没有 <el-icon> 尺寸宿主').toMatch(/<el-icon\b/)
     expect(iconForm('RefreshLeft').test(rows[0].body), '行内「恢复默认」不是 <RefreshLeft />').toBe(true)
     const label = visibleText(rows[0].body)
     expect(label, '行内「恢复默认」的文字被删了').not.toBe('')

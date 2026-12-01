@@ -15,43 +15,27 @@
  *
  * 跑：`cd frontend && npx vitest run test/unit/iconComponents.spec.ts`
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-const read = (rel: string) => {
-  const url = new URL(rel, import.meta.url)
-  if (!existsSync(url)) throw new Error(`缺少文件 ${rel}`)
-  return readFileSync(url, 'utf8')
-}
+import { BAD_GLYPH, readSource, uiCodeOf } from '../../../scripts/vue-source-scan.mjs'
 
 /**
- * 剥掉「不参与渲染」的部分：`<!-- -->`、`/* *\/`（含 JSDoc）、行首 `//`、`<style>` 区。
- * `//` 只在行首或空白后才算注释——否则 `https://` 会被拦腰截断。
+ * 判据与 IO 一律从 `scripts/vue-source-scan.mjs` 取（Task 10 Step 0 ①）。
+ * 本文件原先自带 `uiCodeOf`（一个正则通吃注释，模板文本里出现 `//` 就会整行豁免）
+ * 与一份 13 支的 `FAKE_GLYPHS` 私有清单：四份旧闸各抄一份、range 互不一致，Task 10 收成单源。
  */
-function uiCodeOf(text: string): string {
-  return text
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<style[\s\S]*?<\/style>/g, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^\s*|[^:])\/\/[^\n]*/g, '$1')
-}
+const read = (rel: string) => readSource(fileURLToPath(new URL(rel, import.meta.url)))
 
 /**
- * Task 1 要清掉的状态字形（`×` 走片段断言，见文件头注）。
+ * Task 1 要清掉的状态字形走内核的 `BAD_GLYPH`（四份旧闸的并集，且**裸码位 + 整段 range**）。
  *
- * 三个刻意的写法：
- * - `⚠`/`ℹ` 写**裸码位**（U+26A0 / U+2139），不写带 VS16 的 `⚠️`/`ℹ️`：带变体选择器的
- *   序列以裸码位开头，`toContain('⚠')` 两种写法一起命中；反过来只列带 VS16 的版本，
- *   模板里漏掉 VS16 的裸 `⚠` 就正好放过（`AlertBanner.vue:42` 的注释今天就写着裸 `⚠/ℹ`，
- *   全靠剥注释才没误报——注释区受保护，UI 出口必须红）。
- * - `▴`/`▾`（U+25B4/25BE）是 AlertBanner / QaValidationBar 的折叠指示，与
- *   `CollapsibleSection` 的 `CaretTop/CaretBottom` 同义：同一页两种折叠语言
- *   违反 Global Constraint 5，且它们是裸文本、没有任何 CSS 兜尺寸。
- * - 几何三角（`▲▼▴▾`）与 `●◆` 全列：它们都不在 `fonts.spec.ts:24` 声明的字体栈里，
- *   豆腐风险即换图标的原始动机（见 `TierMark.vue` 头注）。
+ * 为什么不再列 13 支字面量（`⛔ ▲ ▼ ✓ ● ◆ ⠿ 🔴 ⚠ ℹ ✅ ▴ ▾`）：那是一条会漂的私有清单，
+ * 而内核那份由 `vueSourceScan.spec.ts` 的 `BAD_GLYPH_PROBES` 逐支钉住。三条刻意的口径
+ * 现在写在内核的注释里：裸 `⚠`/`ℹ`（不写 VS16，否则漏掉裸写法）、三角整段
+ * `U+25B0–25BF`（`▲▼` 是 25B2/25BC、`▴▾` 是 25B4/25BE，只列前者会放过后者）、
+ * 几何与布莱尔整段。
  */
-const FAKE_GLYPHS = ['⛔', '▲', '▼', '✓', '●', '◆', '⠿', '🔴', '⚠', 'ℹ', '✅', '▴', '▾']
-
 const ICON_DIR = '../../src/components/icons/'
 const ICON_FILES = ['Grip.vue', 'TierMark.vue', 'CpkGauge.vue', 'ExpandGlyph.vue', 'CollapseGlyph.vue']
 
@@ -223,9 +207,8 @@ describe('共享组件的假状态字形换成真 SVG', () => {
   ]
   it.each(targets)('%s 剥掉注释后不再含假字形', (rel) => {
     const code = uiCodeOf(read(rel))
-    for (const glyph of FAKE_GLYPHS) {
-      expect(code, `${rel} 仍留着 ${glyph}`).not.toContain(glyph)
-    }
+    const hit = code.match(BAD_GLYPH)
+    expect(hit, `${rel} 仍留着 ${hit?.[0]}（index ${hit?.index}）`).toBeNull()
   })
 
   const fragments: [string, string[]][] = [

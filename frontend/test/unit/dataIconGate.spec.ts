@@ -18,91 +18,36 @@
  *
  * 跑：`cd frontend && npx vitest run test/unit/dataIconGate.spec.ts`
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-const read = (rel: string) => {
-  const url = new URL(rel, import.meta.url)
-  if (!existsSync(url)) throw new Error(`缺少文件 ${rel}`)
-  return readFileSync(url, 'utf8')
-}
-
-/** 与 `settingsIconGate` / `dashboardIconGate` 同一口径：注释与 `<style>` 区不是 UI 出口。 */
-function uiCodeOf(text: string): string {
-  return text
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<style[\s\S]*?<\/style>/g, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^\s*|[^:])\/\/[^\n]*/g, '$1')
-}
+import {
+  BAD_GLYPH,
+  BAD_GLYPH_PROBES,
+  blockByLabel,
+  blocksOf,
+  buttonBlocks,
+  epNamedImports,
+  iconForm,
+  readSource,
+  reEscape,
+  uiCodeOf,
+  visibleText,
+} from '../../../scripts/vue-source-scan.mjs'
 
 /**
- * 假字形匹配器：**裸码位 + 整段 range**，绝不列带 VS16 的组合序列（写 `⚠️` 会放过裸 `⚠`）。
- * 覆盖本域全部实测字形：📂📦📋📄📁📊📽📥🔍📝🎭⚙📱📈（U+1F000–1FAFF）、`️`（U+FE0F）。
- * 另外三段今天本域用不到，但这里是 Task 10 取三域并集的源头，洞会原样变成全站洞：
- * 几何图形块整段 `U+25A0–U+25FF`（`▲▼▴▾●◆■□◀▶○◇` —— 只写半段会放掉 U+25BF 以上的
- * `● ◆`，Task 3 closeout 实测）、布莱尔 `U+2800–U+28FF`（`⠿`）、Supplemental Arrows-A
- * `U+2900–U+297F`（`⤢⤡`，Task 9 的目标字形）。
+ * 判据与 IO 一律从 `scripts/vue-source-scan.mjs` 取（Task 10 Step 0 ①）。
  *
- * **刻意不含 `U+2190–U+21FF`（杂项箭头），与两份同族闸同口径**（`settingsIconGate.spec.ts:44`
- * 「`⇒ → ›` 等排版箭头不在此列」）。这不是偷懒，是本域实测的唯一撞车点：17 个目标文件剥注释后
- * 在该段只有一个命中——`GageSummary.vue:9` 的正文「每个槽位对应其工位编号（S1→Site 1 …
- * S8→Site 8）」，那是 Global Constraint 3 不许动的说明文字，不是图标位。把它算进禁则只有两种
- * 收场：改文案（越界）或给整条判据开豁免（把洞留给 Task 10）。**主控已裁定该豁免成立并已把
- * `U+2190–U+21FF` 从 Task 10 的禁则里拿掉**，判据见下面「箭头段的处置是刻意的」那条——它钉的是
- * **码位归属**（装饰箭头 `◀ ▶` 仍在 `U+25A0–U+25FF` 里被禁），不再钉那句产品文案。
- * `─`（U+2500–257F 箱线块）同理是排版分隔线，由注释剥离规则处理。
+ * 本文件原先自带一份 `uiCodeOf`（一个正则通吃注释）、一份 `BAD_GLYPH`、一份 `iconForm`、
+ * 一份 `blocksOf`/`blockByLabel`、一份 `buttonBlocks`（还带着 `<el-button\b` 误吞
+ * `<el-button-group>` 首颗的 bug，Task 8 修了内核却没修这份副本）、一份 `epNamedImports`
+ * 与一份 `reEscape`。Task 10 把它们全删掉——四份旧闸各抄一份、range 还互不一致，
+ * 这正是「五份闸一起静默绿」的成因。
  */
-const BAD_GLYPH =
-  /[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{25A0}-\u{25FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{2800}-\u{28FF}\u{2900}-\u{297F}\u{2B00}-\u{2BFF}\u{2139}\u{FE0F}]/u
+const read = (rel: string) => readSource(fileURLToPath(new URL(rel, import.meta.url)))
 
-/**
- * 图标位的两种合规写法（同 Task 2 定稿的匹配器）：字面 `<X />` 或**带冒号且直接写着图标名**
- * 的 `<component :is="X"`。不带冒号的 `<component is=>` 与间接引用 `:is="tab.icon"` 都不放过
- * ——间接引用会让「按站点配对」整族判据同时绿灯（本批 5 处 Histogram 首当其冲）。
- * 页签那种 v-for 渲染点的间接写法由 `tabRenderSite` 单独钉，配对靠数组里的 `icon: X`。
- */
-function iconForm(icon: string): RegExp {
-  return new RegExp(`<${icon}\\s*/>|<component\\b[^>]*:is="\\s*${icon}\\s*"`)
-}
-
-/** 剥标签、折叠空白 = 该片段实际朗读出来的文案 */
-function visibleText(fragment: string): string {
-  return fragment.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
-}
-
-/**
- * 取某文件里所有 `class="…*cls…*"` 的 `<tag>` 块内层（默认 div，可给 span/section）。
- * 非贪婪到**第一个**同名闭合标签，所以站点块内不得再嵌同名标签——本批实测成立
- * （`card-title-group` 里只有 span，`table-header` 里只有 span/button，块取不到即判红）。
- */
-function blocksOf(code: string, cls: string, tag = 'div'): string[] {
-  const re = new RegExp(
-    `<${tag}\\s[^>]*class="[^"]*${cls}[^"]*"[^>]*>([\\s\\S]*?)</${tag}>`,
-    'g',
-  )
-  return [...code.matchAll(re)].map((m) => m[1])
-}
-
-/** 按「块内正文含 label」取那一块；取不到返回 undefined（站点被整块删掉就是红） */
-function blockByLabel(code: string, cls: string, label: string, tag = 'div'): string | undefined {
-  return blocksOf(code, cls, tag).find((b) => visibleText(b).includes(label))
-}
-
-/** `<el-button>` 块的可见文案（剥掉内层图标标签后折叠空白） */
-function buttonBlocks(code: string): string[] {
-  return [...code.matchAll(/<el-button\b[^>]*>([\s\S]*?)<\/el-button>/g)].map((m) => m[1])
-}
-function buttonText(block: string): string {
-  return visibleText(block)
-}
-
-/** 某文件从 EP 具名 import 的名字清单；没有该语句返回 null（空判据的反面教材） */
-function epNamedImports(code: string): string[] | null {
-  const all = [...code.matchAll(/import\s*\{([^}]*)\}\s*from\s*'@element-plus\/icons-vue'/g)]
-  if (!all.length) return null
-  return all.flatMap((m) => m[1].split(',').map((s) => s.trim()).filter(Boolean))
-}
+/** `<el-button>` 的内层文案串（本文件只读文案，属性区的判据在 `selectorIconGate`） */
+const buttonBodies = (code: string) => buttonBlocks(code).map((b) => b.body)
 
 /**
  * 某文件 `<style>` 区的**规则**文本（CSS 注释剥掉）。判「有没有这条规则」时必须用它：
@@ -148,10 +93,7 @@ const BOX = '../../src/pages/analysis/components/distribution/BoxPlotStatsTable.
 const DMGT = '../../src/pages/data/DataManagement.vue'
 const EXPORTS_SPEC = '../../e2e/exports/exports.spec.ts'
 
-/** 把中文文案安全地拼进 RegExp（本批 label 只有空格，但闸不该赌调用方不写 `(`）。 */
-function reEscape(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
+/** 拼 RegExp 前转义字面量由内核的 `reEscape` 提供（闸不该赌调用方写的 label 里不含 `(`） */
 
 const TARGETS = [BATCH, TOOLBAR, FILETABLE, BANNER, DIRCARD, CORRS, ACTIONS, EMPTY, GAGE, BUYOFF,
   CHARTCFG, EXPORTTAB, CONFIGPANEL, RANGE, SITE, QQ, BOX, DMGT] as const
@@ -193,9 +135,19 @@ describe('data / analysis 域 UI 出口零假字形', () => {
     })
   }
 
-  it('字形匹配器本身有牙：● ◆ ▶ ▾ ⠿ ⤢ VS16 一个都漏不掉', () => {
-    // 这条钉的是判据工具，不是产品码。Task 2/3 的教训：range 写窄时整族判据静默空跑。
-    for (const glyph of ['\u{1F4CA}', '\u25CF', '\u25C6', '\u25B6', '\u25BE', '\u28BF', '\u2922', '\u26A0', '\uFE0F']) {
+  /**
+   * 正向 breadth 清单（`● ◆ ▶ ▾ ⠿ ⤢ ⚠ VS16`）**已搬进内核**（`BAD_GLYPH_PROBES`，
+   * Task 10 Step 0 ③），逐支判牙的断言随之搬到 `vueSourceScan.spec.ts`。
+   *
+   * 为什么必须搬：它原来只住在本域闸里，谁把 `BAD_GLYPH` 的 range 收窄（比如只留 `▲▼`
+   * 放掉 `● ◆`），六份闸会**一起静默绿**——本文件的这条断言红在「工具坏了」，
+   * 但下一批 reviewer 看到的是六域全绿。所以它现在住内核自测里，且是内核的导出常量，
+   * 不是任何一份闸的私有清单。下面这条只**引用**该常量，不再重抄字面量。
+   */
+  it('字形匹配器本身有牙：内核正向清单逐支都判成假字形', () => {
+    expect(BAD_GLYPH_PROBES.length, '正向清单被收窄成空数组就等于拔掉六份闸的牙')
+      .toBeGreaterThanOrEqual(9)
+    for (const glyph of BAD_GLYPH_PROBES) {
       expect(BAD_GLYPH.test(glyph), `${glyph} 应被判成假字形`).toBe(true)
     }
   })
@@ -276,13 +228,13 @@ describe('纯图标位站点：图标接上了，不是只删字符', () => {
 describe('批量动作按钮：加图标不删文字（Global Constraint 4）', () => {
   it('ExportActions 两颗 → Histogram / Film，文案逐字保留', () => {
     const code = uiCodeOf(read(ACTIONS))
-    const buttons = buttonBlocks(code)
-    const xlsx = buttons.find((b) => buttonText(b).includes('批量导出 Excel'))
-    const pptx = buttons.find((b) => buttonText(b).includes('批量导出 PPT'))
+    const buttons = buttonBodies(code)
+    const xlsx = buttons.find((b) => visibleText(b).includes('批量导出 Excel'))
+    const pptx = buttons.find((b) => visibleText(b).includes('批量导出 PPT'))
     expect(xlsx, '「批量导出 Excel」那颗按钮不见了').toBeDefined()
     expect(pptx, '「批量导出 PPT」那颗按钮不见了').toBeDefined()
-    expect(buttonText(xlsx!), '删图标时把文字一起删了（CTA 不得只留图标）').toBe('批量导出 Excel')
-    expect(buttonText(pptx!), '删图标时把文字一起删了（CTA 不得只留图标）').toBe('批量导出 PPT')
+    expect(visibleText(xlsx!), '删图标时把文字一起删了（CTA 不得只留图标）').toBe('批量导出 Excel')
+    expect(visibleText(pptx!), '删图标时把文字一起删了（CTA 不得只留图标）').toBe('批量导出 PPT')
     expect(iconForm('Histogram').test(xlsx!)).toBe(true)
     expect(iconForm('Film').test(pptx!)).toBe(true)
     expect(iconForm('Film').test(xlsx!), 'Film 装到了 Excel 那颗上').toBe(false)
@@ -290,31 +242,31 @@ describe('批量动作按钮：加图标不删文字（Global Constraint 4）', 
 
   it('GageSummary 生成按钮：Download + 文案原样', () => {
     const code = uiCodeOf(read(GAGE))
-    const btn = buttonBlocks(code).find((b) => buttonText(b).includes('生成 Gage Summary'))
+    const btn = buttonBodies(code).find((b) => visibleText(b).includes('生成 Gage Summary'))
     expect(btn, '「生成 Gage Summary」按钮被改名或删掉了').toBeDefined()
-    expect(buttonText(btn!)).toBe('生成 Gage Summary')
+    expect(visibleText(btn!)).toBe('生成 Gage Summary')
     expect(iconForm('Download').test(btn!)).toBe(true)
   })
 
   it('BuyoffForm 两颗：Search / Download + 文案原样（:124/:132 留文字）', () => {
     const code = uiCodeOf(read(BUYOFF))
-    const buttons = buttonBlocks(code)
+    const buttons = buttonBodies(code)
     for (const [label, icon] of [['分析共同测试项', 'Search'], ['生成 Buyoff Form', 'Download']] as const) {
-      const btn = buttons.find((b) => buttonText(b).includes(label))
+      const btn = buttons.find((b) => visibleText(b).includes(label))
       expect(btn, `「${label}」按钮被改名或删掉了`).toBeDefined()
-      expect(buttonText(btn!), `「${label}」只剩图标了`).toBe(label)
+      expect(visibleText(btn!), `「${label}」只剩图标了`).toBe(label)
       expect(iconForm(icon).test(btn!)).toBe(true)
     }
     // 反向：Search/Download 不得串到对方那颗上（两颗同屏，错位不会被「文件里有」发现）
-    const analyze = buttons.find((b) => buttonText(b).includes('分析共同测试项'))!
+    const analyze = buttons.find((b) => visibleText(b).includes('分析共同测试项'))!
     expect(iconForm('Download').test(analyze)).toBe(false)
   })
 
   it('BatchDataTab「删除批次」是 D 档：文字与 Delete 都不动', () => {
     const code = uiCodeOf(read(BATCH))
-    const btn = buttonBlocks(code).find((b) => buttonText(b).includes('删除批次'))
+    const btn = buttonBodies(code).find((b) => visibleText(b).includes('删除批次'))
     expect(btn, '破坏性确认位「删除批次」被改动').toBeDefined()
-    expect(buttonText(btn!)).toBe('删除批次')
+    expect(visibleText(btn!)).toBe('删除批次')
     expect(iconForm('Delete').test(btn!)).toBe(true)
   })
 })

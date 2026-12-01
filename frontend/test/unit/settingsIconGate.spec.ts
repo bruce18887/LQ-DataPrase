@@ -16,48 +16,26 @@
  *
  * 跑：`cd frontend && npx vitest run test/unit/settingsIconGate.spec.ts`
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-const read = (rel: string) => {
-  const url = new URL(rel, import.meta.url)
-  if (!existsSync(url)) throw new Error(`缺少文件 ${rel}`)
-  return readFileSync(url, 'utf8')
-}
-
-/** 与 `iconComponents.spec.ts` 同一口径：注释与 `<style>` 区不是 UI 出口（实测补充第 5 行）。 */
-function uiCodeOf(text: string): string {
-  return text
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<style[\s\S]*?<\/style>/g, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^\s*|[^:])\/\/[^\n]*/g, '$1')
-}
+import {
+  BAD_GLYPH,
+  buttonBlocks,
+  epNamedImports,
+  iconForm,
+  readSource,
+  uiCodeOf,
+  visibleText,
+} from '../../../scripts/vue-source-scan.mjs'
 
 /**
- * 假字形匹配器：一律**裸码位 + 整段 range**，不列带 VS16 的组合序列。
- *
- * `⚠️` = U+26A0 + U+FE0F、`⏱️` = U+23F1 + U+FE0F。只列带变体选择器的写法，
- * 模板里漏掉 VS16 的裸 `⚠`/`⏱` 就正好放过（Task 1 评审同源教训）。三角块同理：
- * `▴▾` 是 U+25B4/25BE 而 `▲▼` 是 U+25B2/25BC，所以整段 U+25B0–U+25BF 一起禁。
- * `⇒ → ›` 等排版箭头不在此列——它们是文档/注释里的排版符号，不是图标位。
+ * 判据与 IO 一律从 `scripts/vue-source-scan.mjs` 取。
+ * Task 10 之前本文件自带一份 `uiCodeOf` / `BAD_GLYPH` / `iconForm` / `visibleText`：
+ * 四份旧闸各抄一份，且 `BAD_GLYPH` 的 range 互不一致（本文件那份只有 `U+25B0–25BF`，
+ * 看不见 `● ◆`）。现在字节一致由单源保证，别再往本文件里长第五份拷贝。
  */
-const BAD_GLYPH =
-  /[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{25B0}-\u{25BF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{2B00}-\u{2BFF}\u{2139}\u{FE0F}]/u
-
-/**
- * 图标位的两种同等合规写法（Global Constraint 4 的导航/页签范式 + Task 2 brief Step 3）：
- * 字面标签 `<DataBoard />`，或动态 `<component :is="DataBoard" />`。闸只钉「图标名出现在
- * 这个插槽/标题自己身上」这一件事，不钉标签形态——本仓动态写法实测只有带冒号的一种
- * （`grep -rn '<component is=' frontend/src` 零命中；带冒号的见 `Sidebar.vue:47`、
- * `Topbar.vue:9`、`UserKpiChips.vue:28`），所以不额外放行无冒号形态。
- *
- * **但 `:is` 的表达式必须直接写着图标名**：`:is="tab.icon"` 这种间接引用不放过，否则七个
- * 页签会同时绿灯、下面的配对断言再也查不出错位（见「按页签配对」那条）。
- */
-function iconForm(icon: string): RegExp {
-  return new RegExp(`<${icon}\\s*/>|<component\\b[^>]*:is="\\s*${icon}\\s*"`)
-}
+const read = (rel: string) => readSource(fileURLToPath(new URL(rel, import.meta.url)))
 
 /** 取 `name="…"` 那个 el-tab-pane 的匹配块（[1] 属性串、[2] 内部 HTML）；找不到返回 undefined */
 function tabPaneOf(code: string, name: string) {
@@ -70,11 +48,6 @@ function tabPaneOf(code: string, name: string) {
 function labelSlotOf(code: string, name: string): string | undefined {
   const pane = tabPaneOf(code, name)
   return pane ? /<template\s+#label>([\s\S]*?)<\/template>/.exec(pane[2])?.[1] : undefined
-}
-
-/** 剥掉标签后折叠空白 = 该片段实际朗读出来的文案 */
-function visibleText(fragment: string): string {
-  return fragment.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
 const PAGE = '../../src/pages/settings/SettingsPage.vue'
@@ -165,14 +138,13 @@ describe('SettingsPage 七个页签走 <template #label> + el-icon', () => {
 
 describe('图标按名 import，不写空判据', () => {
   const src = read(PAGE)
-  const named = /import\s*\{([^}]*)\}\s*from\s*'@element-plus\/icons-vue'/s.exec(src)
+  const named = epNamedImports(uiCodeOf(src))
 
   it.each(['DataBoard', 'List', 'Document', 'Connection', 'Link', 'Folder', 'RefreshLeft'])(
     'SettingsPage 具名 import 了 %s',
     (icon) => {
       expect(named, 'SettingsPage 没有 @element-plus/icons-vue 的具名 import 语句').toBeTruthy()
-      const names = (named![1] ?? '').split(',').map((s) => s.trim()).filter(Boolean)
-      expect(names, `缺 import ${icon}`).toContain(icon)
+      expect(named!, `缺 import ${icon}`).toContain(icon)
     },
   )
 
@@ -180,16 +152,13 @@ describe('图标按名 import，不写空判据', () => {
     expect(src, 'CpkGauge 仍是零消费者的孤儿件').toContain(
       "from '../../components/icons/CpkGauge.vue'",
     )
-    const names = (named?.[1] ?? '').split(',').map((s) => s.trim())
-    expect(names, '自制件不能混进 EP 的具名 import').not.toContain('CpkGauge')
+    expect(named ?? [], '自制件不能混进 EP 的具名 import').not.toContain('CpkGauge')
   })
 })
 
 /** `<el-button>` 的可见文案（剥掉内层图标标签，折叠空白） */
 function buttonLabels(code: string): string[] {
-  return [...code.matchAll(/<el-button\b[^>]*>([\s\S]*?)<\/el-button>/g)].map((m) =>
-    m[1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
-  )
+  return buttonBlocks(code).map((m) => visibleText(m.body))
 }
 
 describe('按钮与区块标题的目标态', () => {
@@ -236,12 +205,9 @@ describe('按钮与区块标题的目标态', () => {
       `${rel} 的标题图标应为 <${icon} /> 或 <component :is="${icon}" />`,
     ).toMatch(iconForm(icon))
     expect(visibleText(title![1]), `${rel} 标题文案漂移`).toBe(label)
-    const names = /import\s*\{([^}]*)\}\s*from\s*'@element-plus\/icons-vue'/s.exec(code)
+    const names = epNamedImports(code)
     expect(names, `${rel} 没有 @element-plus/icons-vue 的具名 import`).toBeTruthy()
-    expect(
-      names![1].split(',').map((s) => s.trim()),
-      `${rel} 缺 import ${icon}`,
-    ).toContain(icon)
+    expect(names!, `${rel} 缺 import ${icon}`).toContain(icon)
   })
 })
 

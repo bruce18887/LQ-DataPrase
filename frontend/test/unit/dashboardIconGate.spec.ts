@@ -18,42 +18,27 @@
  *
  * 跑：`cd frontend && npx vitest run test/unit/dashboardIconGate.spec.ts`
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-const read = (rel: string) => {
-  const url = new URL(rel, import.meta.url)
-  if (!existsSync(url)) throw new Error(`缺少文件 ${rel}`)
-  return readFileSync(url, 'utf8')
-}
-
-/** 与 `settingsIconGate.spec.ts` 同一口径：注释与 `<style>` 区不是 UI 出口（实测补充第 5 行）。 */
-function uiCodeOf(text: string): string {
-  return text
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<style[\s\S]*?<\/style>/g, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^\s*|[^:])\/\/[^\n]*/g, '$1')
-}
+import {
+  BAD_GLYPH,
+  blocksOf,
+  buttonBlocks,
+  epNamedImports,
+  iconForm,
+  readSource,
+  uiCodeOf,
+  visibleText,
+} from '../../../scripts/vue-source-scan.mjs'
 
 /**
- * 假字形匹配器：**裸码位 + 整段 range**，不列带 VS16 的组合序列。
- * `⚠` 是 U+26A0（写 `⚠️` 会漏掉裸写法）；几何图形块整段 U+25A0–U+25FF 一起封——
- * `▲▼` 在 U+25B2/25BC、`▴▾` 在 U+25B4/25BE（近形，只列前者会放过后者），
- * 而本批要清的 `● ◆` 是 U+25CF/U+25C6，落在 U+25BF **以上**，半段 range 抓不到（closeout 实测）。
- * `■ □ ◀ ▶ ○ ◇` 同块，一并封；U+2500–U+257F 箱线（`─`）不是 UI 出口，由注释剥离规则处理。
- * 另补两段盲区（Task 3 review M-3）：布莱尔点 U+2800–U+28FF（`⠿` U+28BF，计划点名这里是
- * 该位最高的豆腐块风险）与 Supplemental Arrows-A U+2900–U+297F（`⤢` U+2922 / `⤡` U+2921，
- * Task 9 的目标字形）。本域今天用不到它们，但 `TARGETS` 就是 Task 10 换成全站 walk 的那个
- * 数组——这里的 range 洞会原样变成全站闸的洞。实测 8 个目标文件剥注释后在这两段**零命中**。
+ * 判据与 IO 一律从 `scripts/vue-source-scan.mjs` 取（Task 10 Step 0 ①）。
+ * 本文件原先自带一份 `uiCodeOf`（一个正则通吃注释）、一份 `BAD_GLYPH`、
+ * 一份 `iconForm` 与一份 `epNamedImports`：四份旧闸各抄一份，range 还互不一致。
+ * 现在字节一致由单源保证，别再往本文件里长第五份拷贝。
  */
-const BAD_GLYPH =
-  /[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{25A0}-\u{25FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{2800}-\u{28FF}\u{2900}-\u{297F}\u{2B00}-\u{2BFF}\u{2139}\u{FE0F}]/u
-
-/** 图标位的两种合规写法（同 Task 2 定稿的匹配器）：字面 `<X />` 或带冒号的 `<component :is="X"`。 */
-function iconForm(icon: string): RegExp {
-  return new RegExp(`<${icon}\\s*/>|<component\\b[^>]*:is="\\s*${icon}\\s*"`)
-}
+const read = (rel: string) => readSource(fileURLToPath(new URL(rel, import.meta.url)))
 
 /** 取 `name="…"` 那个 el-tab-pane 的匹配块（[1] 属性串、[2] 内部 HTML）；找不到返回 undefined */
 function tabPaneOf(code: string, name: string) {
@@ -76,11 +61,6 @@ function collapsibleOf(code: string, label: string): { attrs: string; body: stri
   return undefined
 }
 
-/** 剥掉标签后折叠空白 = 该片段实际朗读出来的文案 */
-function visibleText(fragment: string): string {
-  return fragment.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
-}
-
 /** 标题正文 = 片段开头到第一个内层 `<span>`（描述尾巴）为止 */
 function headText(fragment: string): string {
   return visibleText(fragment.split(/<span\b/)[0])
@@ -88,16 +68,12 @@ function headText(fragment: string): string {
 
 /** 某个 class 元素的内层 HTML（取第一个命中） */
 function innerOf(code: string, cls: string, tag = 'div'): string | undefined {
-  return new RegExp(`<${tag}\\s[^>]*class="[^"]*${cls}[^"]*"[^>]*>([\\s\\S]*?)</${tag}>`).exec(
-    code,
-  )?.[1]
+  return blocksOf(code, cls, tag)[0]
 }
 
 /** `<el-button>` 的可见文案（剥掉内层图标标签，折叠空白） */
 function buttonLabels(code: string): string[] {
-  return [...code.matchAll(/<el-button\b[^>]*>([\s\S]*?)<\/el-button>/g)].map((m) =>
-    visibleText(m[1]),
-  )
+  return buttonBlocks(code).map((m) => visibleText(m.body))
 }
 
 /**
@@ -114,14 +90,10 @@ function textTier(rule: string): number | null {
 }
 
 /**
- * 某文件从 EP 具名 import 的名字清单（`matchAll`：`UphCard.vue` 这类双 `<script>` 块的文件
- * 有两段 EP import，只取第一条会把模板要用的那颗看成缺失）。没有该语句返回 null。
+ * 某文件从 EP 具名 import 的名字清单由内核的 `epNamedImports` 提供（`matchAll`：`UphCard.vue`
+ * 这类双 `<script>` 块的文件有两段 EP import，只取第一条会把模板要用的那颗看成缺失）。
+ * 没有该语句返回 null。本文件原先那份逐字副本已删（Task 10 Step 0 ①）。
  */
-function epNamedImports(code: string): string[] | null {
-  const all = [...code.matchAll(/import\s*\{([^}]*)\}\s*from\s*'@element-plus\/icons-vue'/g)]
-  if (!all.length) return null
-  return all.flatMap((m) => m[1].split(',').map((s) => s.trim()).filter(Boolean))
-}
 
 const DASH = '../../src/pages/dashboard/DashboardPage.vue'
 const BYT = '../../src/pages/dashboard/components/BatchYieldTab.vue'
