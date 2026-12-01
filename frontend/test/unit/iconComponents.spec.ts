@@ -53,9 +53,9 @@ function uiCodeOf(text: string): string {
 const FAKE_GLYPHS = ['⛔', '▲', '▼', '✓', '●', '◆', '⠿', '🔴', '⚠', 'ℹ', '✅', '▴', '▾']
 
 const ICON_DIR = '../../src/components/icons/'
-const ICON_FILES = ['Grip.vue', 'TierMark.vue', 'CpkGauge.vue']
+const ICON_FILES = ['Grip.vue', 'TierMark.vue', 'CpkGauge.vue', 'ExpandGlyph.vue', 'CollapseGlyph.vue']
 
-describe('src/components/icons/ 三个自制图标（EP 无对等语义位）', () => {
+describe('src/components/icons/ 自制图标（EP 无对等语义位）', () => {
   it.each(ICON_FILES)('%s 存在且遵守 24 栅格 stroke 规范', (file) => {
     const code = read(ICON_DIR + file)
     for (const attr of [
@@ -63,6 +63,11 @@ describe('src/components/icons/ 三个自制图标（EP 无对等语义位）', 
       'fill="none"',
       'stroke="currentColor"',
       'stroke-width="2"',
+      // 拐角与端点都走圆头：`stroke-width="2"` 的直角折头在 1em 下会出尖刺，
+      // 和 weight 那套 `.weight-action svg` 的观感不同（Task 9 补上这两条，
+      // 三个既有图标本来就符合，加进来是为了让新加的两支不许漏）。
+      'stroke-linecap="round"',
+      'stroke-linejoin="round"',
       'aria-hidden="true"',
     ]) {
       expect(code, `${file} 缺 ${attr}`).toContain(attr)
@@ -115,6 +120,39 @@ describe('src/components/icons/ 三个自制图标（EP 无对等语义位）', 
   it('Grip 画 2×3 共 6 颗圆点（布莱尔 ⠿ 的替身，点数即握柄识别度）', () => {
     const code = read(ICON_DIR + 'Grip.vue')
     expect((code.match(/<circle/g) || []).length, 'Grip 应该是 6 颗点').toBe(6)
+  })
+
+  /**
+   * `⤢`/`⤡` 这对字形是 2026-09-06 定稿的「字形不动」：一支对角杆 + 两个直角折头，
+   * 展开态朝右上 + 左下（U+2922），收拢态是它的镜像、朝左上 + 右下（U+2923）。
+   *
+   * 这里钉**几何方向**而不是钉 `d="…"` 字面量：字面量会把「调一下端点」变成假红，
+   * 而方向反了（两支互换、或重画成四向箭头）是真正会误导用户的那种错——
+   * 换完以后两种状态必须仍是同一只控制的两个姿态。
+   */
+  it('ExpandGlyph / CollapseGlyph 是同一支对角双箭头的两个姿态（互不互换）', () => {
+    // 一支杆 + 两个折头 = 3 个绘制元素；只有 1 个杆，折头必须成对（双箭头而不是单向）
+    const drawing = (code: string) => (code.match(/<(path|polyline|line)\b/g) || []).length
+    const heads = (code: string) => (code.match(/<polyline\b/g) || []).length
+    for (const file of ['ExpandGlyph.vue', 'CollapseGlyph.vue']) {
+      const code = read(ICON_DIR + file)
+      expect(drawing(code), `${file} 应该是 1 支杆 + 2 个折头`).toBe(3)
+      expect(heads(code), `${file} 的折头应成对（对角双箭头，不是单向箭头）`).toBe(2)
+    }
+
+    // 杆的起止点：展开 = 左下 → 右上；收拢 = 左上 → 右下（同一条对角线的两个方向）
+    const shaft = (file: string): [number, number, number, number] => {
+      const m = read(ICON_DIR + file).match(/<path d="M\s*([\d.]+)[ ,]+([\d.]+)[ ,L]+([\d.]+)[ ,]+([\d.]+)"/)
+      if (!m) throw new Error(`${file} 里没找到对角杆 <path d="M…">`)
+      const [x1, y1, x2, y2] = m.slice(1, 5).map(Number)
+      return [x1, y1, x2, y2]
+    }
+    const [ex1, ey1, ex2, ey2] = shaft('ExpandGlyph.vue')
+    expect(ex1, 'ExpandGlyph 的杆应从左侧起笔').toBeLessThan(ex2)
+    expect(ey1, 'ExpandGlyph 的杆应从下方起笔（右上向）').toBeGreaterThan(ey2)
+    const [cx1, cy1, cx2, cy2] = shaft('CollapseGlyph.vue')
+    expect(cx1, 'CollapseGlyph 的杆应从左侧起笔').toBeLessThan(cx2)
+    expect(cy1, 'CollapseGlyph 是镜像：杆应从上方起笔（右下向）').toBeLessThan(cy2)
   })
 })
 
@@ -240,9 +278,49 @@ describe('向后兼容与不越界', () => {
     expect(code, '缺 #title 插槽出口').toMatch(/<slot\s+name=["']title["']/)
   })
 
-  it('ChartPanel:36 的 ⤢/⤡ 由 Task 9 处理，本批一字不动（2026-09-06 定稿字形）', () => {
-    const code = read('../../src/pages/analysis/components/ChartPanel.vue')
-    expect(code).toContain("{{ maximized ? '⤡' : '⤢' }}")
+  /**
+   * Task 9：`⤢`/`⤡` 是 2026-09-06 定稿的「字形不动」，但 `⤢`(U+2922)/`⤡`(U+2923)
+   * 不在 `e2e/global/fonts.spec.ts:24` 声明的字体栈里（没有 Segoe UI Symbol），
+   * 今天能显示全靠字体回退——换台机器就是豆腐块。所以只换载体（文本 → 同形 SVG），
+   * 不换形状、不换可访问名。
+   *
+   * 这条是 Task 1 留下的那条哨兵的**改写而不是删除**：它原来正向钉住
+   * `{{ maximized ? '⤡' : '⤢' }}`，换 SVG 后必红；删掉它等于把「此处必须仍是这对字形、
+   * 且两态仍是同形翻转」这条保真度一起丢掉——那正是本类改造最容易悄悄发生的退化。
+   */
+  const MAXIMIZE_SITES: { file: string; title: string; aria?: string }[] = [
+    {
+      file: '../../src/pages/analysis/components/ChartPanel.vue',
+      title: ":title=\"maximized ? '还原' : '最大化'\"",
+    },
+    {
+      file: '../../src/pages/analysis/components/spc/SpcChartFrame.vue',
+      title: ":title=\"maximized ? '还原图表' : '最大化图表'\"",
+      aria: ":aria-label=\"maximized ? '还原图表' : '最大化图表'\"",
+    },
+  ]
+  it('最大化 / 还原按钮由同形 SVG 成对翻转（字形不动，只换载体）', () => {
+    for (const site of MAXIMIZE_SITES) {
+      const code = read(site.file)
+      // 文本字形彻底退场：这两个码位落在零字形闸的 U+2900–U+297F 段里
+      for (const glyph of ['⤢', '⤡']) {
+        expect(code, `${site.file} 仍留着文本字形 ${glyph}`).not.toContain(glyph)
+      }
+      // 两态成对：maximized 为真出收拢态、为假出展开态（原三元的直译，别翻反）
+      expect(code, `${site.file} 缺收拢态图标分支`).toContain('<CollapseGlyph v-if="maximized" />')
+      expect(code, `${site.file} 缺展开态图标分支`).toContain('<ExpandGlyph v-else />')
+      // 谁用谁 import（Global Constraint 8：不全局注册、不引第三方图标库）
+      expect(code, `${site.file} 没 import ExpandGlyph`).toMatch(
+        /import ExpandGlyph from '.*components\/icons\/ExpandGlyph\.vue'/,
+      )
+      expect(code, `${site.file} 没 import CollapseGlyph`).toMatch(
+        /import CollapseGlyph from '.*components\/icons\/CollapseGlyph\.vue'/,
+      )
+      // 可访问名一字不动：`dock-resize.spec.ts:301/303/314/316` 按 `title` 取这颗按钮，
+      // 正文换成 aria-hidden 的 SVG 后名字只剩 title / aria-label 兜——改词就是按名断言全红
+      expect(code, `${site.file} 的可访问名被改写了`).toContain(site.title)
+      if (site.aria) expect(code, `${site.file} 的 aria-label 被改写了`).toContain(site.aria)
+    }
   })
 
   it('Topbar 的 › 是排版分隔符，不是图标', () => {

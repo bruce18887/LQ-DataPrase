@@ -33,7 +33,7 @@
         type="button"
         :title="maximized ? '还原' : '最大化'"
         @click="maximized ? emit('restore') : emit('maximize')"
-      >{{ maximized ? '⤡' : '⤢' }}</button>
+      ><CollapseGlyph v-if="maximized" /><ExpandGlyph v-else /></button>
       <button
         v-if="closable"
         class="chart-h__btn"
@@ -51,6 +51,9 @@
 import { computed } from 'vue'
 import { Close } from '@element-plus/icons-vue'
 import Grip from '../../../components/icons/Grip.vue'
+// 最大化 / 还原两态的对角双箭头替身（2026-09-06「字形不动」，只摆脱字体回退）
+import CollapseGlyph from '../../../components/icons/CollapseGlyph.vue'
+import ExpandGlyph from '../../../components/icons/ExpandGlyph.vue'
 import type { DockKey } from '../composables/useChartDock'
 
 const props = withDefaults(defineProps<{

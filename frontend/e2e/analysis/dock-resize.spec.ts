@@ -292,12 +292,12 @@ test.describe('@p1 dock 面板缩放自适应', { tag: ['@p1', '@analysis'] }, (
     await expectAllCanvasFit(page)
   })
 
-  test('最大化可复原：勾选变化自动退出最大化，⤡ 还原按钮可复原', async ({ page }) => {
+  test('最大化可复原：勾选变化自动退出最大化，还原按钮可复原', async ({ page }) => {
     await enterAll(page)
     const panels = page.locator('.chart-panel')
 
-    // 最大化 hist → 只剩一张；按钮翻转为还原态（title=还原；字形 ⤡ 与 ⤢ 成对，
-    // 不再用 ⤓——它与下载箭头近形，用户误读为导出）
+    // 最大化 hist → 只剩一张；按钮翻转为还原态（title=还原；两态字形由
+    // CollapseGlyph / ExpandGlyph 成对翻转，不再用下载向箭头——它与下载图标近形，用户误读为导出）
     await page.locator('.chart-panel[data-chart-key="hist"] .chart-h__btn[title="最大化"]').click()
     await expect(panels).toHaveCount(1)
     await expect(page.locator('.chart-panel[data-chart-key="hist"] .chart-h__btn[title="还原"]')).toBeVisible()
@@ -310,7 +310,7 @@ test.describe('@p1 dock 面板缩放自适应', { tag: ['@p1', '@analysis'] }, (
     await toggle(page, '显示序列分布').click()
     await expect(panels).toHaveCount(4)
 
-    // 显式出口：最大化 serial → 点其 ⤡ 还原按钮复原
+    // 显式出口：最大化 serial → 点其还原按钮复原
     await page.locator('.chart-panel[data-chart-key="serial"] .chart-h__btn[title="最大化"]').click()
     await expect(panels).toHaveCount(1)
     await page.locator('.chart-panel[data-chart-key="serial"] .chart-h__btn[title="还原"]').click()
