@@ -234,7 +234,7 @@ describe('BAD_GLYPH 的正向 breadth 清单（Task 10 Step 0 ③，从 dataIcon
   it('清单本身是非空且逐支单码位（收窄成空数组就等于拔掉六份闸的牙）', async () => {
     const { BAD_GLYPH_PROBES } = await kernel()
     expect(Array.isArray(BAD_GLYPH_PROBES)).toBe(true)
-    expect(BAD_GLYPH_PROBES.length).toBeGreaterThanOrEqual(10)
+    expect(BAD_GLYPH_PROBES.length).toBeGreaterThanOrEqual(14)
     for (const p of BAD_GLYPH_PROBES) {
       expect([...p].length, `${JSON.stringify(p)} 应是单个码位（别写带 VS16 的组合序列）`).toBe(1)
     }
@@ -250,6 +250,10 @@ describe('BAD_GLYPH 的正向 breadth 清单（Task 10 Step 0 ③，从 dataIcon
     ['⤢', 'U+2922', 'Supplemental Arrows-A'],
     ['⚠', 'U+26A0', '杂项符号（裸码位，不带 VS16）'],
     ['─', 'U+2500', '箱线块（本仓 736 处分节线全在注释里，剥完剩 0）'],
+    ['⏱', 'U+23F1', '杂项技术块（计划 Step 1 点名「旧正则拦不住」的那个字形）'],
+    ['✓', 'U+2713', '装饰符号块（`iconComponents` 旧清单成员）'],
+    ['⭐', 'U+2B50', '杂项箭头与符号块（设计师最可能粘贴的「收藏/推荐」星标）'],
+    ['ℹ', 'U+2139', '字母式符号的**单列码点**（不在任何段里，`iconComponents` 旧清单成员）'],
     ['\uFE0F', 'U+FE0F', '变体选择符本体'],
   ])('BAD_GLYPH 必须抓住 %s（%s，%s）', async (glyph, code, why) => {
     const { BAD_GLYPH, BAD_GLYPH_PROBES } = await kernel()
