@@ -395,7 +395,7 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 
 - [ ] **Step 1:** 写 RED。
 - [ ] **Step 2:** 对齐既有先例再动手：`BatchSummaryBar.vue:20` 已是「`Refresh` + 刷新」、`FileSearchBar.vue:33` 已是「`RefreshLeft` + 重置」——**这两处不改**，改别人去贴它们（避免同屏出现两种形态）。
-- [ ] **Step 3:** `重试`/`刷新` 两颗走 `text circle size="small"` + `aria-label` + `data-testid` + tooltip；`查询` 是工具条主 CTA → 图标 + **留文字**（符合 Global Constraint 4）。
+- [ ] **Step 3:** `重试`/`刷新`/`重置`/`下载` **一律「图标 + 留文字」**，**不走** icon-only（2026-12-01 裁定，原「`重试`/`刷新` 走 `text circle`」一句已被推翻）：同族的 `BatchSummaryBar.vue:20`（`Refresh` + 刷新）与 `FileSearchBar.vue:33`（`RefreshLeft` + 重置）早已是图标+文字，同屏再造一种 icon-only 形态正是 Global Constraint 4 要避免的；`查询` 同样是工具条主 CTA → 图标 + 留文字。好处是 e2e 按名断言**一字不用改**（Task 8 实测 0 处改动）。
 - [ ] **Step 4:** `SearchResultsTable.vue:41` 的 `下载` → `Download`。**只改工具条那颗**；`SftpFileTable` 行内的「`Download` + 下载」保持原样——`e2e/sftp/reconnect.spec.ts:237,290,332–355`、`search.spec.ts:314,316`、`sftp.spec.ts:229,379` 共 12 处按名钉的是行内那颗。
 - [ ] **Step 5:** 同改 e2e：`重试` 两处必须同批（e2e 直接按名点它）。`重置`/`查询` 若图标化后仍留文字，按名断言原样绿——先跑，红了才改，别预防性放宽断言。
 - [ ] **Step 6:** 双主题目视 admin 两页 + settings 两面板 + sftp 结果表。
@@ -435,9 +435,15 @@ Task 之间不得并行派发（同树冲突）。Task 1 建的 `src/components/
 - Modify: `frontend/test/unit/adminUserFormWiring.spec.ts:23,98`（两条逐文件 emoji 断言改引同一个内核，**保留断言语义与历史注释**，别删）
 - Test: `frontend/test/unit/noEmojiGate.spec.ts` 自身要**先自证扫描器抓得住**（形状同 `test/backend/test_subprocess_capture_hygiene.py` 的做法：先构造一个必红的样本，再对全仓下断言）
 
-- [ ] **Step 0:** 内核 `scripts/vue-source-scan.mjs` **已由 Task 6 建好**（含 `uiCodeOf`/`BAD_GLYPH`/`buttonBlocks`/`attrOf`/`iconForm`），本 task 不新建，只做三件收尾：① 把四份旧闸（`iconComponents.spec.ts`、`settingsIconGate.spec.ts:29/:46`、`dashboardIconGate.spec.ts:31/:51`、`dataIconGate.spec.ts:31/:55`）迁到它；② 接上被留在 `selectorIconGate.spec.ts` 里的两个内核原语（`text circle` 裸属性类匹配 —— Step 4 全仓正需要；`h()` 站点定位器 —— 计划点名的三处 `h()` 站点都靠它）；③ 把 `dataIconGate.spec.ts:198` 那条「正向 breadth 清单」（`📊 ● ◆ ▶ ▾ ⣿ ⤢ ⚠ ️`）**搬进内核并配内核自测**——否则有人把 `BAD_GLYPH` 收窄，五份闸全都静默绿。
+- [ ] **Step 0:** 内核 `scripts/vue-source-scan.mjs` **已由 Task 6 建好**（含 `regionOf`/`uiCodeOf`/`BAD_GLYPH`/`buttonBlocks`/`nativeButtonBlocks`/`attrOf`/`iconForm`/`walkSources`/`readSource`），本 task 不新建，只做收尾。**现存量是六份本域闸**（Task 6/7 各又加了一份，这是当时按 600 行红线做的取舍，不是事故）：`iconComponents.spec.ts`、`settingsIconGate.spec.ts`、`dashboardIconGate.spec.ts`、`dataIconGate.spec.ts`、`selectorIconGate.spec.ts`、`cardActionIconGate.spec.ts`。
+  ① 六份全部改成引内核，判据函数不重写；
+  ② 接上被留在闸文件里的内核原语：`text circle` 裸属性类匹配（Step 4 全仓正需要）、`h()` 站点定位器、以及被逐字抄了两遍的 `siteOf`（`selectorIconGate.spec.ts:189` / `cardActionIconGate.spec.ts:52`）；
+  ③ 把 `dataIconGate.spec.ts:198` 的「正向 breadth 清单」（`📊 ● ◆ ▶ ▾ ⣿ ⤢ ⚠ ️`）搬进内核并**配内核自测**——否则有人收窄 `BAD_GLYPH`，六份闸会一起静默绿；
+  ④ **内核的 `el-button-group` 修复至今没有自测**（Task 8 修了 `buttonBlocks` 的 `<el-button` 误吞组内首颗，只有间接覆盖），给 `vueSourceScan.spec.ts` 补一条；**同时 `dataIconGate.spec.ts:93` 的私有副本仍带同一个 `` bug**，迁移时一并删掉私有副本；
+  ⑤ 把 `<el-icon>` 的**字面标签**匹配（`cardActionIconGate.spec.ts:409`、`selectorIconGate.spec.ts:211`）改成 `/<el-icon/`，现在这种写法会把更正确的 `<el-icon aria-hidden="true">` 判红。
+  ⚠ **时序已满足**：Task 7 清掉了 `ParamSelector` 的 `◀ ▶`、Task 9 清掉了 `⤢⤡`，全仓字形残留已归零 —— 本 task 的全仓闸可以按「0 命中」立判据，不需要 allowlist。
   ⚠ **拆一处 Task 6 自埋的跨批坑**：`selectorIconGate.spec.ts:360-365` 钉住了 `BatchDataTab.vue` 的文案，而 Task 7 正要改那颗按钮 —— **Task 7 会红在 Task 6 的闸上**。本 task 顺手把它换成不依赖具体文案的形状判据。
-- [ ] **Step 1: 扩 range。** 现行正则 `[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]` **拦不住** 原分析点名的 Unicode 字形档（审计 §6）：`⏱` U+23F1、`●` U+25CF、`◆` U+25C6、`›` U+203A、`⤢⤡` U+2922/2923、变体选择符 U+FE0F。**三角块必须整段 `U+25B0–U+25BF` 覆盖，不能只写 `▲▼` U+25B2/25BC**——`CollapsibleSection.vue:9` 用的是 `▲▼`(25B2/25BC)，而 `AlertBanner.vue:13`、`QaValidationBar.vue:14` 用的是 `▴▾`(25B4/25BE)，只列前者会漏掉后者（Task 1 实测就是这个漏法）。**同理必须整段覆盖布莱尔块 `U+2800–U+28FF`**（`⠿`=U+283F，Task 1 已换成自制 `Grip`，但它是全计划点名的最高豆腐风险字形，闸里不写这段等于白设）。另加 `─` 等 U+2500–257F 制表块（本仓 `── 分节线 ──` 注释大量使用，Step 3 的注释剥离做扎实了才谈得上禁它）。
+- [ ] **Step 1: 扩 range。** 现行正则 `[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]` **拦不住** 原分析点名的 Unicode 字形档（审计 §6）：`⏱` U+23F1、`●` U+25CF、`◆` U+25C6、`›` U+203A、`⤢⤡` U+2922/2921、变体选择符 U+FE0F。**三角块必须整段 `U+25B0–U+25BF` 覆盖，不能只写 `▲▼` U+25B2/25BC**——`CollapsibleSection.vue:9` 用的是 `▲▼`(25B2/25BC)，而 `AlertBanner.vue:13`、`QaValidationBar.vue:14` 用的是 `▴▾`(25B4/25BE)，只列前者会漏掉后者（Task 1 实测就是这个漏法）。**同理必须整段覆盖布莱尔块 `U+2800–U+28FF`**（`⠿`=U+283F，Task 1 已换成自制 `Grip`，但它是全计划点名的最高豆腐风险字形，闸里不写这段等于白设）。另加 `─` 等 U+2500–257F 制表块（本仓 `── 分节线 ──` 注释大量使用，Step 3 的注释剥离做扎实了才谈得上禁它）。
   ⚠ **箭头块 `U+2190–U+21FF` 不进禁则集**（Task 4 实测推翻了我先前写的「一并禁」）：`pages/data/GageSummary.vue:9` 的正文「S1→Site 1 … S8→Site 8」用的就是 `→`(U+2192)，那是**说明文字不是图标**，整段禁会把文档性文案判成违规。真正该禁的装饰性三角 `◀ ▶`(U+25C0/25B6) 已在 `U+25A0–U+25FF` 段内。
   ⚠ **`×` U+00D7 不在这几段里，是故意的**：实测 15 处 `×` 是「行数 × 列数」一类数学乘号，只有 `ChartPanel.vue:44`、`ExclusionRulesPanel.vue:92` 两处是 UI 图标且 Task 1 已换成 `Close`。整段禁 U+00D7 会误伤数学用法，所以它进 Step 2 的白名单而不是禁则集——闸靠「UI 出口已无 ×」成立，不靠 ban 码点。
   ⚠ **别把任何一个前批的 range 串照抄成全局判据。** Task 1/2/3/4 各留了一份本域闸（`iconComponents.spec.ts`、`settingsIconGate.spec.ts:46`、`dashboardIconGate.spec.ts:50-51`、`dataIconGate.spec.ts:55-56`），**四份**的禁则集不一致：`settingsIconGate` 只有 `U+25B0–U+25BF`（看不见 `● ◆`），`dashboardIconGate` 与 `dataIconGate` 收到 `U+25A0–U+25FF` + 布莱尔 + 箭头装饰块。本 task 要**取四份并集**并把四份都改成引同一个内核，否则全局闸上线了、四扇本域门还在各守各的窄口径。四份里 `uiCodeOf` 已经**逐字复制了四遍**（Task 4 复审实测 byte-identical），这次一并收成单源。
