@@ -252,7 +252,11 @@ describe('FileRowActions 的禁用态承接层收进共享组件（Task 7 Step 0
     expect(attrOf(wrap!.attrs, 'disabled'), 'ActionTip 的 :disabled 与按钮不同源')
       .toBe('!canAnalyze')
     expect(/class="action-hover"/.test(code), '还留着第二份手抄的 action-hover 承接层').toBe(false)
-    expect(/class="action-hover"/.test(read(FRA)), '样式表里还留着 .action-hover 的死规则').toBe(false)
+    // 上一行读的是 `uiCodeOf`（`<style>` 已被抹平），只能证明模板里没再挂这个 class；
+    // CSS 规则长成 `.action-hover { display:inline-flex }`，用 `class="action-hover"` 去配它
+    // **永远不可能命中** —— 那条断言曾对「把死规则加回来」恒绿（复核 Finding 3）。
+    // 所以这里必须按 CSS 选择器的形状判（`\.` + 可选空白 + `{`），且读原文（带 `<style>`）。
+    expect(/\.action-hover\s*\{/.test(read(FRA)), '样式表里还留着 .action-hover 的死规则').toBe(false)
   })
 
   it('四颗按钮仍是四要素（迁移只换承接层，不动可读名与 testid）', () => {

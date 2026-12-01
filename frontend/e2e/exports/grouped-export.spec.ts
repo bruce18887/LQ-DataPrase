@@ -40,6 +40,13 @@ test.describe('@p2 导出 - 测试项归类', { tag: ['@p2', '@exports'] }, () =
       .fill(firstName.slice(0, Math.min(3, firstName.length)))
     await expect(page.getByTestId('export-grouping-preview')).toContainText(/A：\d+ 项/)
 
+    // 2026-11-30 Task 7 图标化：`添加条件` 收成 Plus 圆钮，正文已空（旧 `hasText: '添加条件'`
+    // 取不到）。这里真点一次按 testid 取到的那颗：图标化只换壳，handler 必须还在原地
+    // （若 click 落到了承接层/图标上，这一行不会多出来）。
+    await expect(page.getByTestId('export-group-pattern-text')).toHaveCount(1)
+    await page.getByTestId('export-group-add-pattern').click()
+    await expect(page.getByTestId('export-group-pattern-text')).toHaveCount(2)
+
     const submitPromise = page.waitForResponse(
       (r) => r.url().includes('/jobs/export_batch_charts/'), { timeout: 180_000 })
     const downloadPromise = page.waitForEvent('download', { timeout: 180_000 }).catch(() => null)

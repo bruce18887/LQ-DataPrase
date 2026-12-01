@@ -150,6 +150,15 @@ test.describe('@sftp SFTP 搜索', { tag: ['@p1', '@sftp'] }, () => {
     expect(b.rows).toBe(2)
     expect(b.candidates).toBe(2)
     expect(b.matches).toBe(0)
+
+    // 2026-11-30 Task 7 图标化：`清除已结束` 收成 Delete 圆钮（正文已空，旧 hasText 取不到），
+    // 真点一次按 testid 取到的那颗 —— 顺带钉住禁用态翻转：跑完一条 → 可点；清空后 → 又禁用
+    // （禁用态文案由 ActionTip 承接层兜，不靠这颗按钮自己）。
+    const clearFinished = page.getByTestId('sftp-search-clear-finished')
+    await expect(clearFinished).toBeEnabled()
+    await clearFinished.click()
+    await expect(clearFinished).toBeDisabled()
+    await expect(page.locator('.el-empty__description')).toContainText('还没有搜索记录')
   })
 
   test('2 内容搜索命中：片段含 term 且带行号', async ({ page }) => {

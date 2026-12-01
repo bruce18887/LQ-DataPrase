@@ -457,6 +457,15 @@ test.describe('序列分布：无序列号列错误提示 + Site12358 修复验�
       .toBe(paramNames[idxBefore + 1].trim())
     const legendSelected = await readSelected()
     expect(legendSelected['Site 1'], `切参数后图例隐藏状态应保持，实际 selected=${JSON.stringify(legendSelected)}`).toBe(false)
+
+    // 2026-11-30 Task 7 图标化（复核 Finding 2 补的一击）：`上一个 ◀` 同批收成 ArrowLeft 圆钮，
+    // 正文已空 —— 按 testid 真点一次，与上面的「前进一格」对称：若旧的「一次跳两项」双 emit
+    // 回来，这里会退到 idxBefore - 1 而不只是 idxBefore。
+    await page.locator(`${SINGLE} .param-selector`).getByTestId('param-action-prev').click()
+    await expect(wrapper).toBeVisible({ timeout: 15_000 })
+    await waitLoadingGone(page.locator(SINGLE))
+    const back = await page.locator(`${SINGLE} .param-selector .el-select__placeholder`).innerText()
+    expect(back.trim(), '点一次「上一个」应恰好回退一项').toBe(paramNames[idxBefore].trim())
   })
 
   test('无坐标列文件：晶圆图显示错误提示而非静默空白（同类裸200回归）', async ({ page }) => {
