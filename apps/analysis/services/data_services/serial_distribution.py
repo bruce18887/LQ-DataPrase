@@ -170,13 +170,13 @@ def build_range_mark_lines(range_lower, range_upper, range_type):
                                'type': 'dashed'},
                  'label': {'show': True,
                            'formatter': f'{range_type}下限',
-                           'position': 'insideEndTop'}},
+                           'position': 'insideEndBottom'}},
                 {'yAxis': range_upper,
                  'lineStyle': {'color': '#AB47BC', 'width': 3,
                                'type': 'dashed'},
                  'label': {'show': True,
                            'formatter': f'{range_type}上限',
-                           'position': 'insideEndTop'}},
+                           'position': 'insideEndBottom'}},
             ],
         },
     }
@@ -233,8 +233,8 @@ def compute_serial_distribution_data(df, metadata, param, range_type,
     ``serial_col`` 显式指定序列列（前端选择器覆盖）；缺省自动检测
     （优先级：Serial_No > Dut_No > PART_ID）。
 
-    Returns the full response dict (*except* ``param`` and ``unit`` which
-    the caller adds), or ``None`` if no serial column exists.
+    Returns the full response dict (``param`` and ``unit`` included), or
+    ``None`` if no serial column exists.
 
     Limits are split in two pairs (B2 需求 5): ``lower_limit/upper_limit`` is
     always the RDL spec pair (LSL/USL never move when the range type

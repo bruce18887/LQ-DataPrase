@@ -297,6 +297,12 @@ class SerialDistributionRangeLimitTests(TestCase):
             self.assertEqual(item['lineStyle']['color'], '#AB47BC')
             self.assertEqual(item['lineStyle']['type'], 'dashed')
             self.assertEqual(item['lineStyle']['width'], 3)
+            # 范围线标签贴下侧：与 σ 组（insideEndTop）错开，避免互相叠字
+            self.assertEqual(item['label']['position'], 'insideEndBottom')
+
+        # σ 组标签位置保持不动（范围组下移是为了给 σ 组让位）
+        for item in marks['3σ范围']['markLine']['data']:
+            self.assertEqual(item['label']['position'], 'insideEndTop')
 
         # Y 轴并集：S3 比 RDL 宽 → (-0.5, 2.5) ± 10%
         self.assertLessEqual(body['y_min'], 0.0)
@@ -320,6 +326,10 @@ class SerialDistributionRangeLimitTests(TestCase):
         self.assertEqual([d['yAxis'] for d in rng], [0.4, 0.8])
         self.assertEqual(
             [d['label']['formatter'] for d in rng], ['CL下限', 'CL上限'])
+        # 窄范围不缩轴：custom(0.4,0.8) 被 RDL(0,2) 并集吸收，
+        # Y 轴仍是 RDL ±10% pad（否则 LSL/USL 线会被裁出可视区）
+        self.assertAlmostEqual(body['y_min'], -0.2)
+        self.assertAlmostEqual(body['y_max'], 2.2)
 
     def test_cl_single_side_custom_has_no_range_line(self):
         """CL 单边 custom：范围对为 None，不画半截范围线；LSL/USL 仍 @RDL。"""
