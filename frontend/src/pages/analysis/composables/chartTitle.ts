@@ -24,7 +24,10 @@ export interface LimitTitleArgs {
  * - 限值按 4 位小数（与直方图及 tooltip/统计卡同精度）；
  * - 判据是 `!= null` 而非真值：0 是合法下限（`!lower` 会把它判成缺失）；
  * - 只有一侧限值缺失时整块 limit 不画——半截 `Limit [0.0000, ]` 比不画更误导；
- * - unit 为空时保留空占位段，让三段位置稳定（缺段会令 rich 段串行）。
+ * - 限值两侧都缺失时仍保留 `{limit|}` 空段（带淡色块）：这是与直方图逐字同构的既定外观，
+ *   不做按段省略（加 omitEmptyLimit 会让两图在这一档分叉）；
+ * - unit 为空时同样保留 `{unit|}` 空段：它只维持「名称 / 单位 / 限值」三段布局，
+ *   不参与任何位置纠错（rich 段缺失并不会串行）。
  * - limit 配色沿用直方图既定值：night `#FFB74D` / 15% 半透明底，light `#E65100` / `#FFF3E0`。
  */
 export function buildLimitTitleOption(args: LimitTitleArgs) {

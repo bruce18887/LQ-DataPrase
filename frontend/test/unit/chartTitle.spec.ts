@@ -8,7 +8,9 @@
  * 四条最容易读漏的承重：
  * ① `lower=0` 是合法下限，不能被 `!lower` 判成缺失（真值守卫会吞掉 0，与 `!= null` 不同）；
  * ② 只有一侧限值缺失时**整块 limit 不画**（半截 `Limit [0.0000, ]` 会误导读者）；
- * ③ unit 为空时占位段保留（`{unit|}`），否则 rich 段位错位、标题文本会串行；
+ * ③ unit/limit 为空时占位段保留（`{unit|}` / `{limit|}`）：只维持「名称 / 单位 / 限值」
+ *    三段布局，不参与位置纠错（没有「缺段会串行」的机制）；`{limit|}` 空段仍带淡色底块，
+ *    这是与直方图逐字同构的既定外观，不做按段省略；
  * ④ dark/light 的 limit 颜色与底色必须成对，缺一档就是单主题白字/浅底不可读。
  */
 import { describe, expect, it } from 'vitest'
@@ -53,7 +55,7 @@ describe('buildLimitTitleOption — 文本模板与直方图逐字同构', () =>
 
   it('unit 未传（undefined）与空串同形', () => {
     const opt = buildLimitTitleOption(args({ unit: undefined }))
-    expect(opt.text).toContain('{unit|}')
+    expect(opt.text).toBe('{name|KELVIN_VIN}  {unit|}  {limit|Limit [0.0000, 2.0000]}')
   })
 
   it('lower 为 null 时整块 limit 不画', () => {

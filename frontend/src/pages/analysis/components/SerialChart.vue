@@ -137,7 +137,7 @@ function buildOption() {
    * 轴边缘——轴范围只由 anchor==0 的点与规格限窗决定，绝不因超界点的绝对值而扩展，
    * 不锚定的话巨大的 fail 值（如 Kelvin 10000）会被整段裁切，图上根本看不到 fail 点。
    * 无测量值（anchor=1）不绘制：画在
-   * X 轴底部会被误读成 0 值数据点（其颗数仍计入副标题 Pass/Fail）。
+   * X 轴底部会被误读成 0 值数据点（其颗数仍计入响应 fail_count，但图上不再显示颗数）。
    */
   function toPoint(p: number[], lo: number, hi: number, site?: number | string) {
     const [s, v, isFail, anchor] = p
@@ -223,9 +223,10 @@ function buildOption() {
   } else {
     // 合并单面板：显式收紧四边留白（旧实现 left/right 走 ECharts 默认 10%，
     // 超宽屏下左右各浪费上百像素）；right 留出 markLine 的 end 位置标签；
-    // top 48 = 标题块实测高（top 4 + 标题 17 + itemGap 10 + 副标题 15 ≈ 46）+ 2 余量，
-    // 旧值 58 是在 title 走 ECharts 默认 top:15 的前提下配的，那 15px 已经还给绘图区
-    grids = [{ left: 60, right: 48, top: 48, bottom: 68 }]
+    // top 32 = 单行 rich 标题块的实测底边：title.top 4 + 文本行高 18 + ECharts title
+    // 默认 padding 5×2（Chromium 实测：文字墨迹底边 27.5，Limit 徽标底座 26）。
+    // 旧值 48 = 标题 + itemGap + 副标题 的标定，副标题下线后那 16px 全是死区
+    grids = [{ left: 60, right: 48, top: 32, bottom: 68 }]
     xAxes = [xAxisDef(0, true)]
     yAxes = [yAxisDef(0, laneBounds[0], null)]
     dataZoom = [{ type: 'inside', xAxisIndex: [0], moveOnMouseMove: !props.enableSelection }]
