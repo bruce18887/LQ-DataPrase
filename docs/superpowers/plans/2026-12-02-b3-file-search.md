@@ -632,6 +632,7 @@ git commit -m "fix(data): 文件列表请求可取消并保序，旧响应不再
 
 **Files:**
 - Create: `frontend/e2e/data/file-search.spec.ts`
+- Modify: `frontend/e2e/helpers/viewTab.ts:14`（注释里的「300ms debounce」改 500ms）
 
 **Interfaces:**
 - 依赖 Task 1 的格式/多词/ID 匹配，Task 2 的 500ms 防抖，Task 3 的请求保序。
@@ -701,6 +702,47 @@ test.describe('数据管理 /data 工具栏搜索', { tag: ['@data'] }, () => {
     await page.waitForTimeout(800)
     expect(searched).toHaveLength(1)
   })
+
+  test('@p1 Enter 停顿后仍重查，清除立即请求', async ({ page }) => {
+    await gotoApp(page, '/data')
+    const rows = page.locator('.content-section:visible .el-table .el-table__row')
+    await expect(rows.first()).toBeVisible({ timeout: 15_000 })
+    const search = page.locator('.file-list-tab input[placeholder*="搜索"]')
+    await search.click()
+
+    type Req = { url: string; at: number }
+    const requests: Req[] = []
+    page.on('request', (req) => {
+      if (req.method() === 'GET' && /\/api\/v1\/files\/\?/.test(req.url())) {
+        requests.push({ url: req.url(), at: Date.now() })
+      }
+    })
+    const searchCount = () => requests.filter((r) => /[?&]search=/.test(r.url)).length
+
+    // 防抖先生效，然后停顿 >500ms（此时没有待发值）
+    await search.pressSequentially('BPD932', { delay: 40 })
+    await expect(rows.filter({ hasText: ETS88 })).toBeVisible({ timeout: 15_000 })
+    await page.waitForTimeout(700)
+    const before = searchCount()
+    expect(before).toBe(1)
+
+    // Enter 是显式动作：停顿后同词也要再发一发
+    await search.press('Enter')
+    await expect.poll(searchCount, { timeout: 5_000 }).toBe(before + 1)
+
+    // 清除必须立即发（远早于 500ms 防抖）；URL 不带 search
+    await search.hover()
+    const clearIcon = page.locator('.file-list-tab .search-input .el-input__clear')
+    await expect(clearIcon).toBeVisible()
+    const beforeClear = requests.length
+    const clickedAt = Date.now()
+    await clearIcon.click()
+    await expect.poll(() => requests.length, { timeout: 5_000 }).toBeGreaterThan(beforeClear)
+    const clearReq = requests.slice(beforeClear).find((r) => !/[?&]search=/.test(r.url))
+    expect(clearReq).toBeTruthy()
+    expect(clearReq!.at - clickedAt).toBeLessThan(450)
+    await expect(rows.filter({ hasText: ETS88 })).toBeVisible({ timeout: 15_000 })
+  })
 })
 ```
 
@@ -719,8 +761,8 @@ cd frontend && E2E_PORT=21681 E2E_FRONTEND_PORT=21682 E2E_SKIP_BUILD=1 \
 ### Step 3: 提交
 
 ```bash
-git add frontend/e2e/data/file-search.spec.ts
-git commit -m "test(e2e): 文件搜索覆盖格式/多词/ID，连打只发一发"
+git add frontend/e2e/data/file-search.spec.ts frontend/e2e/helpers/viewTab.ts
+git commit -m "test(e2e): 文件搜索覆盖格式/多词/ID 与防抖/Enter/清除接线"
 ```
 
 **验收**：2 条用例绿；请求计数断言在同轮内稳定；不依赖列表页 `page_size` 或第 1/2 页位置。
