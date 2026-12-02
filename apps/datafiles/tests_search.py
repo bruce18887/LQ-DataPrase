@@ -1,7 +1,7 @@
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase
 
-from apps.datafiles.models import DataFile
+from apps.datafiles.models import DataCombination, DataFile
 
 FILES_URL = '/api/v1/files/'
 User = get_user_model()
@@ -69,3 +69,26 @@ class FileSearchApiTests(APITestCase):
         make_file(self.user, 'plain_a.csv')
         make_file(self.user, 'plain_b.csv')
         self.assertEqual(len(self.search('   ')), 2)
+
+    # --- managed tag 口径：对齐 managed_tags_for() 旧语义（无组合不带 ' / '、lab 不带 batch_no） ---
+
+    def test_slash_term_ignores_files_without_combination(self):
+        make_file(self.user, 'plain_a.csv')
+        make_file(self.user, 'plain_b.csv')
+        self.assertEqual(self.search('/'), [])
+
+    def test_lab_combination_does_not_expose_batch_no_in_managed_tag(self):
+        combination = DataCombination.objects.create(
+            owner=self.user, name='LAB', kind='lab',
+        )
+        make_file(self.user, 'lab_lot.csv', combination=combination, batch_no='BE01-1')
+        self.assertEqual(self.search('LAB / BE01-1'), [])
+
+    def test_batch_combination_managed_tag_keeps_name_and_batch_no(self):
+        combination = DataCombination.objects.create(
+            owner=self.user, name='LOT', kind='batch', batch_name='LOT',
+        )
+        target = make_file(
+            self.user, 'batch_lot.csv', combination=combination, batch_no='BE01-1',
+        )
+        self.assertEqual(self.search('LOT / BE01-1'), [target.id])
