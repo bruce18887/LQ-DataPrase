@@ -17,9 +17,7 @@
         class="vf-tab__close"
         :aria-label="'关闭标签页 ' + (t.label || '未选择文件')"
         @click.stop="emit('close', t.id)"
-      >
-        &times;
-      </span>
+      ><el-icon aria-hidden="true"><Close /></el-icon></span>
     </button>
 
     <button
@@ -35,6 +33,7 @@
 </template>
 
 <script setup lang="ts">
+import { Close } from '@element-plus/icons-vue'
 import type { GotoTarget } from '../../composables/useSerialGoto'
 
 /** 一个标签页 = 一份独立的表格实例（各自的筛选、固定列、滚动位置） */
@@ -118,8 +117,15 @@ const emit = defineEmits<{
   white-space: nowrap;
 }
 
+/* 关闭位原先是文本 ×（14px / line-height 1 ⇒ 盒高 14）。换成 el-icon 后显式
+   撑成同一盒高：inline-flex 吃掉行内基线的半行间隙，`height: 1em` 跟字号走——
+   标签条总高因此逐像素不变（顶部带 413px 的几何判据不跟着动）。 */
 .vf-tab__close {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1em;
   padding: 0 2px;
   border-radius: 4px;
   color: var(--text-3);

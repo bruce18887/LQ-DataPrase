@@ -397,7 +397,8 @@ const SERIAL_CANVAS = '.single-param-tab .serial-chart-wrapper div[_echarts_inst
 const CHART_TOGGLE_LABELS = {
   hist: '直方图',
   serial: '序列分布',
-  qq: 'QQ图',
+  // 空格是词汇的一部分：与 ChartDock TITLES 的 `QQ 图` 逐字一致（T2 闸按字面比对，不再抹空白）
+  qq: 'QQ 图',
   box: '箱线图',
   site3d: '3D柱状图',
 } as const

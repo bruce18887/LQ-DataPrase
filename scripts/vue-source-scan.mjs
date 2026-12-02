@@ -111,7 +111,7 @@ function stripBetween(text) {
 }
 
 /**
- * HTML **数字**字符引用 → 它渲染出来的那个码位（`&#128202;` / `&#x1F4CA;` → 📊）。
+ * 字符引用 → 它渲染出来的那个码位，**一遍扫完**数字引用与命名实体（Task 13 合并）。
  *
  * **为什么必须有这一步**（Task 12b 的漏法）：`pages/analysis/AnalysisPage.vue:19–34`
  * 的四个页签把图标写成 `label="&#128202; 单文件分析"`。`&#128202;` 是**纯 ASCII 文本**，
@@ -119,23 +119,335 @@ function stripBetween(text) {
  * 却是真的 📊。Vue 模板解析器会把这些引用解成码位再渲染（实测 `@vue/compiler-dom`：
  * `&#128202;`、`&#x1F4CA;`、连**不带分号**的 `&#128202` 都解），扫描器要先做同一件事。
  *
- * **为什么分号可选**：只认带分号的写法，等于把漏法降级成「少打一个分号就能穿过闸」。
+ * **数字引用为什么分号可选**：只认带分号的写法，等于把漏法降级成「少打一个分号就能穿过闸」。
  * 尾随的十六进制/十进制数字一律并进引用（`&#128202abc` 的 `abc` 不是数字，自然终止，
- * 与 Vue 实测一致）。
+ * 与 Vue 实测一致）。**命名实体反过来必须带分号**：`&check`（无分号）Vue 渲染的是字面量，
+ * 解它只会制造假阳；带分号的写法见 `NAMED_GLYPH_ENTITIES`。
  *
- * **刻意不解的两类**：
+ * **为什么必须一遍扫完**：两遍分别解（先数字再命名、或反过来）会把「解出来的 `&`」当新引用
+ * 再解一次。实测 `@vue/compiler-dom` 对 `&amp;#128202;` 渲染的是字面量 `&#128202;`、
+ * 对 `&#38;check;` 渲染的是字面量 `&check;` —— 两遍解会把这两处错读成 📊 / ✓（假阳）。
+ * `String.replace` 不重扫替换结果，单条正则天然满足这条语义。
+ *
+ * **刻意不解**：
  * - **控制字符**（`&#10;` 换行、`&#9;` 制表）：解了会改行数，`uiCodeOf` 的「输出与源码
  *   逐行对齐」当场失效（报违规会指错行）；它们本来也不是字形。
- * - **命名实体**（`&amp;` / `&lt;` / `&times;`）：别名表固定、不含图标码位
- *   （`&times;` 是 `×` U+00D7，本就不在禁则里），解它们只会引入 `&amp;#128202;`
- *   这种「转义过的引用」被二次解码的错读。
+ * - **表外的命名实体**（`&amp;` / `&nbsp;` / `&times;` / `&hellip;` …）：解出来不在禁则段，
+ *   解它们对判据零收益；`&times;` 是 `×` U+00D7，禁则段刻意不含它（「行数 × 列数」）。
  *
  * 越界码位（> U+10FFFF）与代理区（D800–DFFF）原样返回：它们解不出字形，
  * 改写成替换字符反而让「输出的正文」与源码失真。
  */
-const NUMERIC_CHAR_REF = /&#(?:[xX]([0-9a-fA-F]+)|(\d+));?/g
+/**
+ * 命名实体的 **curated 解码表**：只收解码后码位落进 `BAD_GLYPH` 禁则段的 HTML5 名字。
+ *
+ * **为什么必须解**（Task 13 的漏法）：`&check;` / `&star;` / `&cross;` 是纯 ASCII，
+ * 扫描器按码位匹配时一个字节都碰不到它，而 Vue 的模板解析器会先解再渲染 ——
+ * 产品里出现的是真的 ✓ ☆ ✗。与 Task 12b 的数字引用（`&#128202;`）是同一个洞的两种写法，
+ * 只是入口从「任意码位」换成了「固定别名」。
+ *
+ * **为什么是 curated 而不是整表**：HTML5 命名实体共 **2231** 个（WHATWG `entities.json`，
+ * 含 106 个无分号的 legacy 写法），整表 vendoring 进内核不划算；其中能落进禁则段的只有
+ * **265** 个，其余 1966 个解出来是拉丁/希腊字母、数学运算符、排版符号，不在禁则里。
+ * 本表逐条按「解码后码位 ∈ 禁则段」筛出（2026-12-02 用 `entities@7` 与
+ * `@vue/compiler-dom` 双向核对过），按码位分块归组、块内按名字排序。
+ * 无分号的 legacy 名字里**没有**任何一个落进禁则段（实测 0 个）。
+ *
+ * **边界（诚实声明）**：表内的名字按它的字形判；**表外的名字本闸看不见**。
+ * 这不是疏忽，是口径：表外名字解出的码位不在禁则里，看不见也无害；将来 WHATWG 若新增
+ * 落进禁则段的名字，要做的是更新这张表（判据在 `frontend/test/unit/vueSourceScan.spec.ts`
+ * 的同名 describe：逐条探针 + 必须存在的名字清单 + 规模下限），而不是给人开豁免。
+ *
+ * 值的写法：单码位直接写字形；多码位（目前只有 `nrarrc` 的「⤳ + 组合斜线」）用转义。
+ */
+export const NAMED_GLYPH_ENTITIES = new Map([
+  // U+2300–23FF 杂项技术（54 个名字）
+  ['angzarr', '⍼'],
+  ['barwed', '⌅'],
+  ['Barwed', '⌆'],
+  ['barwedge', '⌅'],
+  ['bbrk', '⎵'],
+  ['bbrktbrk', '⎶'],
+  ['bnot', '⌐'],
+  ['cylcty', '⌭'],
+  ['dlcorn', '⌞'],
+  ['dlcrop', '⌍'],
+  ['doublebarwedge', '⌆'],
+  ['drcorn', '⌟'],
+  ['drcrop', '⌌'],
+  ['elinters', '⏧'],
+  ['frown', '⌢'],
+  ['lceil', '⌈'],
+  ['LeftCeiling', '⌈'],
+  ['LeftFloor', '⌊'],
+  ['lfloor', '⌊'],
+  ['llcorner', '⌞'],
+  ['lmoust', '⎰'],
+  ['lmoustache', '⎰'],
+  ['lrcorner', '⌟'],
+  ['ovbar', '⌽'],
+  ['OverBrace', '⏞'],
+  ['OverBracket', '⎴'],
+  ['OverParenthesis', '⏜'],
+  ['profalar', '⌮'],
+  ['profline', '⌒'],
+  ['profsurf', '⌓'],
+  ['rceil', '⌉'],
+  ['rfloor', '⌋'],
+  ['RightCeiling', '⌉'],
+  ['RightFloor', '⌋'],
+  ['rmoust', '⎱'],
+  ['rmoustache', '⎱'],
+  ['sfrown', '⌢'],
+  ['smile', '⌣'],
+  ['solbar', '⌿'],
+  ['ssmile', '⌣'],
+  ['target', '⌖'],
+  ['tbrk', '⎴'],
+  ['telrec', '⌕'],
+  ['topbot', '⌶'],
+  ['trpezium', '⏢'],
+  ['ulcorn', '⌜'],
+  ['ulcorner', '⌜'],
+  ['ulcrop', '⌏'],
+  ['UnderBrace', '⏟'],
+  ['UnderBracket', '⎵'],
+  ['UnderParenthesis', '⏝'],
+  ['urcorn', '⌝'],
+  ['urcorner', '⌝'],
+  ['urcrop', '⌎'],
+
+  // U+2500–257F 箱线/制表（41 个名字）
+  ['boxdl', '┐'],
+  ['boxdL', '╕'],
+  ['boxDl', '╖'],
+  ['boxDL', '╗'],
+  ['boxdr', '┌'],
+  ['boxdR', '╒'],
+  ['boxDr', '╓'],
+  ['boxDR', '╔'],
+  ['boxh', '─'],
+  ['boxH', '═'],
+  ['boxhd', '┬'],
+  ['boxhD', '╥'],
+  ['boxHd', '╤'],
+  ['boxHD', '╦'],
+  ['boxhu', '┴'],
+  ['boxhU', '╨'],
+  ['boxHu', '╧'],
+  ['boxHU', '╩'],
+  ['boxul', '┘'],
+  ['boxuL', '╛'],
+  ['boxUl', '╜'],
+  ['boxUL', '╝'],
+  ['boxur', '└'],
+  ['boxuR', '╘'],
+  ['boxUr', '╙'],
+  ['boxUR', '╚'],
+  ['boxv', '│'],
+  ['boxV', '║'],
+  ['boxvh', '┼'],
+  ['boxvH', '╪'],
+  ['boxVh', '╫'],
+  ['boxVH', '╬'],
+  ['boxvl', '┤'],
+  ['boxvL', '╡'],
+  ['boxVl', '╢'],
+  ['boxVL', '╣'],
+  ['boxvr', '├'],
+  ['boxvR', '╞'],
+  ['boxVr', '╟'],
+  ['boxVR', '╠'],
+  ['HorizontalLine', '─'],
+
+  // U+25A0–25FF 几何图形（42 个名字）
+  ['bigcirc', '◯'],
+  ['bigtriangledown', '▽'],
+  ['bigtriangleup', '△'],
+  ['blacksquare', '▪'],
+  ['blacktriangle', '▴'],
+  ['blacktriangledown', '▾'],
+  ['blacktriangleleft', '◂'],
+  ['blacktriangleright', '▸'],
+  ['cir', '○'],
+  ['dtri', '▿'],
+  ['dtrif', '▾'],
+  ['EmptySmallSquare', '◻'],
+  ['EmptyVerySmallSquare', '▫'],
+  ['FilledSmallSquare', '◼'],
+  ['FilledVerySmallSquare', '▪'],
+  ['fltns', '▱'],
+  ['lltri', '◺'],
+  ['loz', '◊'],
+  ['lozenge', '◊'],
+  ['ltri', '◃'],
+  ['ltrif', '◂'],
+  ['marker', '▮'],
+  ['rect', '▭'],
+  ['rtri', '▹'],
+  ['rtrif', '▸'],
+  ['squ', '□'],
+  ['square', '□'],
+  ['Square', '□'],
+  ['squarf', '▪'],
+  ['squf', '▪'],
+  ['triangle', '▵'],
+  ['triangledown', '▿'],
+  ['triangleleft', '◃'],
+  ['triangleright', '▹'],
+  ['tridot', '◬'],
+  ['ultri', '◸'],
+  ['urtri', '◹'],
+  ['utri', '▵'],
+  ['utrif', '▴'],
+  ['xcirc', '◯'],
+  ['xdtri', '▽'],
+  ['xutri', '△'],
+
+  // U+2600–26FF 杂项符号（19 个名字）
+  ['bigstar', '★'],
+  ['clubs', '♣'],
+  ['clubsuit', '♣'],
+  ['diamondsuit', '♦'],
+  ['diams', '♦'],
+  ['female', '♀'],
+  ['flat', '♭'],
+  ['hearts', '♥'],
+  ['heartsuit', '♥'],
+  ['male', '♂'],
+  ['natur', '♮'],
+  ['natural', '♮'],
+  ['phone', '☎'],
+  ['sharp', '♯'],
+  ['spades', '♠'],
+  ['spadesuit', '♠'],
+  ['star', '☆'],
+  ['starf', '★'],
+  ['sung', '♪'],
+
+  // U+2700–27BF 装饰符号（9 个名字）
+  ['check', '✓'],
+  ['checkmark', '✓'],
+  ['cross', '✗'],
+  ['lbbrk', '❲'],
+  ['malt', '✠'],
+  ['maltese', '✠'],
+  ['rbbrk', '❳'],
+  ['sext', '✶'],
+  ['VerticalSeparator', '❘'],
+
+  // U+2900–297F Supplemental Arrows-A（100 个名字）
+  ['bkarow', '⤍'],
+  ['cudarrl', '⤸'],
+  ['cudarrr', '⤵'],
+  ['cularrp', '⤽'],
+  ['curarrm', '⤼'],
+  ['dbkarow', '⤏'],
+  ['DDotrahd', '⤑'],
+  ['dfisht', '⥿'],
+  ['dHar', '⥥'],
+  ['DownArrowBar', '⤓'],
+  ['DownLeftRightVector', '⥐'],
+  ['DownLeftTeeVector', '⥞'],
+  ['DownLeftVectorBar', '⥖'],
+  ['DownRightTeeVector', '⥟'],
+  ['DownRightVectorBar', '⥗'],
+  ['drbkarow', '⤐'],
+  ['duhar', '⥯'],
+  ['erarr', '⥱'],
+  ['gtrarr', '⥸'],
+  ['harrcir', '⥈'],
+  ['hksearow', '⤥'],
+  ['hkswarow', '⤦'],
+  ['larrbfs', '⤟'],
+  ['larrfs', '⤝'],
+  ['larrpl', '⤹'],
+  ['larrsim', '⥳'],
+  ['latail', '⤙'],
+  ['lAtail', '⤛'],
+  ['lbarr', '⤌'],
+  ['lBarr', '⤎'],
+  ['ldca', '⤶'],
+  ['ldrdhar', '⥧'],
+  ['ldrushar', '⥋'],
+  ['LeftDownTeeVector', '⥡'],
+  ['LeftDownVectorBar', '⥙'],
+  ['LeftRightVector', '⥎'],
+  ['LeftTeeVector', '⥚'],
+  ['LeftUpDownVector', '⥑'],
+  ['LeftUpTeeVector', '⥠'],
+  ['LeftUpVectorBar', '⥘'],
+  ['LeftVectorBar', '⥒'],
+  ['lfisht', '⥼'],
+  ['lHar', '⥢'],
+  ['lharul', '⥪'],
+  ['llhard', '⥫'],
+  ['lrhard', '⥭'],
+  ['ltlarr', '⥶'],
+  ['lurdshar', '⥊'],
+  ['luruhar', '⥦'],
+  ['Map', '⤅'],
+  ['nearhk', '⤤'],
+  ['nesear', '⤨'],
+  ['nrarrc', '\u2933\u0338'],
+  ['nvHarr', '⤄'],
+  ['nvlArr', '⤂'],
+  ['nvrArr', '⤃'],
+  ['nwarhk', '⤣'],
+  ['nwnear', '⤧'],
+  ['rarrap', '⥵'],
+  ['rarrbfs', '⤠'],
+  ['rarrc', '⤳'],
+  ['rarrfs', '⤞'],
+  ['rarrpl', '⥅'],
+  ['rarrsim', '⥴'],
+  ['Rarrtl', '⤖'],
+  ['ratail', '⤚'],
+  ['rAtail', '⤜'],
+  ['rbarr', '⤍'],
+  ['rBarr', '⤏'],
+  ['RBarr', '⤐'],
+  ['rdca', '⤷'],
+  ['rdldhar', '⥩'],
+  ['ReverseUpEquilibrium', '⥯'],
+  ['rfisht', '⥽'],
+  ['rHar', '⥤'],
+  ['rharul', '⥬'],
+  ['RightDownTeeVector', '⥝'],
+  ['RightDownVectorBar', '⥕'],
+  ['RightTeeVector', '⥛'],
+  ['RightUpDownVector', '⥏'],
+  ['RightUpTeeVector', '⥜'],
+  ['RightUpVectorBar', '⥔'],
+  ['RightVectorBar', '⥓'],
+  ['RoundImplies', '⥰'],
+  ['ruluhar', '⥨'],
+  ['searhk', '⤥'],
+  ['seswar', '⤩'],
+  ['simrarr', '⥲'],
+  ['subrarr', '⥹'],
+  ['suplarr', '⥻'],
+  ['swarhk', '⤦'],
+  ['swnwar', '⤪'],
+  ['toea', '⤨'],
+  ['tosa', '⤩'],
+  ['Uarrocir', '⥉'],
+  ['udhar', '⥮'],
+  ['ufisht', '⥾'],
+  ['uHar', '⥣'],
+  ['UpArrowBar', '⤒'],
+  ['UpEquilibrium', '⥮'],
+])
+
+/**
+ * 一条正则同时吃数字引用与命名实体：替换结果不会被 `String.replace` 重扫，
+ * 所以「解出来的 `&`」不会二次解码（`&amp;#128202;` / `&#38;check;` 与 Vue 一致，见上方口径）。
+ * 数字引用分号可省（`&#128202abc` 的 `abc` 不是数字，自然终止）；命名实体必须带分号。
+ */
+const CHAR_REF = /&(?:#(?:[xX]([0-9a-fA-F]+)|(\d+));?|([A-Za-z][A-Za-z0-9]*);)/g
 const decodeCharRefs = (text) =>
-  text.replace(NUMERIC_CHAR_REF, (match, hex, dec) => {
+  text.replace(CHAR_REF, (match, hex, dec, name) => {
+    if (name !== undefined) return NAMED_GLYPH_ENTITIES.get(name) ?? match
     const cp = hex ? parseInt(hex, 16) : Number(dec)
     if (!Number.isFinite(cp) || cp < 0x20 || cp > 0x10ffff) return match
     if (cp >= 0xd800 && cp <= 0xdfff) return match

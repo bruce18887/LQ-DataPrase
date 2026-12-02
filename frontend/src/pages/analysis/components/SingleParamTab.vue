@@ -18,7 +18,7 @@
         <div class="chart-toggles">
           <el-checkbox v-model="showHistogram" size="small" data-testid="chart-toggle-hist"><el-icon aria-hidden="true"><Histogram /></el-icon> 直方图</el-checkbox>
           <el-checkbox v-model="showSerial" size="small" data-testid="chart-toggle-serial"><el-icon aria-hidden="true"><Share /></el-icon> 序列分布</el-checkbox>
-          <el-checkbox v-model="showQQPlot" size="small" data-testid="chart-toggle-qq"><el-icon aria-hidden="true"><QQPlot /></el-icon> QQ图</el-checkbox>
+          <el-checkbox v-model="showQQPlot" size="small" data-testid="chart-toggle-qq"><el-icon aria-hidden="true"><QQPlot /></el-icon> QQ 图</el-checkbox>
           <el-checkbox v-model="showBoxPlot" size="small" data-testid="chart-toggle-box"><el-icon aria-hidden="true"><BoxPlot /></el-icon> 箱线图</el-checkbox>
           <el-checkbox v-model="showSite3D" size="small" data-testid="chart-toggle-site3d"><el-icon aria-hidden="true"><Site3D /></el-icon> 3D柱状图</el-checkbox>
         </div>
@@ -70,9 +70,8 @@
     </template>
 
     <template #right-panel>
-      <!-- 排除后无剩余数据是中性状态、不是错误：不能复用 ErrorBanner（报红 + 「重试」
-           越点越红）。两条来源合成一个空态：① `exclusionsExhausted`——参数列表快路径
-           先被全排除（selectedParam 清空、直方图那发根本不发）；② `empty_exclusions`。 -->
+      <!-- 排除后无剩余数据是中性状态、不是错误：不能复用 ErrorBanner（报红 +「重试」越点越红）。
+           两条来源合成一个空态：① `exclusionsExhausted`（参数列表快路径先被全排除）；② `empty_exclusions`。 -->
       <div
         v-if="exclusionsEmptyState"
         class="exclusion-empty-state"
@@ -255,10 +254,9 @@
           <button
             type="button"
             class="site3d-view-reset"
-            title="回到默认视角"
-            aria-label="回到默认视角"
+            title="回到默认视角" aria-label="回到默认视角"
             @click="site3dResetEpoch++"
-          >↺</button>
+          ><el-icon aria-hidden="true"><RefreshLeft /></el-icon></button>
         </template>
       </ChartDock>
       <el-empty
@@ -273,7 +271,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
-import { Histogram, Share } from '@element-plus/icons-vue'
+import { Histogram, RefreshLeft, Share } from '@element-plus/icons-vue'
 import { useSingleTabStore } from '../../../stores/analysisTabs'
 import type { DataFile } from '../../../types'
 import { getMaxBarWidthPercent } from '../../../utils/chart-bar'

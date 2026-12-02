@@ -11,8 +11,12 @@
       </div>
       <div class="panel-body">
         <el-tabs v-model="view" class="bs-tabs">
-          <el-tab-pane label="表格" name="table" />
-          <el-tab-pane label="热力图" name="heatmap" />
+          <el-tab-pane name="table">
+            <template #label><el-icon aria-hidden="true"><Grid /></el-icon>表格</template>
+          </el-tab-pane>
+          <el-tab-pane name="heatmap">
+            <template #label><el-icon aria-hidden="true"><DataBoard /></el-icon>热力图</template>
+          </el-tab-pane>
         </el-tabs>
         <el-table
           v-if="view === 'table'"
@@ -49,8 +53,12 @@
     </div>
     <template v-else>
       <el-tabs v-model="view" class="bs-tabs">
-        <el-tab-pane label="表格" name="table" />
-        <el-tab-pane label="热力图" name="heatmap" />
+        <el-tab-pane name="table">
+          <template #label><el-icon aria-hidden="true"><Grid /></el-icon>表格</template>
+        </el-tab-pane>
+        <el-tab-pane name="heatmap">
+          <template #label><el-icon aria-hidden="true"><DataBoard /></el-icon>热力图</template>
+        </el-tab-pane>
       </el-tabs>
       <el-table
         v-if="view === 'table'"
@@ -90,7 +98,13 @@
 <script setup lang="ts">
 import { chartFontSize } from '../../../theme/typography'
 // 卡头图标（映射总表第 89/143 行：📊 → Histogram，与箱线图统计同形）
-import { Histogram } from '@element-plus/icons-vue'
+// 卡内页签（原先 label 字符串装不下组件，2026-12-02 改 #label 插槽）：
+// - 表格 → `Grid`（本仓已定口径「Grid 读作表格」，见 icons/Grip.vue 的注释）；未在本屏别处出现。
+//   反例：`List` 在本屏已由「Bin 构成 / Bin 分布 / 阶段汇总」占着（清单/汇总义），
+//   `Histogram` 是本卡卡头与「阶段明细表」的字形 —— 两者都会在同一屏撞义。
+// - 热力图 → `DataBoard`（色块矩阵的「数据看板」义）；未在本屏别处出现。
+//   反例：`Grid` 要给上面的表格页签、`Histogram` 理由同上。
+import { DataBoard, Grid, Histogram } from '@element-plus/icons-vue'
 import { ref, computed, watch, nextTick, onActivated, onBeforeUnmount } from 'vue'
 import { initEchartsWhenReady, observeContainerResize, type EchartsHandle } from '../../../utils/echarts-init'
 import { useThemeStore } from '../../../stores/theme'

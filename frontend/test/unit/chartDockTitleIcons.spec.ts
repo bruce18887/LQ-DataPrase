@@ -134,9 +134,9 @@ const SINGLE = '../../src/pages/analysis/components/SingleParamTab.vue'
 const MULTI = '../../src/pages/analysis/components/MultiFileTab.vue'
 const EXCLUSION = '../../src/pages/analysis/components/ExclusionRulesPanel.vue'
 
-/** 用户点名的五个勾选文案：去掉 `显示` 前缀后就是图名；QQ 图按工单写作无空格的「QQ图」。 */
+/** 用户点名的五个勾选文案：去掉 `显示` 前缀后就是图名；空格口径与标题栏 TITLES 逐字一致（`QQ 图`）。 */
 const WANTED_LABELS: Readonly<Record<string, string>> = {
-  hist: '直方图', serial: '序列分布', qq: 'QQ图', box: '箱线图', site3d: '3D柱状图',
+  hist: '直方图', serial: '序列分布', qq: 'QQ 图', box: '箱线图', site3d: '3D柱状图',
 }
 
 /** 勾选框与图表键的既定接线（v-model 变量名属于契约：改它就等于换了一路状态） */
@@ -174,7 +174,11 @@ function togglesOf(template: string) {
   })
 }
 
-const norm = (s: string) => s.replace(/\s+/g, '')
+/**
+ * **不做空白归一**（2026-12-02 起）：两侧现在是同一份词汇的逐字拷贝，`QQ图` 与 `QQ 图`
+ * 的 1 空格差就是用户看到的差。此前 QQ 一侧写成无空格、靠 `norm()` 抹平；那层归一让
+ * 「勾选框与标题栏字面不同」这种漂移可以一直绿着，已随文案统一删掉。
+ */
 
 describe('分析页图表勾选：文案=图名、字形=标题栏（单一词汇）', () => {
   it('勾选行的键集与 ChartKey 相等（一个图一个开关，不多不少）', () => {
@@ -185,14 +189,14 @@ describe('分析页图表勾选：文案=图名、字形=标题栏（单一词�
     expect(new Set(toggles.map((t) => t.key)).size, '勾选框里有重复键').toBe(toggles.length)
   })
 
-  it('文案 = 图名：与 ChartDock 的 TITLES 同词汇（去空白比对），且不带「显示」前缀', () => {
+  it('文案 = 图名：与 ChartDock 的 TITLES 逐字相同（含空格），且不带「显示」前缀', () => {
     const dock = uiCodeOf(read(DOCK))
     const titles = titlesOf(dock)
     const toggles = togglesOf(uiCodeOf(read(SINGLE)))
     for (const t of toggles) {
       expect(t.label, `勾选框 ${t.key} 的文案与标题栏标题漂了`).toBe(WANTED_LABELS[t.key])
-      expect(norm(t.label), `勾选框 ${t.key} 与 ChartDock TITLES.${t.key}=「${titles[t.key]}」不是同一词汇`)
-        .toBe(norm(String(titles[t.key] ?? '')))
+      expect(t.label, `勾选框 ${t.key} 与 ChartDock TITLES.${t.key}=「${titles[t.key]}」不是逐字同一词汇`)
+        .toBe(String(titles[t.key] ?? ''))
       expect(t.label, '「显示」前缀又回来了').not.toContain('显示')
     }
   })
@@ -244,7 +248,7 @@ describe('分析页图表勾选：文案=图名、字形=标题栏（单一词�
     const box = togglesOf(uiCodeOf(read(MULTI))).filter((t) => t.key === 'box')
     expect(box, '多文件 tab 里找不到 chart-toggle-box').toHaveLength(1)
     expect(box[0].label).toBe(WANTED_LABELS.box)
-    expect(norm(box[0].label)).toBe(norm(titles.box))
+    expect(box[0].label).toBe(titles.box)
     expect(box[0].icon).toBe(icons.box)
   })
 
