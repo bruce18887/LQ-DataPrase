@@ -30,6 +30,7 @@ import { useChart } from '../../../composables/useChart'
 import { useEChartsTheme } from '../../../utils/echarts-theme'
 import { clampBarValue, formatPercent, formatAxisValue, getBarGroupPad, getMaxBarWidthPercent, getSiteColors8, buildChartToolbox } from '../../../utils/chart-bar'
 import { activeBinIndices } from '../composables/histogramBins'
+import { buildHistogramLimitGroups, histogramAxisBounds, resolveRangeEndpoints, type HistogramLimitInput } from '../composables/histogramLimitLines'
 import { buildLimitTitleOption } from '../composables/chartTitle'
 import { histogramDegradedHint } from '../histogramDegraded'
 import { useChartBrushSelect, type ChartSelection } from '../composables/useChartBrushSelect'
@@ -94,10 +95,8 @@ function buildOption() {
   const AXIS = isDark.value
     ? { left: '#64B5F6', allsite: '#90CAF9', normal: '#FFA726', kde: '#BA68C8' }
     : { left: '#1E88E5', allsite: '#42A5F5', normal: '#F57F17', kde: '#7B1FA2' }
-  // σ 标记线：light 原常量；night 提亮（标签跟随线色，深蓝/深青在深底不可读）
-  const s3c = isDark.value ? '#64B5F6' : '#1565C0'
-  const s4c = isDark.value ? '#4DD0E1' : '#00838F'
-  const s6c = isDark.value ? '#FFB74D' : '#E65100'
+  // σ 标记线颜色（light 原常量 / night 提亮）与分组构造一起搬进
+  // composables/histogramLimitLines.ts（B2 需求 5）
   const binCenters: number[] = r.bin_centers || []
   if (binCenters.length === 0) return {}
 
@@ -118,16 +117,43 @@ function buildOption() {
   // 重合度越高（barGap 负值）柱组越窄，柱宽上限越高。
   const effectiveBarWidth = Math.min(props.barWidthPercent, getMaxBarWidthPercent(seriesCount, props.barOverlapPercent))
   const axisPad = getBarGroupPad(seriesCount, binGap, effectiveBarWidth)
-  // 轴两端恒用**全量** binCenters（不是下面 activeIndices 的子集）：clip 只藏柱体、
-  // 不缩轴，否则 RDL 档一勾裁剪就会把 Limit 线挤出可视区
-  // （可执行形式：e2e/analysis/outlier-handling.spec.ts:245）。
-  const xAxisMin = binCenters[0] - axisPad
-  const xAxisMax = binCenters[binCenters.length - 1] + axisPad
 
   // 统计口径启用：clip 与 exclude 都切到后端 filtered 统计（与统计卡 useHistogram
   // 的 useFiltered 同判断）——此前只认 clip，exclude 下卡片用 filtered 而 σ 线/
   // 正态曲线用全量，同界面口径矛盾
   const useFilteredStats = handlingMode !== 'off' && outlierInfo?.has_outliers
+  // σ 标记线与统计卡同一口径：裁剪时用后端 filtered_sigma*（与 filtered_mean/
+  // std 同源），否则用全量 sigma*。此前卡片用裁剪值、线用全量值，界面矛盾
+  const s3Min = useFilteredStats && r.filtered_sigma3_min != null ? r.filtered_sigma3_min : r.sigma3_min
+  const s3Max = useFilteredStats && r.filtered_sigma3_max != null ? r.filtered_sigma3_max : r.sigma3_max
+  const s4Min = useFilteredStats && r.filtered_sigma4_min != null ? r.filtered_sigma4_min : r.sigma4_min
+  const s4Max = useFilteredStats && r.filtered_sigma4_max != null ? r.filtered_sigma4_max : r.sigma4_max
+  const s6Min = useFilteredStats && r.filtered_sigma6_min != null ? r.filtered_sigma6_min : r.sigma6_min
+  const s6Max = useFilteredStats && r.filtered_sigma6_max != null ? r.filtered_sigma6_max : r.sigma6_max
+  // 限值线入参（B2 需求 5）：markLine 组与 X 轴并集共用同一份端点——DR 取
+  // filtered_data_min/max（与统计卡/范围表同一口径），S3/S4/S6 取上面已选好的
+  // σ 值，CL 取用户自定义限，RDL 取响应原限
+  const limitInput: HistogramLimitInput = {
+    rangeType: props.rangeType,
+    chartConfig: props.chartConfig,
+    isDark: isDark.value,
+    lowerLimit: r.lower_limit ?? null,
+    upperLimit: r.upper_limit ?? null,
+    customLow: r.custom_low ?? null,
+    customHigh: r.custom_high ?? null,
+    dataMin: useFilteredStats && r.filtered_data_min != null ? r.filtered_data_min : r.data_min ?? null,
+    dataMax: useFilteredStats && r.filtered_data_max != null ? r.filtered_data_max : r.data_max ?? null,
+    s3Min, s3Max, s4Min, s4Max, s6Min, s6Max,
+  }
+  // 轴两端恒用**全量** binCenters（不是下面 activeIndices 的子集）：clip 只藏柱体、
+  // 不缩轴，否则 RDL 档一勾裁剪就会把 Limit 线挤出可视区
+  // （可执行形式：e2e/analysis/outlier-handling.spec.ts:245）。B2 需求 5 起轴再并上
+  // RDL 与当前档位范围线：切 S3/DR 后 RDL 线被静默裁掉，就是漏了这一步。
+  const axisBounds = histogramAxisBounds(
+    binCenters, axisPad, limitInput.lowerLimit, limitInput.upperLimit, resolveRangeEndpoints(limitInput),
+  )
+  const xAxisMin = axisBounds?.min ?? binCenters[0] - axisPad
+  const xAxisMax = axisBounds?.max ?? binCenters[binCenters.length - 1] + axisPad
   // 柱体显隐口径与 3D 图同源（composables/histogramBins.ts）。useFilteredStats 留在
   // 这里：它管的是 σ 线/正态曲线取全量还是 filtered，不是柱体显隐，别一起搬走。
   const activeIndices = activeBinIndices({
@@ -190,64 +216,12 @@ function buildOption() {
     })
   }
 
-  // 规格限/自定义限/σ 线按颜色组拆成独立系列——图例 marker 取 itemStyle.color
+  // 规格限/自定义限/σ/范围线按颜色组拆成独立系列——图例 marker 取 itemStyle.color
   //（不取 lineStyle.color），旧实现单系列无 itemStyle 时图例落主题色板，与
-  // 实际线色（红/灰/蓝/青/橙）不对应（2026-08-20 修复）
-  const mkGroups: { name: string; color: string; items: any[] }[] = []
-  // 规格限/自定义限线色：红-绿对在红绿色盲下不可分（deutan ΔE 14.6），
-  // 改为 红-灰（LSL/USL=红 语义不变，CL=灰 表示"次级/自定义"）
-  const limitColor = isDark.value ? '#ef5350' : '#C62828'
-  const clColor = isDark.value ? '#9ca3af' : '#757575'
-  const showLimit = props.chartConfig.includes('limit')
-  if (showLimit && r.lower_limit != null && r.upper_limit != null) {
-    mkGroups.push({
-      name: '规格限', color: limitColor, items: [
-        { xAxis: r.lower_limit, lineStyle: { color: limitColor, width: 3, type: 'dashed' }, label: { show: true, formatter: 'LSL', position: 'end' } },
-        { xAxis: r.upper_limit, lineStyle: { color: limitColor, width: 3, type: 'dashed' }, label: { show: true, formatter: 'USL', position: 'end' } },
-      ],
-    })
-  }
-  // CL 模式：画出用户自定义规格限线（数据来自后端 result，与 LSL/USL 一致）
-  if (props.rangeType === 'CL' && r.custom_low != null && r.custom_high != null) {
-    mkGroups.push({
-      name: '自定义限', color: clColor, items: [
-        { xAxis: r.custom_low, lineStyle: { color: clColor, width: 2, type: 'dashed' }, label: { show: true, formatter: 'CL Low', position: 'insideEndTop' } },
-        { xAxis: r.custom_high, lineStyle: { color: clColor, width: 2, type: 'dashed' }, label: { show: true, formatter: 'CL High', position: 'insideEndTop' } },
-      ],
-    })
-  }
-  // σ 标记线与统计卡同一口径：裁剪时用后端 filtered_sigma*（与 filtered_mean/
-  // std 同源），否则用全量 sigma*。此前卡片用裁剪值、线用全量值，界面矛盾
-  const s3Min = useFilteredStats && r.filtered_sigma3_min != null ? r.filtered_sigma3_min : r.sigma3_min
-  const s3Max = useFilteredStats && r.filtered_sigma3_max != null ? r.filtered_sigma3_max : r.sigma3_max
-  const s4Min = useFilteredStats && r.filtered_sigma4_min != null ? r.filtered_sigma4_min : r.sigma4_min
-  const s4Max = useFilteredStats && r.filtered_sigma4_max != null ? r.filtered_sigma4_max : r.sigma4_max
-  const s6Min = useFilteredStats && r.filtered_sigma6_min != null ? r.filtered_sigma6_min : r.sigma6_min
-  const s6Max = useFilteredStats && r.filtered_sigma6_max != null ? r.filtered_sigma6_max : r.sigma6_max
-  if (props.chartConfig.includes('s3') && s3Min != null && s3Max != null) {
-    mkGroups.push({
-      name: '3σ线', color: s3c, items: [
-        { xAxis: s3Min, lineStyle: { color: s3c, width: 3, type: 'dotted' }, label: { show: true, formatter: '3σ下限', position: 'insideEndTop' } },
-        { xAxis: s3Max, lineStyle: { color: s3c, width: 3, type: 'dotted' }, label: { show: true, formatter: '3σ上限', position: 'insideEndTop' } },
-      ],
-    })
-  }
-  if (props.chartConfig.includes('s4') && s4Min != null && s4Max != null) {
-    mkGroups.push({
-      name: '4σ线', color: s4c, items: [
-        { xAxis: s4Min, lineStyle: { color: s4c, width: 3, type: 'dotted' }, label: { show: true, formatter: '4σ下限', position: 'insideEndTop' } },
-        { xAxis: s4Max, lineStyle: { color: s4c, width: 3, type: 'dotted' }, label: { show: true, formatter: '4σ上限', position: 'insideEndTop' } },
-      ],
-    })
-  }
-  if (props.chartConfig.includes('s6') && s6Min != null && s6Max != null) {
-    mkGroups.push({
-      name: '6σ线', color: s6c, items: [
-        { xAxis: s6Min, lineStyle: { color: s6c, width: 3, type: 'dotted' }, label: { show: true, formatter: '6σ下限', position: 'insideEndTop' } },
-        { xAxis: s6Max, lineStyle: { color: s6c, width: 3, type: 'dotted' }, label: { show: true, formatter: '6σ上限', position: 'insideEndTop' } },
-      ],
-    })
-  }
+  // 实际线色（红/紫/蓝/青/橙）不对应（2026-08-20 修复）
+  // 组构造在纯函数 histogramLimitLines.ts（B2 需求 5）：旧组的名称/颜色/线型/标签
+  // 逐字不变，末尾追加当前档位范围组（非 RDL 档），后画在上。
+  const mkGroups = buildHistogramLimitGroups(limitInput)
   // markLine 系列显式 itemStyle.color（图例 marker 与线色严格对应）
   const markLineNames = new Set(mkGroups.map((g) => g.name))
   for (const g of mkGroups) {
