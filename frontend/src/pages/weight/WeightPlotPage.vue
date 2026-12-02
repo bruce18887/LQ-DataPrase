@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
+import { List, TrendCharts } from '@element-plus/icons-vue'
 import { useWeightPlot } from './composables/useWeightPlot'
 import { useEChartsTheme } from '../../utils/echarts-theme'
 import { slotCount } from './weightChartOption'
@@ -85,15 +86,15 @@ async function onFileChange(e: Event) {
            画廊用 v-show 保住 14 个 ECharts 实例（切回来只 resize，不重新 init），
            明细表用 v-if，70 行 × 全 Code 列只在进入该页签时才构建。 -->
       <el-tabs v-model="view" class="weight-tabs">
-        <el-tab-pane label="图表" name="chart">
-          <template #label>
-            图表<span class="tab-badge">{{ visibleGroups.length }}</span>
-          </template>
+        <!-- 页签名只由 #label 插槽给（原先 label="…" 与插槽并存 = 同一份名字写两处）；
+             图标位 aria-hidden，可访问名仍是「正文 + .tab-badge 计数」（与 DataManagement 同口径，
+             故不补 aria-label）。字形：图表 → TrendCharts（同屏图种义已有 QQPlot 自制件，不复用）；
+             数值明细 → List（行式明细；`Tickets` 读作票券，不取）。 -->
+        <el-tab-pane name="chart">
+          <template #label><el-icon aria-hidden="true"><TrendCharts /></el-icon>图表<span class="tab-badge">{{ visibleGroups.length }}</span></template>
         </el-tab-pane>
-        <el-tab-pane label="数值明细" name="table">
-          <template #label>
-            数值明细<span class="tab-badge">{{ rowCount }}</span>
-          </template>
+        <el-tab-pane name="table">
+          <template #label><el-icon aria-hidden="true"><List /></el-icon>数值明细<span class="tab-badge">{{ rowCount }}</span></template>
         </el-tab-pane>
       </el-tabs>
 
