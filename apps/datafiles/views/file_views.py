@@ -3,7 +3,6 @@
 import os
 from datetime import datetime, time as dtime
 
-from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import mixins, status, viewsets
@@ -19,6 +18,7 @@ from rest_framework.views import APIView
 from apps.common.errors import error_response
 from apps.common.media_coordinator import media_guard
 from apps.datafiles.models import DataFile
+from apps.datafiles.search import annotate_managed_tag, build_search_q
 from apps.datafiles.serializers import (
     DataFileListSerializer, DataFileSerializer, normalize_tags,
 )
@@ -124,28 +124,13 @@ class DataFileViewSet(
         if batch_no:
             queryset = queryset.filter(batch_no__iexact=batch_no)
 
-        # Custom search for tags (JSONField) and derived managed tags.
+        # Custom search: visible text columns + manual/managed tags + numeric ID.
         search = self.request.query_params.get('search', '').strip()
         if search:
-            from apps.datafiles.combination_service import managed_tags_for
-            search_lower = search.lower()
-            tag_match_ids = []
-            for row in queryset.values(
-                'id', 'tags', 'combination__name', 'combination__kind', 'batch_no',
-            ):
-                values = list(row.get('tags') or []) + managed_tags_for(
-                    row.get('combination__name'), row.get('batch_no') or '',
-                    row.get('combination__kind') or '')
-                if any(search_lower in str(value).lower() for value in values):
-                    tag_match_ids.append(row['id'])
-            queryset = queryset.filter(
-                Q(filename__icontains=search)
-                | Q(program_name__icontains=search)
-                | Q(batch_name__icontains=search)
-                | Q(combination__name__icontains=search)
-                | Q(batch_no__icontains=search)
-                | Q(id__in=tag_match_ids)
-            )
+            queryset = annotate_managed_tag(queryset)
+            search_q = build_search_q(queryset, search)
+            if search_q is not None:
+                queryset = queryset.filter(search_q)
 
         # 表头列筛选：文件名 / 测试程序 contains（服务端生效，20 条/页必须后端过滤）
         filename_ic = self.request.query_params.get('filename__icontains', '').strip()
