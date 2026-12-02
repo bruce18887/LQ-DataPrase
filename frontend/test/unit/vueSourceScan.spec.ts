@@ -442,3 +442,105 @@ describe('walkSources / readSource（Task 10 Step 1 的内核交付项）', () =
     }
   })
 })
+
+/**
+ * 命名实体（`&check;` 一族）先解码、再判字形（Task 13）。
+ *
+ * **漏法**：`&check;` / `&star;` / `&cross;` 是纯 ASCII，按码位匹配的 `BAD_GLYPH`
+ * 一个字节都碰不到它，而 Vue 的模板解析器会先解再渲染 —— 与 Task 12b 的数字引用
+ * （`&#128202;`）是同一个洞的两种写法。HTML5 命名实体共 2231 个（WHATWG `entities.json`），
+ * 整表 vendoring 不划算，内核只收「解码后码位落进禁则段」的 265 个
+ * （`NAMED_GLYPH_ENTITIES`）。边界是诚实的：**表内的名字按字形判，表外的名字本闸看不见**。
+ *
+ * 实测基线（`entities@7` + `@vue/compiler-dom` 双向核对，2026-12-02）：
+ * `&check;` → ✓、`&check` 无分号 → 字面量、`&heavycheckmark;` / `&scissors;` / `&ballotx;` /
+ * `&crossmark;` / `&star2;` / `&diamonds;` / `&ballotbox;` / `&heavyx;` / `&sparkles;`
+ * **不在 HTML5 表里**，Vue 原样渲染 —— 映射它们只会把字面量文本判红，故不收。
+ */
+type EntityKernel = Kernel & { NAMED_GLYPH_ENTITIES: Map<string, string> }
+
+describe('命名实体（`&check;` 一族）先解码再判字形（Task 13）', () => {
+  const entityKernel = async () =>
+    (await import('../../../scripts/vue-source-scan.mjs')) as unknown as EntityKernel
+
+  /** 一条命名引用放进最小模板，看全站闸会不会报 */
+  const refLeaks = (name: string) => glyphLeaks(`<template>\n  <span>&${name};</span>\n</template>\n`)
+
+  it('`&check;` 与 `&star;` 解出的字形必须被判到', () => {
+    expect(refLeaks('check'), '&check; 渲染的是 ✓ U+2713').toBe(true)
+    expect(refLeaks('star'), '&star; 渲染的是 ☆ U+2606').toBe(true)
+  })
+
+  it('数字引用不因合并解码器回归（Task 12b 的两种写法）', () => {
+    expect(glyphLeaks('<template>\n  <span>&#128202;</span>\n</template>\n')).toBe(true)
+    expect(glyphLeaks('<template>\n  <span>&#x1F4CA;</span>\n</template>\n')).toBe(true)
+  })
+
+  it('映射表逐条：每个名字都真的解成禁则段里的字形，且在模板里确实被报（没有空转条目）', async () => {
+    const { NAMED_GLYPH_ENTITIES, BAD_GLYPH } = await entityKernel()
+    const offenders: string[] = []
+    for (const [name, glyph] of NAMED_GLYPH_ENTITIES) {
+      if (!BAD_GLYPH.test(glyph)) offenders.push(`&${name}; → ${JSON.stringify(glyph)} 不在禁则里`)
+      else if (!refLeaks(name)) offenders.push(`&${name}; 在模板里没被报`)
+    }
+    expect(offenders, '表里的条目必须既落进禁则段、又能被解码器解出来').toEqual([])
+  })
+
+  it('表的规模与任务书点名的真实名字都在（收窄成空表等于拔牙）', async () => {
+    const { NAMED_GLYPH_ENTITIES } = await entityKernel()
+    expect(
+      NAMED_GLYPH_ENTITIES.size,
+      'WHATWG 表里落进禁则段的命名实体是 265 个（2026-12-02 实测）；再收窄要说明为什么',
+    ).toBeGreaterThanOrEqual(265)
+    for (const name of [
+      'check', 'checkmark', 'cross', 'star', 'starf', 'bigstar',
+      'hearts', 'clubs', 'spades', 'loz',
+      'square', 'blacksquare', 'blacktriangleright', 'blacktriangleleft',
+      'blacktriangle', 'blacktriangledown',
+      'phone', 'female', 'male', 'sung',
+    ]) {
+      expect(NAMED_GLYPH_ENTITIES.has(name), `&${name}; 不在映射表里`).toBe(true)
+    }
+  })
+
+  it('排版实体不进表、也不报：`&amp;` `&nbsp;` `&times;`', async () => {
+    const { NAMED_GLYPH_ENTITIES } = await entityKernel()
+    for (const name of [
+      'amp', 'lt', 'gt', 'quot', 'apos', 'nbsp', 'hellip', 'mdash', 'ndash', 'times', 'laquo', 'raquo',
+    ]) {
+      expect(NAMED_GLYPH_ENTITIES.has(name), `&${name}; 是排版实体，不该进字形表`).toBe(false)
+    }
+    // `&times;` 是 × U+00D7 —— 禁则段刻意不含它（「行数 × 列数」的数学用法）
+    expect(
+      glyphLeaks('<template>\n  <span>A &amp; B&nbsp;C &times; D &hellip; E</span>\n</template>\n'),
+    ).toBe(false)
+  })
+
+  it('HTML5 表里没有的名字不解：任务书举例的 9 个名字都是字面量', () => {
+    for (const name of [
+      'crossmark', 'star2', 'diamonds', 'ballotx', 'ballotbox',
+      'heavycheckmark', 'heavyx', 'sparkles', 'scissors',
+    ]) {
+      expect(refLeaks(name), `&${name}; 不在 WHATWG 表里，Vue 渲染字面量，不许解`).toBe(false)
+    }
+  })
+
+  it('注释里的命名实体随注释一起剥掉（模板 / 脚本两种语法）', () => {
+    expect(glyphLeaks('<template>\n  <!-- &check; 说明 -->\n  <b />\n</template>\n')).toBe(false)
+    expect(
+      glyphLeaks('<template>\n  <b />\n</template>\n<script setup>\n// &star; 注释\nconst a = 1\n</script>\n'),
+    ).toBe(false)
+  })
+
+  it('解出来的 `&` 不二次解码（`&amp;#128202;` / `&#38;check;` 按字面量渲染）', () => {
+    // 实测 @vue/compiler-dom：两者分别渲染成 `&#128202;` / `&check;` 字面量。
+    // 两遍分别解（先数字再命名、或反过来）会把它们错读成 📊 / ✓ —— 那是假阳。
+    expect(glyphLeaks('<template>\n  <span>&amp;#128202;</span>\n</template>\n')).toBe(false)
+    expect(glyphLeaks('<template>\n  <span>&#38;check;</span>\n</template>\n')).toBe(false)
+  })
+
+  it('没分号 / 大小写不符的不解（Vue 渲染字面量，解了就是假阳）', () => {
+    expect(glyphLeaks('<template>\n  <span>&check 单文件分析</span>\n</template>\n')).toBe(false)
+    expect(glyphLeaks('<template>\n  <span>&Check;</span>\n</template>\n')).toBe(false)
+  })
+})
