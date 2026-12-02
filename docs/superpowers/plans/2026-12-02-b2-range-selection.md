@@ -281,14 +281,14 @@ npx vitest run test/unit/lineLimit.spec.ts
 1. `apps/analysis/services/data_services/serial_distribution.py`
    - 把现有 `spec_lower/spec_upper`（= 当前档位）拆成两对：
      - `original_lower, original_upper = stats['rdl']`（RDL 原限）。
-     - `range_lower, range_upper`：CL 且双 custom → custom；否则 `resolve_limits(range_type, stats)`。
+     - `range_lower, range_upper`：CL 且双 custom → custom；**CL 单边/无 custom → None（不画幻影范围线，与直方图一致）**；其余档 → `resolve_limits(range_type, stats)`。
    - Y 轴：`lows = [v for v in (original_lower, range_lower) if v is not None]`，`highs` 同理；`y_min=min(lows)`、`y_max=max(highs)`，双值才加 10% padding；都 None 时保持 None（由前端数据自适应兜底）。
    - marks：
      - `build_mark_lines(original_lower, original_upper, mean_val, std_val, chart_config)` —— 「规格限」标签 LSL/USL 恢复为 RDL。
      - 新增 `build_range_mark_lines(range_lower, range_upper, range_type)`：`range_type=='RDL'` 或任一侧 None → `None`；否则返回一个 scatter 空系列，`name='范围限'`，markLine dashed 3px，颜色 `#AB47BC`，label `${range_type}下限/上限`（CL 用 `CL下限/上限`）。
      - `marks = build_mark_lines(...) + ([range_mark] if range_mark else [])`，范围组在最后（后画在上；S3/S4/S6 与 σ 复选框各自独立，重合靠颜色区分）。
    - 响应：`lower_limit/upper_limit` 改为 RDL；新增 `range_lower/range_upper`（可 None）与 `range_type`；`y_min/y_max` 为并集；`mean/std`、`series_data`、`pass/fail_count` 不变。
-   - 现有 CL 单边缺失回退数据极值的「幻影限值」注释保持现状，不在本任务扩面。
+   - CL 单边缺失不再画范围线（range=None），RDL 原限不受影响；这是与直方图一致的修正（原「回退数据极值」的旧口径作废）。
 
 2. 测试（T1）：在现有序列分布后端测试文件（实现者先 `grep -rl "serial_distribution" test/backend apps/analysis` 定位）新增：
    - RDL：`lower/upper_limit == rdl`；无 `范围限` mark；y 轴 = RDL ±10%。
