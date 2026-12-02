@@ -22,7 +22,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate  # noqa: E
 
 from apps.analysis import test_support  # noqa: E402
 from apps.analysis.services.data_services.subset_selection import (  # noqa: E402
-    MAX_SERIALS, parse_selection, filter_df_by_selection, resolve_selection_serials,
+    MAX_SERIALS, parse_selection, filter_df_by_selection, resolve_selection_chips, resolve_selection_serials,
 )
 from apps.analysis.test_support import fake_datafile  # noqa: E402
 from apps.analysis.views import AnalysisViewSet  # noqa: E402
@@ -442,6 +442,7 @@ class ResolveSelectionSerialsTests(SimpleTestCase):
         df = pd.DataFrame({'Serial_No': np.arange(MAX_SERIALS + 1),
                            'P1': np.arange(MAX_SERIALS + 1, dtype=float)})
         self.assertIsNone(resolve_selection_serials(df))
+        self.assertIsNone(resolve_selection_chips(df))
 
 
 class HistogramViewSelectionTests(SimpleTestCase):
@@ -571,8 +572,8 @@ class HistogramViewSelectionTests(SimpleTestCase):
         r = self._post(self._base(selection={'kind': 'value_range', 'lo': 9.0, 'hi': 10.0}),
                        df=_dup_frame())
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.data['selection_chips'], [{'site': '2', 'serial': 4}])
-        self.assertEqual(r.data['selection_serials'], [4])
+        self.assertEqual((r.data['selection_chips'], r.data['selection_site_col'],
+                          r.data['selection_serials']), ([{'site': '2', 'serial': 4}], 'Site_No', [4]))
 
     def test_value_range_chips_without_site_column(self):
         # 无 Site 列：chip 只带 serial，且 selection_site_col 字段缺席
