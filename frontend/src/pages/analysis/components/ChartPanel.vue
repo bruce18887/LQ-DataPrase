@@ -150,8 +150,10 @@ function onGripKey(ev: KeyboardEvent) {
 .chart-h__grip:hover { color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, transparent); }
 .chart-h__grip:active { cursor: grabbing; }
 .chart-h__title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* 标题栏图标吃标题的 currentColor（.chart-h 的 --text），两支主题都不另配色。 */
-.chart-h__icon { display: inline-flex; align-items: center; font-size: var(--p-fs-base); }
+/* 标题栏图标吃标题的 currentColor（.chart-h 的 --text），两支主题都不另配色。
+   尺寸 1em 跟 `.chart-h` 的 `--p-fs-dense`（12px）走，与同屏卡头（.table-header
+    等同一个 token）同档；原先写死 `--p-fs-base`(14px) 比自己的标题还大一号。 */
+.chart-h__icon { display: inline-flex; align-items: center; font-size: inherit; }
 .chart-h__controls { display: inline-flex; align-items: center; gap: 8px; margin-left: 4px; }
 .chart-h__grow { flex: 1; }
 .chart-h__btn {

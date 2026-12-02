@@ -18,7 +18,7 @@
         <div class="chart-toggles">
           <el-checkbox v-model="showHistogram" size="small" data-testid="chart-toggle-hist"><el-icon aria-hidden="true"><Histogram /></el-icon> 直方图</el-checkbox>
           <el-checkbox v-model="showSerial" size="small" data-testid="chart-toggle-serial"><el-icon aria-hidden="true"><Share /></el-icon> 序列分布</el-checkbox>
-          <el-checkbox v-model="showQQPlot" size="small" data-testid="chart-toggle-qq"><el-icon aria-hidden="true"><QQPlot /></el-icon> QQ图</el-checkbox>
+          <el-checkbox v-model="showQQPlot" size="small" data-testid="chart-toggle-qq"><el-icon aria-hidden="true"><QQPlot /></el-icon> QQ 图</el-checkbox>
           <el-checkbox v-model="showBoxPlot" size="small" data-testid="chart-toggle-box"><el-icon aria-hidden="true"><BoxPlot /></el-icon> 箱线图</el-checkbox>
           <el-checkbox v-model="showSite3D" size="small" data-testid="chart-toggle-site3d"><el-icon aria-hidden="true"><Site3D /></el-icon> 3D柱状图</el-checkbox>
         </div>
