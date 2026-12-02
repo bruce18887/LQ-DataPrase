@@ -70,6 +70,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
 
 import ActionTip from '../../../components/common/ActionTip.vue'
@@ -135,23 +136,32 @@ function onCopySelected(event: MouseEvent) {
 }
 
 /** ◀上一个/下一个▶：推进逻辑只有这一份（父组件曾经还有一份同逻辑副本，
- *  与这里的 emit 叠成「点一次跳两项」，2026-10-17 删掉）。 */
+ *  与这里的 emit 叠成「点一次跳两项」，2026-10-17 删掉）。
+ *
+ *  2026-12-02 边界语义（需求 3）：到边不再静默回绕到另一头，改为 info 提示
+ *  「已经是第一个/最后一个测试项了哦」—— 回绕让人以为「还有下一项」，在
+ *  1,700 项的列表上等于把「到头了」这条信息删掉。索引口径不变：idx === -1
+ *  （当前参数不在列表里，例如切文件后还没选中）仍保留旧语义 next→首项、
+ *  prev→末项，那是「没选中」而不是「到边」，不该弹提示。
+ *  `grouping: true`：连点到边时复用同一条 message（只加角标），不堆成一片。 */
 function onPrev() {
   const idx = props.params.indexOf(props.selectedParam)
-  if (idx > 0) {
-    emit('update:selectedParam', props.params[idx - 1])
-  } else if (props.params.length > 0) {
-    emit('update:selectedParam', props.params[props.params.length - 1])
+  if (props.params.length === 0) return
+  if (idx === 0) {
+    ElMessage({ type: 'info', message: '已经是第一个测试项了哦', grouping: true })
+    return
   }
+  emit('update:selectedParam', idx > 0 ? props.params[idx - 1] : props.params[props.params.length - 1])
 }
 
 function onNext() {
   const idx = props.params.indexOf(props.selectedParam)
-  if (idx < props.params.length - 1) {
-    emit('update:selectedParam', props.params[idx + 1])
-  } else if (props.params.length > 0) {
-    emit('update:selectedParam', props.params[0])
+  if (props.params.length === 0) return
+  if (idx === props.params.length - 1) {
+    ElMessage({ type: 'info', message: '已经是最后一个测试项了哦', grouping: true })
+    return
   }
+  emit('update:selectedParam', props.params[idx + 1])
 }
 </script>
 
