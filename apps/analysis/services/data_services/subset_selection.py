@@ -213,3 +213,43 @@ def resolve_selection_serials(df):
     if len(serials) > MAX_SERIALS:
         return None
     return serials, serial_col
+
+
+def resolve_selection_chips(df):
+    """value_range 命中行的 (site, serial) 芯片身份 → (chips, serial_col, site_col) | None。
+
+    前端优先消费 chips（点级圈定），从根上阻止「同 serial 跨 Site 全亮」；
+    无 Site 列或该行 site 缺失时 chip 只带 serial。守卫与
+    resolve_selection_serials 对齐：无序列列 / 丢弃后为空 / 超 MAX_SERIALS
+    都返回 None（响应字段缺席），不截断——截断会静默丢芯片身份。
+    """
+    serial_col = get_serial_column(df)
+    if serial_col is None:
+        return None
+    site_col = get_site_column(df)
+    serials = df[serial_col].tolist()
+    sites = df[site_col].tolist() if site_col else [None] * len(serials)
+    chips = []
+    seen = set()
+    for serial, site in zip(serials, sites):
+        if pd.isna(serial):
+            continue
+        if hasattr(serial, 'item'):  # numpy 标量 → 原生；str 无 item，原样保留
+            serial = serial.item()
+        if site is not None and not pd.isna(site):
+            if hasattr(site, 'item'):
+                site = site.item()
+        else:
+            site = None
+        # 类型进键：数值 4 与字符串 '4' 是不同身份，不得互相去重
+        key = (type(site).__name__, site, type(serial).__name__, serial)
+        if key in seen:
+            continue
+        seen.add(key)
+        chip = {'serial': serial}
+        if site is not None:
+            chip['site'] = site
+        chips.append(chip)
+    if not chips or len(chips) > MAX_SERIALS:
+        return None
+    return chips, serial_col, site_col

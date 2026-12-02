@@ -475,8 +475,7 @@ class HistogramViewSelectionTests(SimpleTestCase):
 
     def test_selection_forces_dr_binning(self):
         # 客户端故意传 RDL：后端必须强制 DR，子集 {10,11,12} 的 bin 跨度 hugs 自身值域
-        r = self._post(self._base(range_type='RDL',
-                                  selection={'kind': 'value_range', 'lo': 9.0, 'hi': None}))
+        r = self._post(self._base(range_type='RDL', selection={'kind': 'value_range', 'lo': 9.0, 'hi': None}))
         self.assertEqual(r.status_code, 200, r.content)
         centers = r.data['results'][PARAM]['bin_centers']
         # DR 跨度 hugs 子集 {10,11,12}（centers≈9.7–12.3）；S3/RDL 都会越界
@@ -516,8 +515,7 @@ class HistogramViewSelectionTests(SimpleTestCase):
         self.assertEqual(r.data['results'][PARAM]['total_count'], 2)
 
     def test_selection_requires_single_param(self):
-        r = self._post(self._base(params=[PARAM, 'Site_No'],
-                                  selection={'kind': 'value_range', 'lo': 0.0, 'hi': 5.0}))
+        r = self._post(self._base(params=[PARAM, 'Site_No'], selection={'kind': 'value_range', 'lo': 0.0, 'hi': 5.0}))
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.data['code'], 'invalid_selection')
 
@@ -526,8 +524,7 @@ class HistogramViewSelectionTests(SimpleTestCase):
         # 不得 params[0] IndexError 500（终审复现的回归）
         md = {'format': 'CTA8290D', 'units': {PARAM: 'V'}, 'mins': {}, 'maxs': {}}
         r = self._post(self._base(ignore_no_limit=True,
-                                  selection={'kind': 'value_range', 'lo': 0.0, 'hi': 5.0}),
-                       metadata=md)
+                                  selection={'kind': 'value_range', 'lo': 0.0, 'hi': 5.0}), metadata=md)
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.data['code'], 'invalid_selection')
 
@@ -550,8 +547,7 @@ class HistogramViewSelectionTests(SimpleTestCase):
         md['maxs']['SW_Bin'] = ''
         # Bin1 只剩 {1,2,3}；选区 lo=9 在 Bin1 行里无匹配 → empty_selection
         r = self._post(self._base(data_only_bin1=True,
-                                  selection={'kind': 'value_range', 'lo': 9.0, 'hi': None}),
-                       df=df, metadata=md)
+                                  selection={'kind': 'value_range', 'lo': 9.0, 'hi': None}), df=df, metadata=md)
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.data['code'], 'empty_selection')
 
@@ -559,6 +555,9 @@ class HistogramViewSelectionTests(SimpleTestCase):
         r = self._post(self._base())
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(r.data['results'][PARAM]['total_count'], 6)
+        self.assertNotIn('selection_serials', r.data)
+        self.assertNotIn('selection_serial_col', r.data)
+        self.assertNotIn('selection_chips', r.data)
 
     def test_value_range_returns_selection_serials(self):
         # lo=9 命中 P1∈{10,11,12} 三行 → 固化 serials=[4,5,6] 供跨参数重查
@@ -567,23 +566,34 @@ class HistogramViewSelectionTests(SimpleTestCase):
         self.assertEqual(r.data['selection_serials'], [4, 5, 6])
         self.assertEqual(r.data['selection_serial_col'], 'Serial_No')
 
+    def test_value_range_returns_point_chips_for_duplicate_serial(self):
+        # serial 4 在 site 2 是 10.0、site 1 是 1.5：只回选中的那一点，不整 serial 全亮
+        r = self._post(self._base(selection={'kind': 'value_range', 'lo': 9.0, 'hi': 10.0}),
+                       df=_dup_frame())
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data['selection_chips'], [{'site': '2', 'serial': 4}])
+        self.assertEqual(r.data['selection_serials'], [4])
+
+    def test_value_range_chips_without_site_column(self):
+        # 无 Site 列：chip 只带 serial，且 selection_site_col 字段缺席
+        r = self._post(self._base(selection={'kind': 'value_range', 'lo': 9.0, 'hi': 10.0}),
+                       df=_dup_frame().drop(columns=['Site_No']))
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data['selection_chips'], [{'serial': 4}])
+        self.assertNotIn('selection_site_col', r.data)
+
     def test_serials_kind_omits_selection_serial_fields(self):
         r = self._post(self._base(selection={'kind': 'serials', 'serials': [1, 2]}))
         self.assertEqual(r.status_code, 200, r.content)
         self.assertNotIn('selection_serials', r.data)
         self.assertNotIn('selection_serial_col', r.data)
 
-    def test_no_selection_omits_selection_serial_fields(self):
-        r = self._post(self._base())
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertNotIn('selection_serials', r.data)
-        self.assertNotIn('selection_serial_col', r.data)
-
     def test_value_range_without_serial_column_omits_fields(self):
-        # 无序列列 → 解析 None → 两字段缺席，统计照常（旧口径）
+        # 无序列列 → 解析 None → 字段缺席，统计照常（旧口径）
         r = self._post(self._base(selection={'kind': 'value_range', 'lo': 9.0, 'hi': None}),
                        df=pd.DataFrame({'P1': [1.0, 10.0]}), metadata=_md())
         self.assertEqual(r.status_code, 200, r.content)
         self.assertNotIn('selection_serials', r.data)
         self.assertNotIn('selection_serial_col', r.data)
+        self.assertNotIn('selection_chips', r.data)
         self.assertEqual(r.data['results'][PARAM]['total_count'], 1)

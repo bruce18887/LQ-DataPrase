@@ -43,6 +43,7 @@ from apps.analysis.services.data_services.subset_selection import (
     parse_selection,
     filter_df_by_selection,
     resolve_selection_serials,
+    resolve_selection_chips,
 )
 
 from .file_correlation_views import FileCorrelationActions
@@ -236,6 +237,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
         if sel_err is not None:
             return sel_err
         selection_serials = selection_serial_col = None
+        selection_chips = selection_site_col = None
         if selection is not None:
             if len(params) != 1:
                 return error_response('invalid_selection', '选区只支持单参数请求')
@@ -250,6 +252,11 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
                 resolved = resolve_selection_serials(df)
                 if resolved is not None:
                     selection_serials, selection_serial_col = resolved
+                # 芯片级身份（需求 4）：(site, serial) 点级圈定，前端优先消费
+                # chips，从根上阻止同 serial 跨 Site 全亮；serials 仅作回退。
+                resolved_chips = resolve_selection_chips(df)
+                if resolved_chips is not None:
+                    selection_chips, selection_serial_col, selection_site_col = resolved_chips
         # 「仅此项 Fail」资格按排除后的完整帧判定一次（spec §5.4 第 3 步）：
         # 失败上下文不能随 selection/data_only_bin1 收窄，否则更早失败/多失败
         # 芯片的排除关系会失真。缓存命中走 parse-cache 同族的 fail 缓存。
@@ -310,6 +317,12 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
         if selection_serials is not None:
             payload['selection_serials'] = selection_serials
             payload['selection_serial_col'] = selection_serial_col
+        if selection_chips is not None:
+            payload['selection_chips'] = selection_chips
+            payload['selection_serial_col'] = selection_serial_col
+            # 无 Site 列时该字段缺席（而非 null）：前端据此决定是否带 site_col 重查
+            if selection_site_col is not None:
+                payload['selection_site_col'] = selection_site_col
         return Response(clean_data(payload))
 
     @action(detail=False, methods=['get', 'post'])
