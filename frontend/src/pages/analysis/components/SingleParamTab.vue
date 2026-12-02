@@ -70,9 +70,8 @@
     </template>
 
     <template #right-panel>
-      <!-- 排除后无剩余数据是中性状态、不是错误：不能复用 ErrorBanner（报红 + 「重试」
-           越点越红）。两条来源合成一个空态：① `exclusionsExhausted`——参数列表快路径
-           先被全排除（selectedParam 清空、直方图那发根本不发）；② `empty_exclusions`。 -->
+      <!-- 排除后无剩余数据是中性状态、不是错误：不能复用 ErrorBanner（报红 +「重试」越点越红）。
+           两条来源合成一个空态：① `exclusionsExhausted`（参数列表快路径先被全排除）；② `empty_exclusions`。 -->
       <div
         v-if="exclusionsEmptyState"
         class="exclusion-empty-state"
@@ -255,10 +254,9 @@
           <button
             type="button"
             class="site3d-view-reset"
-            title="回到默认视角"
-            aria-label="回到默认视角"
+            title="回到默认视角" aria-label="回到默认视角"
             @click="site3dResetEpoch++"
-          >↺</button>
+          ><el-icon aria-hidden="true"><RefreshLeft /></el-icon></button>
         </template>
       </ChartDock>
       <el-empty
@@ -273,7 +271,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
-import { Histogram, Share } from '@element-plus/icons-vue'
+import { Histogram, RefreshLeft, Share } from '@element-plus/icons-vue'
 import { useSingleTabStore } from '../../../stores/analysisTabs'
 import type { DataFile } from '../../../types'
 import { getMaxBarWidthPercent } from '../../../utils/chart-bar'
