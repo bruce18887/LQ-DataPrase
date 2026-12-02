@@ -29,7 +29,7 @@ export const analysisSingle: Feat[] = [
   { id: 'analysis.single.serial-style-memory', t: '序列点径自动档', d: '点径和透明度按总点数自动分档，手动调整在数据重载后恢复自动；按 Site 拆分和纵向抖动是会话级偏好。', how: '小文件可手动增大点径；重新加载后以「自动」标记为准。' },
   { id: 'analysis.single.boxplot-settings', t: '箱线图分组与离群点', d: '面板头可选按 Site、按 Bin 或不分组，默认按 Site；「离群点」默认关闭，须端是围栏内最小 / 最大值。', how: '切分组方式重算箱体；需要看离群值时勾选「离群点」。' },
   { id: 'analysis.single.histogram', t: '直方图', d: '按数值 bin 展示占比，有 Site 时叠加 Site 与 All Site；tooltip 给真实百分比和 bin 计数，小非零柱保留最小可见高度。', how: '先读统计条，再用柱体、规格限和 σ 线判断中心与分散。' },
-  { id: 'analysis.single.serial', t: '序列分布', d: '按序列号展示每颗芯片测量值，Fail / 超界点随 Site 系列着色；无测量值不绘点，但计入副标题 Pass / Fail。', how: '用于看逐颗趋势、量化跳变和失效位置；可框选芯片高亮。' },
+  { id: 'analysis.single.serial', t: '序列分布', d: '按序列号展示每颗芯片测量值，Fail / 超界点随 Site 系列着色；无测量值不绘点，但其颗数仍计入失败统计；标题显示单位与 Limit（与直方图一致）。', how: '用于看逐颗趋势、量化跳变和失效位置；可框选芯片高亮。' },
   { id: 'analysis.single.qq', t: 'QQ 图', d: '理论分位数对观测分位数散点加最小二乘正态拟合线；可在图内滚轮缩放观测值轴。', how: '点偏离拟合线的区域，结合 QQ 统计判断正态性。' },
   { id: 'analysis.single.boxplot', t: '箱线图', d: '展示 Q1、中位数、Q3、须端和可选离群点；全 null 组会被剔除，不占用类别位置。', how: '比较 Site / Bin 的离散程度和中位漂移。' },
   { id: 'analysis.single.dock', t: '五图坞拼格', d: '直方图 / 序列分布 / QQ 图 / 箱线图 / 3D 柱状图勾选共存，拖手柄排序改宽高。', how: '看趋势加序列分布、看正态性加 QQ、看分组差异加箱线图。' },
