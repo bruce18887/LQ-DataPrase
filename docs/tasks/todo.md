@@ -3265,3 +3265,30 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - **全量 e2e 池**（`node scripts/e2e_pool.mjs --slots=4`，权重取自父检出 `tasks/e2e-nightly`）：`657 例 / 12.6min / 效率 2.38 / skipped 21`，**复跑判级：真红 0 · 负载抖动 4 · 悬而未决 0**。抖动 4 例经独占复跑转绿（含既有的 `exports/grouped-export`、`settings/settings` 两处老抖动文件）。
 - **未解释项 1 条**：`analysis/jump-to-view-data.spec.ts::序列图矩形选区 → 查看数据（序列号已知，不发请求）` 是白名单外的 skip，需登记进 `frontend/e2e/helpers/expected-skips.json`。已核**非本批引入**（本分支从未改动该 spec 及其页面控件）。
 - 说明：首轮全量池曾报 `unexpected 5`，那一轮与后端全套并跑、且同时段有 spec 改写，产物已被后续单 spec 轮覆盖而无法归因；按「重跑才是结论」在安静树上重跑，以上为重跑结果。
+
+# 任务：B1 快修批（需求 8/3/9/2，2026-12-02）
+
+9 项需求分析后用户批准的第一批；计划 `docs/superpowers/plans/2026-12-02-b1-quickfix.md`，SDD 子代理驱动（每任务实现 + 任务评审 + 修复轮 + 整枝终审）。
+
+## 完成
+
+- 需求 8：parser `program_name` 跨平台只留 basename（Windows/POSIX）+ datafiles `0012_normalize_program_name` 存量归一迁移。
+- 需求 3：ParamSelector 首末项不再静默回绕，改为 info 提示「已经是最后一个/第一个测试项了哦」。
+- 需求 9：SITE 统计 fail 行改深红底白字（light `#b91c1c` / night `#991b1b`），hover 不掉色，切范围不残留；选择器加 `.dp-table-dense` 锁定特异性，S3 断言补正向锚点。
+- 需求 2：序列分布标题与直方图同构（参数名 + 单位 + Limit 徽标），去掉副标题 Pass/Fail；介绍书 `analysis.single.serial` 文案同步。
+- 代码：11 个本地提交 + 合并新 master（`314c1cc4`，未 push）；已 FF 合入本地 master。
+
+## 验证（合并树）
+
+- 后端全量：`Ran 3606 tests in 1046s / OK (skipped=17)`，`grep -cE "^(FAIL|ERROR):"` = 0。
+- 前端：全量 vitest `136 files / 2311 passed`；`lineLimit` 15 passed；`lint:e2e` 0；`npm run build` 通过；`intro:build` + `check.mjs` PASS。
+- B1 相关 e2e（合并树）：P1 `17 passed`（param-boundary-toast / site-fail-highlight / serial-fail-count / axis-label-precision / serial-overlap）；P2 `night-visibility 9 passed`。
+- 全量 e2e 池（分支，3 slot，内存降档）：`664 例 / 14.0min / unexpected 5 / flaky 2 / skipped 20`；复跑判级 **真红 1 · 负载抖动 4**（chart-filter-switches / histogram-degraded / exports / settings）。
+- 真红 1 = `data/view-data.spec.ts:1474`（band.y 期望 413、实收 412），**存量几何 flake**：master `e3f7a8a8` 基线同命令同样 412 vs 413，与本批文件无交集；未在本批修。
+
+## 遗留 / 后续
+
+- B1 deferred minors 与全部 Ruling 见 `tasks/b1-sdd/progress.md`（toast `.last()` 对后到 error message、直方图标题 e2e 兜底、第二张 Site 表计算色、迁移 `changed` 内存上限、`utils.py` 第二套 basename 等）。
+- 全量池白名单外 skip 1 条：`dashboard/dashboard.spec.ts::@p1 测试项总览点击列头排序`，非本批引入，需登记 `frontend/e2e/helpers/expected-skips.json`。
+- 合并树未再跑第二次全量池（ruling 见台账）：分支池已覆盖 B1 改动，master 合并无重叠文件且其提交在 master 侧已过门禁，B1 相关 P1/night 在合并树复跑绿。
+- 下一批：B2（需求 4 直方图芯片级框选 + 需求 5 范围类型线），随后 B3 搜索、B4 文件信息编辑、B5 wafermap。
