@@ -8,7 +8,8 @@
    响应补 median 字段（前端 Median 卡此前永远显示 '-'）。
 5. 'CL' 哨兵三端点统一为「用户自定义限」：site_stats / serial_distribution
    携带 custom_low/high 时按自定义限判定，不再回退数据极值（旧口径下
-   CL 模式 Site 表 Fail 恒 0、Yield 恒 100%）。
+   CL 模式 Site 表 Fail 恒 0、Yield 恒 100%）。B2 起序列分布的「规格限」
+   恒为 RDL，自定义限改由「范围限」组承载；CL 无 custom 时不再画范围线。
 """
 import types
 
@@ -301,26 +302,38 @@ class ClCustomLimitsUnificationTests(SimpleTestCase):
             'SW_Bin': [1, 1, 1, 1],
             'Param0': [1.0, 2.0, 3.0, 4.0],
         })
+        # B2 契约：规格限恒为 RDL（0/5，切档不挪），自定义限 1.5/3.5 由
+        # 紫色「范围限」组承载。
         result = compute_serial_distribution_data(
-            df, _meta(), 'Param0', 'CL', ['limit'],
+            df, _meta(mins={'Param0': '0'}, maxs={'Param0': '5'}),
+            'Param0', 'CL', ['limit'],
             custom_low=1.5, custom_high=3.5)
-        # markLine 的规格限 = 自定义限（而非数据极值 1.0/4.0）
-        lsl = result['marks'][0]['markLine']['data'][0]['yAxis']
-        usl = result['marks'][0]['markLine']['data'][1]['yAxis']
-        self.assertEqual(lsl, 1.5)
-        self.assertEqual(usl, 3.5)
+        marks = {m['name']: m['markLine']['data'] for m in result['marks']}
+        self.assertEqual([d['yAxis'] for d in marks['规格限']], [0, 5])
+        self.assertEqual([d['label']['formatter'] for d in marks['规格限']],
+                         ['LSL', 'USL'])
+        self.assertEqual([d['yAxis'] for d in marks['范围限']], [1.5, 3.5])
+        self.assertEqual([d['label']['formatter'] for d in marks['范围限']],
+                         ['CL下限', 'CL上限'])
+        self.assertEqual(result['lower_limit'], 0)
+        self.assertEqual(result['upper_limit'], 5)
+        self.assertEqual(result['range_lower'], 1.5)
+        self.assertEqual(result['range_upper'], 3.5)
 
-    def test_serial_distribution_without_custom_falls_back_to_data_range(self):
+    def test_serial_distribution_without_custom_has_no_phantom_range_line(self):
         df = pd.DataFrame({
             'Serial_No': [1, 2, 3, 4],
             'SW_Bin': [1, 1, 1, 1],
             'Param0': [1.0, 2.0, 3.0, 4.0],
         })
+        # _meta() 无 Min/Max → RDL None：规格限组不画（无真限值），
+        # CL 无 custom 也不得用数据极值（1.0/4.0）画幻影范围线。
         result = compute_serial_distribution_data(df, _meta(), 'Param0', 'CL', ['limit'])
-        lsl = result['marks'][0]['markLine']['data'][0]['yAxis']
-        usl = result['marks'][0]['markLine']['data'][1]['yAxis']
-        self.assertEqual(lsl, 1.0)
-        self.assertEqual(usl, 4.0)
+        self.assertEqual(result['marks'], [])
+        self.assertIsNone(result['lower_limit'])
+        self.assertIsNone(result['upper_limit'])
+        self.assertIsNone(result['range_lower'])
+        self.assertIsNone(result['range_upper'])
 
 
 class DtypeWhitelistTests(SimpleTestCase):
