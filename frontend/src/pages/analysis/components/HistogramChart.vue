@@ -30,6 +30,7 @@ import { useChart } from '../../../composables/useChart'
 import { useEChartsTheme } from '../../../utils/echarts-theme'
 import { clampBarValue, formatPercent, formatAxisValue, getBarGroupPad, getMaxBarWidthPercent, getSiteColors8, buildChartToolbox } from '../../../utils/chart-bar'
 import { activeBinIndices } from '../composables/histogramBins'
+import { buildLimitTitleOption } from '../composables/chartTitle'
 import { histogramDegradedHint } from '../histogramDegraded'
 import { useChartBrushSelect, type ChartSelection } from '../composables/useChartBrushSelect'
 import OutlierHintBar from './OutlierHintBar.vue'
@@ -282,16 +283,19 @@ function buildOption() {
   if (hasKde) yAxes.push({ type: 'value', name: 'KDE密度', show: false, position: 'left', min: 0, splitLine: { show: false } })
   if (hasNormal) yAxes.push({ type: 'value', name: '概率密度', show: false, position: 'right', min: 0, splitLine: { show: false } })
 
-  const unitStr = r.unit || ''
-  const limitStr = (r.lower_limit != null && r.upper_limit != null) ? `Limit [${r.lower_limit.toFixed(4)}, ${r.upper_limit.toFixed(4)}]` : ''
-  const titleText = `{name|${props.selectedParam}}  {unit|${unitStr ? `(${unitStr})` : ''}}  {limit|${limitStr || ''}}`
-
   return {
-    title: { text: titleText, left: 'center', top: 6, textStyle: { rich: {
-      name: { fontSize: chartFontSize.base, fontWeight: 'bold', color: tc },
-      unit: { fontSize: chartFontSize.dense, color: tc, fontWeight: 500 },
-      limit: { fontSize: chartFontSize.dense, color: isDark.value ? '#FFB74D' : '#E65100', fontWeight: 600, backgroundColor: isDark.value ? 'rgba(255, 183, 77, 0.15)' : '#FFF3E0', padding: [2, 6], borderRadius: 3 },
-    } } },
+    // 标题三段（参数名 / 单位 / Limit 徽标）与序列分布共用 chartTitle.ts
+    title: buildLimitTitleOption({
+      title: props.selectedParam,
+      unit: r.unit,
+      lower: r.lower_limit,
+      upper: r.upper_limit,
+      top: 6,
+      isDark: isDark.value,
+      textColor: tc,
+      fontSizeBase: chartFontSize.base,
+      fontSizeDense: chartFontSize.dense,
+    }),
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'shadow' },

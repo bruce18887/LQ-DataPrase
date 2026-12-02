@@ -29,6 +29,7 @@ import { useChart } from '../../../composables/useChart'
 import { useEChartsTheme, getChartRenderer } from '../../../utils/echarts-theme'
 import { formatAxisValue, getSiteColors8, buildChartToolbox } from '../../../utils/chart-bar'
 import { resolveSerialYBounds, jitterForPoint } from '../composables/serial-axis-range'
+import { buildLimitTitleOption } from '../composables/chartTitle'
 import { useChartBrushSelect } from '../composables/useChartBrushSelect'
 import { useSerialHighlight } from '../composables/useSerialHighlight'
 import { useSubsetPanels } from '../composables/useSubsetPanels'
@@ -230,8 +231,8 @@ function buildOption() {
     dataZoom = [{ type: 'inside', xAxisIndex: [0], moveOnMouseMove: !props.enableSelection }]
   }
 
-  /** markLine 贴边钳制：超出该 lane 可见范围的参考线钉到轴边并加 ↑/↓（副标题
-      已显示数值 LSL/USL，箭头只提示「贴边且真实值更外」）。不改 d.marks 本体。
+  /** markLine 贴边钳制：超出该 lane 可见范围的参考线钉到轴边并加 ↑/↓（标题的
+      Limit 徽标已显示数值 LSL/USL，箭头只提示「贴边且真实值更外」）。不改 d.marks 本体。
       RDL/CL 档的规格限已被轴范围盖住、走不到这里；仍会命中的是 σ 档的限值与
       其余档位下的 3σ/4σ/6σ 线（其绝对值可达数据带宽的数十倍）。 */
   function clampMarkLine(ml: any, lo: number, hi: number) {
@@ -333,22 +334,19 @@ function buildOption() {
     })
   }
 
-  let subtext = unit ? `Unit: ${unit}` : ''
-  if (d.lower_limit != null && d.upper_limit != null) {
-    subtext += ` [${d.lower_limit.toFixed(4)}, ${d.upper_limit.toFixed(4)}]`
-  }
-  // 颗数口径与文件 bin 汇总一致（die 级、按最终 bin 判定，含无测量值/超界 fail）
-  if (d.fail_count != null) {
-    subtext += `  |  Pass: ${d.pass_count ?? '-'} · Fail: ${d.fail_count}`
-  }
-
   return {
     // large 模式下上万 symbol 的入场/更新动画是纯开销，直接关闭
     animation: !isLarge.value,
     // 标题块两种模式都贴顶（top 4）：合并模式此前不写 top，吃 ECharts 默认 15，
-    // 那 15px 是白给的；拆分模式本来就写 4。itemGap 仅拆分态收紧到 6（lane 区从
-    // top 10% 起，首 lane 顶与标题块的富余量本来就不多）
-    title: { text: `${param} Serial分布`, subtext, top: 4, left: 'center', textStyle: { fontSize: chartFontSize.base, fontWeight: 'bold', color: tc }, subtextStyle: { fontSize: chartFontSize.dense }, ...(split ? { itemGap: 6 } : {}) },
+    // 那 15px 是白给的。三段（参数名/单位/Limit 徽标）与直方图同源在 chartTitle.ts；
+    // itemGap 仅拆分态收紧到 6（lane 区从 top 10% 起，首 lane 顶与标题块富余量本就不多）
+    title: {
+      ...buildLimitTitleOption({
+        title: `${param} Serial分布`, unit, lower: d.lower_limit, upper: d.upper_limit, top: 4,
+        isDark: isDark.value, textColor: tc, fontSizeBase: chartFontSize.base, fontSizeDense: chartFontSize.dense,
+      }),
+      ...(split ? { itemGap: 6 } : {}),
+    },
     tooltip: {
       trigger: 'item',
       backgroundColor: colors.value.tooltipBg,

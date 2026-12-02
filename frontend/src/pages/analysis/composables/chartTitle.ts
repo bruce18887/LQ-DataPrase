@@ -1,0 +1,54 @@
+/**
+ * 图表标题的 rich 分段（ECharts title）。
+ *
+ * 直方图先有的输出形状，序列分布（原先走 `text + subtext`，副标题还塞了
+ * `Pass: n · Fail: m`）接过来后两图同构——参数名、单位、规格限徽标共用这一份，
+ * 改文本模板或徽标配色只改这里。ECharts 不认 CSS 变量（R7②），颜色只能由调用方
+ * 从 `useEChartsTheme()` 取好再传（`isDark` 决定徽标的双主题取值）。
+ */
+export interface LimitTitleArgs {
+  title: string
+  unit?: string
+  lower?: number | null
+  upper?: number | null
+  top?: number
+  isDark: boolean
+  textColor: string
+  fontSizeBase: number
+  fontSizeDense: number
+}
+
+/**
+ * `{name|<title>}  {unit|(<unit>)}  {limit|Limit [lsl, usl]}`
+ *
+ * - 限值按 4 位小数（与直方图及 tooltip/统计卡同精度）；
+ * - 判据是 `!= null` 而非真值：0 是合法下限（`!lower` 会把它判成缺失）；
+ * - 只有一侧限值缺失时整块 limit 不画——半截 `Limit [0.0000, ]` 比不画更误导；
+ * - unit 为空时保留空占位段，让三段位置稳定（缺段会令 rich 段串行）。
+ * - limit 配色沿用直方图既定值：night `#FFB74D` / 15% 半透明底，light `#E65100` / `#FFF3E0`。
+ */
+export function buildLimitTitleOption(args: LimitTitleArgs) {
+  const unitStr = args.unit ? `(${args.unit})` : ''
+  const limitStr = args.lower != null && args.upper != null
+    ? `Limit [${args.lower.toFixed(4)}, ${args.upper.toFixed(4)}]`
+    : ''
+  return {
+    text: `{name|${args.title}}  {unit|${unitStr}}  {limit|${limitStr}}`,
+    left: 'center' as const,
+    top: args.top ?? 6,
+    textStyle: {
+      rich: {
+        name: { fontSize: args.fontSizeBase, fontWeight: 'bold', color: args.textColor },
+        unit: { fontSize: args.fontSizeDense, color: args.textColor, fontWeight: 500 },
+        limit: {
+          fontSize: args.fontSizeDense,
+          color: args.isDark ? '#FFB74D' : '#E65100',
+          fontWeight: 600,
+          backgroundColor: args.isDark ? 'rgba(255, 183, 77, 0.15)' : '#FFF3E0',
+          padding: [2, 6],
+          borderRadius: 3,
+        },
+      },
+    },
+  }
+}

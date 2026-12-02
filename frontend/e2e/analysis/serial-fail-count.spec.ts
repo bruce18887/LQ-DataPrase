@@ -17,8 +17,9 @@ import { selectAnalysisFile, selectParam, enableChartAndWait } from '../helpers/
  *  - fail 按 die 最终 bin 判定（fail_count 与 bin 汇总颗数一致），点色与
  *    站点图例一致（不标红）；
  *  - 超界值锚定到可见轴边缘（anchor=2/3），无测量值点不绘制（anchor=1，
- *    避免在 X 轴底部被误读为 0 值数据点；颗数仍计入副标题）；
- *  - 副标题显示 Pass/Fail 颗数。
+ *    避免在 X 轴底部被误读为 0 值数据点；颗数仍计入 fail_count）；
+ *  - 标题与直方图同构：参数名 + 单位 + `Limit [lsl, usl]` 徽标，不再显示
+ *    Pass/Fail 颗数（颗数口径由响应契约与 tooltip 承担）。
  */
 
 const SINGLE = '.single-param-tab'
@@ -98,16 +99,20 @@ test.describe('序列分布：fail 数量与 bin 汇总颗数一致', { tag: ['@
     // 无测量值 fail die → 计入 fail_count、anchor=1（响应层保留，UI 不绘制）
     expect(bySerial.get(6)).toEqual([6, null, 1, 1])
 
-    // UI：序列图渲染 + 副标题显示颗数（与 bin 汇总一致）
+    // UI：序列图渲染 + 标题带 limit 徽标（该夹具 Min/Max = 0/2，与直方图同构）
     const wrapper = page.locator(`${SINGLE} .serial-chart-wrapper`)
     await expect(wrapper).toBeVisible({ timeout: 15_000 })
     await expectChartRendered(page.locator(`${SINGLE} .chart-wrapper`), 0)
+    // ECharts rich 分段可能落在一个 <text> 的多个 <tspan> 里，按 textContent 定位；
+    // `svg text` 只匹配 <text> 本体，tspan 的文本已被父级 textContent 覆盖。
     await expect(
-      wrapper.locator('svg text').filter({ hasText: /Fail: 4/ }).first(),
+      wrapper.locator('svg text').filter({ hasText: /Limit \[0\.0000, 2\.0000\]/ }).first(),
     ).toBeVisible({ timeout: 15_000 })
+    // 副标题的 Pass/Fail 计数已下线：颗数不再进标题，标题只表达参数/单位/规格限。
+    // 这条**不放宽**——只要还有一个 SVG 文本含 `Pass:`/`Fail:` 就算回归。
     await expect(
-      wrapper.locator('svg text').filter({ hasText: /Pass: 2/ }).first(),
-    ).toBeVisible({ timeout: 15_000 })
+      wrapper.locator('svg text').filter({ hasText: /Pass:|Fail:/ }),
+    ).toHaveCount(0)
 
     // 无测量值点不绘制：ECharts 实例中散点数量 = 5（6 颗 die − 1 无值），
     // 不残留锚定在 X 轴底部的幽灵点。fail/超界点随 Site 系列着色
