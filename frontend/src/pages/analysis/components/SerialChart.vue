@@ -47,7 +47,8 @@ const props = withDefaults(defineProps<{
   symbolSize?: number
   /** 生效透明度 0-1 */
   opacity?: number
-  /** 取值区间档位：决定规格限窗是否参与 Y 轴范围（见 serial-axis-range.ts） */
+  /** 取值区间档位：轴并集恒定包含 RDL 与当前档位两对限值，本字段只作诊断标注透传
+   *  （watch 它仍必要：切档时先重绘，等新响应落地再按新数据收口） */
   rangeType?: string
   /** 纵向抖动：把同一量化电平上的点上下微移以显出层内密度（默认关） */
   jitter?: boolean
@@ -106,11 +107,13 @@ function buildOption() {
     if (typeof s === 'string') serialLabelIndex.set(s, i)
   })
 
-  // —— Y 轴范围：数据自适应 ∪ 规格限窗 ——
-  // 规则与不变量（正常点永不被裁 / RDL·CL 两限同时可见且外侧留余量）抽在
+  // —— Y 轴范围：数据自适应 ∪ RDL 原限 ∪ 当前档位范围限 ——
+  // 规则与不变量（正常点永不被裁 / 两对限值同时可见且各自外侧留余量）抽在
   // serial-axis-range.ts，由 T2 跑全组合；此处只按 lane 各调一次：合并 = 全体点集，
-  // 拆分 = 各 lane 自身点集，而限值窗对所有 lane 相同（拆分后跨 Site 的纵向刻度
+  // 拆分 = 各 lane 自身点集，而两对限值对所有 lane 相同（拆分后跨 Site 的纵向刻度
   // 因此第一次可比 —— 旧实现每 lane 各自贴合自身数据，刻度互不可比）。
+  // 轴并集只影响「看得见哪里」：RDL 档的 range_lower/upper 数值上等于 RDL，但后端
+  // 不画「范围限」组 —— 有没有范围线由 marks 决定，不看这两个字段。
   const outlierInfo = d.outlier_info
   const siteSeriesRaw: { name: string; data: number[][]; site?: number | string }[] =
     d.series_data || []
@@ -124,8 +127,10 @@ function buildOption() {
   ).map((points) => resolveSerialYBounds({
     points,
     fallback: [d.y_min, d.y_max],
-    lowerLimit: d.lower_limit,
-    upperLimit: d.upper_limit,
+    originalLower: d.lower_limit,
+    originalUpper: d.upper_limit,
+    rangeLower: d.range_lower,
+    rangeUpper: d.range_upper,
     rangeType: props.rangeType,
     outlierInfo,
     outlierHandling: props.outlierHandling || 'off',
@@ -134,7 +139,8 @@ function buildOption() {
   /**
    * 点格式 [serial, value|null, is_fail, anchor]（无 bin 列的文件为 [serial, value]）。
    * anchor: 0=正常 1=无测量值 2=值>后端 y_max 3=值<后端 y_min。超界点锚定到**可见**
-   * 轴边缘——轴范围只由 anchor==0 的点与规格限窗决定，绝不因超界点的绝对值而扩展，
+   * 轴边缘——轴范围只由 anchor==0 的点与两对限值窗（RDL / 当前档位）决定，
+   * 绝不因超界点的绝对值而扩展，
    * 不锚定的话巨大的 fail 值（如 Kelvin 10000）会被整段裁切，图上根本看不到 fail 点。
    * 无测量值（anchor=1）不绘制：画在
    * X 轴底部会被误读成 0 值数据点（其颗数仍计入响应 fail_count，但图上不再显示颗数）。
@@ -234,8 +240,8 @@ function buildOption() {
 
   /** markLine 贴边钳制：超出该 lane 可见范围的参考线钉到轴边并加 ↑/↓（标题的
       Limit 徽标已显示数值 LSL/USL，箭头只提示「贴边且真实值更外」）。不改 d.marks 本体。
-      RDL/CL 档的规格限已被轴范围盖住、走不到这里；仍会命中的是 σ 档的限值与
-      其余档位下的 3σ/4σ/6σ 线（其绝对值可达数据带宽的数十倍）。 */
+      两对限值（规格限 @RDL 与范围限 @当前档位）已被轴并集盖住、走不到这里；
+      仍会命中的是 σ 线（3σ/4σ/6σ，其绝对值可达数据带宽的数十倍）以及未入框的其余 mark。 */
   function clampMarkLine(ml: any, lo: number, hi: number) {
     if (!ml?.data) return ml
     return {

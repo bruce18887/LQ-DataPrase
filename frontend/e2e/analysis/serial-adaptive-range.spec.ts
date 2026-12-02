@@ -4,13 +4,18 @@ import { selectAnalysisFile, selectParamWithSpecLimits, openSerialDistribution }
 import { RECOMMENDED } from '../fixtures/test-data'
 
 /**
- * 序列分布 Y 轴范围（2026-10-17 口径）：RDL/CL 档必须**同时**框住 LSL 与 USL，且两限
- * 外侧各留限宽 10% 的余量；其余档位（DR/S3/S4/S6）仍按 anchor==0 数据自适应，
- * 超出视野的参考线贴边钳制并加 ↑/↓。
+ * 序列分布 Y 轴范围的浏览器接线证明。口径（2026-12-02 B2 需求 5 起）：**两对限值都入框**
+ * —— RDL 原限（lower_limit/upper_limit）与当前档位范围限（range_lower/range_upper）各自
+ * 外侧留限宽 10% 余量；数据自适应（anchor==0 值 ±8%）仍在并集里。σ 级参考线（3σ/4σ/6σ）
+ * 不属于这两对：超出视野时仍贴边钳制并加 ↑/↓（轴不为它们扩张）。
  *
- * 分层：公式全组合在 T2（test/unit/serialAxisRange.spec.ts，12 例 / 5ms）。本 spec
- * 只留浏览器不可替代的两条接线证明——① 真实响应下两限确实入框、外侧留得出余量且
- * markLine 保持真实值；② 限值远在数据之外时是「轴在扩张」，而 σ 级参考线仍贴边钳制。
+ * 旧版本第三档写「DR/S3/S4/S6 仍按 anchor==0 数据自适应」——那是 RDL/CL 门控时代的判据，
+ * B2 已被需求推翻（两线都要可见），故此处只保留新口径下仍成立的两条不变量：
+ * ① 限值远在数据之外时是「轴在扩张」而不是把线钳到轴边；② σ 级参考线超出视野仍贴边钳制。
+ *
+ * 分层：公式全组合在 T2（test/unit/serialAxisRange.spec.ts）。本 spec 只留浏览器不可
+ * 替代的两条接线证明——① 真实响应下两限确实入框、外侧留得出余量且 markLine 保持真实值；
+ * ② 限值远在数据之外时是「轴在扩张」，而 σ 级参考线仍贴边钳制。
  * 旧版在此逐字复刻组件公式（expectedRange），新口径下那等于把已废的判据钉住，故删。
  */
 
@@ -45,10 +50,17 @@ function specLimitItems(opt: any) {
   }
 }
 
-/** 把规格限推到数据范围之外（真实场景见用户截图的反面），不依赖 fixture 取值 */
+/**
+ * 把两对限值一起推到数据范围之外（真实场景见用户截图的反面），不依赖 fixture 取值。
+ * 必须两对都改：B2 契约里 `lower_limit/upper_limit`（RDL）与 `range_lower/range_upper`
+ * （当前档位）都会入轴并集；只改前者会留下旧 RDL 的范围对参与并集，让「轴在扩张」
+ * 这条判据可能靠另一对才成立 —— 那就不再是它自称在测的东西了。
+ */
 function overrideSpecLimits(json: any, lo: number, hi: number) {
   json.lower_limit = lo
   json.upper_limit = hi
+  json.range_lower = lo
+  json.range_upper = hi
   for (const m of json.marks || []) {
     if (m.name !== '规格限') continue
     for (const it of m.markLine?.data || []) {
