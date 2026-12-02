@@ -79,7 +79,9 @@
   --grad-warn: linear-gradient(135deg, var(--p-amber-800), var(--p-amber-600));
   --grad-error: linear-gradient(135deg, var(--p-red-700), var(--p-red-600));
   --grad-info: linear-gradient(135deg, var(--p-sky-700), var(--p-sky-500));
-  /* SITE 统计 fail 行：深红底 + 白字（SiteStatsTable 的唯一取色入口；两主题各一档） */
+  /* SITE 统计 fail 行：深红底 + 白字（SiteStatsTable 的唯一取色入口；两主题各一档）。
+     本对 token 是组件级 token（设计指南 §1.2「不新增组件级 token」的例外）：
+     仅该表消费，组件内又不得写字面 hex，故按专属命名收在此处。 */
   --fail-row-bg: var(--p-red-700);
   --fail-row-fg: #ffffff;
   /* 图表（ECharts JS 侧映射见指南 §6.2；序列色切换前须重跑 CVD 验证） */
@@ -126,7 +128,8 @@
   --grad-warn: linear-gradient(135deg, var(--p-amber-700), var(--p-amber-500) 55%, var(--p-amber-300));
   --grad-error: linear-gradient(135deg, var(--p-red-500), #f093fb);
   --grad-info: linear-gradient(135deg, var(--p-sky-600), var(--p-sky-400));
-  /* SITE 统计 fail 行：夜模式用更深一档，白字在 #991b1b 上对比度 ≈ 10.4:1 */
+  /* SITE 统计 fail 行：夜模式用更深一档；白字在 #991b1b 上对比度 8.31:1
+     （WCAG 2.x 相对亮度公式按 sRGB 值实算，非估算）。 */
   --fail-row-bg: var(--p-red-800);
   --fail-row-fg: #ffffff;
   /* 图表 */

@@ -158,14 +158,18 @@ function siteRowClass({ row }: { row: SiteStatRow }) {
 }
 
 /* 有 Fail 的行高亮：深红底 + 白字（两主题取 token），hover 同色。
-   - hover 必须写进同一组规则：night 全局 `.el-table__body tr:hover > td` 带 !important
-     （element-plus-theme.css:570），旧规则特异性相同又没有 !important，一悬停就被换成
-     全局 hover 底色 —— 用户报的「鼠标放上去就消失」。
+   - 选择器带上两张表都已有的 .dp-table-dense：night 全局
+     `:root[data-theme="night"] .el-table__body tr:hover > td.el-table__cell`
+     （element-plus-theme.css:570）是 (0,5,2) 且带 !important；本组件 hover 规则
+     靠 .dp-table-dense 提到 (0,6,2)，非 hover 版 (0,5,2) 也高于全局非 hover 项，
+     因此稳定压过全局，不依赖路由 chunk CSS 与入口 index.css 的注入先后。
+     旧规则与全局同特异性，hover 时靠后注入才侥幸赢下 —— 用户报的「鼠标放上去就消失」
+     就是这条顺序被打破时的形态。
    - transition: none 关掉 EP 默认的行过渡（.el-table--enable-row-transition 的 0.25s），
      切范围类型时不再残留旧行的渐变。
    第二张表（data-site-stats-only）共用本规则，不另写。 */
-:deep(.el-table tr.site-fail-row > td.el-table__cell),
-:deep(.el-table tr.site-fail-row:hover > td.el-table__cell) {
+:deep(.el-table.dp-table-dense tr.site-fail-row > td.el-table__cell),
+:deep(.el-table.dp-table-dense tr.site-fail-row:hover > td.el-table__cell) {
   background-color: var(--fail-row-bg) !important;
   color: var(--fail-row-fg) !important;
   font-weight: 700;

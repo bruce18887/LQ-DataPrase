@@ -165,7 +165,8 @@ test.describe('SITE 统计 fail 行深红高亮', { tag: ['@p1', '@analysis'] },
       `light 白字/深红底对比度应 ≥ 3（fg=${lightPaint.fg} bg=${lightPaint.bg}）`,
     ).toBeGreaterThanOrEqual(3)
 
-    // ---- light hover：颜色不变 ----
+    // ---- light hover：颜色不变（回归护栏；light 没有带 !important 的全局 hover 规则，
+    //      这条恒真，真正承重的是上面 night 的 hover 断言） ----
     await failRow.hover()
     await expect
       .poll(async () => (await cellPaint(td)).bg, {
@@ -202,6 +203,14 @@ test.describe('SITE 统计 fail 行深红高亮', { tag: ['@p1', '@analysis'] },
     const expectedFailSites = siteRows
       .filter((r) => (r.FailCountNum ?? 0) > 0)
       .map((r) => r.Site)
+
+    // 正向锚点（评审 Minor-2）：响应非空时，表格必须真的渲染出等量的数据行。
+    // 若 siteStats 为空，组件走 v-else 不渲染 <el-table>，domFailSites 与响应集合
+    // 会「两边都空」地假绿；先钉死「DOM 里是这一批新行」，再比 fail 集合。
+    await expect(table.locator('tbody tr.el-table__row')).toHaveCount(siteRows.length, {
+      timeout: 15_000,
+    })
+
     expect(
       expectedFailSites,
       `S3 下 3σ 区间覆盖值 10（${PARAM}），不应再有 fail Site`,
