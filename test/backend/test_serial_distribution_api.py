@@ -83,6 +83,27 @@ def _with_serial_csv():
     )
 
 
+def _serial_limits_csv(values, kelvin_min='0', kelvin_max='2'):
+    """含 Index_No / Serial_No 的最小文件，KELVIN_VIN 的 Min/Max 行可定制。
+
+    ``kelvin_max='n/a'`` 用来造「单边 RDL」；``values`` 直接决定 mean/std
+    （序列 x 轴的 S3 范围线由它们推出）。
+    """
+    rows = ''.join(
+        f'{i},{i},{i},1,TRUE,1,0,0,None,4.1,10,{v},\n'
+        for i, v in enumerate(values, start=1)
+    )
+    return (
+        META_HEADER
+        + '[Data]\n'
+        + 'Index_No,Dut_No,Serial_No,Site_No,Dut_Pass,SW_Bin,X_COORD,Y_COORD,QR_Code,Test_Time,Data_Num,KELVIN_VIN,\n'
+        + 'Unit,Unit,Unit,Unit,Unit,Unit,Unit,Unit,Unit,Unit,Unit,ohm,\n'
+        + f'Min,Min,Min,Min,Min,Min,Min,Min,Min,Min,Min,{kelvin_min},\n'
+        + f'Max,Max,Max,Max,Max,Max,Max,Max,Max,Max,Max,{kelvin_max},\n'
+        + rows
+    )
+
+
 def _no_coord_csv():
     """CTA8280F 最小文件：无 X_COORD/Y_COORD 坐标列（晶圆图缺陷形态）。"""
     return (
@@ -173,6 +194,186 @@ class SerialDistributionApiTests(TestCase):
         )
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(resp.data['code'], 'file_id_required')
+
+
+class SerialDistributionRangeLimitTests(TestCase):
+    """B2 需求 5：序列分布「规格限」恒为 RDL 原限，另叠加当前档位范围线。
+
+    契约（Task 4a）：
+    * ``lower_limit/upper_limit`` 恢复为 ``stats['rdl']``（切档不再改动 LSL/USL）；
+    * 新增 ``range_lower/range_upper/range_type``——当前档位的那一对限值；
+      CL 单边/无 custom 一律 None（数据极值不是用户限，不画幻影范围线）；
+    * ``marks`` 里「规格限」标签恒为 LSL/USL（@RDL），「范围限」（紫
+      ``#AB47BC``）承载当前档位、恒在最后；RDL 档不重复画；
+    * ``y_min/y_max`` 取两对限值的并集 + 10% padding（双值才加）。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.tmpdir = tempfile.mkdtemp(prefix='serial_range_test_')
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmpdir, ignore_errors=True)
+        super().tearDownClass()
+
+    def setUp(self):
+        self.user = User.objects.create_user('serial_range_tester', 'sr@localhost', PASSWORD)
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def _register_file(self, name, content):
+        path = _write_csv(self.tmpdir, name, content)
+        return DataFile.objects.create(
+            owner=self.user,
+            filename=name,
+            file_path=path,
+            file_size=os.path.getsize(path),
+            format_type='CTA8280F',
+            status='ready',
+        )
+
+    def _post_range(self, datafile, range_type='RDL', chart_config=None, **extra):
+        payload = {
+            'file_id': datafile.id,
+            'param': 'KELVIN_VIN',
+            'range_type': range_type,
+            'chart_config': chart_config or ['limit'],
+        }
+        payload.update(extra)
+        return self.client.post(
+            '/api/v1/analysis/serial_distribution/', payload, format='json')
+
+    def _marks_by_name(self, body):
+        return {m['name']: m for m in body['marks']}
+
+    def test_rdl_limits_and_axis_stay_original(self):
+        """RDL 档行为不变：LSL/USL = RDL，Y 轴 RDL ±10%，无范围线。"""
+        df_row = self._register_file(
+            'range_rdl.csv', _serial_limits_csv([0.5, 1.5]))
+        resp = self._post_range(df_row, 'RDL')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        body = resp.data
+        self.assertEqual(body['lower_limit'], 0.0)
+        self.assertEqual(body['upper_limit'], 2.0)
+        self.assertEqual(body['range_type'], 'RDL')
+        self.assertEqual(body['range_lower'], 0.0)
+        self.assertEqual(body['range_upper'], 2.0)
+        self.assertEqual([m['name'] for m in body['marks']], ['规格限'])
+        self.assertAlmostEqual(body['y_min'], -0.2)
+        self.assertAlmostEqual(body['y_max'], 2.2)
+
+    def test_s3_keeps_rdl_spec_lines_and_adds_range_line(self):
+        """S3：LSL/USL 仍 @RDL，(mean∓3σ) 以紫「范围限」叠加且恒在最后。"""
+        # values 0.5/1.5 → mean=1.0, std=0.5 → S3=(-0.5, 2.5)，比 RDL(0,2) 更宽
+        df_row = self._register_file(
+            'range_s3.csv', _serial_limits_csv([0.5, 1.5]))
+        resp = self._post_range(df_row, 'S3', ['limit', 's3'])
+        self.assertEqual(resp.status_code, 200, resp.content)
+        body = resp.data
+        self.assertEqual(body['lower_limit'], 0.0)
+        self.assertEqual(body['upper_limit'], 2.0)
+        self.assertAlmostEqual(body['range_lower'], -0.5)
+        self.assertAlmostEqual(body['range_upper'], 2.5)
+        self.assertEqual(body['range_type'], 'S3')
+
+        # 顺序钉：规格限 → σ 组（未改动）→ 范围组最后（后画在上）
+        self.assertEqual(
+            [m['name'] for m in body['marks']], ['规格限', '3σ范围', '范围限'])
+
+        marks = self._marks_by_name(body)
+        spec = marks['规格限']['markLine']['data']
+        self.assertEqual([d['yAxis'] for d in spec], [0.0, 2.0])
+        self.assertEqual(
+            [d['label']['formatter'] for d in spec], ['LSL', 'USL'])
+
+        rng = marks['范围限']['markLine']['data']
+        self.assertAlmostEqual(rng[0]['yAxis'], -0.5)
+        self.assertAlmostEqual(rng[1]['yAxis'], 2.5)
+        self.assertEqual(
+            [d['label']['formatter'] for d in rng], ['S3下限', 'S3上限'])
+        for item in rng:
+            self.assertEqual(item['lineStyle']['color'], '#AB47BC')
+            self.assertEqual(item['lineStyle']['type'], 'dashed')
+            self.assertEqual(item['lineStyle']['width'], 3)
+
+        # Y 轴并集：S3 比 RDL 宽 → (-0.5, 2.5) ± 10%
+        self.assertLessEqual(body['y_min'], 0.0)
+        self.assertGreaterEqual(body['y_max'], 2.0)
+        self.assertAlmostEqual(body['y_min'], -0.8)
+        self.assertAlmostEqual(body['y_max'], 2.8)
+
+    def test_cl_double_custom_draws_cl_range_line(self):
+        """CL 双 custom：范围线取用户自定义限，标签 `CL下限/上限`。"""
+        df_row = self._register_file(
+            'range_cl_double.csv', _serial_limits_csv([0.5, 1.5]))
+        resp = self._post_range(
+            df_row, 'CL', ['limit'], custom_low=0.4, custom_high=0.8)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        body = resp.data
+        self.assertEqual(body['lower_limit'], 0.0)
+        self.assertEqual(body['upper_limit'], 2.0)
+        self.assertEqual(body['range_lower'], 0.4)
+        self.assertEqual(body['range_upper'], 0.8)
+        rng = self._marks_by_name(body)['范围限']['markLine']['data']
+        self.assertEqual([d['yAxis'] for d in rng], [0.4, 0.8])
+        self.assertEqual(
+            [d['label']['formatter'] for d in rng], ['CL下限', 'CL上限'])
+
+    def test_cl_single_side_custom_has_no_range_line(self):
+        """CL 单边 custom：范围对为 None，不画半截范围线；LSL/USL 仍 @RDL。"""
+        df_row = self._register_file(
+            'range_cl_single.csv', _serial_limits_csv([0.5, 1.5]))
+        resp = self._post_range(
+            df_row, 'CL', ['limit'], custom_low=0.4)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        body = resp.data
+        self.assertIsNone(body['range_lower'])
+        self.assertIsNone(body['range_upper'])
+        self.assertEqual([m['name'] for m in body['marks']], ['规格限'])
+        spec = body['marks'][0]['markLine']['data']
+        self.assertEqual([d['yAxis'] for d in spec], [0.0, 2.0])
+        self.assertAlmostEqual(body['y_min'], -0.2)
+        self.assertAlmostEqual(body['y_max'], 2.2)
+
+    def test_cl_without_custom_has_no_phantom_range_line(self):
+        """CL 无 custom：不得用数据极值画幻影范围线（旧口径已下线）。"""
+        df_row = self._register_file(
+            'range_cl_none.csv', _serial_limits_csv([0.5, 1.5]))
+        resp = self._post_range(df_row, 'CL', ['limit'])
+        self.assertEqual(resp.status_code, 200, resp.content)
+        body = resp.data
+        self.assertIsNone(body['range_lower'])
+        self.assertIsNone(body['range_upper'])
+        self.assertNotIn('范围限', self._marks_by_name(body))
+
+    def test_zero_std_s3_range_line_still_single_group(self):
+        """std=0：S3 双值相等仍属双值 → 只画一条范围组，不崩不重复。"""
+        df_row = self._register_file(
+            'range_zero_std.csv', _serial_limits_csv([0.5, 0.5]))
+        resp = self._post_range(df_row, 'S3', ['limit'])
+        self.assertEqual(resp.status_code, 200, resp.content)
+        body = resp.data
+        self.assertEqual(body['std'], 0.0)
+        self.assertEqual(body['range_lower'], 0.5)
+        self.assertEqual(body['range_upper'], 0.5)
+        self.assertEqual(
+            [m['name'] for m in body['marks']], ['规格限', '范围限'])
+
+    def test_single_sided_rdl_does_not_crash(self):
+        """单边 RDL（上侧缺失）：不崩、不画规格限，Y 轴保留存在的一侧。"""
+        df_row = self._register_file(
+            'range_rdl_single.csv',
+            _serial_limits_csv([0.5, 1.5], kelvin_max='n/a'))
+        resp = self._post_range(df_row, 'RDL')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        body = resp.data
+        self.assertEqual(body['lower_limit'], 0.0)
+        self.assertIsNone(body['upper_limit'])
+        self.assertEqual([m['name'] for m in body['marks']], [])
+        self.assertEqual(body['y_min'], 0.0)
+        self.assertIsNone(body['y_max'])
 
 
 class WaferMapApiTests(TestCase):

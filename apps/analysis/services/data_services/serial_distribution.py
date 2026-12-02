@@ -146,6 +146,42 @@ def build_mark_lines(spec_lower, spec_upper, mean_val, std_val, chart_config):
     return marks
 
 
+def build_range_mark_lines(range_lower, range_upper, range_type):
+    """当前档位的范围线（紫 ``#AB47BC``），与 σ 组相互独立的空数据系列。
+
+    RDL 档不画（原限就是它自己，规格限组已经画了）；任一侧缺失也不画——
+    半截范围线比不画更误导。CL 双 custom 的线由本组承担，标签用
+    ``CL下限/CL上限``（与直方图「自定义限」组的 ``CL Low/High`` 有意不同源）。
+    """
+    if range_type == 'RDL':
+        return None
+    if range_lower is None or range_upper is None:
+        return None
+    return {
+        'name': '范围限',
+        'type': 'scatter',
+        'data': [],
+        'markLine': {
+            'symbol': 'none',
+            'precision': 4,
+            'data': [
+                {'yAxis': range_lower,
+                 'lineStyle': {'color': '#AB47BC', 'width': 3,
+                               'type': 'dashed'},
+                 'label': {'show': True,
+                           'formatter': f'{range_type}下限',
+                           'position': 'insideEndTop'}},
+                {'yAxis': range_upper,
+                 'lineStyle': {'color': '#AB47BC', 'width': 3,
+                               'type': 'dashed'},
+                 'label': {'show': True,
+                           'formatter': f'{range_type}上限',
+                           'position': 'insideEndTop'}},
+            ],
+        },
+    }
+
+
 def _group_final_rows(df, param, serial_col, site_col, bin_col):
     """每个 (site, serial)（无 site 时每个 serial）取**最后一行**。
 
@@ -199,6 +235,12 @@ def compute_serial_distribution_data(df, metadata, param, range_type,
 
     Returns the full response dict (*except* ``param`` and ``unit`` which
     the caller adds), or ``None`` if no serial column exists.
+
+    Limits are split in two pairs (B2 需求 5): ``lower_limit/upper_limit`` is
+    always the RDL spec pair (LSL/USL never move when the range type
+    switches), while ``range_lower/range_upper`` carries the current
+    ``range_type`` pair (CL → user custom limits, single-sided → ``None``).
+    ``y_min/y_max`` is the union of both pairs plus padding.
 
     Points are emitted as ``[serial, value|null, is_fail, anchor]`` when the
     file has a Bin column:
@@ -290,19 +332,30 @@ def compute_serial_distribution_data(df, metadata, param, range_type,
     )
     mean_val = stats['mean']
     std_val = stats['std']
-    # CL 语义与 histogram 统一为「用户自定义限」：resolve_limits('CL') 的
-    # stats['cl'] 是数据极值，把数据 min/max 画成 "LSL/USL" 虚线是幻影限值
-    #（三端点同语义，2026-09-05 审查 契约#4）；未提供 custom 时才回退。
-    if range_type == 'CL' and custom_low is not None and custom_high is not None:
-        spec_lower, spec_upper = float(custom_low), float(custom_high)
+    # 两对限值（B2 需求 5）：规格限恒为 RDL 原限（切档不改 LSL/USL），当前
+    # 档位另出一对范围限，由紫色的「范围限」组承载。
+    original_lower, original_upper = stats['rdl'][0], stats['rdl'][1]
+    if range_type == 'CL':
+        if custom_low is not None and custom_high is not None:
+            range_lower, range_upper = float(custom_low), float(custom_high)
+        else:
+            # CL 单边/无 custom：`resolve_limits('CL')` 的 stats['cl'] 是数据
+            # 极值，画成范围线就是幻影限值（与 histogram 同一条契约#4），
+            # 宁可没有范围线，也不要半截数据极值线。
+            range_lower, range_upper = None, None
     else:
-        spec_lower, spec_upper = resolve_limits(range_type, stats)
+        range_lower, range_upper = resolve_limits(range_type, stats)
 
     # -- Y-axis limits with padding ---------------------------------------
+    # 两对限值的并集：只画并集内的裁剪才不丢线（范围比 RDL 宽时 RDL 线也
+    # 仍在可视区）。双值才各加 10% padding；两对都 None 时保持 None，由
+    # 前端按数据自适应兜底。
     # Computed before the points so out-of-range values can be anchor-flagged
     # instead of being clipped off the explicit axis.
-    y_min = spec_lower
-    y_max = spec_upper
+    lows = [v for v in (original_lower, range_lower) if v is not None]
+    highs = [v for v in (original_upper, range_upper) if v is not None]
+    y_min = min(lows) if lows else None
+    y_max = max(highs) if highs else None
     if y_min is not None and y_max is not None and y_max > y_min:
         pad = (y_max - y_min) * 0.1
         y_min = y_min - pad
@@ -340,8 +393,12 @@ def compute_serial_distribution_data(df, metadata, param, range_type,
             'symbolSize': 6,
         })
 
-    marks = build_mark_lines(spec_lower, spec_upper, mean_val, std_val,
+    marks = build_mark_lines(original_lower, original_upper, mean_val, std_val,
                              chart_config)
+    range_mark = build_range_mark_lines(range_lower, range_upper, range_type)
+    if range_mark:
+        # 范围组恒在最后（后画在上；与 σ 复选框重合时靠颜色区分）
+        marks.append(range_mark)
 
     return {
         'param': param,
@@ -349,8 +406,11 @@ def compute_serial_distribution_data(df, metadata, param, range_type,
         'serial_col': serial_col,
         'site_col': site_col,
         'serial_candidates': get_serial_candidates(df),
-        'lower_limit': spec_lower,
-        'upper_limit': spec_upper,
+        'lower_limit': original_lower,
+        'upper_limit': original_upper,
+        'range_lower': range_lower,
+        'range_upper': range_upper,
+        'range_type': range_type,
         'mean': mean_val,
         'std': std_val,
         'series_data': series_data,
