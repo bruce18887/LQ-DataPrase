@@ -157,12 +157,18 @@ function siteRowClass({ row }: { row: SiteStatRow }) {
   text-align: center;
 }
 
-/* 有 Fail 的行高亮：scoped + 特指到 td.el-table__cell（含 hover 态），
-   天然压过 EP 的单元格底色，故不再需要全局块与 !important（R7） */
+/* 有 Fail 的行高亮：深红底 + 白字（两主题取 token），hover 同色。
+   - hover 必须写进同一组规则：night 全局 `.el-table__body tr:hover > td` 带 !important
+     （element-plus-theme.css:570），旧规则特异性相同又没有 !important，一悬停就被换成
+     全局 hover 底色 —— 用户报的「鼠标放上去就消失」。
+   - transition: none 关掉 EP 默认的行过渡（.el-table--enable-row-transition 的 0.25s），
+     切范围类型时不再残留旧行的渐变。
+   第二张表（data-site-stats-only）共用本规则，不另写。 */
 :deep(.el-table tr.site-fail-row > td.el-table__cell),
 :deep(.el-table tr.site-fail-row:hover > td.el-table__cell) {
-  background-color: color-mix(in srgb, var(--error) 12%, transparent);
-  color: var(--error);
+  background-color: var(--fail-row-bg) !important;
+  color: var(--fail-row-fg) !important;
   font-weight: 700;
+  transition: none;
 }
 </style>

@@ -79,6 +79,9 @@
   --grad-warn: linear-gradient(135deg, var(--p-amber-800), var(--p-amber-600));
   --grad-error: linear-gradient(135deg, var(--p-red-700), var(--p-red-600));
   --grad-info: linear-gradient(135deg, var(--p-sky-700), var(--p-sky-500));
+  /* SITE 统计 fail 行：深红底 + 白字（SiteStatsTable 的唯一取色入口；两主题各一档） */
+  --fail-row-bg: var(--p-red-700);
+  --fail-row-fg: #ffffff;
   /* 图表（ECharts JS 侧映射见指南 §6.2；序列色切换前须重跑 CVD 验证） */
   --chart-1: var(--p-blue-600); --chart-2: var(--p-teal-500); --chart-3: var(--p-amber-600);
   --chart-4: var(--p-red-600); --chart-5: var(--p-sky-500); --chart-6: var(--p-slate-500);
@@ -123,6 +126,9 @@
   --grad-warn: linear-gradient(135deg, var(--p-amber-700), var(--p-amber-500) 55%, var(--p-amber-300));
   --grad-error: linear-gradient(135deg, var(--p-red-500), #f093fb);
   --grad-info: linear-gradient(135deg, var(--p-sky-600), var(--p-sky-400));
+  /* SITE 统计 fail 行：夜模式用更深一档，白字在 #991b1b 上对比度 ≈ 10.4:1 */
+  --fail-row-bg: var(--p-red-800);
+  --fail-row-fg: #ffffff;
   /* 图表 */
   --chart-1: var(--p-amber-500); --chart-2: var(--p-teal-400); --chart-3: var(--p-amber-300);
   --chart-4: var(--p-red-500); --chart-5: var(--p-sky-600); --chart-6: var(--p-sky-400);
