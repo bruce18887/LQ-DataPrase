@@ -15,7 +15,7 @@ import { selectAnalysisFile, selectParam, ensureChartToggles } from '../helpers/
  *  - 直方图右缘框选（触达 overflow 兜底柱）→ hi=null → 子集 {10,11,12} n=3；
  *  - 散点右上框选（锚定轴顶的超界点，D5 WYSIWYG）→ 立即高亮芯片 {4,5,6}，
  *    不建面板；切测试项高亮保持；右键只留「清除高亮」；
- *  - 切参数 → 面板跟随（value_range 首载固化 serials 后对新参数重查；R5 显式例外）；
+ *  - 切参数 → 面板跟随（value_range 首载固化 chips 后对新参数重查；R5 显式例外）；
  *  - 面板关闭 ×：按 id 移除（双面板关一留一）、计数归零后区域整体撤下；
  *  - 选区一次性消费：点「新建子集直方图」即清浮层（只展示一次）；拖拽不触发原生文本选择；
  *  - 子集直方图 inside dataZoom：滚轮缩放 + 拖拽平移（主直方图默认关、保持无缩放）；
@@ -262,7 +262,7 @@ test.describe('框选子集直方图', { tag: ['@p1', '@analysis'] }, () => {
     }, { timeout: 15_000 }).toEqual({ n: 0, bright: true })
   })
 
-  test('切参数 → 面板跟随（serials 固化）', async ({ page }) => {
+  test('切参数 → 面板跟随（chips 固化）', async ({ page }) => {
     await openAnalysis(page)
     await expectChartRendered(page.locator(`${SINGLE} [data-chart-key="hist"]`))
     const { cx, cy } = await drag(page, `${SINGLE} [data-chart-key="hist"] .chart-b`, 0.82, 0.5, 0.97, 0.5)
@@ -270,33 +270,42 @@ test.describe('框选子集直方图', { tag: ['@p1', '@analysis'] }, () => {
     await page.locator('[data-menu-create-subset]').click()
     const panel = page.locator('[data-subset-panel]')
     await expect(panel).toHaveCount(1)
-    // 等首载落地：result 与「value_range 固化成 serials {4,5,6}」同帧写入，
-    // n=3 可见即固化已完成，此后切参数才会走 serials 重查而非冻结。
+    // 等首载落地：result 与「value_range 固化成 chips」同帧写入，
+    // n=3 可见即固化已完成，此后切参数才会走 chips 重查而非冻结。
     await expect(panel).toHaveAttribute('data-subset-n', '3', { timeout: 15_000 })
 
-    // 切参数须以 serials 对 VCC 重查（R2①：waitForResponse 先于触发动作注册）。
-    // 主图 histogram 请求体不带 selection 字段，"kind":"serials" 只会命中子集重查。
+    // 切参数须以 chips 对 VCC 重查（R2①：waitForResponse 先于触发动作注册）。
+    // 主图 histogram 请求体不带 selection 字段，"kind":"chips" 只会命中子集重查。
+    // 需求 4：点级身份优先——固化产物必须是 chips（不是 serial 级的 serials），
+    // 否则同一 serial 跨 Site 的另外几行会被一并带进子集。
     const requery = page.waitForResponse(
       (r) => r.url().includes('/analysis/histogram/')
         && r.request().method() === 'POST'
-        && r.request().postData()?.includes('"kind":"serials"') === true
+        && r.request().postData()?.includes('"kind":"chips"') === true
         && r.request().postData()?.includes('"params":["VCC"]') === true,
       { timeout: 20_000 },
     )
     await selectParam(page, 'VCC')
     const resp = await requery
     expect(resp.status()).toBe(200)
-    // 钉身份：必须是首载固化的超界 3 颗 {4,5,6}，不是重新框选
-    expect(resp.request().postData()).toContain('"serials":[4,5,6]')
+    // 钉身份：必须是首载固化的 Site2 三颗 {4,5,6}，不是重新框选，也不是 serial 级展开
+    const sel = JSON.parse(resp.request().postData() || '{}').selection
+    expect(sel.kind).toBe('chips')
+    expect(sel.site_col).toBe('Site_No')
+    expect(sel.chips.map((c: { site: unknown; serial: unknown }) => ({
+      site: Number(c.site), serial: Number(c.serial),
+    }))).toEqual([
+      { site: 2, serial: 4 }, { site: 2, serial: 5 }, { site: 2, serial: 6 },
+    ])
 
     await waitLoadingGone(page.locator(SINGLE))
     // 面板不清空：同 3 颗 die 对 VCC 查（夹具 VCC[4..6]=[3.3,3.2,3.3] 均在限内 → n=3），
-    // 标题跟随新参数并显示序列颗数
+    // 标题跟随新参数并显示芯片颗数（点级身份按芯片计）
     await expect(panel).toHaveCount(1)
     await expect(panel).toHaveAttribute('data-subset-n', '3', { timeout: 15_000 })
     const title = panel.locator('.subset-panel__title')
     await expect(title).toContainText('VCC 子集')
-    await expect(title).toContainText('3 颗序列')
+    await expect(title).toContainText('3 颗芯片')
   })
 
   test('面板关闭按钮 × → 按 id 移除，计数归零（区域整体撤下）', async ({ page }) => {
@@ -537,7 +546,7 @@ test.describe('框选子集直方图', { tag: ['@p1', '@analysis'] }, () => {
   test('子图展示 → 后开启 serial 即高亮其芯片；关子图才取消', async ({ page }) => {
     await openAnalysis(page)
     await expectChartRendered(page.locator(`${SINGLE} [data-chart-key="hist"]`))
-    // 建子集（overflow → 固化 serials {4,5,6}），此时 serial 尚未开启
+    // 建子集（overflow → 固化 chips {site2: 4,5,6}），此时 serial 尚未开启
     const { cx, cy } = await drag(page, `${SINGLE} [data-chart-key="hist"] .chart-b`, 0.82, 0.5, 0.97, 0.5)
     await page.mouse.click(cx, cy, { button: 'right' })
     await expectMenuVisible(page)

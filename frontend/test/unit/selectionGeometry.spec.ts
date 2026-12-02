@@ -104,9 +104,35 @@ describe('valueRangeWithOverflow (D6)', () => {
   })
 })
 
-describe('fixateSelection（value_range 首次加载成功后固化 serials）', () => {
+describe('fixateSelection（value_range 固化：chips 优先 → serials 兼容 → 冻结）', () => {
   const range = { kind: 'value_range' as const, lo: 9, hi: null }
 
+  // 需求 4：响应同时带 chips 与 serials 时必须优先 chips —— 否则同一 serial 跨 Site
+  // 会退化成整列点亮（(site, serial) 才是真实数据的芯片身份）。
+  it('chips 与 serials 同时存在 → 优先 chips（点级身份），site_col 透传', () => {
+    const out = fixateSelection(range, {
+      selection_chips: [{ site: 2, serial: 4 }, { site: 2, serial: 5 }],
+      selection_site_col: 'Site_No',
+      selection_serials: [4, 5],
+      selection_serial_col: 'Serial_No',
+    })
+    expect(out).toEqual({
+      kind: 'chips',
+      chips: [{ site: 2, serial: 4 }, { site: 2, serial: 5 }],
+      serial_col: 'Serial_No',
+      site_col: 'Site_No',
+    })
+    // 纯函数：不改原选区
+    expect(range).toEqual({ kind: 'value_range', lo: 9, hi: null })
+  })
+  it('chips 无 selection_site_col → site_col 为 undefined（无 Site 文件只带 serial）', () => {
+    const out = fixateSelection(range, {
+      selection_chips: [{ serial: 4 }],
+      selection_serial_col: 'Serial_No',
+    })
+    expect(out).toEqual({ kind: 'chips', chips: [{ serial: 4 }], serial_col: 'Serial_No' })
+    expect((out as { site_col?: string }).site_col).toBeUndefined()
+  })
   it('value_range + 非空 serials（含 serial_col）→ serials 选区', () => {
     const out = fixateSelection(range, { selection_serials: [4, 5, 6], selection_serial_col: 'Serial_No' })
     expect(out).toEqual({ kind: 'serials', serials: [4, 5, 6], serial_col: 'Serial_No' })
@@ -121,6 +147,18 @@ describe('fixateSelection（value_range 首次加载成功后固化 serials）',
   it('字符串 serials 原样透传（契约允许 str）', () => {
     expect(fixateSelection(range, { selection_serials: ['A1', 'B2'], selection_serial_col: 'QR_Code' }))
       .toEqual({ kind: 'serials', serials: ['A1', 'B2'], serial_col: 'QR_Code' })
+  })
+  it('chips 为空数组、serials 非空 → 回退 serials（旧响应口径）', () => {
+    expect(fixateSelection(range, {
+      selection_chips: [],
+      selection_site_col: 'Site_No',
+      selection_serials: [4, 5],
+      selection_serial_col: 'Serial_No',
+    })).toEqual({ kind: 'serials', serials: [4, 5], serial_col: 'Serial_No' })
+  })
+  it('chips 非数组、serials 非空 → 回退 serials（容错）', () => {
+    expect(fixateSelection(range, { selection_chips: 'oops', selection_serials: [4] }))
+      .toEqual({ kind: 'serials', serials: [4] })
   })
   it('value_range + 字段缺席 → 原样返回（同一引用，面板冻结）', () => {
     expect(fixateSelection(range, { results: {} })).toBe(range)

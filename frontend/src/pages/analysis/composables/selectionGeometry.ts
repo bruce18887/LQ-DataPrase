@@ -92,13 +92,26 @@ export function valueRangeWithOverflow(
 }
 
 /**
- * 首次加载成功后把 value_range 选区固化成 serials（消费 histogram 响应顶层的
- * selection_serials / selection_serial_col）：之后切参数用 serials 对新参数重查。
- * 字段缺席 / 空数组 / 非数组 / 非 value_range → 原样返回 sel（面板冻结在原参数原结果）。
+ * 首次加载成功后把 value_range 选区固化，优先级：
+ *  ① chips —— 响应顶层 `selection_chips`（+ `selection_serial_col/site_col`）：
+ *     点级 (site, serial) 身份，跨参数重查不会再带上同 serial 的其它 Site；
+ *  ② serials —— 兼容旧响应 / 无 Site 列文件（`selection_serials`）；
+ *  ③ 都缺席 → 原样返回 sel（面板冻结在原参数原结果）。
+ * 字段缺席 / 空数组 / 非数组 / 非 value_range 一律不固化。
  */
 export function fixateSelection(sel: ChartSelection, respData: any): ChartSelection {
+  if (sel.kind !== 'value_range') return sel
+  const chips = respData?.selection_chips
+  if (Array.isArray(chips) && chips.length > 0) {
+    return {
+      kind: 'chips',
+      chips,
+      serial_col: respData.selection_serial_col,
+      site_col: respData.selection_site_col,
+    }
+  }
   const serials = respData?.selection_serials
-  if (sel.kind === 'value_range' && Array.isArray(serials) && serials.length > 0) {
+  if (Array.isArray(serials) && serials.length > 0) {
     return { kind: 'serials', serials, serial_col: respData.selection_serial_col }
   }
   return sel

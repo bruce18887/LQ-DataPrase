@@ -144,8 +144,26 @@ test.describe('选区右键查看数据', { tag: ['@p1', '@analysis'] }, () => {
       (r) => r.url().includes('/browse/') && r.url().includes('locate_serial='),
       { timeout: 30_000 },
     )
+    // 需求 4 的兼容口径：本入口仍读响应顶层的 `selection_serials`（`useViewDataJump.ts`
+    // 的 value_range 分支），所以深链仍不带 site —— 但直方图回查的响应必须已带芯片身份
+    // （`selection_chips` / `selection_site_col`），供后续切到点级深链时消费。
+    const selResp = page.waitForResponse(
+      (r) => r.url().includes('/analysis/histogram/')
+        && r.request().method() === 'POST'
+        && r.request().postData()?.includes('"kind":"value_range"') === true
+        && r.status() < 500,
+      { timeout: 30_000 },
+    )
     await viewItem.click()
     await expect(menu).toHaveCount(0)
+
+    const selBody = await (await selResp).json()
+    expect(selBody.selection_site_col).toBe('Site_No')
+    expect((selBody.selection_chips ?? []).map((c: { site?: unknown; serial: unknown }) => ({
+      site: Number(c.site), serial: Number(c.serial),
+    }))).toEqual([
+      { site: 2, serial: 4 }, { site: 2, serial: 5 }, { site: 2, serial: 6 },
+    ])
 
     const q = await deepLinkQuery(urls)
     expect(q.get('param')).toBe('KELVIN_VIN')
@@ -153,6 +171,10 @@ test.describe('选区右键查看数据', { tag: ['@p1', '@analysis'] }, () => {
     // 右端三颗（serial 4/5/6，值 10/11/12）→ 第一颗 = 数值最小的 4
     expect(q.get('serial')).toBe('4')
     expect(q.get('serialCol')).toBe('Serial_No')
+    // 兼容口径已核对（`useViewDataJump.ts` 的 value_range 分支只读 serials）：
+    // 直方图入口的深链不带 site；改成点级深链属于契约变更，要同改本断言。
+    expect(q.get('site')).toBeNull()
+    expect(q.get('siteCol')).toBeNull()
 
     // ── Task 13：定位闭环（首包 URL → 行/列可见 → toast） ──
     const req = await locateReq
