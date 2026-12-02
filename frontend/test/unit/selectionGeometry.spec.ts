@@ -177,6 +177,20 @@ describe('fixateSelection（value_range 固化：chips 优先 → serials 兼容
     const sel = { kind: 'serials' as const, serials: [1, 2], serial_col: 'Serial_No' }
     expect(fixateSelection(sel, { selection_serials: [4, 5, 6], selection_serial_col: 'Serial_No' })).toBe(sel)
   })
+  it('chips kind → 原样返回（同一引用，即使响应又带 chips/serials）', () => {
+    const sel = {
+      kind: 'chips' as const,
+      chips: [{ site: 1, serial: 4 }],
+      serial_col: 'PART_ID',
+      site_col: 'SITE_NUM',
+    }
+    expect(fixateSelection(sel, {
+      selection_chips: [{ site: 2, serial: 9 }],
+      selection_site_col: 'Site_No',
+      selection_serials: [9],
+      selection_serial_col: 'Serial_No',
+    })).toBe(sel)
+  })
 })
 
 describe('subsetPanelTitle', () => {

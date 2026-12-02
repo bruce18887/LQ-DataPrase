@@ -2,9 +2,10 @@
  * 会话级子集面板（spec D4：独立于 ChartDock，不进账号记忆）。
  * 模块单例仿 useChartDock；切文件清空（R5），换账号由 auth 复位调
  * resetSubsetPanels()。切参数**不清空**（2026-11-12 子集跟进计划的显式例外）：
- * 首次加载成功把 value_range 选区固化成 serials（fixateSelection 消费响应
- * selection_serials），切参数时 serials 面板对新参数重查；后端没回 serials 的
- * value_range 面板冻结在原参数原结果。请求体构造是纯函数 buildSubsetRequest（T2 承载）。
+ * 首次加载成功把 value_range 选区固化成 chips（fixateSelection 优先消费响应
+ * selection_chips；无 chips 时回退 selection_serials），切参数时 chips/serials
+ * 面板对新参数重查；两者都没回传的 value_range 面板冻结在原参数原结果。
+ * 请求体构造是纯函数 buildSubsetRequest（T2 承载）。
  */
 import { ref, reactive, watch, effectScope } from 'vue'
 import api from '../../../api'
@@ -58,8 +59,9 @@ function create() {
       panel.result = resp.data?.results?.[panel.param] ?? null
       // result 为 null = 选区内无有效数值数据，是**空态**不是失败：不写 error，
       // 由面板渲染中性 el-empty（无重试按钮）。真实请求失败才走 catch 写 error。
-      // 首次加载成功：value_range 固化为 serials（后端回传命中行序列号），
-      // 之后切参数以 serials 对新参数重查；无回传则保持 value_range（冻结）
+      // 首次加载成功：value_range 优先固化为 chips（点级 (site, serial) 身份），
+      // 无 chips 时回退 serials（后端回传命中行序列号）；之后切参数按固化产物对新参数
+      // 重查；两者都没回传则保持 value_range（冻结）
       panel.selection = fixateSelection(panel.selection, resp.data)
     } catch (e) {
       if (panel.epoch !== myEpoch) return
@@ -105,7 +107,7 @@ function create() {
     // 切文件清空（R5）；换账号由 resetSubsetPanels 显式清
     watch(() => store.fileId, clearAll)
     // 切参数不清空（本计划显式例外）：serials/chips 面板跟随新参数重查，
-    // value_range 面板（后端没回 serials）跳过 → 冻结在原参数原结果
+    // value_range 面板（后端 chips/serials 都没回）跳过 → 冻结在原参数原结果
     watch(() => store.selectedParam, (p) => {
       if (!p) return
       for (const panel of panels.value) {

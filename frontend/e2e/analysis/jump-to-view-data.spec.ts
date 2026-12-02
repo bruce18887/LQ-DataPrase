@@ -125,7 +125,7 @@ test.describe('选区右键查看数据', { tag: ['@p1', '@analysis'] }, () => {
     return hits()[0].searchParams
   }
 
-  test('直方图值域选区 → 查看数据（回查 selection_serials，跳 /data）', async ({ page }) => {
+  test('直方图值域选区 → 查看数据（chips 点级深链，跳 /data）', async ({ page }) => {
     await openAnalysis(page)
     const urls = trackUrls(page)
     const chartB = `${SINGLE} [data-chart-key="hist"] .chart-b`
@@ -144,9 +144,9 @@ test.describe('选区右键查看数据', { tag: ['@p1', '@analysis'] }, () => {
       (r) => r.url().includes('/browse/') && r.url().includes('locate_serial='),
       { timeout: 30_000 },
     )
-    // 需求 4 的兼容口径：本入口仍读响应顶层的 `selection_serials`（`useViewDataJump.ts`
-    // 的 value_range 分支），所以深链仍不带 site —— 但直方图回查的响应必须已带芯片身份
-    // （`selection_chips` / `selection_site_col`），供后续切到点级深链时消费。
+    // 需求 4 的点级口径：本入口优先读响应顶层的 `selection_chips`（`useViewDataJump.ts`
+    // 的 value_range 分支 → firstChip），深链与首包定位都带 (site, serial) 双键；
+    // `selection_serials` 只作旧响应/无 Site 列文件的兼容回退。
     const selResp = page.waitForResponse(
       (r) => r.url().includes('/analysis/histogram/')
         && r.request().method() === 'POST'
@@ -168,29 +168,41 @@ test.describe('选区右键查看数据', { tag: ['@p1', '@analysis'] }, () => {
     const q = await deepLinkQuery(urls)
     expect(q.get('param')).toBe('KELVIN_VIN')
     expect(Number(q.get('fileId'))).toBeGreaterThan(0)
-    // 右端三颗（serial 4/5/6，值 10/11/12）→ 第一颗 = 数值最小的 4
+    // 右端三颗（serial 4/5/6，值 10/11/12）全在 Site 2 → firstChip 取 serial 最小值 4，site=2
     expect(q.get('serial')).toBe('4')
     expect(q.get('serialCol')).toBe('Serial_No')
-    // 兼容口径已核对（`useViewDataJump.ts` 的 value_range 分支只读 serials）：
-    // 直方图入口的深链不带 site；改成点级深链属于契约变更，要同改本断言。
-    expect(q.get('site')).toBeNull()
-    expect(q.get('siteCol')).toBeNull()
+    // 点级深链：chips 带 site 时深链必须同时带 site/siteCol（否则多 Site 文件会定位到错 Site 的行）
+    expect(q.get('site')).toBe('2')
+    expect(q.get('siteCol')).toBe('Site_No')
 
     // ── Task 13：定位闭环（首包 URL → 行/列可见 → toast） ──
     const req = await locateReq
     const reqUrl = new URL(req.url())
     expect(reqUrl.searchParams.get('locate_serial')).toBe('4')
     expect(reqUrl.searchParams.get('locate_serial_col')).toBe('Serial_No')
+    // 首包定位同样带 site 双键（`gotoQuery` 从深链 query 读出）
+    expect(reqUrl.searchParams.get('locate_site')).toBe('2')
+    expect(reqUrl.searchParams.get('locate_site_col')).toBe('Site_No')
 
     await expect(page.getByRole('tab', { name: /查看数据/ })).toHaveAttribute('aria-selected', 'true')
-    await expect(page.locator('.view-data-goto-toast')).toContainText('已定位到序列号 4', {
+    // 点级定位的 toast 带 Site（`useSerialGoto.ts` 的 label）：它是「按 (serial, site) 定位」的
+    // 直接证据 —— 只按 serial 定位时这里没有「（Site 2）」。
+    await expect(page.locator('.view-data-goto-toast')).toContainText('已定位到序列号 4（Site 2）', {
       timeout: 20_000,
     })
     // 目标行可见：序列列默认钉在左侧，单元格文本就是序列号
+    const pinnedRow = page.locator('.ag-pinned-left-cols-container .ag-row')
+      .filter({ has: page.locator('.ag-cell[col-id="Serial_No"]', { hasText: /^4$/ }) })
+      .first()
+    await expect(pinnedRow).toBeVisible({ timeout: 20_000 })
+    // 行级证据：命中行的 Site_No 单元格必须是 2（同一 serial 跨 Site 时区分「哪一颗」）
+    const rowIndex = await pinnedRow.getAttribute('row-index')
+    expect(rowIndex).not.toBeNull()
     await expect(
-      page.locator('.ag-pinned-left-cols-container .ag-cell[col-id="Serial_No"]')
-        .filter({ hasText: /^4$/ }).first(),
-    ).toBeVisible({ timeout: 20_000 })
+      page.locator(
+        `.ag-center-cols-container .ag-row[row-index="${rowIndex}"] .ag-cell[col-id="Site_No"]`,
+      ),
+    ).toHaveText('2', { timeout: 20_000 })
     // 目标参数列表头可见（ensureColumnVisible 的可见判据）
     await expect(page.locator('.ag-header-cell[col-id="KELVIN_VIN"]')).toBeVisible()
   })
