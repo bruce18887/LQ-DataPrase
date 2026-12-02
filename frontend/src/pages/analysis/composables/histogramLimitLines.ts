@@ -11,7 +11,9 @@
  *    实现**逐字一致**：`e2e/analysis/custom-limit-cpk.spec.ts` 按 `CL Low/High` 取线，
  *    `outlier-handling.spec.ts` / `legend-color.spec.ts` 按 `LSL`/`USL`/`3σ下限` 取线与
  *    图例色。唯一有意的改动是 CL 组颜色（灰 → 范围紫）。
- * ② 范围组只认非 RDL 档且端点双值：RDL 档原限就是它自己；缺一侧时半截线比不画更误导。
+ * ② 范围组只认「既非 RDL 也非 CL」的档位且端点双值：RDL 的原限就是它自己；CL 的
+ *    「自定义限」组本身就是当前档位的范围线（同值再加一组只是字叠字），不再追加
+ *    `范围限`；缺一侧时半截线比不画更误导。
  * ③ 范围组恒追加在 σ 组之后（各自独立、后画在上）：S3/S4/S6 与 σ 复选框重合时两线都画，
  *    靠颜色区分。
  *
@@ -66,9 +68,12 @@ function endpointPair(low: number | null, high: number | null): RangeEndpoints |
 }
 
 /**
- * 当前档位的范围端点：RDL / 未知档 → null（不叠第二条线）；任一侧缺失也返回 null。
+ * 当前档位的范围端点：RDL / 未知档 → null；任一侧缺失也返回 null。
  * 端点来源与统计卡/范围表同一口径：DR 用数据 min/max（调用方决定 filtered 与否），
  * S3/S4/S6 用后端 sigma*，CL 用用户自定义限。
+ *
+ * 注意：CL 的端点只喂 X 轴并集（CL 档按用户限值重新分箱，轴必须覆盖它），
+ * 不再生成 `范围限` 组——那一档的线由「自定义限」组承担。
  */
 export function resolveRangeEndpoints(input: HistogramLimitInput): RangeEndpoints | null {
   switch (input.rangeType) {
@@ -88,12 +93,11 @@ export function resolveRangeEndpoints(input: HistogramLimitInput): RangeEndpoint
 }
 
 /**
- * 范围线标签：直方图 CL 档**沿用旧文案** `CL Low/High`（既有 e2e 与旧「自定义限」组同文本）；
- * 其余档位 `${rangeType}下限/上限`。注意序列图（Task 4）CL 档用 `CL下限/上限`，两图文案
- * 有意不同源——别「顺手对齐」改掉这里，会红 `custom-limit-cpk.spec.ts`。
+ * 范围线标签：`${rangeType}下限/上限`。CL 档不走这里——它的线由「自定义限」组
+ * （`CL Low/High`）承担。序列图（Task 4）CL 档用 `CL下限/上限`，两图文案有意
+ * 不同源，别「顺手对齐」。
  */
 function rangeFormatter(rangeType: string, side: 'lower' | 'upper'): string {
-  if (rangeType === 'CL') return side === 'lower' ? 'CL Low' : 'CL High'
   return `${rangeType}${side === 'lower' ? '下限' : '上限'}`
 }
 
@@ -107,7 +111,7 @@ function rangeItem(x: number, formatter: string, color: string): LimitLineItem {
 
 /**
  * 直方图 markLine 分组：规格限（红）→ 自定义限（CL，范围紫）→ 3σ/4σ/6σ（受 chartConfig
- * 控制）→ 范围组（非 RDL 档追加在最后）。空组不返回（调用方按 items 非空才 push series）。
+ * 控制）→ 范围组（RDL/CL 以外的档位追加在最后）。空组不返回（调用方按 items 非空才 push series）。
  */
 export function buildHistogramLimitGroups(input: HistogramLimitInput): LimitLineGroup[] {
   const groups: LimitLineGroup[] = []
@@ -162,9 +166,10 @@ export function buildHistogramLimitGroups(input: HistogramLimitInput): LimitLine
       ],
     })
   }
-  // 范围组：非 RDL 档 + 端点双值才画；恒在最后（后画在上）
+  // 范围组：RDL（原限就是它自己）与 CL（「自定义限」组已是当前范围线）都不追加，
+  // 端点双值才画；恒在最后（后画在上）
   const range = resolveRangeEndpoints(input)
-  if (input.rangeType !== 'RDL' && range) {
+  if (input.rangeType !== 'RDL' && input.rangeType !== 'CL' && range) {
     groups.push({
       name: '范围限', color: rangeColor, items: [
         rangeItem(range.low, rangeFormatter(input.rangeType, 'lower'), rangeColor),

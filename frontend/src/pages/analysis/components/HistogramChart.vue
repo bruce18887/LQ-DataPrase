@@ -145,12 +145,19 @@ function buildOption() {
     dataMax: useFilteredStats && r.filtered_data_max != null ? r.filtered_data_max : r.data_max ?? null,
     s3Min, s3Max, s4Min, s4Max, s6Min, s6Max,
   }
-  // 轴两端恒用**全量** binCenters（不是下面 activeIndices 的子集）：clip 只藏柱体、
-  // 不缩轴，否则 RDL 档一勾裁剪就会把 Limit 线挤出可视区
+  // 轴两端恒用**全量** binCenters（不是下面 activeIndices 的子集）：这是 RDL 档的
+  // 不变量——clip 只藏柱体、不缩轴，否则 RDL 档一勾裁剪就会把 Limit 线挤出可视区
   // （可执行形式：e2e/analysis/outlier-handling.spec.ts:245）。B2 需求 5 起轴再并上
-  // RDL 与当前档位范围线：切 S3/DR 后 RDL 线被静默裁掉，就是漏了这一步。
+  // 当前档位范围线（范围档的轴与线同源，都跟随 filtered）：切 S3/DR 后 RDL 线被静默
+  // 裁掉，就是漏了这一步。RDL 两端只在 Limit 勾选时参与并集——线都没画时不该让未显示
+  // 的 RDL 撑宽轴（Limit 关闭时轴不并入 RDL，见 e2e/analysis/histogram-range-lines.spec.ts）。
+  const showLimit = props.chartConfig.includes('limit')
   const axisBounds = histogramAxisBounds(
-    binCenters, axisPad, limitInput.lowerLimit, limitInput.upperLimit, resolveRangeEndpoints(limitInput),
+    binCenters,
+    axisPad,
+    showLimit ? limitInput.lowerLimit : null,
+    showLimit ? limitInput.upperLimit : null,
+    resolveRangeEndpoints(limitInput),
   )
   const xAxisMin = axisBounds?.min ?? binCenters[0] - axisPad
   const xAxisMax = axisBounds?.max ?? binCenters[binCenters.length - 1] + axisPad

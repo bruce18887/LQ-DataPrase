@@ -6,10 +6,12 @@
  *    position、组顺序，必须与 `HistogramChart.vue` 旧内联实现**逐字一致**——既有
  *    e2e 正是按这些字面量取线（`custom-limit-cpk` 取 `CL Low/High`，`outlier-handling`
  *    取 `LSL/USL/3σ下限`），改一个字符等于把契约悄悄改掉；
- * ② 范围组只认当前档位：RDL 不加、端点缺一侧不加（半截线比不画更误导），且恒追加在
- *    σ 组之后（后画在上，与复选框重合时靠颜色区分）；
+ * ② 范围组只认当前档位：RDL/CL 不加（RDL 原限就是它自己；CL 由「自定义限」组承担）、
+ *    端点缺一侧不加（半截线比不画更误导），且恒追加在 σ 组之后（后画在上，与复选框
+ *    重合时靠颜色区分）；
  * ③ 轴 = bin ∪ RDL ∪ 范围 的并集再加原有 padding：切档后 RDL 线不得被静默裁掉，
- *    且 RDL 档（无范围）时结果与旧公式逐字相同。
+ *    且 RDL 档（无范围）时结果与旧公式逐字相同。组件只在 Limit 勾选时才把 RDL
+ *    两端交给本函数（未显示的线不该撑宽轴），这条闸在 HistogramChart.vue。
  */
 import { describe, expect, it } from 'vitest'
 
@@ -121,9 +123,11 @@ describe('buildHistogramLimitGroups — 旧组逐字不变', () => {
     expect(onlyS6.map((g) => g.name)).toEqual(['6σ线'])
   })
 
-  it('限值缺一侧 → 规格限组整组不画（半截 LSL/USL 更误导）', () => {
-    expect(buildHistogramLimitGroups(input({ lowerLimit: null })).map((g) => g.name)).not.toContain('规格限')
-    expect(buildHistogramLimitGroups(input({ upperLimit: null })).map((g) => g.name)).not.toContain('规格限')
+  it('限值缺一侧 → 只画 σ 组，规格限整组不画（半截 LSL/USL 更误导）', () => {
+    expect(buildHistogramLimitGroups(input({ lowerLimit: null })).map((g) => g.name))
+      .toEqual(['3σ线', '4σ线', '6σ线'])
+    expect(buildHistogramLimitGroups(input({ upperLimit: null })).map((g) => g.name))
+      .toEqual(['3σ线', '4σ线', '6σ线'])
   })
 })
 
@@ -146,9 +150,11 @@ describe('buildHistogramLimitGroups — 范围组', () => {
     expect(groups.at(-1)!.items[0].lineStyle.color).toBe('#CE93D8')
   })
 
-  it('CL 双值：既有「自定义限」组保留（label 仍 CL Low/High、dashed 2px）但改范围紫；范围组追加在后', () => {
+  it('CL 双值：只保留「自定义限」组（紫 2px + CL Low/High），不再追加范围组', () => {
     const groups = buildHistogramLimitGroups(input({ rangeType: 'CL', customLow: 3, customHigh: 7 }))
-    expect(groups.map((g) => g.name)).toEqual(['规格限', '自定义限', '3σ线', '4σ线', '6σ线', '范围限'])
+    // 收敛为单组：「自定义限」本身就是 CL 档的当前范围线，再加一组同值同文只是字叠字
+    expect(groups.map((g) => g.name)).toEqual(['规格限', '自定义限', '3σ线', '4σ线', '6σ线'])
+    expect(groups.map((g) => g.name), 'CL 档不该再有范围组').not.toContain('范围限')
     expect(groups[1]).toEqual({
       name: '自定义限',
       color: '#8E24AA',
@@ -157,11 +163,6 @@ describe('buildHistogramLimitGroups — 范围组', () => {
         { xAxis: 7, lineStyle: { color: '#8E24AA', width: 2, type: 'dashed' }, label: { show: true, formatter: 'CL High', position: 'insideEndTop' } },
       ],
     })
-    const range = groups.at(-1)!
-    expect(range.items.map((i) => i.xAxis)).toEqual([3, 7])
-    // 直方图这一档按任务书保留 CL Low/High 文案（序列图才是 CL下限/上限）
-    expect(range.items.map((i) => i.label.formatter)).toEqual(['CL Low', 'CL High'])
-    expect(range.items[0].lineStyle).toEqual({ color: '#8E24AA', width: 3, type: 'dashed' })
   })
 
   it('CL 单边：既无「自定义限」也无范围组', () => {
@@ -217,6 +218,12 @@ describe('histogramAxisBounds — bin ∪ RDL ∪ 范围 + padding', () => {
 
   it('bin 比两者都宽：轴不缩，取三者并集', () => {
     expect(histogramAxisBounds([-5, 20], 0, 0, 10, { low: 1, high: 2 })).toEqual({ min: -5, max: 20 })
+  })
+
+  it('真实 RDL 入参（[0,10]）：轴覆盖 RDL 两端，并各留一份 padding', () => {
+    const pad = 1.5375
+    expect(histogramAxisBounds([4, 5, 6], pad, 0, 10, null))
+      .toEqual({ min: -pad, max: 10 + pad })
   })
 
   it('无 RDL / 无范围：与旧公式逐字一致（binCenters 首尾 ± pad）', () => {
