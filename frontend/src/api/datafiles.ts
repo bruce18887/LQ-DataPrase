@@ -209,8 +209,15 @@ export const datafilesApi = {
   list() {
     return api.get('/files/')
   },
-  listFiles(params: ListFilesParams = {}) {
-    return api.get('/files/', { params: cleanParams(params) })
+  /**
+   * 文件列表（服务端分页/筛选/排序）。
+   *
+   * 第二参 `signal` 供调用方中止在途请求：搜索框快速改词时旧请求不该继续占住单进程
+   * 后端，旧响应也不该落地覆盖新结果。不接第二参的调用方行为不变（axios 侧不传 signal
+   * 就与从前完全一致）。
+   */
+  listFiles(params: ListFilesParams = {}, signal?: AbortSignal) {
+    return api.get('/files/', { params: cleanParams(params), signal })
   },
   /** 文件头投影：晶圆图信息条用（只回文件名/程序名/时间/Lot/操作员） */
   getHeaderMeta(id: number) {

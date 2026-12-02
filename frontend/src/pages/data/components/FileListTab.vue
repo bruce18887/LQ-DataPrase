@@ -97,11 +97,13 @@ import { Delete } from '@element-plus/icons-vue'
 import { datafilesApi, type FileUsage } from '../../../api/datafiles'
 import { useFilesStore } from '../../../stores/files'
 import { useCoalescedCall } from '../../../composables/useCoalescedCall'
+import { useAsyncData } from '../../../composables/useAsyncData'
 import FileListToolbar, { type HiddenFilter } from './FileListToolbar.vue'
 import FileUploadArea from './FileUploadArea.vue'
 import ConsistencyCheckDialog from './ConsistencyCheckDialog.vue'
 import CombineFilesDialog from './CombineFilesDialog.vue'
 import FileListTable, { type FileFilters } from './FileListTable.vue'
+import { normalizeFilesPage } from '../composables/fileListPage'
 import { useCombinationSelection } from '../composables/useCombinationSelection'
 import { useFileCombine } from '../composables/useFileCombine'
 import { filterLabCombinations } from '../../../utils/combinationKind'
@@ -124,7 +126,7 @@ const filesStore = useFilesStore()
 
 // ── Core state ──────────────────────────────────────────────────────
 const files = ref<any[]>([])
-const loading = ref(false)
+const { loading, error: filesError, run: runFiles } = useAsyncData<any>({ silent: true })
 const total = ref(0)
 const currentPage = ref(1)
 const pageSize = 20
@@ -270,9 +272,8 @@ function reconcileSelection() {
 }
 
 async function loadFiles() {
-  loading.value = true
-  try {
-    const { data } = await datafilesApi.listFiles({
+  const page = await runFiles(
+    (signal) => datafilesApi.listFiles({
       page: currentPage.value,
       search: currentSearch.value,
       file_type: 'single',
@@ -285,23 +286,21 @@ async function loadFiles() {
       include_hidden: hiddenFilter.value === 'all' ? 1 : undefined,
       hidden_only: hiddenFilter.value === 'hidden' ? 1 : undefined,
       ordering: ordering.value,
-    })
-    if (Array.isArray(data)) {
-      files.value = data
-      total.value = data.length
-    } else {
-      files.value = data.results ?? []
-      total.value = data.count ?? files.value.length
-    }
+    }, signal),
+    (raw) => normalizeFilesPage(raw),
+  )
+  if (page) {
+    files.value = page.items
+    total.value = page.total
     emit('total-change', total.value)
-  } catch {
+  } else if (filesError.value) {
     files.value = []
     total.value = 0
     emit('total-change', 0)
-  } finally {
-    loading.value = false
-    reconcileSelection()
+  } else {
+    return // 被更新请求中止：保留当前列表，不 reconcile
   }
+  reconcileSelection()
 }
 
 async function loadProductCodes() {
