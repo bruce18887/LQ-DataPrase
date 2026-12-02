@@ -340,7 +340,8 @@ function buildOption() {
     animation: !isLarge.value,
     // 标题块两种模式都贴顶（top 4）：合并模式此前不写 top，吃 ECharts 默认 15，
     // 那 15px 是白给的。三段（参数名/单位/Limit 徽标）与直方图同源在 chartTitle.ts；
-    // itemGap 仅拆分态收紧到 6（lane 区从 top 10% 起，首 lane 顶与标题块富余量本就不多）
+    // split 态保留 itemGap 键以维持既有 option 形状：副标题 Pass/Fail 下线后
+    // itemGap 已无 text↔subtext 这一对作用对象，该键暂无实际效果。
     title: {
       ...buildLimitTitleOption({
         title: `${param} Serial分布`, unit, lower: d.lower_limit, upper: d.upper_limit, top: 4,

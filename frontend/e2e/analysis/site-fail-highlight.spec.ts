@@ -204,9 +204,10 @@ test.describe('SITE 统计 fail 行深红高亮', { tag: ['@p1', '@analysis'] },
       .filter((r) => (r.FailCountNum ?? 0) > 0)
       .map((r) => r.Site)
 
-    // 正向锚点（评审 Minor-2）：响应非空时，表格必须真的渲染出等量的数据行。
-    // 若 siteStats 为空，组件走 v-else 不渲染 <el-table>，domFailSites 与响应集合
-    // 会「两边都空」地假绿；先钉死「DOM 里是这一批新行」，再比 fail 集合。
+    // 正向锚点（评审 Minor-2）：它真正关掉的假绿是「表格根本没渲染」——siteStats
+    // 为空时组件走 v-else 不渲染 <el-table>，domFailSites 读到的空集合与响应里空的
+    // fail 集合会「两边都空」地对上。这里证明表格按本次 S3 响应渲染了 siteRows.length
+    // 行（只断行数与该响应一致，不断言行是这一批新增的），再比 fail 集合。
     await expect(table.locator('tbody tr.el-table__row')).toHaveCount(siteRows.length, {
       timeout: 15_000,
     })

@@ -5,6 +5,11 @@
  * `Pass: n · Fail: m`）接过来后两图同构——参数名、单位、规格限徽标共用这一份，
  * 改文本模板或徽标配色只改这里。ECharts 不认 CSS 变量（R7②），颜色只能由调用方
  * 从 `useEChartsTheme()` 取好再传（`isDark` 决定徽标的双主题取值）。
+ *
+ * 注意：顶层 `textStyle` **故意只放 `rich`**（为与直方图逐字同构）。字号与颜色只在
+ * `rich.name.fontSize` / `rich.name.color` 上；探针请读这两处，**不要读顶层 textStyle**
+ * ——它没有这些键，`getOption()` 读到的是 ECharts 补的默认值（fontSize 18、默认字色），
+ * 与主题和九档字号都无关。
  */
 export interface LimitTitleArgs {
   title: string

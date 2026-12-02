@@ -197,7 +197,9 @@ test.describe('@p1 轴刻度小数位精度（formatAxisValue 统一）', { tag:
 
     const firstSeries = await readOption(page, container, (opt) => opt.series?.[0]?.itemStyle?.color)
     expect(PALETTE_8, '系列色应来自直方图 8 色板').toContain(firstSeries)
-    const title = await readOption(page, container, (opt) => opt.title?.[0]?.textStyle)
+    // 标题是 rich 分段（chartTitle.ts）：字号/颜色只在 textStyle.rich.name 里，
+    // 顶层 textStyle 会被 ECharts 补上默认 fontSize 18（实测 readOption 读到 18）。
+    const title = await readOption(page, container, (opt) => opt.title?.[0]?.textStyle?.rich?.name)
     expect((title as any)?.fontSize, '标题字号应为 --p-fs-base').toBe(chartFontSize.base)
   })
 

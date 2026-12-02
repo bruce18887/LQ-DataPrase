@@ -334,8 +334,10 @@ test.describe('@p1 序列分布多 Site 重叠可读性', { tag: ['@p1', '@analy
     await toggleSplitBySite(page)
     await expect.poll(async () => (await readOption(canvas))?.grid?.length).toBeGreaterThanOrEqual(2)
     await shot(`split_${t0}`)
+    // 标题是 rich 分段（chartTitle.ts），文字色在 rich.name.color；顶层 textStyle
+    // 只有 rich，读顶层拿到的是 ECharts 默认色，不会随主题变。
     const titleColor = () =>
-      readOption(canvas).then((o: any) => o?.title?.[0]?.textStyle?.color)
+      readOption(canvas).then((o: any) => o?.title?.[0]?.textStyle?.rich?.name?.color)
     const c0 = await titleColor()
     await page.locator('button.theme-toggle').click()
     const t1 = t0 === 'light' ? 'night' : 'light'
