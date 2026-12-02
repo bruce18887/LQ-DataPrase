@@ -3292,3 +3292,32 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - 全量池白名单外 skip 1 条：`dashboard/dashboard.spec.ts::@p1 测试项总览点击列头排序`，非本批引入，需登记 `frontend/e2e/helpers/expected-skips.json`。
 - 合并树未再跑第二次全量池（ruling 见台账）：分支池已覆盖 B1 改动，master 合并无重叠文件且其提交在 master 侧已过门禁，B1 相关 P1/night 在合并树复跑绿。
 - 下一批：B2（需求 4 直方图芯片级框选 + 需求 5 范围类型线），随后 B3 搜索、B4 文件信息编辑、B5 wafermap。
+
+# 任务：B2 图表选区与范围类型线（需求 4/5，2026-12-02）
+
+分支 `feat/b2-range-selection`（自 B1 收口的 master `4ee0e966`），SDD 子代理驱动；计划 `docs/superpowers/plans/2026-12-02-b2-range-selection.md`。Task 4 首派子代理开工前失败，切棒 4a 后端 / 4b 前端后完成。
+
+## 完成
+
+- 需求 4：直方图 `value_range` 框选改为芯片级 `(site, serial)`。后端 `resolve_selection_chips` + 响应 `selection_chips/selection_site_col`；前端 `fixateSelection` 优先 chips；高亮 / 子集 / **查看数据**全部点级（深链 `serial+site` + `locate_site`）。
+- 需求 5：范围类型切换时 RDL 原限不变，叠加当前档位范围线（紫）：
+  - 直方图：纯函数 `histogramLimitLines`；范围组在 σ 组之后；CL 收敛单组；`Limit` 关闭时 X 轴不并入 RDL；X 轴取 bin∪RDL∪范围并集。
+  - 序列：`lower/upper_limit`=RDL、新增 `range_lower/upper/range_type`；范围 mark（`insideEndBottom` 与 σ 错位，无幻影线）；Y 轴两对并集 + 各自 10% padding；IQR 裁剪优先级保持。
+- 23 文件 / 12 提交（含 4a/4b 切棒与计划订正）；已 FF 合入本地 master `85dd506a`，未 push。
+
+## 验证
+
+- 后端全量：`Ran 3614 tests in 805.953s / OK (skipped=17)`，0 FAIL/ERROR。
+- 前端全量 vitest：137 files / 2344 passed；lineLimit 15；build、lint:e2e 绿。
+- 全量 e2e 池（3 slot，free commit ≈7GB 降档）：137 文件 / 667 例 / 14.1min；`unexpected 3` 均为负载抖动（chart-filter-switches / exports / settings 独占复跑全绿）⇒ **真红 0 · 悬而未决 0**；`data/view-data.spec.ts:1474` 存量几何 flake 本轮未触发。
+- 整枝终审：**Ready to merge: Yes**，无 Critical/必须修。
+
+## 关键裁决 / 遗留（详见 `tasks/b2-sdd/progress.md`）
+
+- S 档轴并集在爆值数据下可撑到 ±6000、数据带被压平，且抖动幅度=可见跨度×3% 随之放大：裁定为「两线可见」的已接受成本；跟单 = 抖动与数据带解耦 + T2 + serial-overlap 复跑。
+- 序列 `Limit` 关闭时轴仍并入 RDL（pre-existing，master 同样）：与直方图 Ruling 对齐留跟单，不 pre-merge。
+- 子集面板写死 `range-type="DR"` 会多画 DR 紫线：留 `showRangeGroup` prop 工单。
+- `test_histogram_selection.py` 600/600、`subset-drilldown` 574/600：下次改动前先拆。
+- `serial-range-lines.spec.ts` afterAll 未删 DataFile；`histogram-range-lines.spec.ts` 有 `test.skip` 前置；CL Low/High 与 CL下限/上限 文案分叉；CL 反向 custom 无校验（既有）；零宽范围双线；注释包。
+- 全量池白名单外 skip：`dashboard/dashboard.spec.ts::@p1 测试项总览点击列头排序`，需登记 expected-skips.json（非本批引入）。
+- 下一批：B3 搜索框（需求 7），随后 B4 文件信息编辑、B5 wafermap。
