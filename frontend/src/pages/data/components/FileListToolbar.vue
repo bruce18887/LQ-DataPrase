@@ -75,11 +75,12 @@
       </el-select>
       <el-input
         v-model="searchText"
-        placeholder="按文件名/程序名/标签搜索"
+        placeholder="搜索文件名/产品/格式/标签"
         clearable
         class="search-input"
         @input="onSearchInput"
-        @clear="onSearchInput"
+        @keyup.enter="onSearchEnter"
+        @clear="onSearchClear"
       >
         <template #prefix>
           <el-icon><Search /></el-icon>
@@ -125,8 +126,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { Search, Delete, Upload, Tools, Collection, List } from '@element-plus/icons-vue'
+import { createDebouncedEmitter } from '../composables/searchDebounce'
 import type { FileUsage } from '../../../api/datafiles'
 import type { DataCombination } from '../../../types'
 import {
@@ -187,14 +189,25 @@ const combinationOptions = computed(() => props.combinations.map((combo) => ({
 
 const searchText = ref('')
 
-let searchTimer: ReturnType<typeof setTimeout> | undefined
+// 500ms：常速输入（约 200-350ms/键）不会在字间发请求，停顿才发一发。
+const searchEmitter = createDebouncedEmitter<string>(500, (text) => emit('search', text))
 
 function onSearchInput() {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    emit('search', searchText.value)
-  }, 300)
+  searchEmitter.schedule(searchText.value)
 }
+
+// Enter 是显式动作：同词也允许再查一次。
+function onSearchEnter() {
+  searchEmitter.flush(true)
+}
+
+function onSearchClear() {
+  searchText.value = ''
+  searchEmitter.schedule('')
+  searchEmitter.flush()
+}
+
+onBeforeUnmount(() => searchEmitter.cancel())
 </script>
 
 <style scoped>
