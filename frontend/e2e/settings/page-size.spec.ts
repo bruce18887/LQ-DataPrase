@@ -40,7 +40,7 @@ async function putPageSize(page: Page, value: number) {
 /** 文件列表服务端搜索定位 → 点「查看」进「查看数据」tab。 */
 async function openViewTab(page: Page, filename: string) {
   await gotoApp(page, '/data')
-  const searchInput = page.locator('input[placeholder="按文件名/程序名/标签搜索"]')
+  const searchInput = page.locator('input[placeholder="搜索文件名/产品/格式/标签"]')
   await searchInput.fill(filename.slice(0, 15))
   const row = page
     .locator('.el-table .el-table__row')

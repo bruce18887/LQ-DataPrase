@@ -196,8 +196,9 @@ function onSearchInput() {
   searchEmitter.schedule(searchText.value)
 }
 
-// Enter 是显式动作：同词也允许再查一次。
+// Enter 是显式动作：先补一发待发包再强发，任何时候按都重查（含停顿 ≥500ms 后、同词再按）。
 function onSearchEnter() {
+  searchEmitter.schedule(searchText.value)
   searchEmitter.flush(true)
 }
 

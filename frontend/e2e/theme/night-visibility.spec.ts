@@ -102,7 +102,7 @@ function contrastScan(
 /** 进入查看数据 tab（与 view-data.spec 相同流程） */
 async function openViewTab(page: Page, filename: string) {
   await gotoApp(page, '/data')
-  const searchInput = page.locator('input[placeholder="按文件名/程序名/标签搜索"]')
+  const searchInput = page.locator('input[placeholder="搜索文件名/产品/格式/标签"]')
   await searchInput.fill(filename.slice(0, 15))
   const row = page.locator('.el-table .el-table__row').filter({ hasText: filename.slice(0, 12) }).first()
   await expect(row).toBeVisible({ timeout: 30_000 })

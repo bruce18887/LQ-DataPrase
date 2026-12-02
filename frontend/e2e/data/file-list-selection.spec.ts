@@ -93,7 +93,7 @@ test.describe('文件列表刷新保留勾选', { tag: ['@p2', '@data'] }, () =>
     await expect(bulkDeleteButton(page)).toContainText('批量删除 (2)')
 
     // 用户驱动的列表变化（搜索）必须清空勾选；只有 filesVersion 写后刷新才保留。
-    await page.getByPlaceholder('按文件名/程序名/标签搜索').fill(path.basename(uploaded[0]))
+    await page.getByPlaceholder('搜索文件名/产品/格式/标签').fill(path.basename(uploaded[0]))
     await expect(rowByName(page, path.basename(uploaded[1]))).toHaveCount(0, { timeout: 15_000 })
     await expect(bulkDeleteButton(page)).toBeDisabled()
     await expect(bulkDeleteButton(page)).not.toContainText('批量删除 (2)')

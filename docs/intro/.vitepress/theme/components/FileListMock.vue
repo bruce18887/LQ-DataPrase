@@ -159,7 +159,7 @@ function repair() {
         </div>
       </span>
       <span class="grow"></span>
-      <input v-model="q" class="m-input" style="width:210px" placeholder="按文件名/程序名/标签搜索">
+      <input v-model="q" class="m-input" style="width:210px" placeholder="搜索文件名/产品/格式/标签">
       <button class="m-btn" :disabled="!selected.length" @click="combine">组合为批次</button>
       <button class="m-btn pri" @click="showUpload = !showUpload">上传文件</button>
       <button class="m-btn danger" :disabled="!selected.length" @click="confirmDelete(selected)">批量删除{{ selected.length ? ` (${selected.length})` : '' }}</button>

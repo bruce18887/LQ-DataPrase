@@ -453,7 +453,7 @@ test.describe('数据管理 → 查看数据页优化', { tag: ['@data'] }, () =
     // 注：banner 下拉在此流程不可靠（历史 A/B 预存在失败），改用文件列表
     // 服务端搜索 + 「查看」按钮的可靠路径。
     await page.locator('.tab-btn').filter({ hasText: '文件列表' }).click()
-    const searchInput = page.locator('input[placeholder="按文件名/程序名/标签搜索"]')
+    const searchInput = page.locator('input[placeholder="搜索文件名/产品/格式/标签"]')
     await searchInput.fill('DA35_BPC50338')
     const fileRow = page.locator('.el-table .el-table__row').filter({ hasText: 'DA35_BPC5033' }).first()
     await fileRow.waitFor({ state: 'visible', timeout: 30_000 })

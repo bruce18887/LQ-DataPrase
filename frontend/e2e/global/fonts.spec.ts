@@ -132,7 +132,7 @@ test.describe('@p2 字体统一', { tag: ['@p2', '@global'] }, () => {
     // 未选文件时 AG Grid 整个不挂载，读外层 .ag-grid-wrapper 只会拿到 body 继承来的
     // --font-sans，字族断言会空过（实测如此）。流程与 theme/night-visibility.spec 同款。
     await gotoApp(page, '/data')
-    const searchInput = page.locator('input[placeholder="按文件名/程序名/标签搜索"]')
+    const searchInput = page.locator('input[placeholder="搜索文件名/产品/格式/标签"]')
     await searchInput.fill('BPD60320_QA2'.slice(0, 15))
     const row = page.locator('.el-table .el-table__row').filter({ hasText: 'BPD60320_QA2' }).first()
     await expect(row).toBeVisible({ timeout: 30_000 })

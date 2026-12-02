@@ -147,7 +147,7 @@ test.describe('@p2 导出文件名模板交互', { tag: ['@p2', '@settings'] }, 
 
       // 数据页导出
       await gotoApp(page, '/data')
-      const searchInput = page.locator('input[placeholder="按文件名/程序名/标签搜索"]')
+      const searchInput = page.locator('input[placeholder="搜索文件名/产品/格式/标签"]')
       await searchInput.fill(SEEDED_FILES.GAGE_S1.slice(0, 15))
       const row = page.locator('.el-table .el-table__row')
         .filter({ hasText: SEEDED_FILES.GAGE_S1.slice(0, 12) }).first()

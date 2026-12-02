@@ -120,7 +120,7 @@ function collectClipping(): string[] {
 async function capturePage(page: Page, entry: typeof ROUTES[number]): Promise<{ sizes: Captured; clip: string[] }> {
   await gotoApp(page, entry.route)
   if (entry.openViewTab) {
-    const search = page.locator('input[placeholder="按文件名/程序名/标签搜索"]')
+    const search = page.locator('input[placeholder="搜索文件名/产品/格式/标签"]')
     await search.fill('BPD60320_QA2')
     const row = page.locator('.el-table .el-table__row').filter({ hasText: 'BPD60320_QA2' }).first()
     await expect(row).toBeVisible({ timeout: 30_000 })

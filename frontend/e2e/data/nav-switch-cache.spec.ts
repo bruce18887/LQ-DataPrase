@@ -55,7 +55,7 @@ test.describe('路由切换保留查看数据块缓存', { tag: ['@p2', '@data']
 
   test('@p2 切到系统设置再切回：零次 /browse/', async ({ page }) => {
     await gotoApp(page, '/data')
-    const search = page.locator('input[placeholder="按文件名/程序名/标签搜索"]')
+    const search = page.locator('input[placeholder="搜索文件名/产品/格式/标签"]')
     await search.fill(filename.slice(0, 15))
     const row = page.locator('.el-table .el-table__row')
       .filter({ hasText: filename.slice(0, 12) }).first()

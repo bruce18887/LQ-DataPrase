@@ -12,7 +12,7 @@ import { gotoApp } from './nav'
 export async function openViewTab(page: Page, filename: string) {
   await gotoApp(page, '/data')
   // 文件列表搜索（300ms debounce 后发请求）
-  const searchInput = page.locator('input[placeholder="按文件名/程序名/标签搜索"]')
+  const searchInput = page.locator('input[placeholder="搜索文件名/产品/格式/标签"]')
   await searchInput.fill(filename.slice(0, 15))
   // 注意：长文件名在行内 DOM 中被中间截断（如 BPD93204_FT1_ET…50_12252024.csv），
   // hasText 必须用前缀匹配而非完整文件名
@@ -33,7 +33,7 @@ export async function openViewTab(page: Page, filename: string) {
  */
 export async function openFileInViewTab(page: Page, filename: string) {
   await page.locator('.tab-btn').filter({ hasText: '文件列表' }).first().click()
-  const searchInput = page.locator('input[placeholder="按文件名/程序名/标签搜索"]')
+  const searchInput = page.locator('input[placeholder="搜索文件名/产品/格式/标签"]')
   await searchInput.fill(filename.slice(0, 15))
   const row = page
     .locator('.el-table .el-table__row')
