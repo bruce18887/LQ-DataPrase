@@ -12,6 +12,7 @@ import tempfile
 import pandas as pd
 from django.test import SimpleTestCase
 
+from apps.datafiles.parsers.base import program_basename
 from apps.datafiles.parsers.cta8280f import CTA8280FParser
 from apps.datafiles.parsers.cta8290d import CTA8290DParser
 from apps.datafiles.parsers.sts8200 import STS8200Parser
@@ -25,6 +26,22 @@ class _TempCsvMixin:
             f.write(text)
         self.addCleanup(os.remove, path)
         return path
+
+
+class ProgramBasenameTests(SimpleTestCase):
+    """``program_basename`` 的纯函数判据：与运行平台无关。"""
+
+    def test_windows_backslash_path(self):
+        self.assertEqual(program_basename(r'C:\remote\path\program.pgs'), 'program.pgs')
+
+    def test_posix_slash_path(self):
+        self.assertEqual(program_basename('/opt/x/y.pgs'), 'y.pgs')
+
+    def test_bare_filename_is_unchanged(self):
+        self.assertEqual(program_basename('ok.pgs'), 'ok.pgs')
+
+    def test_empty_string(self):
+        self.assertEqual(program_basename(''), '')
 
 
 class CTA8290DParserTests(_TempCsvMixin, SimpleTestCase):
@@ -83,6 +100,21 @@ Serial_No,Part_No,Site_No,TestA,TestB
         df, meta = CTA8290DParser().parse(self.write_csv('no marker here\n'))
         self.assertIsNone(df)
         self.assertIsNone(meta)
+
+    def test_windows_program_path_keeps_basename_only(self):
+        """Windows 程序路径（反斜杠）在任意平台都只留最后一段文件名。
+
+        旧实现用 ``os.path.basename``：Linux CI 上反斜杠不是分隔符，
+        整串 ``C:\\remote\\path\\program.pgs`` 会被原样存成 program_name。
+        """
+        content = self.CONTENT.replace(
+            'TestFile,/remote/path/program.pgs',
+            r'TestFile,"C:\remote\path\program.pgs"',
+        )
+        # 守卫替换真的发生了：CONTENT 改行时 replace 会静默不生效、用例假绿。
+        self.assertIn(r'TestFile,"C:\remote\path\program.pgs"', content)
+        _df, meta = CTA8290DParser().parse(self.write_csv(content))
+        self.assertEqual(meta['program_name'], 'program.pgs')
 
 
 class CTA8280FParserTests(_TempCsvMixin, SimpleTestCase):

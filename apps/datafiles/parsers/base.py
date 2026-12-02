@@ -1,6 +1,5 @@
 from abc import ABC, abstractmethod
 from typing import Optional, Tuple, Dict, List
-import os
 import pandas as pd
 import re
 
@@ -30,6 +29,14 @@ def extract_declared_total(lines, scan_limit: int = HEADER_KEEP) -> Optional[int
         if match:
             return int(match.group(1))
     return None
+
+
+def program_basename(value: str) -> str:
+    """Return the final path segment for Windows/POSIX paths on any platform."""
+    # os.path.basename 跟随运行平台：Linux 上 ``C:\dir\prog.pgs`` 的反斜杠
+    # 不是分隔符，整串会被当成文件名存进 program_name。这里两种斜杠都归一，
+    # 保证同一个文件在 Windows / Linux 上解析出同一个程序名。
+    return (value or '').replace('\\', '/').rsplit('/', 1)[-1]
 
 
 class BaseATEParser(ABC):
@@ -279,7 +286,7 @@ class BaseAteCsvParser(BaseATEParser):
             if self.program_label in line:
                 parts = line.strip().split(self.program_sep, 1)
                 if len(parts) >= 2:
-                    return os.path.basename(parts[1].strip(' ,"'))
+                    return program_basename(parts[1].strip(' ,"'))
                 break
         return ''
 

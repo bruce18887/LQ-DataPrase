@@ -1,6 +1,5 @@
-from .base import BaseATEParser, DATA_FORMAT_CONFIG, NON_NUMERIC_COLUMNS
+from .base import BaseATEParser, DATA_FORMAT_CONFIG, NON_NUMERIC_COLUMNS, program_basename
 import pandas as pd
-import os
 from collections import deque
 from typing import Optional, Tuple, Dict
 import logging
@@ -18,7 +17,6 @@ class ETS88Parser(BaseATEParser):
     
     def parse(self, file_path: str) -> Tuple[Optional[pd.DataFrame], Optional[Dict]]:
         import pandas as pd
-        import os
         
         config = DATA_FORMAT_CONFIG.get(self.format_type)
         if not config:
@@ -149,7 +147,7 @@ class ETS88Parser(BaseATEParser):
             if 'Data Sheet File' in line:
                 parts = line.strip().split(',', 1)
                 if len(parts) >= 2:
-                    program_name = os.path.basename(parts[1].strip(' ,"'))
+                    program_name = program_basename(parts[1].strip(' ,"'))
                 break
         
         # Extract header metadata (ETS88 header ~70 lines, time fields at file tail)

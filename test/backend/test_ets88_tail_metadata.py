@@ -124,6 +124,21 @@ class Ets88TailMetadataParserTests(TestCase):
         self.assertEqual(meta['start_time'], '05/24/2026 16:53:46')
         self.assertEqual(meta['end_time'], '05/24/2026 16:59:06')
 
+    def test_windows_data_sheet_file_keeps_basename_only(self):
+        """``Data Sheet File`` 的 Windows 反斜杠路径只留文件名（与平台无关）。
+
+        旧实现用 ``os.path.basename``：POSIX 上反斜杠不是分隔符，整串
+        ``C:\\remote\\path\\prog.pgs`` 会被原样存成 program_name。
+        """
+        lines = _make_ets88_csv().rstrip('\n').split('\n')
+        lines.insert(0, r'Data Sheet File,"C:\remote\path\prog.pgs"')
+        path = os.path.join(self.tmpdir, 'ets88_windows_program.csv')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines) + '\n')
+
+        _df, meta = ETS88Parser().parse(path)
+        self.assertEqual(meta['program_name'], 'prog.pgs')
+
     def test_header_metadata_after_early_marker_still_scanned(self):
         """marker 很靠前时，头部元数据扫描范围**不能**跟着 marker 一起截断。
 
