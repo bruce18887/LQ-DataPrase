@@ -383,26 +383,159 @@ git commit -m "feat(analysis): 晶圆图多图并排与多文件合并（复测�
 
 ---
 
-## Task 4: e2e + 介绍书
+## Task 4: e2e + 介绍书 + 迷你图顶距修正
 
 **Files:**
 - Create: `frontend/e2e/analysis/wafer-multi.spec.ts`
-- Modify: `docs/intro/.vitepress/theme/features/analysis.ts`（或对应 features 文件；按现有 wafer 条目所在文件）
+- Modify: `frontend/src/pages/analysis/components/WaferMiniMap.vue`（Task 3 复审 Minor：`grid.top` 32→48，
+  避免密集坐标时顶行 die 压住保留的 Total/Yield 副标题）
+- Modify: `docs/intro/.vitepress/theme/features/analysis.ts`（只改既有 `analysis.wafer.file-select` 文案，
+  **不新增 feature ID**——check.mjs 要求新 ID 与截图 hotspots 双向闭环）
 
-e2e（P1）：
-1. 数据页上传 CP 样例的第二份副本（同名不同名均可，用 `fs.copyFileSync` + UI 上传）；
-2. 进分析页 → 晶圆图 tab → 选 CP 种子文件；
-3. 勾选「多图模式」→ 多选两个 CP 文件 → 加载 → 断言 `wafer-mini-map` 数量 2；
-4. 切「合并」→ 加载 → 断言 1 张图 + `data-wafer-dedupe-note` 含「已按坐标去重」；
-5. 打开多图导出 → 勾「合并为一片」→ 点击开始导出，拦截 `POST /api/v1/jobs/`，
-   断言 body `merge === true` 且 `file_ids` 为两份；不等待下载。
-同轮必须带上 `e2e/analysis/wafermap-redesign.spec.ts`（其中「导出 Excel」用例覆盖被抽出的
-`WaferExportDialog` 单图路径），一条命令一个档：
-`cd frontend && E2E_PORT=21721 E2E_FRONTEND_PORT=21722 E2E_SKIP_BUILD=1 PYTHON_BIN=... npx playwright test e2e/analysis/wafer-multi.spec.ts e2e/analysis/wafermap-redesign.spec.ts --project=P1 --workers=1`。
-判绿取日志末尾汇总行；端口 21721/21722。
+### Step 1: 迷你图顶距
 
-介绍书：在晶圆图功能条目补「多图并排 / 多选合并，复测按坐标取最后一次；Excel 支持合并一片」，
-跑 `npm run intro:build` + `node scripts/intro/check.mjs`。
+`WaferMiniMap.vue:63` 的 `top: 32` 改 `48`，注释改为「副标题底边约 42，留 6px」。
+
+### Step 2: e2e
+
+`frontend/e2e/analysis/wafer-multi.spec.ts`：
+
+```ts
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { test, expect, type Page } from '@playwright/test'
+
+import { SAMPLE_DATA_DIR } from '../fixtures/test-data'
+import { gotoApp } from '../helpers/nav'
+import { filePicker } from '../helpers/params'
+import { popperOf } from '../helpers/elplus'
+import { uploadFile, expectUploadSuccess } from '../helpers/upload'
+
+function cpSample(): string {
+  const dir = path.join(SAMPLE_DATA_DIR, 'CP')
+  const hit = fs.readdirSync(dir).find((f) => f.toLowerCase().endsWith('.csv'))
+  if (!hit) throw new Error('Data/SampleData/CP 样例缺失，无法跑多图 e2e')
+  return path.join(dir, hit)
+}
+
+async function deleteUploadedFileQuiet(page: Page, rawName: string) {
+  try {
+    const token = await page.evaluate(() => localStorage.getItem('access_token'))
+    if (!token) return
+    const headers = { Authorization: `Bearer ${token}` }
+    const list = await page.request.get(
+      `/api/v1/files/?search=${encodeURIComponent(rawName)}&page_size=999`,
+      { headers, failOnStatusCode: false, timeout: 30_000 },
+    )
+    if (!list.ok()) return
+    const body = (await list.json()) as { results?: Array<{ id: number; filename: string }> }
+    const hit = (body.results ?? []).find((r) => r.filename === rawName)
+    if (hit?.id) {
+      await page.request.delete(`/api/v1/files/${hit.id}/`, {
+        headers, failOnStatusCode: false, timeout: 30_000,
+      })
+    }
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.warn(`[cleanup] 删除上传行 ${rawName} 失败（残留测试数据）:`, e)
+  }
+}
+
+test.describe('晶圆图多图模式', { tag: ['@p1', '@analysis'] }, () => {
+  test('并排两张 / 合并一张 / 导出带 merge', async ({ page }) => {
+    const ts = Date.now()
+    const uploadName = `e2e_multi_${ts}.csv`
+    const tmp = path.join(os.tmpdir(), uploadName)
+    fs.copyFileSync(cpSample(), tmp)
+
+    try {
+      // 1) 数据页上传第二份 CP 副本
+      await gotoApp(page, '/data')
+      await page.locator('button').filter({ hasText: '上传文件' }).click()
+      await uploadFile(page, tmp)
+      await expectUploadSuccess(page)
+
+      // 2) 晶圆页选种子 CP（名称子串 BN281R4CYCAB）
+      await gotoApp(page, '/analysis')
+      await page.locator('.el-tabs__item').filter({ hasText: '晶圆图' }).click()
+      const sel = filePicker(page, 'wafer')
+      await expect(sel).toBeVisible({ timeout: 15_000 })
+      await sel.click()
+      await sel.locator('input').first().fill('BN281R4CYCAB')
+      const seedOpt = popperOf(page, 'dp-file-picker-wafer')
+        .locator('.el-select-dropdown__item').filter({ hasText: 'BN281R4CYCAB' }).first()
+      await expect(seedOpt).toBeVisible({ timeout: 15_000 })
+      await seedOpt.click()
+
+      // 3) 开多图、补选上传副本、并排加载
+      await page.getByTestId('wafer-multi-toggle').click()
+      const multi = page.locator('[data-wafer-multi-files]')
+      await multi.click()
+      await multi.locator('input').first().fill(uploadName)
+      const upOpt = page.locator('.el-select-dropdown:visible .el-select-dropdown__item')
+        .filter({ hasText: uploadName }).first()
+      await expect(upOpt).toBeVisible({ timeout: 15_000 })
+      await upOpt.click()
+      await page.keyboard.press('Escape')
+      await page.getByTestId('wafer-multi-load').click()
+      await expect(page.getByTestId('wafer-mini-map')).toHaveCount(2, { timeout: 90_000 })
+
+      // 4) 合并一张 + 去重注记
+      await page.getByTestId('wafer-multi-mode').getByText('合并').click()
+      await page.getByTestId('wafer-multi-load').click()
+      await expect(page.getByTestId('wafer-mini-map')).toHaveCount(1, { timeout: 90_000 })
+      await expect(page.locator('.wafer-mini-note').first())
+        .toContainText('已按坐标去重', { timeout: 90_000 })
+
+      // 5) 导出合并一片：拦截作业请求，不等待下载
+      await page.getByTestId('wafer-multi-export').click()
+      const dialog = page.locator('.el-dialog').filter({ hasText: '导出晶圆图 Excel' })
+      await expect(dialog).toBeVisible()
+      await dialog.getByTestId('wafer-export-merge').click()
+      const reqP = page.waitForRequest(
+        (r) => r.url().includes('/api/v1/jobs/') && r.method() === 'POST',
+      )
+      await dialog.getByRole('button', { name: '开始导出' }).click()
+      const job = (await reqP).postDataJSON()
+      expect(job.merge).toBe(true)
+      expect(job.file_ids).toHaveLength(2)
+    } finally {
+      fs.rmSync(tmp, { force: true })
+      await deleteUploadedFileQuiet(page, uploadName)
+    }
+  })
+})
+```
+
+### Step 3: 介绍书
+
+`docs/intro/.vitepress/theme/features/analysis.ts` 的 `analysis.wafer.file-select`：
+- `d` 追加：「支持多选进入多图模式：并排每片一张，或合并为一张并按坐标取最后一次测量；多图导出可合并为一片。」
+- `how` 追加：「需要对比同片复测时分批选文件，再切「合并」加载。」
+
+跑 `cd frontend && npm run intro:build` + `node scripts/intro/check.mjs`，末行 PASS。
+
+### Step 4: 跑 e2e（一条命令一个档，带上既有单图导出 spec）
+
+```bash
+cd frontend && npm run build
+netstat -ano | grep LISTENING | grep -E ':(21721|21722)\b' || echo PORTS-FREE
+cd frontend && E2E_PORT=21721 E2E_FRONTEND_PORT=21722 E2E_SKIP_BUILD=1 \
+  PYTHON_BIN="C:/Users/Administrator/Desktop/DataPrase/LQ-DataPrase/.venv/Scripts/python.exe" \
+  npx playwright test e2e/analysis/wafer-multi.spec.ts e2e/analysis/wafermap-redesign.spec.ts \
+  --project=P1 --workers=1 2>&1 | tee ../tasks/b5-e2e-multi.log
+```
+判绿取日志末尾汇总行；`wafermap-redesign` 的导出用例覆盖被抽出的 `WaferExportDialog` 单图路径。
+
+### Step 5: 提交
+
+```bash
+git add frontend/e2e/analysis/wafer-multi.spec.ts \
+  frontend/src/pages/analysis/components/WaferMiniMap.vue \
+  docs/intro/.vitepress/theme/features/analysis.ts
+git commit -m "test(e2e): 晶圆图多图并排/合并与合并导出接线"
+```
 
 ---
 
