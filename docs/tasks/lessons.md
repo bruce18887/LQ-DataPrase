@@ -1374,3 +1374,10 @@
 - **现象②**：多图导出 e2e 拦截 `POST /jobs/` 后立即 finally 删上传 CSV，异步合并作业读到 `FileNotFoundError`（job failed），断言仍绿但日志留下失败作业。
 - **规则②**：导出 e2e 要等 `GET /jobs/<id>/` 到 `done/error/cancelled`、并断言 `result_name` 非空后再删夹具；sync-fallback（200 文件流）分支要显式说明是否实跑。
 - **回查**：`tasks/b5-sdd/progress.md`、`apps/analysis/views/wafer_multi_views.py`、`apps/jobs/runner.py`、`frontend/e2e/analysis/wafer-multi.spec.ts`。
+
+## 2026-12-03 只在高亮类上关 transition 不够：类移除后元素恢复默认过渡，旧底色淡出残留
+
+- **现象**：Site 统计切换范围类型后，原 fail 行变成非 fail，旧深红在 0.25s 内渐变到默认白，截图上表现为三行淡红；B1 只在 `.site-fail-row` 上写了 `transition: none`，行失去该类后 td 重新命中 EP 的 `.el-table--enable-row-transition` 0.25s 规则。
+- **规则①**：要消除「高亮退出」的残留，必须在元素的**基态**（整表 td / 组件根）关 transition，不能只在施加高亮的类上关；否则只在进入时生效，退出时按默认过渡动画。
+- **规则②**：e2e 判据要读**非 fail 行**的 `getComputedStyle(td).transitionDuration === '0s'`；只断 fail 行 transition 或 `tr.site-fail-row` 集合会在过渡刚开始时就满足（集合先变、底色后到）。
+- **回查**：`frontend/src/pages/analysis/components/SiteStatsTable.vue` 的整表 td 规则、`frontend/e2e/analysis/site-fail-highlight.spec.ts` 的 formerFailTd 断言。
