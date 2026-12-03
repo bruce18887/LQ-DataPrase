@@ -3321,3 +3321,26 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - `serial-range-lines.spec.ts` afterAll 未删 DataFile；`histogram-range-lines.spec.ts` 有 `test.skip` 前置；CL Low/High 与 CL下限/上限 文案分叉；CL 反向 custom 无校验（既有）；零宽范围双线；注释包。
 - 全量池白名单外 skip：`dashboard/dashboard.spec.ts::@p1 测试项总览点击列头排序`，需登记 expected-skips.json（非本批引入）。
 - 下一批：B3 搜索框（需求 7），随后 B4 文件信息编辑、B5 wafermap。
+
+# 任务：B3 文件列表搜索框（需求 7，2026-12-03）
+
+分支 `feat/b3-search`（自 master `422fbe74`），SDD 子代理驱动；计划 `docs/superpowers/plans/2026-12-02-b3-file-search.md`；台账 `tasks/b3-sdd/progress.md`。
+
+## 完成
+
+- 后端 `apps/datafiles/search.py`：8 个可见文本列（文件名/程序/批次名/子批/产品/格式/batch_no/组合名）+ managed 标签 SQL + 手动标签只扫有标签行 + 数字 ID 精确 + 多词 AND；产品/格式/ID/多词现在可搜；`tag` 表头精确筛选与隐藏/组合/管理员作用域不变。
+- 前端：500ms 防抖（常速输入字间不请求）+ Enter 随时重发 + 清除立即；`useAsyncData` 取消旧请求/过期响应不落地；旧响应不再覆盖新搜索。
+- e2e：格式/多词/ID、连打一发（350ms/键探针可区分 300/500）、Enter/清除、旧响应竞态、失败清空后恢复，共 5 条。
+
+## 验证
+
+- affected 门禁（显式 `--base 422fbe74`）：lint:e2e / vitest / intro / backend(apps.datafiles 214) ok；e2e 全量首轮 `--slots=auto` 退 1 slot、25min 超时 VOID（infra），3-slot 复跑 672 例 / 15.2min / unexpected 6 全为负载抖动（独占复跑绿）⇒ **真红 0 · 悬而未决 0**。
+- 后端全量 `Ran 3625 / OK (skipped=17)`；T2 139 files / 2352 passed（含 lineLimit 15）；build、lint:e2e、intro check 全绿；整枝终审 **Ready to merge: Yes**。
+- 已知存量红 `data/view-data.spec.ts:1474` 本轮触发后独占复跑绿，按 master 基线 flake 处理。
+
+## 遗留
+
+- `search.py` 的 `term.isdigit()` 对 `¹/①/⑵` 会 500（建议 `isascii() and isdigit()`）；SQLite LIKE 只折叠 ASCII 大小写；超大标签集 × 多词可能撞绑定变量上限。
+- `dashboard/dashboard.spec.ts::@p1 测试项总览点击列头排序` 白名单外 skip 待登记 `expected-skips.json`。
+- affected 门禁在干净已提交分支必须显式 `--base`；无权重全量池显式 `--slots=3`（已进 lessons 2026-12-03）。
+- 下一批：B4 文件信息编辑（需求 1），随后 B5 wafermap（需求 6）。
