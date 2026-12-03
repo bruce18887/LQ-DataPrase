@@ -1381,3 +1381,11 @@
 - **规则①**：要消除「高亮退出」的残留，必须在元素的**基态**（整表 td / 组件根）关 transition，不能只在施加高亮的类上关；否则只在进入时生效，退出时按默认过渡动画。
 - **规则②**：e2e 判据要读**非 fail 行**的 `getComputedStyle(td).transitionDuration === '0s'`；只断 fail 行 transition 或 `tr.site-fail-row` 集合会在过渡刚开始时就满足（集合先变、底色后到）。
 - **回查**：`frontend/src/pages/analysis/components/SiteStatsTable.vue` 的整表 td 规则、`frontend/e2e/analysis/site-fail-highlight.spec.ts` 的 formerFailTd 断言。
+
+## 2026-12-03 el-input 受控值只在防抖后回写，逐字键入会被 EP 逐键回退
+
+- **现象**：文件列表表头文件名筛选（`ColumnHeaderFilter`）逐字输入 `BN313`，输入框最终只剩 `3`，查询发出 `filename__icontains=3`；用户报「搜索很卡」。既有 e2e 用 `fill()` 一次写入，全绿，盖住了这个形状。
+- **根因**：Element Plus 的 `handleInput` 在 emit `update:modelValue`/`input` 后 `await nextTick()` 再 `setNativeInputValue()`，把原生值回写成 `props.modelValue`；组件只把输入框受控于 300ms 防抖后更新的 modelValue ⇒ 每键后原生值被回退到旧值，下一键基于回退值输入，最终只剩最后一键。
+- **规则①**：受控 `el-input` + 防抖写回父状态时，组件内必须维护与输入框同步的本地文本状态，防抖只负责 emit；`watch(modelValue)` 只用于同步外部清除。不能让输入框直接受控于防抖后的值。
+- **规则②**：复现必须用 `pressSequentially`（逐键）+ `toHaveValue(完整词)`，并断言请求参数与完整词一致；`fill()` 是一次性写入，无法暴露逐键回写。表头输入防抖与工具栏统一 500ms，常速输入不在字间触发表格重载。
+- **回查**：`frontend/src/pages/data/components/ColumnHeaderFilter.vue`、`frontend/e2e/data/file-list-sort-filter.spec.ts` 的「逐字键入」用例、`node_modules/element-plus/es/components/input/src/input.vue_vue_type_script_setup_true_lang.mjs` 的 `handleInput`/`setNativeInputValue`。
