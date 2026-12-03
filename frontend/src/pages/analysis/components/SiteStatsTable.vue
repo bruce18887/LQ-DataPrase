@@ -168,14 +168,20 @@ function siteRowClass({ row }: { row: SiteStatRow }) {
      声明，night 全局 hover 是 (0,5,2) 且带 !important——特异性和重要性两项都输，
      无论谁后注入都会被全局 hover 底色盖掉。用户报的「鼠标放上去就消失」就是这条
      普通声明被 !important 全局 hover 压过的形态，不是顺序被打破。
-   - transition: none 关掉 EP 默认的行过渡（.el-table--enable-row-transition 的 0.25s），
-     切范围类型时不再残留旧行的渐变。
+   - 行背景过渡由下方**整表 td** 规则关闭（只关 fail 行不够，见那条注释）。
    第二张表（data-site-stats-only）共用本规则，不另写。 */
 :deep(.el-table.dp-table-dense tr.site-fail-row > td.el-table__cell),
 :deep(.el-table.dp-table-dense tr.site-fail-row:hover > td.el-table__cell) {
   background-color: var(--fail-row-bg) !important;
   color: var(--fail-row-fg) !important;
   font-weight: 700;
-  transition: none;
+}
+
+/* 整表 td 关闭背景过渡：EP 对 1–99 行的表格会加 .el-table--enable-row-transition
+   （element-plus table.mjs:30），给 td 0.25s 背景过渡。只关 fail 行的过渡不够——
+   行从 fail 变非 fail 时类被移除，td 又拿回 0.25s，旧深红会渐变残留成淡红
+   （2026-12-03 用户截图）。两张表共用 .dp-table-dense，一起关。 */
+:deep(.el-table.dp-table-dense .el-table__body td.el-table__cell) {
+  transition: none !important;
 }
 </style>

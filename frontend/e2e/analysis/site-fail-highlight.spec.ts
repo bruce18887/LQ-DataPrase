@@ -15,7 +15,9 @@ import { selectAnalysisFile, selectParam } from '../helpers/params'
  *  - hover 保持深红 —— 用户报的「鼠标放上去就消失」根因是 night 全局
  *    `.el-table__body tr:hover > td.el-table__cell` 带着 `!important`，旧组件规则
  *    特异性不够且没有 `!important`，一悬停就被换成全局 hover 底色；
- *  - 行背景 transition 关闭 —— 切范围类型时旧行的淡红渐变会残留一瞬（0.25s）；
+ *  - 行背景 transition 关闭 —— 切范围类型时旧行的淡红渐变会残留一瞬（0.25s）。
+ *    只关 `.site-fail-row` 不够：行失去该类后会重新拿回 EP 的 0.25s 过渡，旧深红
+ *    仍会渐变残留；2026-12-03 用户截图（淡红行）即此形态，故整表 td 都关；
  *  - 切范围类型后 `tr.site-fail-row` 集合必须等于最新 histogram 响应的
  *    `results[param].site_stats` 里 `FailCountNum > 0` 的 Site 集合（不残留）。
  *
@@ -223,5 +225,17 @@ test.describe('SITE 统计 fail 行深红高亮', { tag: ['@p1', '@analysis'] },
         message: '切到 3 Sigma 后 DOM 的 site-fail-row 集合应与响应一致（不残留旧行）',
       })
       .toEqual(expectedFailSites)
+
+    // 旧 fail 行（Site4）失去 site-fail-row 后，td 不能拿回 EP 的 0.25s 背景过渡；
+    // 否则深红会渐变残留成淡红（2026-12-03 用户截图）。
+    const formerFailTd = table
+      .locator('tbody tr.el-table__row').filter({ hasText: 'Site4' }).first()
+      .locator('td.el-table__cell').first()
+    await expect
+      .poll(async () => (await cellPaint(formerFailTd)).transition, {
+        timeout: 5_000,
+        message: '非 fail 行也必须关闭背景过渡（否则切范围时旧红底淡出残留）',
+      })
+      .toBe('0s')
   })
 })
