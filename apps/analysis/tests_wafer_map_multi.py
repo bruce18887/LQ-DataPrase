@@ -10,9 +10,17 @@
 3. 合并顺序只认 ``created_at``，不认请求里 ``file_ids`` 的顺序。
 4. 合并要求所有可用文件的 X/Y 列名**逐字相同**，否则 400 ``coord_columns_mismatch``；
    并排模式不受此限。
-5. ``param`` 不支持（400 ``param_not_supported_multi``）；``color_by`` 白名单外 400。
-6. 上限 9 / 下限 2，且两道闸都在取文件**之前**（``assertNumQueries(0)``）。
+5. ``param`` 不支持（400 ``param_not_supported_multi``）；``color_by`` 白名单外 400
+   （**含非字符串**：``['result']`` 这种列表形状不能被 hash 成 set 成员而炸成 500）。
+6. 上限 9 / 下限 2（按**去重后的文件数**计），且两道闸都在取文件**之前**
+   （``assertNumQueries(0)``）。
 7. 别人的 file_id 静默跳过；全被跳过 ⇒ 400（不是 200 + 空 maps）。
+8. 合并绕过单图的占位坐标比值闸：6 片完全重叠（``unique/valid = 2/12 < 0.2``）仍须
+   去重、``removed == 10``、存活点来自最后一片 —— 拼帧会把「真实复测网格」的占比
+   除小，不绕过就整表 no-op、复测口径静默失效（「至少 2 个唯一坐标」那条兜底仍在）。
+9. ``file_ids`` 按首次出现去重（保序）**先于** min/cap：``[a, a, b]`` 是 2 片，
+   并排不出重复 map、合并 ``files`` 唯一；``[a, a]`` 不够 2 片。
+10. 合并模式下 ``skipped`` 照常下发（无坐标 / 半坐标文件被跳过，不 500、不混入拼接）。
 
 两处与 brief 字面不同，都是为了判据本身成立（brief 那两份夹具/断言在该口径下不可达）：
 
@@ -83,6 +91,12 @@ def _frame_b():
 def _frame_alt():
     """另一族坐标列名：同样含 x/y 与 coord，但与 A 不逐字相同。"""
     return _frame([(1.0, 1.0, 'C1', '1', '1', 3.0)], 'X_COORD_B', 'Y_COORD_B')
+
+
+def _frame_overlap(tag):
+    """同一组 2 个坐标的整片帧；serial 带 ``tag``，便于断言「最后一片胜出」。"""
+    return _frame([(1.0, 1.0, f'{tag}1', '1', '1', 1.0),
+                   (2.0, 2.0, f'{tag}2', '1', '1', 1.0)])
 
 
 def _frame_no_coord():
@@ -213,6 +227,27 @@ class WaferMapMultiTests(TestCase):
         self.assertEqual(survived['serial'], 'B1')
         self.assertEqual(body['map']['dedupe']['removed'], 1)
 
+    # ── 判据 8：合并绕过占位坐标比值闸（6 片完全重叠仍去重）──
+
+    def test_merge_dedupes_even_when_overlap_ratio_is_low(self):
+        """6 片共 12 行 / 2 个坐标 = 1/6 < 0.2：单图守卫会整表 no-op，合并不行。"""
+        rows = [self._row(f'r{n}.csv', created_at=self.base + timedelta(minutes=n))
+                for n in range(6)]
+        frames = {row.id: _frame_overlap(f'F{n}') for n, row in enumerate(rows)}
+
+        body = self._merged(frames, [row.id for row in rows])
+
+        m = body['map']
+        self.assertEqual(body['file_ids'], [row.id for row in rows])
+        self.assertEqual(len(m['points']), 2, m['points'])
+        self.assertEqual(m['dedupe'], {'applied': True, 'rows_before': 12,
+                                       'rows_after': 2, 'removed': 10,
+                                       'duplicate_coords': 2})
+        self.assertEqual(m['stats']['total'], 2)
+        # 存活点来自 created_at 最大的第 6 片（F5），而不是任一片都行
+        self.assertEqual(self._point_at(m['points'], (1.0, 1.0))['serial'], 'F51')
+        self.assertEqual(self._point_at(m['points'], (2.0, 2.0))['serial'], 'F52')
+
     # ── 判据 4：列名必须一致（只约束合并）──
 
     def test_merge_requires_same_coord_columns(self):
@@ -246,6 +281,16 @@ class WaferMapMultiTests(TestCase):
         self.assertEqual(resp.status_code, 400, resp.content)
         self.assertEqual(resp.json()['code'], 'invalid_color_by')
 
+        # 非字符串形状（JSON 列表）不是 set 成员，旧写法 ``color_by not in {...}``
+        # 直接 TypeError → 500；它必须与「不在白名单」同一个 400。
+        for bad in (['result'], {'by': 'result'}, 1, True):
+            with self.subTest(color_by=bad):
+                with self.assertNumQueries(0):
+                    resp = self._post(frames, {'file_ids': [a.id, b.id],
+                                               'color_by': bad})
+                self.assertEqual(resp.status_code, 400, resp.content)
+                self.assertEqual(resp.json()['code'], 'invalid_color_by')
+
         # 三个合法着色档都放行（result / bin / site）
         for color_by in ('result', 'bin', 'site'):
             with self.subTest(color_by=color_by):
@@ -264,8 +309,9 @@ class WaferMapMultiTests(TestCase):
         self.assertEqual(resp.status_code, 400, resp.content)
         self.assertEqual(resp.json()['code'], 'need_at_least_2_files')
 
+        # 10 个**互不相同**的 id 才踩上限：重复 id 先去重（判据 9）
         with self.assertNumQueries(0):
-            resp = self._post({}, {'file_ids': [a.id] * 10})
+            resp = self._post({}, {'file_ids': list(range(2000, 2010))})
         self.assertEqual(resp.status_code, 400, resp.content)
         self.assertEqual(resp.json()['code'], 'too_many_files')
 
@@ -273,6 +319,26 @@ class WaferMapMultiTests(TestCase):
         resp = self._post({}, {'file_ids': list(range(1000, 1009))})
         self.assertEqual(resp.status_code, 400, resp.content)
         self.assertEqual(resp.json()['code'], 'file_not_found_or_parse_failed')
+
+    def test_duplicate_file_ids_collapse_before_min_and_cap(self):
+        a, b = self._row('a.csv'), self._row('b.csv')
+        frames = {a.id: _frame_a(), b.id: _frame_b()}
+
+        resp = self._post(frames, {'file_ids': [a.id, a.id, b.id]})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual([m['file_id'] for m in resp.json()['maps']], [a.id, b.id],
+                         '重复 file_id 只出一张图，不得复制 map')
+
+        body = self._merged(frames, [a.id, a.id, b.id])
+        self.assertEqual(body['file_ids'], [a.id, b.id])
+        self.assertEqual([f['file_id'] for f in body['files']], [a.id, b.id],
+                         '合并 files 唯一，同一片不得出现两次')
+
+        # 去重发生在下限闸之前：[a, a] 只是 1 片
+        with self.assertNumQueries(0):
+            resp = self._post(frames, {'file_ids': [a.id, a.id]})
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertEqual(resp.json()['code'], 'need_at_least_2_files')
 
     # ── 判据 7：owner 作用域 ──
 
@@ -308,3 +374,25 @@ class WaferMapMultiTests(TestCase):
                 resp = self._post(frames, payload)
                 self.assertEqual(resp.status_code, 400, resp.content)
                 self.assertEqual(resp.json()['code'], 'no_coord_columns')
+
+    # ── 判据 10：合并也照常下发 skipped（无坐标 / 半坐标不混进拼接）──
+
+    def test_merge_reports_skipped_and_ignores_half_coord(self):
+        a = self._row('a.csv', created_at=self.base)
+        b = self._row('b.csv', created_at=self.base + timedelta(minutes=5))
+        no_coord = self._row('n.csv')
+        half = self._row('h.csv')
+        frames = {a.id: _frame_a(), b.id: _frame_b(),
+                  no_coord.id: _frame_no_coord(), half.id: _frame_half_coord()}
+
+        body = self._merged(frames, [a.id, b.id, no_coord.id, half.id])
+
+        self.assertEqual(body['file_ids'], [a.id, b.id])
+        self.assertEqual([f['file_id'] for f in body['files']], [a.id, b.id])
+        self.assertEqual([s['file_id'] for s in body['skipped']],
+                         [no_coord.id, half.id])
+        self.assertEqual({s['reason'] for s in body['skipped']},
+                         {'no_coord_columns'})
+        # 只有 X 没有 Y 的档没有进拼接：否则 coordinate_axes 拿 None 取列即 500
+        self.assertEqual(len(body['map']['points']), 3,
+                         '拼接后只应是 A/B 的 4 行去重成 3 个 die')

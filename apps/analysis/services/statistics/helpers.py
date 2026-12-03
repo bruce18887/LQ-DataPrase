@@ -111,6 +111,8 @@ def _dedupe_info(rows_before, rows_after, duplicate_coords) -> Dict:
 # 真实 CP 样例（17159 行 / 15103 坐标 ≈ 88%）远远过线，不会受影响。
 MIN_UNIQUE_COORDS = 2
 MIN_UNIQUE_RATIO = 0.2
+# 例外：多文件合并共用同一坐标网格时占比被文件数除小 ⇒ ``wafer_map_multi`` 的合并
+# 分支传 ``min_unique_ratio=0.0`` 绕过比例闸（「至少 2 个唯一坐标」仍兜底）。
 
 
 def coordinate_axes(df: pd.DataFrame, x_col: str,
@@ -166,7 +168,9 @@ def finite_coordinate_mask(df: pd.DataFrame, x_col: Optional[str],
 
 
 def dedupe_by_coordinate(df: pd.DataFrame, x_col: Optional[str] = None,
-                         y_col: Optional[str] = None) -> Tuple[pd.DataFrame, Dict]:
+                         y_col: Optional[str] = None,
+                         min_unique_ratio: float = MIN_UNIQUE_RATIO,
+                         ) -> Tuple[pd.DataFrame, Dict]:
     """同一 (x, y) 只保留行序最后一条，返回 ``(df, info)``。
 
     只在 CP 重测场景生效：测试机把重测记录追加在文件尾部，所以「最新」
@@ -175,8 +179,11 @@ def dedupe_by_coordinate(df: pd.DataFrame, x_col: Optional[str] = None,
     index 排序保证顺序稳定；入参 df 不被修改。
 
     先去经过坐标多样性守卫：唯一坐标数 < ``MIN_UNIQUE_COORDS`` 或
-    ``unique_coords / valid_rows < MIN_UNIQUE_RATIO`` 时视为占位坐标
-    （非 CP 文件的恒定 X/Y），整表 no-op 返回同一 df 对象。
+    ``unique_coords / valid_rows < min_unique_ratio`` 时视为占位坐标
+    （非 CP 文件的恒定 X/Y），整表 no-op 返回同一 df 对象。比例闸默认
+    ``MIN_UNIQUE_RATIO``；**多文件合并**（N 片共用同一网格 ⇒ 占比被文件数除小）
+    传 ``0.0`` 绕过它，否则真实复测会整表 no-op —— 「至少 2 个唯一坐标」那条
+    兜底仍然生效，真正的恒定占位坐标依旧不去重。
 
     ``duplicate_coords`` 数的是「有 >1 条有效记录的不同坐标」，同一坐标
     测了 3 次以上时与 ``removed``（记录数之差）不相等。
@@ -203,7 +210,7 @@ def dedupe_by_coordinate(df: pd.DataFrame, x_col: Optional[str] = None,
         return df, _dedupe_info(rows_before, rows_before, 0)
     # removed > 0 蕴含 valid_rows >= 2，除法安全；退化网格（占位坐标）no-op
     if (unique_coords < MIN_UNIQUE_COORDS
-            or unique_coords / valid_rows < MIN_UNIQUE_RATIO):
+            or unique_coords / valid_rows < min_unique_ratio):
         return df, _dedupe_info(rows_before, rows_before, 0)
 
     duplicate_coords = int((coords.groupby(['x', 'y'], sort=False).size() > 1).sum())

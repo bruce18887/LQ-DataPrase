@@ -15,7 +15,8 @@ from apps.analysis.services.statistics import (
     resolve_spec_limits,
 )
 from apps.analysis.services.statistics.helpers import (
-    coordinate_axes, coordinate_finiteness, dedupe_by_coordinate)
+    MIN_UNIQUE_RATIO, coordinate_axes, coordinate_finiteness,
+    dedupe_by_coordinate)
 
 # 分区半径比例：必须与前端 WaferMapPanel.buildOption 画的圆环一致
 ZONE_DEFS = (('中心区', 1.0 / 3.0), ('中间区', 2.0 / 3.0), ('边缘区', 1.0))
@@ -148,7 +149,7 @@ def _fail_item_index(df, metadata, fail_cells):
 
 
 def compute_wafer_map_data(df, metadata, param, color_by, x_col, y_col,
-                           fail_cells=None):
+                           fail_cells=None, dedupe_min_ratio=MIN_UNIQUE_RATIO):
     """Build wafer-map point list, wafer boundary circle, and die size.
 
     Returns a dict with ``points``, ``stats`` (from
@@ -167,8 +168,13 @@ def compute_wafer_map_data(df, metadata, param, color_by, x_col, y_col,
 
     ``fail_cells`` 可选：给了才为 fail die 计算 ``fail_first`` / ``fail_last``
     （含实测值与 Min/Max），供悬停提示使用；导出等不需要明细的调用方不传。
+
+    ``dedupe_min_ratio`` 原样透传给 :func:`dedupe_by_coordinate` 的占位坐标
+    比例闸：默认单图口径；多文件合并（N 片共用同一网格，占比被文件数除小）
+    传 ``0.0``，否则真实复测会整表 no-op。
     """
-    df, dedupe = dedupe_by_coordinate(df, x_col, y_col)
+    df, dedupe = dedupe_by_coordinate(
+        df, x_col, y_col, min_unique_ratio=dedupe_min_ratio)
     xs, ys = coordinate_axes(df, x_col, y_col)
     valid = coordinate_finiteness(xs, ys)
     df = df.iloc[np.flatnonzero(valid)]
