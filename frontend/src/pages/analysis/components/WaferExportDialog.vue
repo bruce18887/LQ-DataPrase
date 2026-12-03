@@ -62,7 +62,7 @@ import { computed, ref, watch } from 'vue'
 import type { DataFile } from '../../../types'
 import { fileDisplayName } from '../../../utils/fileName'
 import { useJobExport } from '../../../composables/useJobExport'
-import { buildWaferExportParams } from '../composables/waferMulti'
+import { buildWaferExportParams, resolveExportMerge } from '../composables/waferMulti'
 
 const props = withDefaults(defineProps<{
   visible: boolean
@@ -95,10 +95,15 @@ watch(() => props.visible, (visible) => {
   exportMerge.value = false
 }, { immediate: true })
 
+// 选中数降到 <2 时把勾选也退掉：复选框随之禁用，避免「勾着但实际不合并」的错觉
+watch(exportFileIds, (ids) => {
+  if (ids.length < 2) exportMerge.value = false
+})
+
 async function runExport() {
   const ids = exportFileIds.value
   if (!ids.length) return
-  const merge = props.showMerge && exportMerge.value && ids.length > 1
+  const merge = resolveExportMerge(props.showMerge, exportMerge.value, ids.length)
   const res = await runExportJob('export_wafer_maps', buildWaferExportParams(ids, merge))
   if (res.ok) emit('update:visible', false)
 }

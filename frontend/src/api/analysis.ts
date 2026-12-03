@@ -19,9 +19,10 @@ export const analysisApi = {
   /**
    * 晶圆图多图模式：`{file_ids, merge, color_by}`。
    * color_by 只收 result/bin/site（param 由后端直接 400，前端隐藏该档）。
+   * config：重复加载时把 AbortSignal 交给 axios，让被放弃的那一趟真的中止。
    */
-  postWaferMapMulti(payload: Record<string, any>) {
-    return api.post('/analysis/wafer_map_multi/', payload)
+  postWaferMapMulti(payload: Record<string, any>, config?: AxiosRequestConfig) {
+    return api.post('/analysis/wafer_map_multi/', payload, config)
   },
   /**
    * 箱线图主路径：POST JSON body（后端 methods 两种都收）。

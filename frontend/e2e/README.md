@@ -168,7 +168,7 @@ python manage.py seed_test_data --clear
   左栏两表挂 `[data-wafer-zone-table]` / `[data-wafer-stat-table]`；
   自动结论条挂 `[data-wafer-conclusion]`；图表卡顶部的文件信息条挂 `[data-wafer-file-meta]`
   （文件名 + 测试日期/测试总时间/程序名/Lot/操作员）；多片导出对话框的文件多选框挂
-  `[data-wafer-export-files]`，工具条上的排队/进度文案挂 `[data-wafer-export-progress]`
+  `[data-wafer-export-files]`，导出对话框内的排队/进度文案挂 `[data-wafer-export-progress]`
   （2026-11-27 新增，作业 kind = `export_wafer_maps`）。旧「Total Dies/Pass Dies/Fail Dies」el-card
   统计卡已删（数字并入左栏统计表），「按结果/按 Site/分区模式」radio 三档已改为
   着色 4 档 radio + 「分区模式」独立 checkbox，el-slider 高度已换原生

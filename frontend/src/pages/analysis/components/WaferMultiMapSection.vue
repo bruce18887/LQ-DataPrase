@@ -5,11 +5,12 @@
       <el-select-v2
         v-model="fileIds"
         :options="fileOptions"
+        :multiple-limit="WAFER_MULTI_MAX_FILES"
         multiple
         filterable
         collapse-tags
         collapse-tags-tooltip
-        placeholder="选择晶圆文件"
+        placeholder="选择晶圆文件（最多 9 片）"
         class="multi-file-select"
         data-wafer-multi-files
       />
@@ -43,8 +44,8 @@
     </div>
 
     <el-alert
-      v-if="error"
-      :title="error"
+      v-if="displayError"
+      :title="displayError"
       type="error"
       show-icon
       :closable="false"
@@ -53,18 +54,22 @@
     />
 
     <template v-if="result">
-      <!-- 并排：每片一张，标题取显示名；按请求时的着色渲染（不随未加载的新选择漂移） -->
-      <div v-if="result.mode === 'separate'" class="wafer-multi-grid">
+      <!-- 并排：每片一张，标题取文件列表的显示名；按请求时的着色渲染
+           （不随未加载的新选择漂移）；合并只有一张，铺满整行 -->
+      <div
+        v-if="result.mode === 'separate'"
+        class="wafer-multi-grid"
+      >
         <WaferMiniMap
           v-for="(m, i) in result.maps"
           :key="m.file_id ?? i"
           :data="m"
-          :title="waferMultiTitle(m, i)"
+          :title="waferMultiTitle(m, i, files)"
           :color-by="loadedColorBy"
         />
       </div>
       <!-- 合并：单张，标题写参与合并的文件数 -->
-      <div v-else-if="result.maps.length" class="wafer-multi-grid">
+      <div v-else-if="result.maps.length" class="wafer-multi-grid is-merged">
         <WaferMiniMap
           :data="result.maps[0]"
           :title="mergedTitle"
@@ -102,7 +107,9 @@ import { useAsyncData } from '../../../composables/useAsyncData'
 import { analysisApi } from '../../../api/analysis'
 import {
   normalizeWaferMulti,
+  waferMultiLimitError,
   waferMultiTitle,
+  WAFER_MULTI_MAX_FILES,
   type WaferMultiResult,
 } from '../composables/waferMulti'
 import WaferMiniMap from './WaferMiniMap.vue'
@@ -127,17 +134,30 @@ const canLoad = computed(() => fileIds.value.length >= 2)
 
 const { loading, data: result, error, run } = useAsyncData<WaferMultiResult>()
 
+// 上限守卫（`multiple-limit` 之外的第二道）：超 9 片本地报错、不发请求，
+// 别等后端 400 too_many_files 才发现；改选后清掉提示。
+const limitError = ref('')
+watch(fileIds, () => { limitError.value = '' })
+const displayError = computed(() => error.value || limitError.value)
+
 const mergedTitle = computed(() => `合并（${result.value?.files.length ?? 0} 个文件）`)
 
 async function load() {
   if (!canLoad.value) return
+  const limit = waferMultiLimitError(fileIds.value.length)
+  if (limit) {
+    limitError.value = limit
+    return
+  }
   const reqColorBy = colorBy.value
+  // fetcher 收 signal 并交给 axios：快速连点/改选时 useAsyncData 会 abort 上一趟，
+  // 服务端不再白算（只丢响应不中止的话，旧请求照样跑完抢占单进程后端）
   const res = await run(
-    () => analysisApi.postWaferMapMulti({
+    (signal) => analysisApi.postWaferMapMulti({
       file_ids: [...fileIds.value],
       merge: mode.value === 'merged',
       color_by: reqColorBy,
-    }),
+    }, { signal }),
     normalizeWaferMulti,
   )
   // 只有成功落地的那一趟才更新渲染着色（失败/过期保持上一次的图与配色）
@@ -175,6 +195,10 @@ async function load() {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: 12px;
+}
+/* 合并只有一张：整行铺满，别留一排空列 */
+.wafer-multi-grid.is-merged {
+  grid-template-columns: 1fr;
 }
 .wafer-multi-skipped {
   margin-top: 8px;
