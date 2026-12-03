@@ -77,7 +77,7 @@
       <!-- 右栏 75%：晶圆图卡 + 自动结论条 -->
       <div class="wafer-right">
         <el-card body-style="padding: 8px">
-          <WaferFileMeta v-if="fileMeta" :meta="fileMeta" />
+          <WaferFileMeta v-if="fileMetaView" :meta="fileMetaView" />
           <div ref="chartRef" :style="{ height: localHeight + 'px' }" />
           <div v-if="paramFallbackNote" class="wafer-fallback-note">{{ paramFallbackNote }}</div>
         </el-card>
@@ -229,6 +229,13 @@ async function loadFileMeta() {
     // 详情失败保留列表垫底；信息条缺席不阻断图表
   }
 }
+
+// 信息条显示名取当前列表值（改名后 keep-alive 回来列表已刷新），缓存只管其它字段。
+const fileMetaView = computed<FileMetaView | null>(() => {
+  const meta = fileMeta.value
+  const listFile = props.files.find((f) => f.id === fileId.value)
+  return meta && listFile ? { ...meta, display_name: listFile.display_name ?? meta.display_name } : meta
+})
 
 // 「参数值」着色降级注记（value 全空或未选参数时给图内提示，不弹横幅）
 const paramFallbackNote = ref('')

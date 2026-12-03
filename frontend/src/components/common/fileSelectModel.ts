@@ -22,7 +22,12 @@ export function normalizeQuery(raw: string): string {
   return raw.trim().toLowerCase()
 }
 
-/** 匹配：显示名、程序、批次、组合名或批次号任一包含（对齐后端 search_fields） */
+/**
+ * 匹配：显示名（空则文件名）、程序、批次、组合名或批次号任一包含。
+ * 后端口径更宽，不要按「对齐 search_fields」理解：`search` 还覆盖 stage_override /
+ * 产品编号 / 格式 / 标签 / id，表头 `filename__icontains` 同时匹配 filename 与
+ * display_name；这里是下拉框的本地过滤，字段范围小于后端搜索。
+ */
 export function matchFile(
   f: Pick<
     DataFile,

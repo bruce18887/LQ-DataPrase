@@ -41,11 +41,11 @@
         <div class="section-label">自定义图例名</div>
         <div v-for="f in selectedFileObjs" :key="f.id" class="name-row">
           <span class="name-dot" :style="{ background: colorOf(f.id) }" />
-          <label :for="`file-name-${f.id}`" class="sr-only">{{ f.filename }} 图例名</label>
+          <label :for="`file-name-${f.id}`" class="sr-only">{{ fileDisplayName(f) }} 图例名</label>
           <el-input
             :id="`file-name-${f.id}`"
             v-model="fileNames[f.id]"
-            :placeholder="f.filename"
+            :placeholder="fileDisplayName(f)"
             size="small"
             clearable
           />
@@ -309,8 +309,8 @@ const resolvedNames = computed<Record<number, string>>(() => {
     f => (fileNames.value[f.id] || '').trim(),
   )
   if (!customExists) {
-    // Auto-extract: use differentiating parts as defaults
-    const names = selectedFileObjs.value.map(f => f.filename)
+    // Auto-extract: use differentiating parts of display names as defaults
+    const names = selectedFileObjs.value.map(f => fileDisplayName(f))
     const labels = autoExtractLabel(names)
     // Deduplicate: append index suffix for duplicate labels
     const seen = new Map<string, number>()

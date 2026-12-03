@@ -72,6 +72,11 @@ describe('fileSelectModel', () => {
     expect(buildFileOptions([f as any], '', [])[0].label).toBe('改名文件')
   })
 
+  it('显示名匹配大小写不敏感', () => {
+    const f = file(1, 'raw.csv', { display_name: 'Alpha' })
+    expect(matchFile(f, 'alpha')).toBe(true)
+  })
+
   it('sortFiles 同权重平局按显示名排序', () => {
     // 两行都只命中「其它字段」权重（2），filename 顺序与显示名顺序相反：
     // 平局若按 filename 排，结果会是 [2, 1]。

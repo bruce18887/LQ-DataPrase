@@ -9,4 +9,10 @@ describe('fileDisplayName', () => {
     expect(fileDisplayName({ filename: 'a.csv', display_name: '' })).toBe('a.csv')
     expect(fileDisplayName({ filename: 'a.csv' })).toBe('a.csv')
   })
+  it('display_name 为 null 回退 filename', () => {
+    expect(fileDisplayName({ filename: 'a.csv', display_name: null })).toBe('a.csv')
+  })
+  it('display_name 纯空白回退 filename', () => {
+    expect(fileDisplayName({ filename: 'a.csv', display_name: ' \t\n ' })).toBe('a.csv')
+  })
 })
