@@ -1359,3 +1359,10 @@
 - **规则③**：共享内核要么**第一份**就建在核心里，要么等收口一次搬；中途「提前建」而无唯一性断言，等于多出一份复制，且计划明令禁止的旧洞会随复制回流。
 - **规则④**：同一 task 的相邻步骤可能写反（Task 8 Step 2「图标 + 文字」/ Step 3「icon-only」），实现者按权威序取前者、`e2e` 按名断言 0 处改动即为佐证；**派发前把该 task 的步骤对读一遍**，比事后裁定便宜。
 - **回查**：`docs/superpowers/plans/2026-11-30-ui-iconization.md` 的 Task 8/9/10；`scripts/vue-source-scan.mjs` 与其 spec；ledger `progress.md` 的 Task 6 I-1、Task 9 I-1、Task 10 I-1。
+## 2026-12-03 干净已提交分支跑 affected 必须显式 --base；全量池无权重退 1 slot 会撞 25min
+
+- **现象①**：B3 收口时工作树已全部提交，跑 `npm run test:e2e:affected` 没带 `--base`；`collectChanged()` 落到 `HEAD~1..HEAD`（最后一笔是计划 .md），只跑 4 档却打印 `RESULT: PASS` —— `apps/datafiles` 与 e2e 改动**根本没进判定**。
+- **规则①**：收口/任何干净分支跑 affected 一律 `npm run test:e2e:affected -- --base <分支基点>`；判据看日志里实际档位（backend/e2e 档是否出现），不只看 `RESULT`。
+- **现象②**：带 `--base` 后全量 e2e 用 `--slots=auto`，工作树没有 `tasks/e2e-nightly` 权重 ⇒ 退 1 slot 串行；672 例跑到 25min 被池超时杀掉、0 JSON ⇒ `VOID (infra)`。
+- **规则②**：收口全量池显式 `--slots=3`（或先把父检出 `tasks/e2e-nightly` 拷进树再 auto）；`VOID` 轮重跑才是结论，别当产品红。
+- **回查**：`tasks/b3-sdd/progress.md`、`tasks/b3-affected-base.log`、`tasks/b3-pool3.log`。
