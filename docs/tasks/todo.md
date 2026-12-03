@@ -3344,3 +3344,28 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - `dashboard/dashboard.spec.ts::@p1 测试项总览点击列头排序` 白名单外 skip 待登记 `expected-skips.json`。
 - affected 门禁在干净已提交分支必须显式 `--base`；无权重全量池显式 `--slots=3`（已进 lessons 2026-12-03）。
 - 下一批：B4 文件信息编辑（需求 1），随后 B5 wafermap（需求 6）。
+
+# 任务：B4 文件信息表单编辑（需求 1，2026-12-03）
+
+分支 `feat/b4-file-info`（自 master `3d9b88ee`），SDD 子代理驱动；计划 `docs/superpowers/plans/2026-12-03-b4-file-info.md`；台账 `tasks/b4-sdd/progress.md`。
+
+## 完成
+
+- 后端：`DataFile.display_name` / `stage_override`（迁移 0013）；`DataFileSerializer` 可写集精确 `{display_name, product_code, stage_override, tags, is_hidden}`（列表仍 `{tags,is_hidden}`）；`stage = stage_override || extract_stage(...)`。搜索、`filename__icontains`、`/files/options/`、`header_meta` 均覆盖显示名。`fix_product_codes` 改为条件更新（`filter(product_code='')`），修复只填空、竞态不覆盖手动值；重传刷新保留三列。
+- 前端：`fileDisplayName` 进入文件列表、选择器、图例、晶圆信息条、导出选项；行操作新增「编辑信息」（显示名/产品/阶段，空串清除覆盖），五颗图标按钮、操作列宽 166。
+- 显示名不改磁盘文件名/file_path；导出/分析的原名语义保留。
+
+## 验证
+
+- 全量 T2：141 files / 2362 passed（lineLimit 15）；build、lint:e2e、intro check 绿。
+- 后端全量：`Ran 3633 / OK (skipped=17)`。
+- 全量 e2e 池（3 slot）：673 例 / 14.9min / MEASURED；真红 1 = 已知存量 `data/view-data.spec.ts:1474`（band.y 413/412，三连红），负载抖动 2（chart-filter-switches/exports 独占复跑绿）；B4 新增 e2e 与 `data.spec` 同轮 14 passed / 2 skipped，上传行 finally 清理。
+- 终审：3 个 Critical 经复核 C1/C3 为 INVALID（PATCH tags/is_hidden 与重传精确值均有绿测）、I1/I2 已有测试；C2 已按条件更新修复并加竞态用例；scoped 复审 **Ready to merge: Yes**。
+
+## 遗留
+
+- `view-data.spec.ts:1474` 存量几何 flake 不修、照实记录。
+- 行数余量：`browse_views.py` 595/600、`FileListTable.vue` 597/600、`WaferMapPanel.vue` 599/600，下次触碰先腾行。
+- 产品码只 trim，大小写不同会在下拉/精确过滤成两个值（特性级评审决定是否归一）。
+- 编辑保存后 `loadFiles()+loadProductCodes()+notifyFilesChanged()` 双载（brief 口径）；FileRowActions 注释 555 行过期；file-actions.spec 注释对改名行不再绝对。
+- 下一批：B5 wafermap 多图 / 多文件合并 / Excel（需求 6）。

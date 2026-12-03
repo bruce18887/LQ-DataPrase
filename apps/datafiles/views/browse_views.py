@@ -8,6 +8,7 @@ from typing import Optional
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework.generics import GenericAPIView, ListAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -539,6 +540,11 @@ class DataConsistencyCheckView(APIView):
         audit, not a product-code audit. file_path never changes, so the parse
         cache stays valid.
 
+        The write is a conditional update on ``product_code=''``: a manual
+        PATCH that lands between the scan and the save wins (the row is
+        silently skipped, not reported as fixed), matching the「手动优先，
+        修复只填空」contract instead of overwriting the fresh manual value.
+
         Each row commits in its own transaction (like _import_orphaned_disk):
         the action is idempotent, so a mid-way failure is recoverable by
         re-running, and a single long write transaction would hold the
@@ -552,21 +558,24 @@ class DataConsistencyCheckView(APIView):
                 df.filename, resolve_file_path(df.file_path), df.program_name
             )
             if code:
+                # .update() bypasses auto_now, hence the explicit updated_at.
+                updates = {'product_code': code, 'updated_at': timezone.now()}
+                if refreshed and refreshed != df.program_name:
+                    updates['program_name'] = refreshed
                 with transaction.atomic():
-                    fields = ['product_code', 'updated_at']
-                    if refreshed and refreshed != df.program_name:
-                        df.program_name = refreshed
-                        fields.insert(0, 'program_name')
-                    df.product_code = code
-                    df.save(update_fields=fields)
-                fixed_count += 1
-                results.append({
-                    'id': df.id,
-                    'filename': df.filename,
-                    'product_code': code,
-                    'status': 'fixed',
-                    'reason': '',
-                })
+                    updated = DataFile.objects.filter(
+                        pk=df.pk, owner=user, product_code=''
+                    ).update(**updates)
+                # updated == 0 ⇒ 扫描后被手动填值：静默跳过，不报 fixed、不覆盖。
+                if updated == 1:
+                    fixed_count += 1
+                    results.append({
+                        'id': df.id,
+                        'filename': df.filename,
+                        'product_code': code,
+                        'status': 'fixed',
+                        'reason': '',
+                    })
             else:
                     reason = 'file_missing' if not os.path.exists(resolve_file_path(df.file_path)) else 'no_match'
                     results.append({
