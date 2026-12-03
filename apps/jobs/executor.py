@@ -303,16 +303,21 @@ def build_html_report_task(*, params, abs_path, fmt, job_id, owner_id,
     }
 
 
-def build_wafer_maps_task(*, file_specs, result_name, job_id, owner_id) -> dict:
-    """多片晶圆图导出：`file_specs` 是纯数据快照（路径/格式/文件名）。
+def build_wafer_maps_task(*, file_specs, result_name, job_id, owner_id,
+                          merge=False) -> dict:
+    """多片晶圆图导出：`file_specs` 是纯数据快照（路径/格式/文件名/创建时间）。
 
     与单文件系列不同，这里没有 `_base_task` 的 `abs_path`/`fmt` —— 一个作业要读
     多份文件，路径列表必须在提交那一刻定死（worker 读不到 DB）。
+
+    `merge` 恒出现（bool）：worker 按它决定「拼成一片」还是「每片一页」，
+    缺省键会让旧 payload 形状悄悄走分离模式。
     """
     _rel, abs_dir = result_dirs(owner_id, job_id)
     name = result_name or 'Wafer_Map.xlsx'
     return {
         'file_specs': list(file_specs),
+        'merge': bool(merge),
         'out_path': os.path.join(abs_dir, name),
         'result_name': name,
         'progress_path': os.path.join(abs_dir, PROGRESS_FILENAME),

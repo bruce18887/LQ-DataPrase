@@ -196,6 +196,10 @@ class JobSubmitView(APIView):
     def _submit_wafer_maps(self, request):
         """多片导出：`file_ids` 一次定死路径快照，worker 侧不再碰 ORM。
 
+        `merge=true` 时 worker 把可解析的文件按 `created_at` 升序拼成**一片**
+        （同坐标 keep last），要求至少 2 个文件；`created_at` 与 `merge` 都必须
+        随快照进 task —— worker 读不到 DB，合并顺序只能由提交那一刻定死。
+
         无坐标列的文件在 worker 里跳过（此处不解析文件 —— 那正是作业化要避免的）；
         全都没有坐标时作业以「无坐标」失败。
         """
@@ -217,6 +221,11 @@ class JobSubmitView(APIView):
                 ids.append(fid)
         if len(ids) > MAX_WAFER_FILES:
             return error_response('too_many_files', f'一次最多导出 {MAX_WAFER_FILES} 片')
+        # merge 是「把所选文件按 created_at 拼成一片」，一片以下没有可拼的对象：
+        # 闸在取文件之前（同本模块「非法请求不落 pending 行」的口径）。
+        merge = str(request.data.get('merge', '')).lower() in {'1', 'true', 'yes'}
+        if merge and len(ids) < 2:
+            return error_response('need_at_least_2_files', '合并导出至少选择 2 个文件')
 
         rows = DataFile.objects.filter(pk__in=ids, owner=request.user).in_bulk()
         file_specs = []
@@ -229,7 +238,10 @@ class JobSubmitView(APIView):
             if not os.path.exists(abs_path):
                 return error_response('file_not_found', f'{df.filename} 已不在磁盘上', 404)
             file_specs.append({'file_id': df.id, 'abs_path': abs_path,
-                               'fmt': df.format_type, 'filename': df.filename})
+                               'fmt': df.format_type, 'filename': df.filename,
+                               # ISO 串进 task：worker 读不到 DB，合并顺序只能由快照定死
+                               'created_at': df.created_at.isoformat()
+                               if df.created_at else ''})
 
         limit_error = _active_job_limit_error(request.user)
         if limit_error is not None:
@@ -238,10 +250,10 @@ class JobSubmitView(APIView):
         result_name = f'Wafer_Map_{stamp}.xlsx'
         job = Job.objects.create(
             owner=request.user, kind='export_wafer_maps', status='pending',
-            params={'file_ids': ids, 'file_count': len(ids)})
+            params={'file_ids': ids, 'file_count': len(ids), 'merge': merge})
         task = executor.build_wafer_maps_task(
             file_specs=file_specs, result_name=result_name,
-            job_id=job.id, owner_id=request.user.pk)
+            job_id=job.id, owner_id=request.user.pk, merge=merge)
         return self._dispatch(job, task)
 
     # ── 导出类（输入是本库里的一个文件）────────────────────────────

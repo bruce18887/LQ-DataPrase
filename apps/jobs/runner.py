@@ -20,6 +20,8 @@ import os
 import time
 from types import SimpleNamespace
 
+import pandas as pd
+
 logger = logging.getLogger(__name__)
 
 from apps.analysis.services.statistics import (
@@ -317,9 +319,13 @@ def run_export_wafer_maps(task: dict) -> dict:
 
     无坐标列的文件跳过（CP 以外格式混进来是常态）；**全部**没有坐标时抛错，
     让作业以一句人话失败，而不是产出一本只有表头的空工作簿。
+
+    `task['merge']` 为真时走 :func:`_run_merged_wafer_map`（多文件拼成一片）。
     """
     progress = task.get('progress_path') or progress_path_for(task['out_path'])
     specs = task.get('file_specs') or []
+    if task.get('merge'):
+        return _run_merged_wafer_map(task, specs, progress)
     total_units = max(1, len(specs)) * 2     # 解析一半、排版一半
     records, skipped = [], []
     for i, spec in enumerate(specs, 1):
@@ -350,6 +356,59 @@ def run_export_wafer_maps(task: dict) -> dict:
         write_progress(progress, base + int(done_cells * base / max(1, total_cells)), total_units)
 
     payload = build_wafer_map_workbook(records, progress_cb=_cb)
+    size = _write_out(payload, task['out_path'])
+    write_progress(progress, total_units, total_units)
+    return {'out_path': task['out_path'], 'bytes_written': size,
+            'progress_percent': 100}
+
+
+def _run_merged_wafer_map(task: dict, specs, progress) -> dict:
+    """合并模式：可解析文件按 `created_at` 升序拼接 → 同坐标 keep last → 一片。
+
+    口径与 `apps/analysis/views/wafer_multi_views.py` 的合并分支同源：
+    * 顺序只认 `created_at`（iso 串，缺失当空串排最前），**不认请求顺序**；
+    * 同一坐标由 ``compute_wafer_map_data`` 内部的 ``dedupe_by_coordinate``
+      按拼接后行序 ``keep='last'`` 取较晚文件的最新测量；
+    * 显式传 ``dedupe_min_ratio=0.0``：N 份共用同一网格时唯一坐标占比约 1/N，
+      单图的 0.2 比例闸会把真实复测整表 no-op（「至少 2 个唯一坐标」仍兜底）。
+    * X/Y 列名必须逐字相同（不同名硬拼会把两个坐标系叠成一张假图）；不同名与
+      「全无坐标」都抛一句人话，作业以 error 收场而不是产出错图。
+    """
+    total_units = max(1, len(specs) + 1)     # 解析 N 份 + 排版 1 份
+    parsed, skipped = [], []
+    for i, spec in enumerate(specs, 1):
+        df, metadata = get_parser(spec['fmt']).parse(spec['abs_path'])
+        x_col, y_col = get_coord_columns(df)
+        write_progress(progress, i, total_units)
+        if not x_col or not y_col:
+            skipped.append(spec.get('filename') or os.path.basename(spec['abs_path']))
+            continue
+        parsed.append((spec, df, metadata, x_col, y_col))
+
+    if not parsed:
+        detail = f'（已跳过 {len(skipped)} 个无坐标文件）' if skipped else ''
+        raise ValueError('所选文件都不含坐标列（X_COORD/Y_COORD），无法导出晶圆图' + detail)
+    cols = {(x_col, y_col) for _spec, _df, _meta, x_col, y_col in parsed}
+    if len(cols) != 1:
+        raise ValueError('合并导出要求所有文件使用相同的 X/Y 列名')
+    x_col, y_col = cols.pop()
+
+    ordered = sorted(parsed, key=lambda item: item[0].get('created_at') or '')
+    merged = pd.concat([item[1] for item in ordered], ignore_index=True)
+    wm = compute_wafer_map_data(merged, ordered[-1][2], None, 'result',
+                                x_col, y_col, dedupe_min_ratio=0.0)
+    first = ordered[0][0]
+    first_stem = os.path.splitext(
+        first.get('filename') or os.path.basename(first['abs_path']))[0]
+    latest = ordered[-1][2]
+    records = [{
+        'wafer_id': f'{first_stem}_merged',
+        'device_name': latest.get('device_name', ''),
+        'lot_id': latest.get('lot_id', ''),
+        'points': wm['points'],
+        'stats': wm['stats'],
+    }]
+    payload = build_wafer_map_workbook(records)
     size = _write_out(payload, task['out_path'])
     write_progress(progress, total_units, total_units)
     return {'out_path': task['out_path'], 'bytes_written': size,

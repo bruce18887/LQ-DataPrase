@@ -8,11 +8,13 @@ import io
 import os
 import shutil
 import tempfile
+from datetime import timedelta
 from unittest import mock
 
 import openpyxl
 import pandas as pd
 from django.test import SimpleTestCase
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import User
@@ -64,10 +66,21 @@ INF_DF = pd.DataFrame({'X_COORD': [0, 1, 0, float('inf')],
                        'Y_COORD': [0, 0, 1, 1],
                        'SOFT_BIN': ['1', '1', '5', '1']})
 BAD_DF = pd.DataFrame({'A': [1]})
+# 合并口径：两份同坐标不同 BIN —— 较晚创建的那份（NEW）必须胜出。
+OLD_DF = pd.DataFrame({'X_COORD': [0, 1], 'Y_COORD': [0, 0],
+                       'SOFT_BIN': ['5', '5']})
+NEW_DF = pd.DataFrame({'X_COORD': [0, 1], 'Y_COORD': [0, 0],
+                       'SOFT_BIN': ['1', '1']})
+# X 列名与其它文件不同（列名闸的判据只看逐字列名，不看语义）。
+X2_DF = pd.DataFrame({'X_COORD_V2': [0, 1], 'Y_COORD': [0, 0],
+                      'SOFT_BIN': ['1', '1']})
 PARSERS = {
     'GOOD': _FakeParser(GOOD_DF, {'format': 'STS8200'}),
     'INF': _FakeParser(INF_DF, {'format': 'STS8200'}),
     'BAD': _FakeParser(BAD_DF, {'format': 'STS8200'}),
+    'OLD': _FakeParser(OLD_DF, {'format': 'STS8200', 'device_name': 'OLDDEV'}),
+    'NEW': _FakeParser(NEW_DF, {'format': 'STS8200', 'device_name': 'NEWDEV'}),
+    'X2': _FakeParser(X2_DF, {'format': 'STS8200'}),
 }
 
 
@@ -134,13 +147,15 @@ class WaferMapRunnerTests(SimpleTestCase):
         self.tmp = tempfile.mkdtemp(prefix='lqdp-wafer-run-')
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
-    def _task(self, specs):
-        return {
+    def _task(self, specs, **extra):
+        task = {
             'file_specs': specs,
             'out_path': os.path.join(self.tmp, 'out.xlsx'),
             'result_name': 'out.xlsx',
             'progress_path': os.path.join(self.tmp, '.progress'),
         }
+        task.update(extra)
+        return task
 
     def test_worker_skips_coordless_files_and_writes_workbook(self):
         specs = [
@@ -187,6 +202,49 @@ class WaferMapRunnerTests(SimpleTestCase):
         self.assertEqual(summary.cell(10, 2).value, dies,
                          'Summary 的 Total 与网格落地的 die 数不等')
 
+    def test_merge_rejects_mismatched_coord_columns(self):
+        """合并要求所有文件的 X/Y 列名逐字相同；不同名必须明确失败，不许硬拼。"""
+        specs = [
+            {'abs_path': 'old.csv', 'fmt': 'OLD', 'filename': 'old.csv',
+             'created_at': '2026-01-01T00:00:00'},
+            {'abs_path': 'x2.csv', 'fmt': 'X2', 'filename': 'x2.csv',
+             'created_at': '2026-01-02T00:00:00'},
+        ]
+        with mock.patch.object(runner, 'get_parser', _fake_get_parser):
+            with self.assertRaisesMessage(ValueError, '相同的 X/Y 列名'):
+                runner.run_export_wafer_maps(self._task(specs, merge=True))
+
+    def test_separate_mode_still_one_sheet_per_file(self):
+        """merge=False（分离模式）保持原多页行为：Summary + 每片一页，防回归。"""
+        specs = [
+            {'abs_path': 'a.csv', 'fmt': 'NEW', 'filename': 'a.csv'},
+            {'abs_path': 'b.csv', 'fmt': 'OLD', 'filename': 'b.csv'},
+        ]
+        with mock.patch.object(runner, 'get_parser', _fake_get_parser):
+            result = runner.run_export_wafer_maps(self._task(specs, merge=False))
+        wb = _load(open(result['out_path'], 'rb').read())
+        self.assertEqual(wb.sheetnames, ['Summary', '001.a', '002.b'])
+
+    def test_merge_bypasses_placeholder_ratio_guard(self):
+        """6 份共用同一网格：unique/valid = 2/12 < 0.2。
+
+        不显式传 `dedupe_min_ratio=0.0`，占位坐标比例闸会把整表 no-op ⇒ Summary
+        的 Total 是拼接后的 12 条而不是去重后的 2 个 die。这条钉的是
+        `compute_wafer_map_data(..., dedupe_min_ratio=0.0)` 那一句本身。
+        """
+        specs = [
+            {'abs_path': f'f{i}.csv', 'fmt': 'NEW', 'filename': f'f{i}.csv',
+             'created_at': f'2026-01-0{i}T00:00:00'}
+            for i in range(1, 7)
+        ]
+        with mock.patch.object(runner, 'get_parser', _fake_get_parser):
+            result = runner.run_export_wafer_maps(self._task(specs, merge=True))
+        wb = _load(open(result['out_path'], 'rb').read())
+        self.assertEqual(wb.sheetnames, ['Summary', '001.f1_merged'])
+        self.assertEqual(wb['Summary']['B10'].value, 2)
+        grid = wb['001.f1_merged']
+        self.assertEqual([grid['C3'].value, grid['D3'].value], [1, 1])
+
 
 class WaferMapSubmitTests(APITestCase):
     def setUp(self):
@@ -221,6 +279,54 @@ class WaferMapSubmitTests(APITestCase):
         self.assertEqual(job.kind, 'export_wafer_maps')
         self.assertEqual(job.status, 'done')
         self.assertTrue(job.result_name.startswith('Wafer_Map_'))
+
+    def test_merge_two_files_keeps_last_measurement(self):
+        """合并：按 created_at 升序拼接、同坐标 keep last ⇒ 较晚创建文件的 BIN 胜出。
+
+        提交顺序故意「新文件在前」：若实现只是按请求顺序 concat，keep last 留下
+        的会是**旧**文件的 BIN 5，`C3/D3 == 1` 即红。Summary 只许一行、只许一张
+        网格页 —— 合并产出一片，不是每片一页。
+        """
+        old = self._file('old.csv', fmt='OLD')
+        new = self._file('new.csv', fmt='NEW')
+        now = timezone.now()
+        DataFile.objects.filter(pk=old.pk).update(created_at=now - timedelta(days=2))
+        DataFile.objects.filter(pk=new.pk).update(created_at=now - timedelta(days=1))
+        with mock.patch.object(runner, 'get_parser', _fake_get_parser), \
+                mock.patch.object(executor, 'executor_available', lambda: False), \
+                self.settings(MEDIA_ROOT=os.path.join(self.tmp, 'media')):
+            resp = self.client.post(
+                '/api/v1/jobs/export_wafer_maps/',
+                {'file_ids': [new.id, old.id], 'merge': True}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.get('Content-Type'))
+        self.assertEqual(resp['X-Job-Fallback'], '1')
+        wb = _load(b''.join(resp.streaming_content))
+        self.assertEqual(wb.sheetnames, ['Summary', '001.old_merged'])
+        summary = wb['Summary']
+        self.assertEqual(summary['A10'].value, 'old_merged')
+        self.assertIsNone(summary['A11'].value)          # Summary 只有一行
+        self.assertEqual(summary['B7'].value, '1 pcs')
+        self.assertEqual(summary['B10'].value, 2)
+        grid = wb['001.old_merged']
+        self.assertEqual([grid['C3'].value, grid['D3'].value], [1, 1])
+        self.assertEqual(grid['C3'].fill.fgColor.rgb, 'FF' + COLOR_PASS)
+        job = Job.objects.get(owner=self.user)
+        self.assertEqual(job.status, 'done')
+        self.assertTrue(job.params.get('merge'))
+
+    def test_merge_requires_two_files(self):
+        """merge=true 且去重后少于 2 个文件 ⇒ 400，且不落 Job 行。"""
+        mine = self._file('g1.csv')
+        for file_ids in ([mine.id], [mine.id, mine.id]):
+            with self.subTest(file_ids=file_ids):
+                resp = self.client.post(
+                    '/api/v1/jobs/export_wafer_maps/',
+                    {'file_ids': file_ids, 'merge': True}, format='json')
+                self.assertEqual(resp.status_code, 400)
+                body = resp.json()
+                self.assertEqual(body['code'], 'need_at_least_2_files')
+                self.assertEqual(body['detail'], '合并导出至少选择 2 个文件')
+        self.assertEqual(Job.objects.count(), 0)
 
     def test_validation_errors(self):
         resp = self.client.post('/api/v1/jobs/export_wafer_maps/', {}, format='json')
