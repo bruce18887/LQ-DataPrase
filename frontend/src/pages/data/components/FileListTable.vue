@@ -50,8 +50,8 @@
             <span
               class="file-name"
               :class="{ 'file-name-wrap': wrapFilename }"
-              :title="row.filename"
-            >{{ wrapFilename ? row.filename : truncateMiddle(row.filename, 40) }}</span>
+              :title="fileNameTitle(row)"
+            >{{ fileNameText(row) }}</span>
             <el-tooltip
               v-if="row.row_count_mismatch"
               :content="rowCountTip(row)"
@@ -176,14 +176,16 @@
           <span class="size-badge">{{ formatSize(row.file_size) }}</span>
         </template>
       </el-table-column>
-      <!-- 纯图标（2026-11-29）：四颗 24px 圆钮 + 2px 间距 = 102px，140 列宽扣掉单元格
-           左右各 12px 内边距还剩余量；文字按钮时这条列宽是 240（「取消隐藏」四字会换行） -->
-      <el-table-column label="操作" width="140" align="center" fixed="right">
+      <!-- 纯图标（2026-11-29；B4 起五颗）：5 颗 24px 圆钮 + 4 份 2px 间距 = 128px，
+           扣掉单元格左右各 12px 内边距后取 166；文字按钮时这条列宽是 240
+           （「取消隐藏」四字会换行） -->
+      <el-table-column label="操作" width="166" align="center" fixed="right">
         <template #default="{ row }">
           <FileRowActions
             :hidden="!!row.is_hidden"
             :can-analyze="row.status === 'ready' && !row.is_hidden"
             @view="emit('view-file', row.id, row.filename)"
+            @edit-info="openInfoEdit(row)"
             @analyze="emit('analyze-file', row.id, row.filename)"
             @toggle-hidden="emit('toggle-hidden', row)"
             @delete="emit('delete-file', row)"
@@ -191,6 +193,14 @@
         </template>
       </el-table-column>
     </el-table>
+
+    <!-- 编辑信息弹窗的宿主是表格自己（B4）：行操作只发 `edit-info`，
+         保存成功再由本层 `file-updated` 交给 `FileListTab` 刷新列表与产品下拉。 -->
+    <EditFileInfoDialog
+      v-model:visible="infoEditVisible"
+      :file="editRow"
+      @saved="emit('file-updated')"
+    />
   </div>
 </template>
 
@@ -200,11 +210,13 @@ import { Plus, WarningFilled, Document } from '@element-plus/icons-vue'
 import type { ElTable } from 'element-plus'
 import { truncateMiddle, formatSize, formatTime } from '../../../utils/format'
 import { getFilenameWrap } from '../../../utils/filenameWrap'
+import { fileDisplayName } from '../../../utils/fileName'
 import { useTagEditing } from '../composables/useTagEditing'
 import FileRowDetail from './FileRowDetail.vue'
 import FileTagsCell from './FileTagsCell.vue'
 import ColumnHeaderFilter from './ColumnHeaderFilter.vue'
 import FileRowActions from './FileRowActions.vue'
+import EditFileInfoDialog from './EditFileInfoDialog.vue'
 
 /**
  * 表头筛选状态由父组件持有（服务端筛选参数），此处 v-model 直接读写
@@ -233,6 +245,7 @@ const emit = defineEmits<{
   'row-click': [id: number, filename: string]
   'delete-file': [row: any]
   'toggle-hidden': [row: any]
+  'file-updated': []
   'sort-change': [payload: { prop: string; order: 'ascending' | 'descending' | null }]
   'selection-change': [ids: number[]]
   'tags-changed': []
@@ -286,6 +299,31 @@ function tableRowClassName({ row, rowIndex }: { row: any; rowIndex: number }) {
 /** 行数校验提示：表头声明的 Total 与解析出的实际行数并列（缺失用 —）。 */
 function rowCountTip(row: any) {
   return `表头 Total=${row.declared_row_count ?? '—'} / 实际行数=${row.row_count ?? '—'}`
+}
+
+// ── 文件名列（B4）：显示名优先，原名只在「没改名」时出现 ──
+/** 单元格文字：显示名 trim 后非空就用它，否则原名（口径在 `utils/fileName.ts`） */
+function fileNameText(row: any) {
+  const name = fileDisplayName(row)
+  return wrapFilename.value ? name : truncateMiddle(name, 40)
+}
+
+/**
+ * 悬停提示：改过名时一并给出原名。列表里没有别的地方能看到磁盘真名，
+ * 而「显示名只改展示、不改磁盘文件名」正是这一列的语义边界。
+ */
+function fileNameTitle(row: any) {
+  const name = fileDisplayName(row)
+  return name === row.filename ? row.filename : `${name}（原名：${row.filename}）`
+}
+
+// ── 编辑信息弹窗（B4）：宿主在本组件，保存成功只往上报 `file-updated` ──
+const editRow = ref<any>(null)
+const infoEditVisible = ref(false)
+
+function openInfoEdit(row: any) {
+  editRow.value = row
+  infoEditVisible.value = true
 }
 
 defineExpose({ clearSelection: () => tableRef.value?.clearSelection() })

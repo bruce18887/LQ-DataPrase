@@ -42,6 +42,7 @@
       @sort-change="onSortChange"
       @selection-change="onSelectionChange"
       @tags-changed="loadAllTags"
+      @file-updated="onFileInfoSaved"
     />
 
     <!-- Active filter chips -->
@@ -106,6 +107,7 @@ import FileListTable, { type FileFilters } from './FileListTable.vue'
 import { normalizeFilesPage } from '../composables/fileListPage'
 import { useCombinationSelection } from '../composables/useCombinationSelection'
 import { useFileCombine } from '../composables/useFileCombine'
+import { useFileListLookups } from '../composables/useFileListLookups'
 import { filterLabCombinations } from '../../../utils/combinationKind'
 
 const props = withDefaults(defineProps<{
@@ -132,9 +134,9 @@ const currentPage = ref(1)
 const pageSize = 20
 
 const usage = ref<FileUsage | null>(null)
-const productCodes = ref<string[]>([])
-const formatTypes = ref<string[]>([])
-const allTags = ref<string[]>([])
+// 下拉候选面三件套外移到 useFileListLookups（B4：先外移再接线，见那里的 docstring）
+const { productCodes, formatTypes, allTags, loadProductCodes, loadFormatTypes, loadAllTags }
+  = useFileListLookups()
 const selectedIds = ref<number[]>([])
 const tableRef = ref<InstanceType<typeof FileListTable>>()
 
@@ -303,33 +305,6 @@ async function loadFiles() {
   reconcileSelection()
 }
 
-async function loadProductCodes() {
-  try {
-    const { data } = await datafilesApi.getProductCodes()
-    productCodes.value = data.product_codes ?? []
-  } catch {
-    productCodes.value = []
-  }
-}
-
-async function loadFormatTypes() {
-  try {
-    const { data } = await datafilesApi.getFormatTypes()
-    formatTypes.value = data.format_types ?? []
-  } catch {
-    formatTypes.value = []
-  }
-}
-
-async function loadAllTags() {
-  try {
-    const { data } = await datafilesApi.listTags()
-    allTags.value = Array.isArray(data?.tags) ? data.tags : []
-  } catch {
-    allTags.value = []
-  }
-}
-
 /**
  * 占用统计单独一趟，不并进 `loadFiles`：它要扫整棵目录树。本机 dev 树 112 个文件，
  * `get_user_usage(user, fresh=True)` 现量 5 次 = 3.21–6.20 ms（均值 3.92，2026-11-14；
@@ -354,8 +329,8 @@ async function loadUsage(fresh = false) {
   } catch {
     // 过期那一趟的失败同样什么都不做（拦截器的 toast 已经响了，这里没法撤回，也不该撤回）。
     if (my !== usageSeq) return
-    // 失败时刻意**不**把 usage 置空。这与本文件另外四个 loader（loadFiles /
-    // loadProductCodes / loadFormatTypes / loadAllTags）的「裸 catch + 重置状态」相反，
+    // 失败时刻意**不**把 usage 置空。这与 `loadFiles` 及 `useFileListLookups` 的三个
+    // 候选面 loader（产品/格式/标签）的「裸 catch + 重置状态」相反，
     // 是**有意的偏差**，不是漏改 —— 为了「和邻居一致」把它改回来就会重新引入这个 bug。
     // 三条各自独立的理由：
     // ① 拦截器（`api/index.ts` 的 NO_TOAST_ENDPOINTS 不含 /files/usage/）已经为这次失败
@@ -410,6 +385,16 @@ function onUploadSuccess() {
 
 function onConsistencyDone() {
   loadFiles()
+  filesStore.notifyFilesChanged()
+}
+
+/**
+ * 编辑信息保存后（B4）：列表是主视图，先 await 它；产品下拉不 await ——
+ * 新填的产品要进下拉候选，但不该压住列表（同 loadUsage 的取舍）。
+ */
+async function onFileInfoSaved() {
+  await loadFiles()
+  loadProductCodes()
   filesStore.notifyFilesChanged()
 }
 

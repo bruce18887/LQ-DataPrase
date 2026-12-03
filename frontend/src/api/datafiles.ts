@@ -172,6 +172,17 @@ export interface CombineFilesOptions {
   batchNo?: string
 }
 
+/**
+ * 手动列的 PATCH 载荷（B4）。三个字段都属于「留空 = 交还自动口径」，
+ * 所以形状与 `pages/data/composables/fileInfo.ts` 的 `FileInfoPayload` 逐键一致，
+ * 且**不能过 `cleanParams`**：那里按 `v !== ''` 丢空串，丢键等于保留旧值。
+ */
+export interface UpdateFileInfoParams {
+  display_name: string
+  product_code: string
+  stage_override: string
+}
+
 function appendUploadOptions(formData: FormData, options: UploadOptions) {
   if (options.combinationId != null) formData.append('combination_id', String(options.combinationId))
   if (options.batchNo) formData.append('batch_no', options.batchNo)
@@ -301,6 +312,15 @@ export const datafilesApi = {
   /** 切换隐藏（软隐藏：只影响选文件候选；PATCH 单字段） */
   setHidden(id: number, hidden: boolean) {
     return api.patch<DataFile>(`/files/${id}/`, { is_hidden: hidden })
+  },
+  /**
+   * 编辑显示名 / 产品 / 阶段覆盖（PATCH 三个手动列，端点是单资源 `PATCH /files/<id>/`）。
+   *
+   * 载荷原样发出（不经 `cleanParams`）：空串是「清除手动覆盖」的有效值，
+   * 被丢键就等于保留旧值。
+   */
+  updateFileInfo(id: number, params: UpdateFileInfoParams) {
+    return api.patch<DataFile>(`/files/${id}/`, params)
   },
   setTags(id: number, tags: string[]) {
     return api.post<{ id: number; tags: string[] }>(`/files/${id}/set_tags/`, { tags })

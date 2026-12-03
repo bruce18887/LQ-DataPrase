@@ -11,10 +11,11 @@ import { parseFastRequest } from '../helpers/paramListCore'
 import { uploadFile, expectUploadSuccess } from '../helpers/upload'
 
 /**
- * 文件列表操作列「纯图标」契约（2026-11-29 Task 9）。
+ * 文件列表操作列「纯图标」契约（2026-11-29 Task 9；B4 起五颗）。
  *
- * 操作列从三颗文字按钮（查看 / 隐藏 / 删除）改为四颗图标按钮（查看 / 分析 / 隐藏 / 删除）：
- *  - `data-testid="file-action-{view|analyze|hide|delete}"` 是**唯一**的定位契约
+ * 操作列从三颗文字按钮（查看 / 隐藏 / 删除）改为四颗图标按钮（查看 / 分析 / 隐藏 / 删除），
+ * B4 再加入第五颗「编辑信息」（显示名 / 产品 / 阶段覆盖，弹窗宿主在表格自己）：
+ *  - `data-testid="file-action-{view|edit-info|analyze|hide|delete}"` 是**唯一**的定位契约
  *    （文字没了，`hasText: '查看'` 一类的旧选择器全部失效）；
  *  - `aria-label` 与 tooltip 文案同一个词，隐藏态那颗按钮换成「取消隐藏」并换成 View 图标；
  *  - 「分析」是新的跨页入口：写单文件 tab 的上下文后 push `/analysis`。
@@ -24,11 +25,12 @@ import { uploadFile, expectUploadSuccess } from '../helpers/upload'
  * 下拉值等于那一行」都不是入参→出参的纯函数。T2 没有可落点，故不另写单测。
  */
 
-const ACTIONS = ['view', 'analyze', 'hide', 'delete'] as const
+const ACTIONS = ['view', 'edit-info', 'analyze', 'hide', 'delete'] as const
 type ActionKey = (typeof ACTIONS)[number]
 
 const LABELS: Record<ActionKey, string> = {
   view: '查看数据',
+  'edit-info': '编辑信息',
   analyze: '分析',
   hide: '隐藏',
   delete: '删除',
@@ -42,8 +44,8 @@ function visibleRows(page: Page) {
  * 可分析的第一行 = 非隐藏 + `status='ready'`。
  *
  * 不取 `visibleRows().first()`：隐藏行与解析中的行分析钮是禁用的（`canAnalyze`），
- * 首行恰好是那种状态时「四颗按钮契约」会假红 —— 本 spec 不该依赖列表顺序与数据状态。
- * 「非隐藏」用第三颗按钮的 aria-label 判（隐藏态才变「取消隐藏」）。
+ * 首行恰好是那种状态时「五颗按钮契约」会假红 —— 本 spec 不该依赖列表顺序与数据状态。
+ * 「非隐藏」用「隐藏」那颗按钮的 aria-label 判（隐藏态才变「取消隐藏」）。
  */
 function analyzableRow(page: Page) {
   return visibleRows(page)
@@ -53,7 +55,7 @@ function analyzableRow(page: Page) {
 }
 
 test.describe('文件列表操作列：纯图标按钮', { tag: ['@p1', '@data'] }, () => {
-  test('首行四颗图标按钮可见，aria-label 与 tooltip 文案正确', async ({ page }) => {
+  test('首行五颗图标按钮可见，aria-label 与 tooltip 文案正确', async ({ page }) => {
     await gotoApp(page, '/data')
 
     const firstRow = analyzableRow(page)
@@ -72,11 +74,11 @@ test.describe('文件列表操作列：纯图标按钮', { tag: ['@p1', '@data']
       '分析可用时外层承接层不应带 title',
     ).toBeNull()
 
-    // tooltip 逐颗抽查（含第三颗：非隐藏态的文案就是「隐藏」，隐藏态的「取消隐藏」
+    // tooltip 逐颗抽查（含「隐藏」那颗：非隐藏态的文案就是「隐藏」，隐藏态的「取消隐藏」
     // 与 aria-label 联动在 file-hidden.spec.ts 的隐藏/取消隐藏两拍各自断言）。
     // 用 `:visible` + 文案过滤而不是 popper-class：这类 tooltip 没有实例级 class，
     // 而同时在场的最大干扰是「上一个 tooltip 正在退场」，它带的文案与本轮不同。
-    for (const key of ['view', 'analyze', 'hide', 'delete'] as const) {
+    for (const key of ['view', 'edit-info', 'analyze', 'hide', 'delete'] as const) {
       await firstRow.getByTestId(`file-action-${key}`).hover()
       await expect(
         page.locator('.el-popper:visible').filter({ hasText: LABELS[key] }),
@@ -170,7 +172,7 @@ test.describe('文件列表操作列：纯图标按钮', { tag: ['@p1', '@data']
     }
   })
 
-  test('双主题：四颗按钮在 light/night 下都可见，删除按钮取 danger token', async ({ page }) => {
+  test('双主题：五颗按钮在 light/night 下都可见，删除按钮取 danger token', async ({ page }) => {
     await gotoApp(page, '/data')
 
     const firstRow = analyzableRow(page)

@@ -1,5 +1,10 @@
 <template>
   <div class="row-detail">
+    <!-- 显示名（B4）：只改展示、不改磁盘文件名；未改名时整行不出现 -->
+    <div v-if="row.display_name" class="detail-row">
+      <span class="detail-label">显示名</span>
+      <span class="detail-value">{{ row.display_name }}</span>
+    </div>
     <div class="detail-row">
       <span class="detail-label">完整文件名</span>
       <span class="detail-value mono">{{ row.filename }}</span>
