@@ -49,6 +49,7 @@ from apps.analysis.services.data_services.subset_selection import (
 from .file_correlation_views import FileCorrelationActions
 from .correlation_scatter_views import CorrelationScatterActions
 from .param_actions import ParamStatActions
+from .wafer_multi_views import WaferMultiActions
 from ._guards import guard_all_missing, guard_param
 from ._helpers import (
     clean_data, load_wafer_fail_cells,
@@ -67,6 +68,7 @@ _cached_low_cpk_items = cached_low_cpk_items
 
 class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
                       CorrelationScatterActions, ParamStatActions,
+                      WaferMultiActions,
                       viewsets.GenericViewSet):
     permission_classes = [IsAuthenticated]
 
@@ -76,6 +78,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
         'histogram', 'wafer_map', 'multi_lot', 'correlation',
         'file_correlation_serials', 'file_correlation', 'file_correlation_export',
         'serial_distribution', 'cpk', 'qqplot', 'uph', 'spc_capability', 'spc_imr',
+        'wafer_map_multi',
     })
 
     def heavy_slot_required(self, action):

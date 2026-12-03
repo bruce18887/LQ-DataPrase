@@ -277,7 +277,8 @@ def _load_df_from_request(request):
 def _load_files_from_request(request, file_ids):
     """Load multiple files from request for cross-file analysis.
 
-    Returns list of dicts with df, metadata, file_id, filename, timestamp.
+    Returns list of dicts with df, metadata, file_id, filename, timestamp,
+    created_at.
 
     取数（按 owner 批量、按 PK 分块、坏 id 拦在查询之外）的口径住在
     ``apps/datafiles/lookup.py`` —— 批次报表那边是同一条取数的**另一个**消费者。
@@ -305,7 +306,10 @@ def _load_files_from_request(request, file_ids):
                 'metadata': metadata,
                 'file_id': datafile.id,
                 'filename': datafile.filename,
-                'timestamp': datafile.created_at.strftime('%Y-%m-%d %H:%M:%S') if datafile.created_at else ''
+                'timestamp': datafile.created_at.strftime('%Y-%m-%d %H:%M:%S') if datafile.created_at else '',
+                # 机器可比的建行时刻（ISO 8601）：多图合并按它定「谁是更新的测量」。
+                # 与 ``timestamp`` 两套口径，别合并：那个是给人看的展示串、丢了时区。
+                'created_at': datafile.created_at.isoformat() if datafile.created_at else '',
             })
         except Exception:
             continue

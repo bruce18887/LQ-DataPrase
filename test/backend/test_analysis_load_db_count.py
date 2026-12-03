@@ -248,11 +248,15 @@ class AnalysisLoadDbCountTests(TestCase):
         loaded = _helpers._load_files_from_request(request, ids)
         self.assertEqual([entry['file_id'] for entry in loaded], [file.pk for file in expected])
         for entry, datafile in zip(loaded, expected):
-            self.assertEqual(set(entry), {'df', 'metadata', 'file_id', 'filename', 'timestamp'})
+            self.assertEqual(set(entry),
+                             {'df', 'metadata', 'file_id', 'filename',
+                              'timestamp', 'created_at'})
             self.assertIs(entry['df'], self.payloads[datafile.file_path][0])
             self.assertEqual(entry['metadata']['lot'], self.payloads[datafile.file_path][1]['lot'])
             self.assertEqual(entry['filename'], datafile.filename)
             self.assertEqual(entry['timestamp'], datafile.created_at.strftime('%Y-%m-%d %H:%M:%S'))
+            # 多图合并按 created_at 定「谁是更新的测量」：机器可比、带时区
+            self.assertEqual(entry['created_at'], datafile.created_at.isoformat())
         self.assertIs(loaded[0]['df'], loaded[2]['df'])
         self.assertIsNot(loaded[0], loaded[2])
         self.assertIsNot(loaded[0]['metadata'], loaded[1]['metadata'])
