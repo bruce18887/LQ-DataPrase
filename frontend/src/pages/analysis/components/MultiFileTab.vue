@@ -168,6 +168,7 @@ import { useMultiTabStore } from '../../../stores/analysisTabs'
 import { useMultiFile } from '../composables/useMultiFile'
 import { recallFileIds } from '../composables/fileMemory'
 import { getMaxBarWidthPercent, mapLotColorToTheme, SITE_COLORS_8_LIGHT } from '../../../utils/chart-bar'
+import { fileDisplayName } from '../../../utils/fileName'
 import { useEChartsTheme } from '../../../utils/echarts-theme'
 import ChartConfigPanel from './ChartConfigPanel.vue'
 import DataFilterSection from './DataFilterSection.vue'
@@ -324,7 +325,7 @@ const resolvedNames = computed<Record<number, string>>(() => {
     const seen = new Map<string, number>()
     for (const f of selectedFileObjs.value) {
       const custom = (fileNames.value[f.id] || '').trim()
-      let label = custom || f.filename
+      let label = custom || fileDisplayName(f)
       const count = seen.get(label) ?? 0
       if (count > 0) label = `${label} (${count + 1})`
       seen.set(label, count + 1)

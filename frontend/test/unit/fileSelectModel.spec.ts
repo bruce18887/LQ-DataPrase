@@ -65,6 +65,22 @@ describe('fileSelectModel', () => {
     expect(sortFiles(files, '', [3, 1]).map((f) => f.id)).toEqual([3, 1, 2])
   })
 
+  it('显示名参与匹配、排序与 label', () => {
+    const f = { ...file(1, 'raw.csv'), display_name: '改名文件' }
+    expect(matchFile(f as any, '改名')).toBe(true)
+    expect(fileRank(f as any, '改名')).toBe(0)
+    expect(buildFileOptions([f as any], '', [])[0].label).toBe('改名文件')
+  })
+
+  it('sortFiles 同权重平局按显示名排序', () => {
+    // 两行都只命中「其它字段」权重（2），filename 顺序与显示名顺序相反：
+    // 平局若按 filename 排，结果会是 [2, 1]。
+    const a = { ...file(1, 'z.csv'), display_name: 'A显示' }
+    const b = { ...file(2, 'a.csv'), display_name: 'B显示' }
+    const sorted = sortFiles([a as any, b as any] as any, '未命中', [])
+    expect(sorted.map((f: any) => f.id)).toEqual([1, 2])
+  })
+
   it('buildFileOptions 映射 value/label 并保留 file', () => {
     const files = [file(7, 'seven')]
     expect(buildFileOptions(files, '', [])).toEqual([

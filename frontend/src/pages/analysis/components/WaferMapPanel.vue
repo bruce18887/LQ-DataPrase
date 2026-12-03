@@ -126,6 +126,7 @@ import { useEChartsTheme } from '../../../utils/echarts-theme'
 import { formatError } from '../../../utils/error'
 import { formatDedupeNote } from '../../../utils/dedupe'
 import { extractWaferFileMeta, type WaferFileMetaInfo } from '../../../utils/wafer-meta'
+import { fileDisplayName } from '../../../utils/fileName'
 import { analysisApi } from '../../../api/analysis'
 import { datafilesApi } from '../../../api/datafiles'
 import AnalysisFilePicker from './AnalysisFilePicker.vue'
@@ -168,7 +169,7 @@ const zonalError = ref('')
 const exportDialog = ref(false)
 const exportFileIds = ref<number[]>([])
 const exportFileOptions = computed(() =>
-  props.files.map((f) => ({ value: f.id, label: f.filename })))
+  props.files.map((f) => ({ value: f.id, label: fileDisplayName(f) })))
 const {
   exporting: exportExporting,
   progress: exportProgress,
@@ -195,11 +196,20 @@ const waferData = ref<any>(null)
 const waferError = ref<string | null>(null)
 const waferLoading = ref(false)
 
-// 图表上方的文件信息条：文件名/测试日期/测试总时间/程序名/Lot/操作员。
+// 图表上方的文件信息条：显示名(回退文件名)/测试日期/测试总时间/程序名/Lot/操作员。
 // 详情接口才有 metadata；列表项先垫底（文件名/程序名），详情回来覆盖。
-const fileMeta = ref<WaferFileMetaInfo | null>(null)
+// display_name 在组件边界补进 meta：wafer-meta 的投影只取固定字段，不改它的类型。
+type FileMetaView = WaferFileMetaInfo & { display_name?: string }
+const fileMeta = ref<FileMetaView | null>(null)
 let fileMetaFileId: number | null = null
 let fileMetaLoadSeq = 0
+
+/** 列表项/头投影 → 信息条：投影字段 + 显示名（header_meta 与 options 行都带 display_name） */
+function toFileMeta(
+  file: { filename?: string; display_name?: string } | null | undefined,
+): FileMetaView {
+  return { ...extractWaferFileMeta(file), display_name: file?.display_name }
+}
 
 async function loadFileMeta() {
   const id = fileId.value
@@ -209,11 +219,11 @@ async function loadFileMeta() {
   }
   if (fileMetaFileId === id && fileMeta.value) return
   const mySeq = ++fileMetaLoadSeq
-  fileMeta.value = extractWaferFileMeta(props.files.find((f) => f.id === id))
+  fileMeta.value = toFileMeta(props.files.find((f) => f.id === id))
   try {
     const { data } = await datafilesApi.getHeaderMeta(id)
     if (mySeq !== fileMetaLoadSeq || fileId.value !== id) return
-    fileMeta.value = extractWaferFileMeta(data)
+    fileMeta.value = toFileMeta(data)
     fileMetaFileId = id
   } catch {
     // 详情失败保留列表垫底；信息条缺席不阻断图表

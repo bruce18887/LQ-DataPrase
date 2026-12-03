@@ -8,6 +8,7 @@
 import type { DataFile } from '../../types'
 import { formatSize, formatTime } from '../../utils/format'
 import { combinationKindLabel } from '../../utils/combinationKind'
+import { fileDisplayName } from '../../utils/fileName'
 
 /** el-select-v2 的 option 形状：value/label 供下拉，file 供行 slot 渲染富信息 */
 export interface FileSelectOption {
@@ -21,14 +22,17 @@ export function normalizeQuery(raw: string): string {
   return raw.trim().toLowerCase()
 }
 
-/** 匹配：文件名、程序、批次、组合名或批次号任一包含（对齐后端 search_fields） */
+/** 匹配：显示名、程序、批次、组合名或批次号任一包含（对齐后端 search_fields） */
 export function matchFile(
-  f: Pick<DataFile, 'filename' | 'program_name' | 'batch_name' | 'combination_name' | 'batch_no'>,
+  f: Pick<
+    DataFile,
+    'filename' | 'display_name' | 'program_name' | 'batch_name' | 'combination_name' | 'batch_no'
+  >,
   query: string,
 ): boolean {
   if (!query) return true
   return [
-    f.filename,
+    fileDisplayName(f),
     f.program_name,
     f.batch_name,
     f.combination_name,
@@ -36,16 +40,16 @@ export function matchFile(
   ].some((value) => (value ?? '').toLowerCase().includes(query))
 }
 
-/** 排序权重：0=filename 前缀 > 1=filename 包含 > 2=其它字段命中 */
-export function fileRank(f: Pick<DataFile, 'filename'>, query: string): number {
-  const name = (f.filename ?? '').toLowerCase()
+/** 排序权重：0=显示名前缀 > 1=显示名包含 > 2=其它字段命中 */
+export function fileRank(f: Pick<DataFile, 'filename' | 'display_name'>, query: string): number {
+  const name = fileDisplayName(f).toLowerCase()
   if (name.startsWith(query)) return 0
   if (name.includes(query)) return 1
   return 2
 }
 
 /**
- * 排序：无 query 保持 files 原序；有 query 按权重 + localeCompare 平局决胜。
+ * 排序：无 query 保持 files 原序；有 query 按权重 + 显示名 localeCompare 平局决胜。
  * 已选按 pinnedOrder（选中顺序）置顶，其余项保持排序结果且不重复。
  */
 export function sortFiles(
@@ -56,7 +60,7 @@ export function sortFiles(
   const ranked = query
     ? [...files].sort((a, b) => {
         const r = fileRank(a, query) - fileRank(b, query)
-        return r !== 0 ? r : a.filename.localeCompare(b.filename)
+        return r !== 0 ? r : fileDisplayName(a).localeCompare(fileDisplayName(b))
       })
     : files
   if (!pinnedOrder.length) return ranked
@@ -68,7 +72,7 @@ export function sortFiles(
   return [...pinned, ...rest]
 }
 
-/** 排序后的下拉选项：value=id，label=filename，file 原样带出 */
+/** 排序后的下拉选项：value=id，label=显示名（空 display_name 回退 filename），file 原样带出 */
 export function buildFileOptions(
   files: DataFile[],
   query: string,
@@ -76,7 +80,7 @@ export function buildFileOptions(
 ): FileSelectOption[] {
   return sortFiles(files, query, pinnedOrder).map((f) => ({
     value: f.id,
-    label: f.filename ?? '',
+    label: fileDisplayName(f),
     file: f,
   }))
 }

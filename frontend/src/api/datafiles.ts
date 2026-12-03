@@ -65,6 +65,8 @@ export interface ListFilesParams {
 export interface FileOption {
   id: number
   filename: string
+  /** 手动维护的展示名；空串回退 filename（下拉/图例用显示名） */
+  display_name?: string
   file_type: string
   batch_name: string
   sub_batch: string

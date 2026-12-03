@@ -80,6 +80,12 @@ export interface DataCombination {
 export interface DataFile {
   id: number
   filename: string
+  /** 手动维护的展示名；空串 = 未改名（前端回退 filename，见 utils/fileName） */
+  display_name?: string
+  /** 有效阶段：后端 `stage_override or 从文件名提取`（旧夹具可省略） */
+  stage?: string
+  /** 手动覆盖的阶段；空串 = 用文件名自动提取 */
+  stage_override?: string
   format_type: string
   file_type: string
   batch_name: string
@@ -120,6 +126,8 @@ export interface DataFile {
 /** GET /files/{id}/header_meta/：文件头投影（晶圆图信息条用，不含 col_meta） */
 export interface FileHeaderMeta {
   filename: string
+  /** 手动维护的展示名；空串回退 filename（晶圆图信息条标题用） */
+  display_name?: string
   program_name: string
   start_time: string
   end_time: string

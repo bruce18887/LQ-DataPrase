@@ -27,10 +27,10 @@
     <template #default="{ item }">
       <div
         class="dp-file-option"
-        @contextmenu="copyOptionName($event, item.file.filename ?? '', '文件名')"
+        @contextmenu="copyOptionName($event, item.label, '文件名')"
       >
         <span class="dp-file-option__name">
-          <template v-for="(seg, i) in segmentsFor(item.file.filename ?? '')" :key="i">
+          <template v-for="(seg, i) in segmentsFor(item.label)" :key="i">
             <mark v-if="seg.mark">{{ seg.text }}</mark>
             <template v-else>{{ seg.text }}</template>
           </template>
@@ -58,6 +58,7 @@ import {
 } from './fileSelectModel'
 import { highlightSegments } from '../../utils/selectOptions'
 import { copyOptionName } from '../../utils/clipboard'
+import { fileDisplayName } from '../../utils/fileName'
 
 type FileSelectSize = 'large' | 'default' | 'small' | ''
 
@@ -159,12 +160,16 @@ function onClear() {
   emit('clear')
 }
 
-/** 右键已选中的输入框：复制完整文件名（下拉选项由 option 自己的 contextmenu 处理）。 */
+/** 右键已选中的输入框：复制完整显示名（下拉选项由 option 自己的 contextmenu 处理）。 */
 function onCopySelected(event: MouseEvent) {
-  const selected = props.modelValue
-  const names = Array.isArray(selected)
-    ? selected.map((id) => props.files.find((f) => f.id === id)?.filename).filter(Boolean).join(', ')
-    : props.files.find((f) => f.id === selected)?.filename ?? ''
+  const selected = Array.isArray(props.modelValue) ? props.modelValue : [props.modelValue]
+  const names = selected
+    .map((id) => {
+      const file = props.files.find((f) => f.id === id)
+      return file ? fileDisplayName(file) : ''
+    })
+    .filter(Boolean)
+    .join(', ')
   if (names) void copyOptionName(event, names, '文件名')
 }
 </script>

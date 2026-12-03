@@ -1,6 +1,6 @@
 <template>
   <div class="wafer-file-meta" data-wafer-file-meta>
-    <div class="wfm-name" :title="meta.filename">{{ meta.filename }}</div>
+    <div class="wfm-name" :title="fileDisplayName(meta)">{{ fileDisplayName(meta) }}</div>
     <div class="wfm-fields">
       <span class="wfm-field"><b>测试日期</b>{{ meta.testDate }}</span>
       <span class="wfm-field"><b>测试总时间</b>{{ meta.totalTestTime }}</span>
@@ -13,8 +13,10 @@
 
 <script setup lang="ts">
 import type { WaferFileMetaInfo } from '../../../utils/wafer-meta'
+import { fileDisplayName } from '../../../utils/fileName'
 
-defineProps<{ meta: WaferFileMetaInfo }>()
+// display_name 由父级在组件边界补进 meta（wafer-meta 投影不扩类型）：非空则显示名优先。
+defineProps<{ meta: WaferFileMetaInfo & { display_name?: string | null } }>()
 </script>
 
 <style scoped>
