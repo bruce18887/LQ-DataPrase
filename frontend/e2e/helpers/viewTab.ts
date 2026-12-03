@@ -11,7 +11,7 @@ import { gotoApp } from './nav'
  */
 export async function openViewTab(page: Page, filename: string) {
   await gotoApp(page, '/data')
-  // 文件列表搜索（300ms debounce 后发请求）
+  // 文件列表搜索（500ms debounce 后发请求）
   const searchInput = page.locator('input[placeholder="搜索文件名/产品/格式/标签"]')
   await searchInput.fill(filename.slice(0, 15))
   // 注意：长文件名在行内 DOM 中被中间截断（如 BPD93204_FT1_ET…50_12252024.csv），
