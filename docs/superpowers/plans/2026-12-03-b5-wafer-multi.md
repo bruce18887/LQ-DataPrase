@@ -74,10 +74,12 @@ import pandas as pd
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from apps.common.responses import clean_data, error_response
+from apps.analysis.services.data_services import clean_data
 from apps.analysis.services.data_services.wafer_map import compute_wafer_map_data
 from apps.analysis.services.statistics.helpers import get_coord_columns
-from ._helpers import _load_files_from_request, get_param, get_param_list
+from apps.common.errors import error_response
+from apps.common.params import get_param, get_param_list
+from ._helpers import _load_files_from_request
 
 MAX_MULTI_WAFER_FILES = 9
 ALLOWED_COLOR_BY = {'result', 'bin', 'site'}
@@ -260,10 +262,33 @@ git commit -m "feat(export): 晶圆图 Excel 支持多文件合并为一片"
 **Files:**
 - Create: `frontend/src/pages/analysis/composables/waferMulti.ts`
 - Create: `frontend/test/unit/waferMulti.spec.ts`
+- Create: `frontend/src/pages/analysis/components/WaferExportDialog.vue`
 - Create: `frontend/src/pages/analysis/components/WaferMiniMap.vue`
 - Create: `frontend/src/pages/analysis/components/WaferMultiMapSection.vue`
-- Modify: `frontend/src/pages/analysis/components/WaferMapPanel.vue`（开关 + 条件渲染）
+- Modify: `frontend/src/pages/analysis/components/WaferMapPanel.vue`（先抽导出对话框，再加开关 + 条件渲染）
 - Modify: `frontend/src/api/analysis.ts`（`postWaferMapMulti`）
+
+### Step 0: 先把单图导出对话框抽出（WaferMapPanel 599/600 仅余 1 行）
+
+新建 `WaferExportDialog.vue`：把 `WaferMapPanel.vue:90-114` 的 `el-dialog` 模板与
+`:167-190` 的 `exportDialog/exportFileIds/exportFileOptions/useJobExport/openExportDialog/runExport`
+整体搬入。Props：
+```ts
+defineProps<{ visible: boolean; files: DataFile[]; defaultIds: number[]; showMerge?: boolean }>()
+defineEmits<{ 'update:visible': [boolean] }>()
+```
+内部：`exportFileIds` 在 `visible` 变 true 时重置为 `defaultIds`；`exportMerge` 默认 false；
+`runExportJob('export_wafer_maps', { file_ids, merge: exportMerge && showMerge })`；
+模板保留原标题「导出晶圆图 Excel」、提示文案、`data-wafer-export-files`，
+新增（仅 `showMerge`）`el-checkbox data-testid="wafer-export-merge">合并为一片</el-checkbox`。
+`WaferMapPanel` 里：
+- 删掉上述模板/状态/函数与 `useJobExport` import；
+- 保留 `const exportDialog = ref(false)` 与按钮 `@click="exportDialog = true"`；
+- 模板末尾挂
+  `<WaferExportDialog v-model:visible="exportDialog" :files="files" :default-ids="fileId ? [fileId] : []" />`。
+抽完 `wc -l WaferMapPanel.vue` 必须 ≤ 575，再进入 Step 1。
+
+`WaferMultiMapSection` 复用同一个对话框：`<WaferExportDialog :visible="..." :files="files" :default-ids="fileIds" show-merge @update:visible="..."/>`。
 
 **Interfaces:**
 - `postWaferMapMulti({file_ids, merge, color_by})` → `POST /analysis/wafer_map_multi/`。
@@ -348,6 +373,7 @@ cd frontend && npm run build
 wc -l frontend/src/pages/analysis/components/WaferMapPanel.vue
 git add frontend/src/pages/analysis/composables/waferMulti.ts \
   frontend/test/unit/waferMulti.spec.ts \
+  frontend/src/pages/analysis/components/WaferExportDialog.vue \
   frontend/src/pages/analysis/components/WaferMiniMap.vue \
   frontend/src/pages/analysis/components/WaferMultiMapSection.vue \
   frontend/src/pages/analysis/components/WaferMapPanel.vue \
@@ -370,6 +396,9 @@ e2e（P1）：
 4. 切「合并」→ 加载 → 断言 1 张图 + `data-wafer-dedupe-note` 含「已按坐标去重」；
 5. 打开多图导出 → 勾「合并为一片」→ 点击开始导出，拦截 `POST /api/v1/jobs/`，
    断言 body `merge === true` 且 `file_ids` 为两份；不等待下载。
+同轮必须带上 `e2e/analysis/wafermap-redesign.spec.ts`（其中「导出 Excel」用例覆盖被抽出的
+`WaferExportDialog` 单图路径），一条命令一个档：
+`cd frontend && E2E_PORT=21721 E2E_FRONTEND_PORT=21722 E2E_SKIP_BUILD=1 PYTHON_BIN=... npx playwright test e2e/analysis/wafer-multi.spec.ts e2e/analysis/wafermap-redesign.spec.ts --project=P1 --workers=1`。
 判绿取日志末尾汇总行；端口 21721/21722。
 
 介绍书：在晶圆图功能条目补「多图并排 / 多选合并，复测按坐标取最后一次；Excel 支持合并一片」，
