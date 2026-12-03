@@ -3,115 +3,99 @@
     <!-- 顶部 toolbar 盒：文件选择行（与单文件/相关性同位）。
          晶圆图不吃任何筛选（wafer_map 不读筛选字段），故无筛选行。 -->
     <div class="dp-analysis-toolbar wafer-toolbar">
-      <AnalysisFilePicker
-        v-model="fileId"
-        :files="files"
-        scope="wafer"
-        :loading="listLoading"
-      />
-      <span class="wafer-note">
-        本图按全部 die 的 Pass/Fail 判定，数据筛选不影响本图；
-        可选参数取自直方图的测试项列表。
-      </span>
-    </div>
-
-    <!-- 控制工具条：着色 4 档 + 边界/分区开关 + 高度 + 加载（预览稿形态） -->
-    <div class="wafer-controls">
-      <span class="ctl-label">着色</span>
-      <el-radio-group
-        v-model="localColorBy"
-        data-wafer-color
-        size="small"
-        @change="onLoad"
-      >
-        <el-radio-button value="result">判定结果</el-radio-button>
-        <el-radio-button value="site">Site</el-radio-button>
-        <el-radio-button value="bin">Bin</el-radio-button>
-        <el-radio-button value="param">参数值</el-radio-button>
-      </el-radio-group>
-      <el-checkbox v-model="localShowEdge" @change="onReRender">边界圆+Notch</el-checkbox>
-      <el-checkbox v-model="localZoneMode" @change="onReRender">分区模式</el-checkbox>
-      <span class="ctl-spacer" />
-      <span class="ctl-label">高度</span>
-      <input v-model.number="localHeight" type="range" class="height-range" min="400" max="900" step="50" />
-      <span class="height-val">{{ localHeight }}</span>
-      <el-button type="primary" @click="onLoad" :loading="waferLoading">加载晶圆图</el-button>
-      <el-button :disabled="!fileId || exportExporting" @click="openExportDialog">导出 Excel</el-button>
-      <span v-if="exportExporting" class="export-inline" data-wafer-export-progress>
-        {{ exportPhase === 'pending' && exportQueue > 0
-          ? `排队中 · 前面 ${exportQueue} 个`
-          : `导出中 ${exportProgress}%` }}
-      </span>
-    </div>
-
-    <!-- 缺坐标列等错误：展示提示而非静默空白 -->
-    <el-alert
-      v-if="waferError"
-      :title="waferError"
-      type="error"
-      show-icon
-      :closable="false"
-      class="wafer-error-alert"
-      style="margin-bottom: 12px"
-    />
-    <ErrorBanner
-      v-if="zonalError"
-      :message="zonalError"
-      title="分区良率加载失败"
-      @retry="fetchZonalYield"
-    />
-
-    <div class="wafer-body">
-      <!-- 左栏 25%：两张常驻统计表 -->
-      <div class="wafer-left">
-        <WaferStatTables
-          :zones="zonalData?.zones ?? []"
-          :zone-error="zonalError"
-          :stats="waferData?.stats ?? null"
-          :x-col="waferData?.x_col"
-          :y-col="waferData?.y_col"
-          :die-size="waferData?.wafer?.die_size ?? null"
+      <template v-if="!multiMode">
+        <AnalysisFilePicker
+          v-model="fileId"
+          :files="files"
+          scope="wafer"
+          :loading="listLoading"
         />
-      </div>
-
-      <!-- 右栏 75%：晶圆图卡 + 自动结论条 -->
-      <div class="wafer-right">
-        <el-card body-style="padding: 8px">
-          <WaferFileMeta v-if="fileMetaView" :meta="fileMetaView" />
-          <div ref="chartRef" :style="{ height: localHeight + 'px' }" />
-          <div v-if="paramFallbackNote" class="wafer-fallback-note">{{ paramFallbackNote }}</div>
-        </el-card>
-        <!-- CP 重测去重提示：仅 dedupe.applied 时渲染，非 CP 文件/旧后端无此节点 -->
-        <div v-if="dedupeNote" class="wafer-dedupe-note" data-wafer-dedupe-note>{{ dedupeNote }}</div>
-        <div v-if="conclusion" class="wafer-conclusion" data-wafer-conclusion>{{ conclusion }}</div>
-      </div>
+        <span class="wafer-note">
+          本图按全部 die 的 Pass/Fail 判定，数据筛选不影响本图；
+          可选参数取自直方图的测试项列表。
+        </span>
+      </template>
+      <el-checkbox v-model="multiMode" data-testid="wafer-multi-toggle">多图模式</el-checkbox>
     </div>
 
-    <el-dialog v-model="exportDialog" title="导出晶圆图 Excel" width="520px" append-to-body>
-      <div class="export-dialog-hint">
-        可多选；只导出含 X/Y 坐标的文件，其余文件自动跳过。
-        产物为一本 Summary 汇总（每片一行）+ 每片一张网格页（格内写 BIN 号并着色）。
+    <!-- 多图模式：文件多选/并排合并/着色/导出都在子组件内（单图控件整块让位） -->
+    <WaferMultiMapSection v-if="multiMode" :files="files" :primary-id="fileId" />
+
+    <template v-else>
+      <!-- 控制工具条：着色 4 档 + 边界/分区开关 + 高度 + 加载（预览稿形态） -->
+      <div class="wafer-controls">
+        <span class="ctl-label">着色</span>
+        <el-radio-group
+          v-model="localColorBy"
+          data-wafer-color
+          size="small"
+          @change="onLoad"
+        >
+          <el-radio-button value="result">判定结果</el-radio-button>
+          <el-radio-button value="site">Site</el-radio-button>
+          <el-radio-button value="bin">Bin</el-radio-button>
+          <el-radio-button value="param">参数值</el-radio-button>
+        </el-radio-group>
+        <el-checkbox v-model="localShowEdge" @change="onReRender">边界圆+Notch</el-checkbox>
+        <el-checkbox v-model="localZoneMode" @change="onReRender">分区模式</el-checkbox>
+        <span class="ctl-spacer" />
+        <span class="ctl-label">高度</span>
+        <input v-model.number="localHeight" type="range" class="height-range" min="400" max="900" step="50" />
+        <span class="height-val">{{ localHeight }}</span>
+        <el-button type="primary" @click="onLoad" :loading="waferLoading">加载晶圆图</el-button>
+        <el-button :disabled="!fileId" @click="exportDialog = true">导出 Excel</el-button>
       </div>
-      <el-select-v2
-        v-model="exportFileIds"
-        :options="exportFileOptions"
-        multiple
-        filterable
-        collapse-tags
-        collapse-tags-tooltip
-        placeholder="选择要导出的晶圆文件"
-        style="width: 100%"
-        data-wafer-export-files
+
+      <!-- 缺坐标列等错误：展示提示而非静默空白 -->
+      <el-alert
+        v-if="waferError"
+        :title="waferError"
+        type="error"
+        show-icon
+        :closable="false"
+        class="wafer-error-alert"
+        style="margin-bottom: 12px"
       />
-      <div class="export-dialog-count">已选 {{ exportFileIds.length }} 片</div>
-      <template #footer>
-        <el-button :disabled="exportExporting" @click="exportDialog = false">取消</el-button>
-        <el-button type="primary" :loading="exportExporting"
-          :disabled="!exportFileIds.length" @click="runExport">
-          开始导出
-        </el-button>
-      </template>
-    </el-dialog>
+      <ErrorBanner
+        v-if="zonalError"
+        :message="zonalError"
+        title="分区良率加载失败"
+        @retry="fetchZonalYield"
+      />
+
+      <div class="wafer-body">
+        <!-- 左栏 25%：两张常驻统计表 -->
+        <div class="wafer-left">
+          <WaferStatTables
+            :zones="zonalData?.zones ?? []"
+            :zone-error="zonalError"
+            :stats="waferData?.stats ?? null"
+            :x-col="waferData?.x_col"
+            :y-col="waferData?.y_col"
+            :die-size="waferData?.wafer?.die_size ?? null"
+          />
+        </div>
+
+        <!-- 右栏 75%：晶圆图卡 + 自动结论条 -->
+        <div class="wafer-right">
+          <el-card body-style="padding: 8px">
+            <WaferFileMeta v-if="fileMetaView" :meta="fileMetaView" />
+            <div ref="chartRef" :style="{ height: localHeight + 'px' }" />
+            <div v-if="paramFallbackNote" class="wafer-fallback-note">{{ paramFallbackNote }}</div>
+          </el-card>
+          <!-- CP 重测去重提示：仅 dedupe.applied 时渲染，非 CP 文件/旧后端无此节点 -->
+          <div v-if="dedupeNote" class="wafer-dedupe-note" data-wafer-dedupe-note>{{ dedupeNote }}</div>
+          <div v-if="conclusion" class="wafer-conclusion" data-wafer-conclusion>{{ conclusion }}</div>
+        </div>
+      </div>
+    </template>
+
+    <!-- 导出对话框（单图/多图共用，状态在子组件内） -->
+    <WaferExportDialog
+      v-model:visible="exportDialog"
+      :files="files"
+      :default-ids="fileId ? [fileId] : []"
+    />
   </div>
 </template>
 
@@ -126,15 +110,15 @@ import { useEChartsTheme } from '../../../utils/echarts-theme'
 import { formatError } from '../../../utils/error'
 import { formatDedupeNote } from '../../../utils/dedupe'
 import { extractWaferFileMeta, type WaferFileMetaInfo } from '../../../utils/wafer-meta'
-import { fileDisplayName } from '../../../utils/fileName'
 import { analysisApi } from '../../../api/analysis'
 import { datafilesApi } from '../../../api/datafiles'
 import AnalysisFilePicker from './AnalysisFilePicker.vue'
 import ErrorBanner from '../../../components/common/ErrorBanner.vue'
 import WaferFileMeta from './WaferFileMeta.vue'
 import WaferStatTables from './WaferStatTables.vue'
+import WaferExportDialog from './WaferExportDialog.vue'
+import WaferMultiMapSection from './WaferMultiMapSection.vue'
 import { minMax } from '../../../utils/minmax'
-import { useJobExport } from '../../../composables/useJobExport'
 import {
   buildWaferOption, computeDieBaseSize, diePixelSize, dieSeriesPatch,
   shouldPatchDieSeries, shouldShowBinLabels, zoomScaleFromWindow,
@@ -162,34 +146,14 @@ const localColorBy = ref('result')
 const localZoneMode = ref(false)
 const localHeight = ref(550)
 const localShowEdge = ref(true)
+// 多图模式开关：true 时整块单图控件让位给 WaferMultiMapSection（本 tab 自己持有，
+// 不跨 tab/刷新持久化）
+const multiMode = ref(false)
 const zonalData = ref<any>(null)
 const zonalError = ref('')
 
-// ── 多片导出 Excel（作业化：提交 → 轮询 → 下载，与批量图表同一条通路）──
+// ── 导出 Excel：对话框与作业态都在 WaferExportDialog（单图/多图共用）──
 const exportDialog = ref(false)
-const exportFileIds = ref<number[]>([])
-const exportFileOptions = computed(() =>
-  props.files.map((f) => ({ value: f.id, label: fileDisplayName(f) })))
-const {
-  exporting: exportExporting,
-  progress: exportProgress,
-  phase: exportPhase,
-  queuePosition: exportQueue,
-  run: runExportJob,
-} = useJobExport()
-
-function openExportDialog() {
-  exportFileIds.value = fileId.value ? [fileId.value] : []
-  exportDialog.value = true
-}
-
-async function runExport() {
-  if (!exportFileIds.value.length) return
-  const res = await runExportJob('export_wafer_maps', {
-    file_ids: [...exportFileIds.value],
-  })
-  if (res.ok) exportDialog.value = false
-}
 
 // 晶圆图数据（此前挂在 AnalysisPage 上，随文件选择一起下放到本 tab）
 const waferData = ref<any>(null)
@@ -575,25 +539,5 @@ void chartRef // bound to <div ref="chartRef"> in template
   margin-top: 6px;
   font-size: var(--p-fs-micro);
   color: var(--text-2);
-}
-
-/* 导出作业态（排队/进度）：与批量图表的 chip 同风格，只用 token 双主题生效 */
-.export-inline {
-  font-size: var(--p-fs-micro);
-  color: var(--text-2);
-  font-family: var(--font-mono);
-  white-space: nowrap;
-}
-.export-dialog-hint {
-  font-size: var(--p-fs-dense);
-  color: var(--text-2);
-  line-height: 1.6;
-  margin-bottom: 10px;
-}
-.export-dialog-count {
-  margin-top: 8px;
-  font-size: var(--p-fs-micro);
-  color: var(--text-2);
-  text-align: right;
 }
 </style>

@@ -17,6 +17,13 @@ export const analysisApi = {
     return api.post('/analysis/wafer_map/', payload)
   },
   /**
+   * 晶圆图多图模式：`{file_ids, merge, color_by}`。
+   * color_by 只收 result/bin/site（param 由后端直接 400，前端隐藏该档）。
+   */
+  postWaferMapMulti(payload: Record<string, any>) {
+    return api.post('/analysis/wafer_map_multi/', payload)
+  },
+  /**
    * 箱线图主路径：POST JSON body（后端 methods 两种都收）。
    * 排除规则可能含数万序列号，GET query 会撞 URL 长度上限，故不走 query。
    */
