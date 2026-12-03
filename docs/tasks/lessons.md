@@ -1389,3 +1389,11 @@
 - **规则①**：受控 `el-input` + 防抖写回父状态时，组件内必须维护与输入框同步的本地文本状态，防抖只负责 emit；`watch(modelValue)` 只用于同步外部清除。不能让输入框直接受控于防抖后的值。
 - **规则②**：复现必须用 `pressSequentially`（逐键）+ `toHaveValue(完整词)`，并断言请求参数与完整词一致；`fill()` 是一次性写入，无法暴露逐键回写。表头输入防抖与工具栏统一 500ms，常速输入不在字间触发表格重载。
 - **回查**：`frontend/src/pages/data/components/ColumnHeaderFilter.vue`、`frontend/e2e/data/file-list-sort-filter.spec.ts` 的「逐字键入」用例、`node_modules/element-plus/es/components/input/src/input.vue_vue_type_script_setup_true_lang.mjs` 的 `handleInput`/`setNativeInputValue`。
+
+## 2026-12-03 深色主题的高对比补救不要同步改 light：SITE fail 行 light 恢复 12% 淡红
+
+- **现象**：B1 为 night 深色底上「12% 淡红几乎看不出」把 **两主题一起**改成深红底白字；night 修好了，light 反而过红（用户截图：整行 #b91c1c 底 + 白字），要求换回原色。
+- **根因**：把「深色主题的可读性补救」当成两主题的统一口径；`--fail-row-bg/fg` 虽然分主题定义，但 light 被填成了与 night 同族的深色值。
+- **规则①**：主题补救按主题设 token——light 保留原 12% `--error` 淡红底 + 红字，night 才用深红底白字；不要让 dark 的高对比值渗到 light。
+- **规则②**：双主题组件 e2e 要**分别**断言计算色与对比度；light 的 `color-mix(..., transparent)` 在 Chromium 序列化为 `color(srgb r g b / a)`，断言前需解析 alpha 并合成到白底再算对比度。
+- **回查**：`frontend/src/styles/design-tokens.css` 的 light/night `--fail-row-*`、`frontend/e2e/analysis/site-fail-highlight.spec.ts` 的 `parseColor`/`overWhite`。
