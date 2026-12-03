@@ -743,6 +743,59 @@ test.describe('数据管理 /data 工具栏搜索', { tag: ['@data'] }, () => {
     expect(clearReq!.at - clickedAt).toBeLessThan(450)
     await expect(rows.filter({ hasText: ETS88 })).toBeVisible({ timeout: 15_000 })
   })
+
+  test('@p1 旧搜索响应不覆盖新结果（取消保序）', async ({ page }) => {
+    await gotoApp(page, '/data')
+    const rows = page.locator('.content-section:visible .el-table .el-table__row')
+    await expect(rows.first()).toBeVisible({ timeout: 15_000 })
+    const search = page.locator('.file-list-tab input[placeholder*="搜索"]')
+
+    let firstSent = false
+    await page.route('**/api/v1/files/?*', async (route) => {
+      if (/[?&]search=BPD93204\b/.test(route.request().url())) {
+        firstSent = true
+        await new Promise((r) => setTimeout(r, 1500))
+        try { await route.continue() } catch { /* 已被前端 abort */ }
+        return
+      }
+      await route.continue()
+    })
+
+    await search.fill('BPD93204')
+    await expect.poll(() => firstSent, { timeout: 5_000 }).toBe(true)
+    await search.fill('C01F40')
+    await expect(rows.filter({ hasText: CTA })).toBeVisible({ timeout: 15_000 })
+    // 等第一发慢响应（若未被 abort）落地：不得把列表覆盖回 ETS88
+    await page.waitForTimeout(2_000)
+    await expect(rows.filter({ hasText: CTA })).toBeVisible()
+    await expect(rows.filter({ hasText: ETS88 })).toHaveCount(0)
+  })
+
+  test('@p1 搜索失败清空列表，解除故障后恢复', async ({ page }) => {
+    await gotoApp(page, '/data')
+    const rows = page.locator('.content-section:visible .el-table .el-table__row')
+    await expect(rows.first()).toBeVisible({ timeout: 15_000 })
+    const search = page.locator('.file-list-tab input[placeholder*="搜索"]')
+
+    let fail = true
+    await page.route('**/api/v1/files/?*', async (route) => {
+      if (fail && /[?&]search=FAILME\b/.test(route.request().url())) {
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ code: 'server_error', message: 'e2e forced failure' }),
+        })
+        return
+      }
+      await route.continue()
+    })
+
+    await search.fill('FAILME')
+    await expect(rows).toHaveCount(0, { timeout: 15_000 })
+    fail = false
+    await search.fill('BPD93204')
+    await expect(rows.filter({ hasText: ETS88 })).toBeVisible({ timeout: 15_000 })
+  })
 })
 ```
 
