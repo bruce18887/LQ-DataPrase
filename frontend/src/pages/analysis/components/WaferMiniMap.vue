@@ -58,9 +58,9 @@ function buildOption() {
   option.dataZoom = []
   delete option.toolbox
   if (option.title) option.title = { ...option.title, text: '' }
-  // 大标题清空后标题带只剩副标题（Total/Yield）：网格顶部从 60 收到 32，
-  // 否则标题带原来的高度留成一条死白
-  if (option.grid) option.grid = { ...option.grid, top: 32 }
+  // 大标题清空后标题带只剩副标题（Total/Yield）：网格顶部从 60 收到 48
+  // （副标题底边约 42，留 6px），再往下收就让密集坐标的顶行 die 压住副标题
+  if (option.grid) option.grid = { ...option.grid, top: 48 }
   return option
 }
 
