@@ -12,7 +12,11 @@ import { uploadFile, expectUploadSuccess } from '../helpers/upload'
 /**
  * 晶圆图多图模式（B5）在真实页面上的接线证明：
  * 多选 → 并排 N 张 → 切「合并」再加载 → 1 张 + 按坐标去重注记 → 导出勾「合并为一片」
- * 的作业载荷（`merge:true` + 2 个 file_ids）。
+ * 的作业载荷（`merge:true` + 2 个 file_ids）→ 该作业**收场为 done**。
+ *
+ * 最后那段「等收场」不是锦上添花：上传副本是本用例自己造的，`finally` 一删，还没跑完的
+ * 作业就再也读不到那份 CSV（上一版只拦请求、不等作业，日志里留下一条
+ * `job N failed … FileNotFoundError`）。收场后再清，才既清干净又不制造假红。
  *
  * 口径分工（testing-gates §2 冲突裁决）：合并的行序、去重读数、上限/参数着色 400 等
  * 数值与形状由 T1（`apps/analysis/tests_wafer_map_multi.py`）与 T2
@@ -72,6 +76,44 @@ async function deleteUploadedFileQuiet(page: Page, rawName: string) {
     // eslint-disable-next-line no-console
     console.warn(`[cleanup] 删除上传行 ${rawName} 失败（残留测试数据）:`, e)
   }
+}
+
+/**
+ * 等一条作业收场：轮询 `GET /api/v1/jobs/<id>/` 直到终态（done / error / cancelled）。
+ *
+ * 为什么非等不可：本用例的 `finally` 会删掉自己上传的那行文件，而合并导出作业在
+ * `apps/jobs/executor.py` 的 runner 里**真的会读**那两份 CSV。删早了 runner 解析时就抛
+ * `FileNotFoundError`（2026-12-03 上一轮实测：`job N failed … e2e_multi_<ts>.csv`），
+ * 日志里留下一条与本用例无关的失败作业 —— 断言全绿也照样是测试自己制造的伤。
+ *
+ * 走 `page.request` 而不是页面内轮询：这里钉的是**作业行本身**的终态，不该混进
+ * `useJobExport` 的 toast / 下载副作用；token 取法与 `deleteUploadedFileQuiet` 同源
+ * （`page.request` 只共享 cookie，不读 localStorage）。
+ */
+async function waitJobSettled(page: Page, jobId: number):
+  Promise<{ status?: string; error?: string; resultName?: string }> {
+  const token = await page.evaluate(() => localStorage.getItem('access_token'))
+  expect(token, '轮询作业需要 access_token（storageState 只导出 token）').toBeTruthy()
+  const headers = { Authorization: `Bearer ${token}` }
+  let last: { status?: string; error?: string; result_name?: string } = {}
+  await expect
+    .poll(
+      async () => {
+        const resp = await page.request.get(`/api/v1/jobs/${jobId}/`, {
+          headers, failOnStatusCode: false, timeout: 30_000,
+        })
+        // 非 200 原样回成字符串：轮询不替作业行下结论（404/500 由调用方判红），
+        // 但也不会被当成「还在跑」而空转到超时。
+        if (!resp.ok()) return `http-${resp.status()}`
+        last = (await resp.json()) as typeof last
+        return String(last.status ?? 'unknown')
+      },
+      // 合并导出实测 5–10s；120s 覆盖慢机与前面的排队，超时即红（不静默放过）。
+      { timeout: 120_000, intervals: [500, 1_000, 2_000, 4_000] },
+    )
+    // 终态即 `frontend/src/api/jobs.ts` 的 JobState 收场三态（同 `jobPolling.pollDecision`）
+    .toMatch(/^(done|error|cancelled)$/)
+  return { status: last.status, error: last.error, resultName: last.result_name }
 }
 
 test.describe('晶圆图多图模式', { tag: ['@p1', '@analysis'] }, () => {
@@ -143,20 +185,48 @@ test.describe('晶圆图多图模式', { tag: ['@p1', '@analysis'] }, () => {
       await expect(page.locator('.wafer-mini-note').first())
         .toContainText('已按坐标去重', { timeout: 120_000 })
 
-      // 5) 导出合并一片：拦截作业请求，不等待下载（下载链路由 wafermap-redesign 覆盖）
+      // 5) 导出合并一片：等作业行**收场**再让 finally 删上传行（删早了 runner 读不到 CSV）
       await page.getByTestId('wafer-multi-export').click()
       const dialog = page.locator('.el-dialog:visible').filter({ hasText: '导出晶圆图 Excel' })
       await expect(dialog).toBeVisible()
       await dialog.getByTestId('wafer-export-merge').click()
-      // 注册必须先于触发点击（lessons R2①）
-      const reqP = page.waitForRequest(
-        (r) => r.url().includes('/api/v1/jobs/') && r.method() === 'POST',
+      // 注册必须先于触发点击（lessons R2①）。谓词钉「提交作业」这一路 POST、**不钉状态码**：
+      // 202 = 作业化（正常），200 = 进程池建不起来时后端的同步降级（`views._sync_fallback`，
+      // 不建作业行）。写成 `status()===202` 会让降级环境白等 60s 超时，而不是走到下面的
+      // 显式分支 —— 那是把「池坏了」误报成「多图导出坏了」。
+      const submitP = page.waitForResponse(
+        (r) => r.url().includes('/api/v1/jobs/') && r.request().method() === 'POST',
         { timeout: 60_000 },
       )
       await dialog.getByRole('button', { name: '开始导出' }).click()
-      const job = (await reqP).postDataJSON()
+      const submit = await submitP
+
+      const job = submit.request().postDataJSON() as { merge?: boolean; file_ids?: number[] }
       expect(job.merge).toBe(true)
       expect(job.file_ids).toHaveLength(2)
+
+      const submitStatus = submit.status()
+      if (submitStatus === 202) {
+        // 202 的 payload 与详情同形（`views._job_payload`），带 `id`
+        const jobId = Number(((await submit.json()) as { id?: number }).id)
+        expect(jobId, '202 的提交响应应带作业 id').toBeGreaterThan(0)
+        const settled = await waitJobSettled(page, jobId)
+        expect(settled.status, `合并导出作业应成功收场（error=${settled.error ?? '空'}）`)
+          .toBe('done')
+        // done 但产物名为空 = 作业空跑（`executor._write_back` 只在真出文件时填这一列）
+        expect(settled.resultName, 'done 的作业应带产物文件名').toBeTruthy()
+      } else {
+        // 同步降级没有作业行可轮询（`jobPolling.classifySubmit` 只认 status 200 这一条判据）。
+        // 不硬断 202、也不静默跳过：把降级如实报出来，并等这一发彻底跑完（响应返回时
+        // 它已在请求线程里做完），再允许 finally 删上传行。
+        expect(submitStatus, '提交导出只应是 202（作业化）或 200（同步降级）').toBe(200)
+        // eslint-disable-next-line no-console
+        console.warn(
+          `[wafer-multi] 提交导出走了同步降级（status=${submitStatus}），无作业行可轮询；` +
+            '改为等 1.5s 再清理上传行',
+        )
+        await page.waitForTimeout(1_500)
+      }
     } finally {
       fs.rmSync(tmp, { force: true })
       await deleteUploadedFileQuiet(page, uploadName)
