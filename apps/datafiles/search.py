@@ -6,6 +6,9 @@ from django.db.models.functions import Coalesce, Concat
 
 TEXT_LOOKUPS = (
     'filename',
+    # 手动显示名 / 阶段覆盖：用户按页面看到的名字或手填阶段搜索必须命中。
+    'display_name',
+    'stage_override',
     'program_name',
     'batch_name',
     'sub_batch',

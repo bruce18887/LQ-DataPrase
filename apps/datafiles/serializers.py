@@ -109,20 +109,29 @@ class DataFileSerializer(serializers.ModelSerializer):
             'format_type', 'format_type_display', 'file_type', 'file_type_display',
             'batch_name', 'sub_batch', 'row_count', 'col_count',
             'declared_row_count', 'row_count_mismatch',
-            'program_name', 'product_code', 'source_mtime',
+            'program_name', 'display_name', 'product_code', 'stage_override',
+            'source_mtime',
             'metadata', 'tags', 'stage', 'data_date',
             'combination_id', 'combination_name', 'combination_kind',
             'batch_no', 'managed_tags',
             'is_hidden', 'status', 'status_display',
             'created_at', 'updated_at',
         ]
-        # 派生列白名单：以下十列全部由解析链路独占写入——创建路径
+        # 派生列白名单：以下九列全部由解析链路独占写入——创建路径
         # `_helpers._register_file`（`DataFile.objects.create`）与刷新路径
         # `import_coordinator._refresh_in_transaction`（`QuerySet.update`）。
         # 放开 PATCH 就等于让手搓请求把库里那一行改成与盘上文件无关的值
-        # （行数/列数/格式/产品码/status），而分析、仪表板、gage 读的都是库里那份。
+        # （行数/列数/格式/status），而分析、仪表板、gage 读的都是库里那份。
         # 只读字段对 PATCH 是**静默忽略**（仍回 200），不是报错——这是有意的：
         # 现有客户端（文件管理页）只 PATCH is_hidden，标签走 set_tags。
+        #
+        # B4 起 `product_code` **不在只读集**：它是唯一的「解析器默认值 + 手动覆盖」
+        # 列。默认值仍由解析链路写；手动非空值由两条通路共同保证不被覆盖——
+        # `fix_product_codes` 的扫描集就是 `product_code=''`（只填空），
+        # 重传 refresh 的 `updates` 也根本不含它。`display_name`/`stage_override`
+        # 是纯手动列，解析链路从不写，所以同样可写。
+        # 可写集合的精确断言（内省 `field.read_only`）见
+        # `test/backend/test_datafile_field_whitelist.py`。
         read_only_fields = [
             'id', 'owner', 'filename', 'batch_no', 'created_at', 'updated_at',
             # declared_row_count 由解析链路写入：客户端不该能把「声明行数」改成一个假值。
@@ -133,7 +142,7 @@ class DataFileSerializer(serializers.ModelSerializer):
             'file_type', 'batch_name', 'sub_batch',
             # 解析器独占的派生列（DATA-1 / risk D1）。
             'file_size', 'format_type', 'row_count', 'col_count',
-            'program_name', 'product_code', 'source_mtime',
+            'program_name', 'source_mtime',
             'metadata', 'status',
         ]
 
@@ -145,7 +154,8 @@ class DataFileSerializer(serializers.ModelSerializer):
                 and obj.declared_row_count != obj.row_count)
 
     def get_stage(self, obj) -> str:
-        return extract_stage(obj.filename, obj.program_name)
+        # 有效阶段：手动覆盖优先，空串回落到文件名/程序名解析。
+        return obj.stage_override or extract_stage(obj.filename, obj.program_name)
 
     def get_data_date(self, obj) -> str:
         return extract_data_date(obj.filename)
@@ -158,6 +168,15 @@ class DataFileSerializer(serializers.ModelSerializer):
 
     def validate_tags(self, value):
         return normalize_tags(value)
+
+    def validate_display_name(self, value):
+        return (value or '').strip()
+
+    def validate_product_code(self, value):
+        return (value or '').strip()
+
+    def validate_stage_override(self, value):
+        return (value or '').strip().upper()
 
 
 class DataFileListSerializer(serializers.ModelSerializer):
@@ -189,7 +208,7 @@ class DataFileListSerializer(serializers.ModelSerializer):
             'format_type_display', 'file_type', 'file_type_display',
             'batch_name', 'sub_batch', 'row_count', 'col_count', 'program_name',
             'declared_row_count', 'row_count_mismatch',
-            'product_code', 'source_mtime',
+            'display_name', 'product_code', 'stage_override', 'source_mtime',
             'tags', 'stage', 'data_date',
             'combination_id', 'combination_name', 'combination_kind',
             'batch_no', 'managed_tags',
@@ -199,12 +218,13 @@ class DataFileListSerializer(serializers.ModelSerializer):
         # 仍显式锁成只读，防止将来被复用成写序列化器时客户端伪造行数/声明值
         # （与 `DataFileSerializer` 对 `declared_row_count` 的口径一致）。
         # 锁的是同一整套派生列，不是只有计数三列——留一半等于把 risk D1 的其余
-        # 九列重新打开（`test_serializers_expose_no_parser_owned_field_as_writable`
+        # 列重新打开（`test_serializers_expose_no_parser_owned_field_as_writable`
         # 钉的就是这件事）。
-        # DATA-1 follow-up 2：只读集与详情类**逐字对齐**（外加身份/时间列）。
-        # follow-up 1 之后 /files/ 连 POST/PUT 都是 405，这个类彻底没有写路由，
-        # 上面那条「精确可写集合 == {tags, is_hidden}」的内省断言是唯一有牙齿的
-        # 防线——断的是 field.read_only 事实，不是 Meta 声明。
+        # DATA-1 follow-up 2：只读集与详情类对齐（外加身份/时间列）；
+        # B4 起详情类把三个手动列（display_name/product_code/stage_override）
+        # 放成可写，**列表类仍全部只读**——它没有写路由，可写集合必须仍是
+        # 精确的 `{tags, is_hidden}`，这是那条内省断言唯一的防线
+        # （断的是 field.read_only 事实，不是 Meta 声明）。
         read_only_fields = [
             # 身份与时间列（同详情类）：owner/filename 由注册链路写，
             # created_at/updated_at 是 auto_now 族。
@@ -214,8 +234,11 @@ class DataFileListSerializer(serializers.ModelSerializer):
             'file_type', 'batch_name', 'sub_batch',
             # 解析器独占的派生列（DATA-1 / risk D1）。
             'declared_row_count', 'row_count', 'col_count',
-            'file_size', 'format_type', 'program_name', 'product_code',
+            'file_size', 'format_type', 'program_name',
             'source_mtime', 'metadata', 'status',
+            # 三个手动列在详情类可写，这里只读：列表没有写路由，放开等于给
+            # 将来复用留一条手搓覆盖通路。
+            'display_name', 'product_code', 'stage_override',
         ]
 
     def get_row_count_mismatch(self, obj) -> bool:
@@ -223,7 +246,7 @@ class DataFileListSerializer(serializers.ModelSerializer):
                 and obj.declared_row_count != obj.row_count)
 
     def get_stage(self, obj) -> str:
-        return extract_stage(obj.filename, obj.program_name)
+        return obj.stage_override or extract_stage(obj.filename, obj.program_name)
 
     def get_data_date(self, obj) -> str:
         return extract_data_date(obj.filename)

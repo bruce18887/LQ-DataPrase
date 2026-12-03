@@ -33,6 +33,17 @@ class FileSearchApiTests(APITestCase):
         make_file(self.user, 'plain_b.csv', product_code='QQQ')
         self.assertEqual(self.search('xyz123'), [target.id])
 
+    def test_matches_display_name_column(self):
+        target = make_file(self.user, 'plain_a.csv', display_name='我的批次名')
+        make_file(self.user, 'plain_b.csv', display_name='另一个批次')
+        self.assertEqual(self.search('我的'), [target.id])
+
+    def test_matches_stage_override_column(self):
+        # 手填阶段只存在于 stage_override 列：原名/程序名里没有这个 token。
+        target = make_file(self.user, 'plain_a.csv', stage_override='QA9')
+        make_file(self.user, 'plain_b.csv', stage_override='FT')
+        self.assertEqual(self.search('qa9'), [target.id])
+
     def test_matches_format_type_column(self):
         target = make_file(self.user, 'plain_a.csv', format_type='ETS88')
         make_file(self.user, 'plain_b.csv', format_type='CTA8290D')

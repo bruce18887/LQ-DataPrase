@@ -3,6 +3,7 @@
 import os
 from datetime import datetime, time as dtime
 
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import mixins, status, viewsets
@@ -133,9 +134,12 @@ class DataFileViewSet(
                 queryset = queryset.filter(search_q)
 
         # 表头列筛选：文件名 / 测试程序 contains（服务端生效，20 条/页必须后端过滤）
+        # 文件名列同时匹配手动显示名：用户改过显示名后按看到的名字搜不到才是怪事。
         filename_ic = self.request.query_params.get('filename__icontains', '').strip()
         if filename_ic:
-            queryset = queryset.filter(filename__icontains=filename_ic)
+            queryset = queryset.filter(
+                Q(filename__icontains=filename_ic)
+                | Q(display_name__icontains=filename_ic))
         program_ic = self.request.query_params.get('program_name__icontains', '').strip()
         if program_ic:
             queryset = queryset.filter(program_name__icontains=program_ic)
@@ -291,7 +295,8 @@ class DataFileViewSet(
         # 排序与模型 Meta.ordering 一致；.values() 一把取完，避免序列化器逐行计算。
         rows = list(
             queryset.order_by('-created_at').values(
-                'id', 'filename', 'file_type', 'batch_name', 'sub_batch',
+                'id', 'filename', 'display_name', 'file_type', 'batch_name',
+                'sub_batch',
                 'format_type', 'program_name', 'product_code', 'row_count',
                 'col_count', 'file_size', 'source_mtime', 'created_at', 'status',
                 'combination_id', 'combination__name', 'combination__kind',
@@ -322,6 +327,8 @@ class DataFileViewSet(
                 metadata = parsed_meta
         payload = {
             'filename': datafile.filename,
+            # 手动显示名：信息条优先展示它；空串表示沿用 filename（前端判断）。
+            'display_name': datafile.display_name,
             'program_name': datafile.program_name or metadata.get('program_name', ''),
         }
         for key in self.HEADER_META_KEYS:

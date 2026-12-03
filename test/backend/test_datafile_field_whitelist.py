@@ -1,7 +1,7 @@
 """DATA-1（risk D1）：`/api/v1/files/<id>/` 写侧字段白名单。
 
 `DataFileSerializer` 此前只把 `filename/file_type/batch_name/sub_batch/batch_no`
-锁成只读，**解析链路独占**的派生列（行数、列数、格式、程序名、产品码、源 mtime、
+锁成只读，**解析链路独占**的派生列（行数、列数、格式、程序名、源 mtime、
 metadata、status）仍能被手搓的 PATCH 改写：库里就此与盘上文件不一致，
 而下游分析、仪表板、gage 全部读的是库里那一份。
 
@@ -9,10 +9,14 @@ metadata、status）仍能被手搓的 PATCH 改写：库里就此与盘上文�
 1. 走真实上传拿到**解析器写下的**那些值，再整份伪造 PATCH，断库断响应体；
 2. `tags` / `is_hidden` 这两条合法 PATCH 仍可写（防止过度上锁把功能锁死）；
 3. 两个序列化器的可写字段集合（`field.read_only` 这个事实，而非 Meta 里那句声明）
-   **恰好等于** `{tags, is_hidden}`——`DataFileListSerializer` 今天只服务 GET，
-   锁它就是防将来复用（DATA-1 follow-up 2：补齐 list 类的对称只读集）；
+   各自**恰好等于**一个精确集合——详情是
+   `{display_name, product_code, stage_override, tags, is_hidden}`，
+   列表仍是 `{tags, is_hidden}`（list 类今天只服务 GET，锁它是防将来复用；
+   DATA-1 follow-up 2：补齐 list 类的对称只读集）；
 4. 路由半边（DATA-1 follow-up 1）：`/api/v1/files/` 上 POST/PUT 一律 405，
-   合法动词与三个 POST @action 不受波及（见 `DataFileMethodWhitelistTests`）。
+   合法动词与三个 POST @action 不受波及（见 `DataFileMethodWhitelistTests`）；
+5. B4 起 `product_code` **不再是解析器独占列**：它是「解析器默认值 + 手动覆盖」列，
+   手动非空值由 `fix_product_codes`（只认空值）与重传刷新共同保证不被覆盖。
 
 单独建模块而不是塞进 `test_combination_integrity.py`：那个文件已 524 行，
 DATA-2 还要往里加用例，600 行闸（`frontend/test/unit/lineLimit.spec.ts` 逐文件数）
@@ -30,6 +34,7 @@ from rest_framework.test import APITestCase
 
 from apps.datafiles.models import DataFile
 from apps.datafiles.serializers import DataFileListSerializer, DataFileSerializer
+from apps.datafiles.utils import extract_stage
 
 MIN_CSV = (
     b'[GENERAL],\nTester_Type,CTA8290DPlus,\n[Data]\n'
@@ -37,9 +42,11 @@ MIN_CSV = (
 )
 
 # 只有解析链路（_register_file / import_coordinator 的 QuerySet.update）能写这些列。
+# B4 起 `product_code` 不在此列：它改由「解析器默认值 + 手动覆盖」两方共用，
+# 手动值不被 `fix_product_codes`（只认空值）与重传刷新覆盖（契约见 tests_file_info）。
 PARSER_OWNED_FIELDS = (
     'file_size', 'format_type', 'row_count', 'col_count',
-    'declared_row_count', 'program_name', 'product_code',
+    'declared_row_count', 'program_name',
     'source_mtime', 'metadata', 'status',
 )
 
@@ -50,7 +57,6 @@ FORGED_PAYLOAD = {
     'col_count': 999999,
     'declared_row_count': 999999,
     'program_name': 'FORGED',
-    'product_code': 'FORGED',
     'source_mtime': '2000-01-01T00:00:00Z',
     'metadata': {'forged': True},
     'status': 'ready',
@@ -137,28 +143,64 @@ class DataFileDerivedFieldWhitelistTests(APITestCase):
         self.assertEqual(resp.data['tags'], ['keep-me'])
 
     def test_serializers_expose_no_parser_owned_field_as_writable(self):
-        for serializer_cls in (DataFileSerializer, DataFileListSerializer):
-            with self.subTest(serializer=serializer_cls.__name__):
-                writable = {
-                    name for name, field in serializer_cls().fields.items()
-                    if not field.read_only
-                }
-                self.assertFalse(
-                    set(PARSER_OWNED_FIELDS) & writable,
-                    f'{serializer_cls.__name__} 仍可写派生列',
-                )
-                # 白名单的另一半：这两列必须仍可写，否则文件管理页的
-                # 隐藏开关与标签编辑会一起被锁死。
-                self.assertTrue({'tags', 'is_hidden'} <= writable)
-                # 精确集合而非「包含」：list 类没有任何写路由（follow-up 1 之后
-                # 连 POST/PUT 都是 405），这条内省断言是它唯一的牙齿——
-                # 只写「不含派生列」的话，filename/file_type/batch_name 之类
-                # 重新变可写也不会红（DATA-1 follow-up 2）。
-                self.assertEqual(
-                    writable, {'tags', 'is_hidden'},
-                    f'{serializer_cls.__name__} 的可写集合不再恰好是 '
-                    f'{{tags, is_hidden}}：多出了 {sorted(writable - {"tags", "is_hidden"})}',
-                )
+        # 精确集合而非「包含」：list 类没有任何写路由（follow-up 1 之后连 POST/PUT
+        # 都是 405），这条内省断言是它唯一的防线——只写「不含派生列」的话，
+        # filename/file_type/batch_name 之类重新变可写也不会红（DATA-1 follow-up 2）。
+        # B4 起两个类不再同集合：详情多出三个手动列（含从只读集移出的 product_code）。
+        detail = DataFileSerializer()
+        detail_writable = {
+            name for name, field in detail.fields.items() if not field.read_only
+        }
+        self.assertEqual(
+            detail_writable,
+            {'display_name', 'product_code', 'stage_override', 'tags', 'is_hidden'},
+            f'DataFileSerializer 的可写集合变了：多出 '
+            f'{sorted(detail_writable - {"display_name", "product_code", "stage_override", "tags", "is_hidden"})}',
+        )
+        list_writable = {
+            name for name, field in DataFileListSerializer().fields.items()
+            if not field.read_only
+        }
+        self.assertEqual(
+            list_writable, {'tags', 'is_hidden'},
+            f'DataFileListSerializer 的可写集合不再恰好是 {{tags, is_hidden}}：'
+            f'多出了 {sorted(list_writable - {"tags", "is_hidden"})}',
+        )
+        # 派生列在两侧仍一个都不能写（集合相等之外再正向排除，读语义不靠猜）。
+        self.assertFalse(set(PARSER_OWNED_FIELDS) & detail_writable)
+        self.assertFalse(set(PARSER_OWNED_FIELDS) & list_writable)
+
+    def test_patch_can_set_manual_fields(self):
+        """B4：显示名 / 产品码 / 阶段覆盖可经 PATCH 落库并回显。
+
+        `product_code` 移出只读集的判据就一条：它是「解析器默认值 + 手动覆盖」列，
+        而修复动作只认空值（`fix_product_codes` 的扫描集是 `product_code=''`），
+        重传刷新也不写它 —— 手动非空值不会被任何解析链路覆盖。
+        """
+        self.assertEqual(self.upload('BPD12345_FT.csv').status_code, 201)
+        row = DataFile.objects.get(filename='BPD12345_FT.csv')
+        resp = self.client.patch(f'/api/v1/files/{row.id}/', {
+            'display_name': ' 我的文件 ',
+            'product_code': ' MANUAL01 ',
+            'stage_override': 'qa1',
+        }, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        row.refresh_from_db()
+        self.assertEqual(row.display_name, '我的文件')
+        self.assertEqual(row.product_code, 'MANUAL01')
+        self.assertEqual(row.stage_override, 'QA1')
+        # 响应体的 `stage` 是**有效值**：覆盖优先于文件名/程序名解析。
+        self.assertEqual(resp.data['stage'], 'QA1')
+
+        # 清空覆盖 ⇒ `stage` 回落到 `extract_stage(filename, program_name)`。
+        resp = self.client.patch(
+            f'/api/v1/files/{row.id}/', {'stage_override': ''}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        row.refresh_from_db()
+        self.assertEqual(row.stage_override, '')
+        expected = extract_stage(row.filename, row.program_name)
+        self.assertEqual(expected, 'FT')
+        self.assertEqual(resp.data['stage'], expected)
 
     def test_forged_derived_values_do_not_reach_the_listing_endpoint(self):
         """清单读的是同一批列：PATCH 之后 /files/ 的行仍与盘上文件一致。

@@ -94,9 +94,17 @@ class DataFile(models.Model):
     # 与 row_count 不一致只做提示、不拦上传；ETS88 等无 Total 行的格式为 NULL。
     declared_row_count = models.IntegerField(null=True, blank=True)
     program_name = models.CharField(max_length=255, blank=True, default='')
+    # 手动「显示名」：页面展示用的人类可读名；空串表示沿用 ``filename``。
+    # 与解析器独占列的差别：这一列**只**由 PATCH 写，任何解析链路都不碰。
+    display_name = models.CharField(max_length=255, blank=True, default='')
+    # 产品码是「解析器默认值 + 手动覆盖」列：创建/刷新链路会写解析结果，
+    # 客户端 PATCH 的手动非空值不被 ``fix_product_codes``（只认空值）覆盖。
     product_code = models.CharField(
         max_length=32, blank=True, default='', db_index=True
     )
+    # 手动「阶段覆盖」：空串表示沿用 ``extract_stage(filename, program_name)``，
+    # 非空时序列化器的 ``stage`` 就是它。
+    stage_override = models.CharField(max_length=16, blank=True, default='')
     source_mtime = models.DateTimeField(null=True, blank=True)
     metadata = models.JSONField(default=dict, blank=True)
     # User-defined free-form tags. Each element is a non-empty trimmed string.
