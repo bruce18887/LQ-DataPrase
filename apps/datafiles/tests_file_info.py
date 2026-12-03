@@ -7,12 +7,13 @@
 3. 搜索与 `filename__icontains` 覆盖 `display_name`，搜索也覆盖 `stage_override`；
 4. 同路径重传（refresh 路径）只刷新解析列，三个手动列原样保留；
 5. `fix_product_codes` 只填空（扫描集就是 `product_code=''`），手动非空产品码与
-   其它手动列都不被改写。
+   其它手动列都不被改写；扫描与 save 之间的竞态（用户手动填值）也不覆盖。
 
 夹具只落本模块自己的临时 `MEDIA_ROOT`，绝不碰仓库 `Data/` 树。
 """
 import shutil
 import tempfile
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -21,6 +22,7 @@ from rest_framework.test import APITestCase
 
 from apps.datafiles.models import DataFile
 from apps.datafiles.utils import extract_stage
+from apps.datafiles.views import browse_views
 
 MIN_CSV = (
     b'[GENERAL],\nTester_Type,CTA8290DPlus,\n[Data]\n'
@@ -171,3 +173,31 @@ class FileInfoManualFieldsTests(APITestCase):
         self.assertEqual(expected, 'FT')
         self.assertEqual(resp.data['stage_override'], '')
         self.assertEqual(resp.data['stage'], expected)
+
+    def test_fix_product_codes_race_does_not_overwrite_manual_value(self):
+        """扫描命中空值后、save 之前用户手动 PATCH 填了值：修复必须静默跳过。
+
+        用 mock 在 `_resolve_product_code` 的调用点上插入手动 PATCH，精确
+        复现「扫描集读到 product_code='' → 手动写入 → 修复 save」的竞态；
+        若 save 仍是整行赋值，手动值会被覆盖回解析结果。
+        """
+        row_id = self.upload('BPD12345_FT.csv').data[0]['id']
+        DataFile.objects.filter(pk=row_id).update(product_code='')
+
+        def resolve_then_manual_patch(filename, file_path, program_name):
+            DataFile.objects.filter(pk=row_id).update(product_code='MANUAL02')
+            return 'BPD12345', ''
+
+        with mock.patch.object(
+                browse_views, '_resolve_product_code',
+                side_effect=resolve_then_manual_patch):
+            resp = self.client.post('/api/v1/consistency-check/', {
+                'action': 'fix_product_codes',
+            }, format='json')
+
+        self.assertEqual(resp.status_code, 200, resp.data)
+        # 条件更新命中 0 行：既不报 fixed，也不覆盖手动值。
+        self.assertEqual(resp.data['fixed_count'], 0)
+        self.assertNotIn(row_id, [r['id'] for r in resp.data['results']])
+        self.assertEqual(
+            DataFile.objects.get(pk=row_id).product_code, 'MANUAL02')
