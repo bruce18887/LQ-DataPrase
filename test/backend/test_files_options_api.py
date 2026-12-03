@@ -36,7 +36,7 @@ PASSWORD = 'x-pass-12345678'
 
 # 与后端 .values() 字段表逐一对齐；集合相等是契约本身（不多算 stage/data_date）。
 EXPECTED_KEYS = {
-    'id', 'filename', 'file_type', 'batch_name', 'sub_batch',
+    'id', 'filename', 'display_name', 'file_type', 'batch_name', 'sub_batch',
     'format_type', 'program_name', 'product_code', 'row_count',
     'col_count', 'file_size', 'source_mtime', 'created_at', 'status',
     'combination_id', 'combination_name', 'combination_kind', 'batch_no',

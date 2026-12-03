@@ -38,7 +38,7 @@ STS_CSV = '\r\n'.join([
 ])
 
 EXPECTED_KEYS = {
-    'filename', 'program_name', 'start_time', 'end_time',
+    'filename', 'display_name', 'program_name', 'start_time', 'end_time',
     'total_test_time', 'lot_id', 'operator',
 }
 

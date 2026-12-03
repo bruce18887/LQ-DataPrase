@@ -94,7 +94,9 @@ class CombinationFileQueryTests(APITestCase):
             'batch_name', 'sub_batch', 'row_count', 'col_count', 'program_name',
             # Task 7：表头 Total 与解析行数的校验位（列表行也要带，警告图标读它们）
             'declared_row_count', 'row_count_mismatch',
-            'product_code', 'source_mtime', 'tags', 'stage', 'data_date',
+            # B4：手动信息两列也进列表行；stage 仍是「覆盖优先」的有效值。
+            'display_name', 'product_code', 'stage_override',
+            'source_mtime', 'tags', 'stage', 'data_date',
             'combination_id', 'combination_name', 'combination_kind',
             'batch_no', 'managed_tags',
             'is_hidden', 'status', 'status_display', 'created_at', 'updated_at',
