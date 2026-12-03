@@ -50,7 +50,7 @@
       <!-- 文本模式 -->
       <div v-else class="col-filter-body">
         <el-input
-          :model-value="modelValue || ''"
+          v-model="text"
           size="small"
           clearable
           :placeholder="`包含…`"
@@ -78,7 +78,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Filter, Search } from '@element-plus/icons-vue'
 
 const props = withDefaults(defineProps<{
@@ -103,6 +103,19 @@ const emit = defineEmits<{
 const popVisible = ref(false)
 const isActive = computed(() => props.modelValue !== '' && props.modelValue != null)
 
+// 本地文本是「正在输入」的值，始终与 el-input 同步；防抖只决定何时交给父组件。
+// 不能把 el-input 直接受控于 modelValue：Element Plus 每次 input 后会 await nextTick
+// 再 setNativeInputValue()，把原生值回写成当前 modelValue，而 modelValue 只在防抖
+// 窗口后才更新 ⇒ 逐字输入会被逐字回退（实测只剩最后一个字符）。
+// 500ms 与工具栏搜索同口径：常速输入（约 200–350ms/键）不在字间发请求，
+// 停顿才发；300ms 会在慢速输入时每键触发一次整表刷新，叠出卡顿。
+const text = ref(props.modelValue || '')
+
+watch(() => props.modelValue, (value) => {
+  const next = value || ''
+  if (next !== text.value) text.value = next
+})
+
 let debounceTimer: ReturnType<typeof setTimeout> | undefined
 
 function onSelectChange(value: string | number | undefined) {
@@ -110,20 +123,26 @@ function onSelectChange(value: string | number | undefined) {
 }
 
 function onInputDebounced(value: string) {
+  text.value = value
   if (debounceTimer) clearTimeout(debounceTimer)
-  debounceTimer = setTimeout(() => emit('update:modelValue', value), 300)
+  debounceTimer = setTimeout(() => emit('update:modelValue', text.value), 500)
 }
 
-function onInputNow(value: string) {
+function onInputNow() {
   if (debounceTimer) clearTimeout(debounceTimer)
-  emit('update:modelValue', value)
+  emit('update:modelValue', text.value)
 }
 
 function clear() {
   if (debounceTimer) clearTimeout(debounceTimer)
+  text.value = ''
   emit('update:modelValue', '')
   popVisible.value = false
 }
+
+onBeforeUnmount(() => {
+  if (debounceTimer) clearTimeout(debounceTimer)
+})
 </script>
 
 <style scoped>

@@ -177,6 +177,37 @@ test.describe('数据管理 → 文件列表排序/筛选', { tag: ['@data'] }, 
     }
   })
 
+  test('@p2 表头筛选-文件名逐字键入：输入框保留完整词', async ({ page }) => {
+    await gotoApp(page, '/data')
+    await expect(page.locator('.el-table .el-table__row').first()).toBeVisible({ timeout: 15_000 })
+
+    const { sample } = await page.evaluate(async () => {
+      const token = localStorage.getItem('access_token')
+      const d = await fetch('/api/v1/files/?page_size=10000', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      }).then((r) => r.json())
+      const list: any[] = Array.isArray(d) ? d : (d.results ?? [])
+      return { sample: list[0]?.filename?.slice(0, 6) ?? '' }
+    })
+    test.skip(!sample, '环境无文件，跳过')
+
+    await openHeaderFilter(page, 'filename')
+    const input = page.locator('[data-testid="col-filter-input-filename"]')
+    const respPromise = waitFilesRequest(
+      page, (url) => url.includes(`filename__icontains=${encodeURIComponent(sample)}`))
+    await input.click()
+    // 逐字键入（间隔 < 防抖窗口）：Element Plus 每次 input 后都会把原生值回写成当前
+    // modelValue，而受控值只在防抖窗口后才更新 ⇒ 逐字输入会被逐字回退成空串。
+    await input.pressSequentially(sample, { delay: 50 })
+    await expect(input).toHaveValue(sample)
+
+    const resp = await respPromise
+    const body = await resp.json()
+    for (const f of body.results ?? []) {
+      expect(f.filename.toLowerCase()).toContain(sample.toLowerCase())
+    }
+  })
+
   test('@p2 表头筛选-清除全部：图标圆钮清筛选并恢复全量', async ({ page }) => {
     await gotoApp(page, '/data')
     await expect(page.locator('.el-table .el-table__row').first()).toBeVisible({ timeout: 15_000 })
