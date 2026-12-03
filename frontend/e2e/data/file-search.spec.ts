@@ -99,12 +99,19 @@ test.describe('数据管理 /data 工具栏搜索', { tag: ['@data'] }, () => {
     const search = page.locator('.file-list-tab input[placeholder*="搜索"]')
     await search.click()
 
-    // 6 键 × 40ms：整段连打跨度 ~240ms，落在 500ms 防抖窗口内 ⇒ 连打期间零请求，
-    // 停顿后只发一发。任何「逐键即发」的回归都会让这里 >1。
-    await search.pressSequentially('BPD932', { delay: 40 })
+    // 间隔刻意取 350ms/键：**唯一能分开 300ms 与 500ms 两档防抖的取值**。
+    // 6 键共 6 次键入，相邻间隔 350ms ——
+    //   旧实现（300ms 尾沿防抖，`5121a9b6` 之前的回归值）：每次键入后 300ms 就发，
+    //     而下一键 350ms 才到 ⇒ 每键各发一发，共 **6 发**（search=B / BP / … / BPD932）；
+    //   新实现（500ms，FileListToolbar.vue:193）：350ms < 500ms，连打期间计时器被不断重置，
+    //     零请求，直到最后一键后 500ms 才发 ⇒ **1 发**。
+    // 所以这条断言不是「尾沿防抖都能过」的空转门：把 500 改回 300 必红（探针：6 发）。
+    await search.pressSequentially('BPD932', { delay: 350 })
     await expect(rows.filter({ hasText: ETS88 })).toBeVisible({ timeout: 15_000 })
     await page.waitForTimeout(800)
     expect(searched).toHaveLength(1)
+    // 还要钉住发的是「完整词」：只发一发但发的是半截（如按首键就发）同样算回归。
+    expect(searched[0]).toContain('search=BPD932')
   })
 
   test('@p1 Enter 停顿后仍重查，清除立即请求', async ({ page }) => {
