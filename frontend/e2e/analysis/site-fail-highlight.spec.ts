@@ -11,8 +11,9 @@ import { selectAnalysisFile, selectParam } from '../helpers/params'
 
 /**
  * SITE 统计 fail 行的用户可见形态（需求 9）：
- *  - 12% 淡红/淡红字改为真正的深红底 + 白字（light `--p-red-700` / night `--p-red-800`）；
- *  - hover 保持深红 —— 用户报的「鼠标放上去就消失」根因是 night 全局
+ *  - light 保持原口径：12% 淡红底 + `--error` 红字；night 用深红底 + 白字
+ *    （`--p-red-800`，白字对比度 ≈ 10.4:1）——高对比补救只属于深色主题；
+ *  - hover 同色不掉 —— 用户报的「鼠标放上去就消失」根因是 night 全局
  *    `.el-table__body tr:hover > td.el-table__cell` 带着 `!important`，旧组件规则
  *    特异性不够且没有 `!important`，一悬停就被换成全局 hover 底色；
  *  - 行背景 transition 关闭 —— 切范围类型时旧行的淡红渐变会残留一瞬（0.25s）。
@@ -49,9 +50,11 @@ const CSV = [
   '',
 ].join('\n')
 
-/** token 计算色：light --p-red-700 #b91c1c / night --p-red-800 #991b1b */
-const FAIL_BG = { light: 'rgb(185, 28, 28)', night: 'rgb(153, 27, 27)' } as const
-const FAIL_FG = 'rgb(255, 255, 255)'
+/** night token 计算色：--p-red-800 #991b1b + 白字 */
+const FAIL_BG_NIGHT = 'rgb(153, 27, 27)'
+const FAIL_FG_NIGHT = 'rgb(255, 255, 255)'
+/** light 原口径：12% `--error`(#b91c1c) 淡红底 + 同色红字 */
+const LIGHT_FAIL = { rgb: [185, 28, 28] as const, alpha: 0.12, fg: 'rgb(185, 28, 28)' }
 
 type CellPaint = { bg: string; fg: string; transition: string }
 
@@ -63,9 +66,37 @@ function cellPaint(td: Locator): Promise<CellPaint> {
   })
 }
 
-/** WCAG 相对亮度对比度；入参是 getComputedStyle 的 rgb() 计算值 */
+type Rgba = { r: number; g: number; b: number; a: number }
+
+/**
+ * getComputedStyle 的 backgroundColor 在 color-mix 下序列化为
+ * `color(srgb r g b / a)`（0–1 浮点 + alpha）；普通 rgb()/rgba() 一并支持。
+ */
+function parseColor(s: string): Rgba {
+  const srgb = s.match(/^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)$/)
+  if (srgb) {
+    return {
+      r: Number(srgb[1]) * 255,
+      g: Number(srgb[2]) * 255,
+      b: Number(srgb[3]) * 255,
+      a: srgb[4] === undefined ? 1 : Number(srgb[4]),
+    }
+  }
+  const n = (s.match(/[\d.]+/g) ?? []).map(Number)
+  return { r: n[0] ?? 0, g: n[1] ?? 0, b: n[2] ?? 0, a: n[3] ?? 1 }
+}
+
+/** 半透明底色先合成到白底（td 的父链是白色卡片），再做对比度 */
+function overWhite(c: Rgba): [number, number, number] {
+  return [
+    c.r * c.a + 255 * (1 - c.a),
+    c.g * c.a + 255 * (1 - c.a),
+    c.b * c.a + 255 * (1 - c.a),
+  ]
+}
+
+/** WCAG 相对亮度对比度；支持 rgb()/rgba()/color(srgb …) */
 function contrastRatio(fg: string, bg: string): number {
-  const rgb = (s: string) => (s.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number)
   const lum = (c: number[]) => {
     const [r, g, b] = c.map((v) => {
       const x = v / 255
@@ -73,7 +104,8 @@ function contrastRatio(fg: string, bg: string): number {
     })
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
   }
-  const [hi, lo] = [lum(rgb(fg)), lum(rgb(bg))].sort((a, b) => b - a)
+  const [hi, lo] = [lum(overWhite(parseColor(fg))), lum(overWhite(parseColor(bg)))]
+    .sort((a, b) => b - a)
   return (hi + 0.05) / (lo + 0.05)
 }
 
@@ -84,7 +116,7 @@ function domFailSites(table: Locator): Promise<string[]> {
     .evaluateAll((rows) => rows.map((r) => (r.querySelector('td')?.textContent ?? '').trim()))
 }
 
-test.describe('SITE 统计 fail 行深红高亮', { tag: ['@p1', '@analysis'] }, () => {
+test.describe('SITE 统计 fail 行高亮', { tag: ['@p1', '@analysis'] }, () => {
   let filename = ''
   let csvPath = ''
 
@@ -109,7 +141,7 @@ test.describe('SITE 统计 fail 行深红高亮', { tag: ['@p1', '@analysis'] },
     await ctx.close()
   })
 
-  test('night/light 深红底白字、hover 不掉色、切 3 Sigma 后 fail 行集合与响应一致', async ({ page }) => {
+  test('night 深红底白字 / light 淡红底红字、hover 不掉色、切 3 Sigma 后 fail 行集合与响应一致', async ({ page }) => {
     test.setTimeout(120_000)
     await page.addInitScript(() => localStorage.setItem('theme', 'night'))
 
@@ -132,9 +164,9 @@ test.describe('SITE 统计 fail 行深红高亮', { tag: ['@p1', '@analysis'] },
         timeout: 10_000,
         message: 'night fail 行底色应为 --p-red-800（rgb(153, 27, 27)）',
       })
-      .toBe(FAIL_BG.night)
+      .toBe(FAIL_BG_NIGHT)
     const nightPaint = await cellPaint(td)
-    expect(nightPaint.fg, 'night fail 行文字应为白色').toBe(FAIL_FG)
+    expect(nightPaint.fg, 'night fail 行文字应为白色').toBe(FAIL_FG_NIGHT)
     expect(nightPaint.transition, 'fail 行关闭背景过渡（防切范围时渐变残留）').toBe('0s')
     expect(
       contrastRatio(nightPaint.fg, nightPaint.bg),
@@ -148,34 +180,38 @@ test.describe('SITE 统计 fail 行深红高亮', { tag: ['@p1', '@analysis'] },
         timeout: 5_000,
         message: 'night hover 后 fail 行底色不应被全局 hover 规则改掉',
       })
-      .toBe(FAIL_BG.night)
+      .toBe(FAIL_BG_NIGHT)
 
-    // ---- light：换 token 后的深红底 + 白字 ----
+    // ---- light：原口径 12% 淡红底 + 红字（深色主题才需要深红白字） ----
     await page.getByRole('button', { name: '切换到浅色模式' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     await expect
-      .poll(async () => (await cellPaint(td)).bg, {
+      .poll(async () => (await cellPaint(td)).fg, {
         timeout: 10_000,
-        message: 'light fail 行底色应为 --p-red-700（rgb(185, 28, 28)）',
+        message: 'light fail 行文字应为 --error（rgb(185, 28, 28)）',
       })
-      .toBe(FAIL_BG.light)
+      .toBe(LIGHT_FAIL.fg)
     const lightPaint = await cellPaint(td)
-    expect(lightPaint.fg, 'light fail 行文字应为白色').toBe(FAIL_FG)
+    const lightBg = parseColor(lightPaint.bg)
+    expect(lightBg.r, `light fail 行底色应是 12% 淡红（bg=${lightPaint.bg}）`)
+      .toBeCloseTo(LIGHT_FAIL.rgb[0], 0)
+    expect(lightBg.g).toBeCloseTo(LIGHT_FAIL.rgb[1], 0)
+    expect(lightBg.b).toBeCloseTo(LIGHT_FAIL.rgb[2], 0)
+    expect(lightBg.a, 'light 底色保持 12% 透明度（原口径）').toBeCloseTo(LIGHT_FAIL.alpha, 2)
     expect(lightPaint.transition, 'light 下同样关闭背景过渡').toBe('0s')
     expect(
       contrastRatio(lightPaint.fg, lightPaint.bg),
-      `light 白字/深红底对比度应 ≥ 3（fg=${lightPaint.fg} bg=${lightPaint.bg}）`,
-    ).toBeGreaterThanOrEqual(3)
+      `light 红字/淡红底对比度应 ≥ 4.5（fg=${lightPaint.fg} bg=${lightPaint.bg}）`,
+    ).toBeGreaterThanOrEqual(4.5)
 
-    // ---- light hover：颜色不变（回归护栏；light 没有带 !important 的全局 hover 规则，
-    //      这条恒真，真正承重的是上面 night 的 hover 断言） ----
+    // ---- light hover：颜色不变（保留 B1 的 hover 覆盖；原口径不再被全局 hover 换掉） ----
     await failRow.hover()
     await expect
       .poll(async () => (await cellPaint(td)).bg, {
         timeout: 5_000,
         message: 'light hover 后 fail 行底色不应改变',
       })
-      .toBe(FAIL_BG.light)
+      .toBe(lightPaint.bg)
 
     // ---- 切范围类型 3 Sigma：fail 行集合与最新响应一致（不残留） ----
     const histP = page.waitForResponse(

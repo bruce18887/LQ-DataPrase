@@ -79,11 +79,12 @@
   --grad-warn: linear-gradient(135deg, var(--p-amber-800), var(--p-amber-600));
   --grad-error: linear-gradient(135deg, var(--p-red-700), var(--p-red-600));
   --grad-info: linear-gradient(135deg, var(--p-sky-700), var(--p-sky-500));
-  /* SITE 统计 fail 行：深红底 + 白字（SiteStatsTable 的唯一取色入口；两主题各一档）。
+  /* SITE 统计 fail 行：light 保持原口径（12% 淡红底 + 红字）；night 才用深红底白字
+     （深色底上 12% 淡红几乎看不出，高对比补救只属于 night）。
      本对 token 是组件级 token（设计指南 §1.2「不新增组件级 token」的例外）：
      仅该表消费，组件内又不得写字面 hex，故按专属命名收在此处。 */
-  --fail-row-bg: var(--p-red-700);
-  --fail-row-fg: #ffffff;
+  --fail-row-bg: color-mix(in srgb, var(--error) 12%, transparent);
+  --fail-row-fg: var(--error);
   /* 图表（ECharts JS 侧映射见指南 §6.2；序列色切换前须重跑 CVD 验证） */
   --chart-1: var(--p-blue-600); --chart-2: var(--p-teal-500); --chart-3: var(--p-amber-600);
   --chart-4: var(--p-red-600); --chart-5: var(--p-sky-500); --chart-6: var(--p-slate-500);
