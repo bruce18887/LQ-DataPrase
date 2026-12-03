@@ -1366,3 +1366,11 @@
 - **现象②**：带 `--base` 后全量 e2e 用 `--slots=auto`，工作树没有 `tasks/e2e-nightly` 权重 ⇒ 退 1 slot 串行；672 例跑到 25min 被池超时杀掉、0 JSON ⇒ `VOID (infra)`。
 - **规则②**：收口全量池显式 `--slots=3`（或先把父检出 `tasks/e2e-nightly` 拷进树再 auto）；`VOID` 轮重跑才是结论，别当产品红。
 - **回查**：`tasks/b3-sdd/progress.md`、`tasks/b3-affected-base.log`、`tasks/b3-pool3.log`。
+
+## 2026-12-03 跨文件合并复用单文件去重要绕过占位比值守卫；导出 e2e 删上传行前先等作业收场
+
+- **现象①**：`wafer_map_multi` 合并 5–6 个全重叠文件时，`dedupe_by_coordinate` 的 `unique/valid < 0.2` 占位坐标守卫把整帧 no-op，复测不合并（6 文件 × 2 坐标 = 0.167）；单文件默认口径不能动。
+- **规则①**：跨文件合并只绕过 `min_unique_ratio`（传 0.0），`MIN_UNIQUE_COORDS >= 2` 保留；API 与 Excel runner 必须传同一口径，并用 6 文件全重叠用例钉住。
+- **现象②**：多图导出 e2e 拦截 `POST /jobs/` 后立即 finally 删上传 CSV，异步合并作业读到 `FileNotFoundError`（job failed），断言仍绿但日志留下失败作业。
+- **规则②**：导出 e2e 要等 `GET /jobs/<id>/` 到 `done/error/cancelled`、并断言 `result_name` 非空后再删夹具；sync-fallback（200 文件流）分支要显式说明是否实跑。
+- **回查**：`tasks/b5-sdd/progress.md`、`apps/analysis/views/wafer_multi_views.py`、`apps/jobs/runner.py`、`frontend/e2e/analysis/wafer-multi.spec.ts`。

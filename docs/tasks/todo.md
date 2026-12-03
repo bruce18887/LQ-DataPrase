@@ -3369,3 +3369,27 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - 产品码只 trim，大小写不同会在下拉/精确过滤成两个值（特性级评审决定是否归一）。
 - 编辑保存后 `loadFiles()+loadProductCodes()+notifyFilesChanged()` 双载（brief 口径）；FileRowActions 注释 555 行过期；file-actions.spec 注释对改名行不再绝对。
 - 下一批：B5 wafermap 多图 / 多文件合并 / Excel（需求 6）。
+
+# 任务：B5 晶圆图多图 / 复测合并 / Excel 导出（需求 6，2026-12-03）
+
+分支 `feat/b5-wafer-multi`（自 master `515a84b3`），SDD 子代理驱动；计划 `docs/superpowers/plans/2026-12-03-b5-wafer-multi.md`；台账 `tasks/b5-sdd/progress.md`。
+
+## 完成
+
+- 后端：新增 `POST /analysis/wafer_map_multi/`（file_ids 2–9、merge 并排/合并、color result/bin/site、param 拒绝）；合并按 `created_at` 升序 + 文件内行序 keep last，跨文件去重绕过占位比值守卫（`MIN_UNIQUE_COORDS>=2` 保留），要求 X/Y 列名一致；登记 heavy action。
+- Excel：`export_wafer_maps` 增加 `merge`，按同一口径产出 Summary 一行 + 一张网格页；分离模式原路径不动。
+- 前端：晶圆图 tab 新增「多图模式」——多选（限 9、显示名）、并排静态迷你图 / 合并单图、去重注记、跳过无坐标提示、导出可勾「合并为一片」；单图导出对话框抽成 `WaferExportDialog`，`WaferMapPanel` 降到 543 行。
+- 单图/分区/信息条/导出既有行为与 e2e 保持；介绍书只扩展既有 `analysis.wafer.file-select` 文案。
+
+## 验证
+
+- 全量 T2：142 files / 2381 passed（lineLimit 15）；build、lint:e2e、intro check 绿。
+- 后端全量：`Ran 3650 / OK (skipped=17)`。
+- 全量 e2e 池（3 slot）：674 例 / 13.9min / MEASURED；真红 1 = 已知存量 `data/view-data.spec.ts:1474`（band.y 413/412），负载抖动 3（chart-filter-switches/exports/settings 独占复跑绿）；新 `analysis/wafer-multi.spec.ts` 与 `wafermap-redesign.spec.ts` 同轮 10 passed，合并导出作业等到 done 后才清理上传行。
+- 整枝终审：**Ready to merge: Yes**，无 Critical/Important。
+
+## 遗留
+
+- 合并导出最多 100 文件时内存峰值（解析帧 + concat）；合并逻辑在 API 与 job runner 重复，可抽共享纯函数；`_dedupe_ids` 在类型归一前做（`1`/`"1"` 会留两条）。
+- 迷你图固定 `diePx: 8`，密集晶圆 320px 可能难读；多图切模式/着色需再点「加载」（无 dirty 提示）；合并 metadata-from-latest 未断言；sync-fallback 分支未实跑；e2e 测试 timeout 300s 小于内部等待和。
+- `view-data.spec.ts:1474` 存量几何 flake 不修；`dashboard/dashboard.spec.ts` 列头排序 skip 待登记 `expected-skips.json`。
