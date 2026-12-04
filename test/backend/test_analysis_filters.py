@@ -111,24 +111,28 @@ def test_compute_low_cpk_test_items():
     assert PARAM_NOLIMIT not in low  # no limits → cannot judge → excluded
 
 
-def test_low_cpk_uses_filtered_cpk_when_outliers_exist():
-    """低 CPK 判定无条件跟随统计卡显示口径：有异常值的列用 filtered CPK。
+def test_low_cpk_defaults_to_raw_and_uses_filtered_when_requested():
+    """默认全量 CPK（异常值处理=不处理）；cpk_filtered=True 才用 filtered。
 
-    Regression: 前端 CPK 卡在 filtered_cpk 非空时总是显示 ``3.19 (filtered)``
-    （与异常值处理开关无关，useHistogram 无条件优先 filtered_cpk）。所以
-    判定也不能依赖开关——否则默认（未开异常值处理）时剔除异常值后健康的
-    参数仍会被列入低 CPK 列表。
+    口径跟随前端「异常值处理」开关与 CPK 卡：卡片显示哪套值，列表就按哪套判。
     """
     # 14.4 超 usl 14.3 → 异常值：全量 CPK 低、filtered CPK 健康
     df = _df(**{PARAM_A: [10.9, 11.0, 11.05, 11.0, 11.02,
                           14.4, 10.98, 11.01, 10.99, 11.0]})
-    low = compute_low_cpk_test_items(df, METADATA, threshold=1.33)
-    assert PARAM_A not in low
+    raw = compute_low_cpk_test_items(df, METADATA, threshold=1.33)
+    assert PARAM_A in raw
 
-    # 对照：无异常值、全量 CPK 本身低的列仍列入
+    filtered = compute_low_cpk_test_items(
+        df, METADATA, threshold=1.33, cpk_filtered=True)
+    assert PARAM_A not in filtered
+
+    # 对照：无异常值、全量 CPK 本身低的列两种口径都列入
     df2 = _df(**{PARAM_A: [8.5, 8.6, 8.7, 8.8, 8.9, 8.4, 8.6, 8.8, 9.0, 9.2]})
     low2 = compute_low_cpk_test_items(df2, METADATA, threshold=1.33)
     assert PARAM_A in low2
+    low2_filtered = compute_low_cpk_test_items(
+        df2, METADATA, threshold=1.33, cpk_filtered=True)
+    assert PARAM_A in low2_filtered
 
 
 def test_compute_low_cpk_zero_std_matches_histogram():

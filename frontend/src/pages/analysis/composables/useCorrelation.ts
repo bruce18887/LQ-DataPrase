@@ -8,6 +8,8 @@ export interface CorrelationFilterFlags {
   data_only_bin1?: boolean
   only_fail_test_item?: boolean
   only_low_cpk?: boolean
+  /** 低 CPK 判定口径：true=剔除异常值后的 CPK（异常值处理=裁剪） */
+  cpk_filtered?: boolean
   iqr_multiplier?: number
 }
 

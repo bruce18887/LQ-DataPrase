@@ -134,8 +134,11 @@ def compute_histogram_stats(df, metadata, param, site_col,
     when ``custom_low``/``custom_high`` are both provided they are treated as
     user-supplied spec limits, so an extra ``custom_cpk`` (with level/color) is
     computed against them while the RDL-anchored ``cpk`` is kept so the UI can
-    show before/after values.  ``custom_low``/``custom_high`` override the
-    binning range when ``range_type == 'CL'`` and both are provided.
+    show before/after values; with outliers present the same pair is also
+    computed on the filtered stats (``filtered_custom_cpk``), so the CL dual
+    cards follow the「异常值处理」switch like the single CPK card.
+    ``custom_low``/``custom_high`` override the binning range when
+    ``range_type == 'CL'`` and both are provided.
     ``iqr_multiplier`` controls outlier detection sensitivity (default 1.5).
 
     ``include_kde``/``kde_variant`` 是切测试项的单价开关（实测一条 KDE 曲线 ~32ms，
@@ -197,6 +200,9 @@ def compute_histogram_stats(df, metadata, param, site_col,
     filtered_cpk = None
     filtered_cpk_level = None
     filtered_cpk_color = None
+    filtered_custom_cpk = None
+    filtered_custom_cpk_level = None
+    filtered_custom_cpk_color = None
     filtered_mean = None
     filtered_std = None
     filtered_data_min = None
@@ -235,6 +241,17 @@ def compute_histogram_stats(df, metadata, param, site_col,
                 filtered_cpk = round(filtered_cpk_result['cpk'], 4)
                 filtered_cpk_level = filtered_cpk_result['cpk_level']
                 filtered_cpk_color = filtered_cpk_result['cpk_color']
+                # CL 双卡在裁剪口径下同样跟随：用 filtered_mean/std 对自定义限重算
+                if range_type == 'CL' and custom_low is not None \
+                        and custom_high is not None:
+                    fc_result = compute_cpk(
+                        filtered_mean, filtered_std,
+                        float(custom_low), float(custom_high),
+                        **th.as_kwargs(),
+                    )
+                    filtered_custom_cpk = round(fc_result['cpk'], 4)
+                    filtered_custom_cpk_level = fc_result['cpk_level']
+                    filtered_custom_cpk_color = fc_result['cpk_color']
 
     site_data = None
     # 2026-11-27：原表口径始终保留；「仅此项 Fail」改为**追加**第二份数组，
@@ -411,6 +428,9 @@ def compute_histogram_stats(df, metadata, param, site_col,
         'custom_cpk': custom_cpk,
         'custom_cpk_level': custom_cpk_level,
         'custom_cpk_color': custom_cpk_color,
+        'filtered_custom_cpk': filtered_custom_cpk,
+        'filtered_custom_cpk_level': filtered_custom_cpk_level,
+        'filtered_custom_cpk_color': filtered_custom_cpk_color,
         'custom_low': float(custom_low) if range_type == 'CL' and custom_low is not None else None,
         'custom_high': float(custom_high) if range_type == 'CL' and custom_high is not None else None,
     }

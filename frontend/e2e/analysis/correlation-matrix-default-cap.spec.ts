@@ -25,12 +25,29 @@ test.describe('@p2 相关性矩阵默认选择', { tag: ['@p2', '@analysis'] }, 
   test('参数多于 12 个时默认只选 12 项', async ({ page }) => {
     await gotoApp(page, '/analysis')
     await page.getByRole('tab', { name: /相关性对比/ }).click()
+    // 参数列表来自不带 params 的 histogram 快路径；必须先等这一发落地，
+    // 否则页头「已选 0/0」会被误判成「文件参数不足」而 skip（2026-12-04 门禁实测）。
+    const listResp = page.waitForResponse(
+      (r) =>
+        r.url().includes('/analysis/histogram/') &&
+        r.request().method() === 'POST' &&
+        !(r.request().postData() || '').includes('"params"') &&
+        r.status() < 500,
+      { timeout: 20_000 },
+    )
     // 矩阵参数来自相关性 tab 自己的文件与参数列表（同屏改造后左栏常驻，无 radio）
     await pickTabFile(page, 'correlation', RECOMMENDED.analysis)
+    await listResp
 
     const label = page.locator(HEADER)
     await expect(label).toBeVisible({ timeout: 10_000 })
     await waitLoadingGone(page)
+    await expect
+      .poll(async () => parseChosenTotal(await label.textContent())?.total ?? 0, {
+        timeout: 10_000,
+        message: '参数列表应已落地（total > 0），不应把「未就绪」读成「参数不足」',
+      })
+      .toBeGreaterThan(0)
 
     const raw = await label.textContent()
     const parsed = parseChosenTotal(raw)

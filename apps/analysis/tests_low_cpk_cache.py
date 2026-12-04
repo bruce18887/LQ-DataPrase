@@ -84,10 +84,11 @@ class _LowCpkCacheCaseBase(SimpleTestCase):
         self.df = _frame()
         self.metadata = dict(_METADATA)
 
-    def call(self, threshold=1.33, iqr=1.5, bin1=False, datafile=None):
+    def call(self, threshold=1.33, iqr=1.5, bin1=False, datafile=None,
+             cpk_filtered=False):
         return _helpers.cached_low_cpk_items(
             datafile or _fake_datafile(), self.df, self.metadata,
-            threshold, iqr, bin1)
+            threshold, iqr, bin1, cpk_filtered=cpk_filtered)
 
     def spy_compute(self, results=None):
         """patch 消费方绑定：``_helpers`` 是函数内 import，实际查的是包上的属性。"""
@@ -125,6 +126,15 @@ class LowCpkCacheKeyTests(_LowCpkCacheCaseBase):
         self.assertEqual(spy.call_count, 3,
                          'iqr_multiplier 与 data_only_bin1 各是一个输入，必须各换一个 key')
 
+    def test_cpk_filtered_still_discriminates(self):
+        """全量 CPK 与剔除异常值后的 CPK 是两种判定口径 ⇒ 不许共键。"""
+        with self.spy_compute() as spy:
+            raw = self.call(cpk_filtered=False)
+            filtered = self.call(cpk_filtered=True)
+        self.assertEqual(spy.call_count, 2,
+                         'cpk_filtered 不同必须各算一次，否则两种口径互相串味')
+        self.assertIsNot(raw, filtered)
+
     def test_exclusions_key_still_discriminates(self):
         """排除规则改变参与计算的行集合 ⇒ 必须换 key，否则排除/未排除的集合互相串味。"""
         with self.spy_compute() as spy:
@@ -155,7 +165,7 @@ class LowCpkCacheKeyTests(_LowCpkCacheCaseBase):
         """路径读不出来 ⇒ 退回 ``(id, 0, 0, format, ...)``，与真实路径族（第一元 str）不可能撞。"""
         fallback = _helpers._low_cpk_cache_key(_fake_datafile(pk=7), 1.33, 1.5, False)
         self.assertEqual(
-            fallback, (7, 0, 0, 'CTA8290D', 1.33, 1.5, False, '', ''))
+            fallback, (7, 0, 0, 'CTA8290D', 1.33, 1.5, False, False, '', ''))
 
         fd, path = tempfile.mkstemp(suffix='.csv')
         os.close(fd)
@@ -165,8 +175,8 @@ class LowCpkCacheKeyTests(_LowCpkCacheCaseBase):
             _fake_datafile(pk=7, file_path=path), 1.33, 1.5, False)
         self.assertEqual(
             real,
-            (path, st.st_mtime_ns, st.st_size, 'CTA8290D', 1.33, 1.5, False, '',
-             ''))
+            (path, st.st_mtime_ns, st.st_size, 'CTA8290D', 1.33, 1.5, False,
+             False, '', ''))
         self.assertIsInstance(real[0], str)
         self.assertIsInstance(fallback[0], int)
         self.assertNotEqual(real, fallback)
@@ -402,9 +412,9 @@ class LowCpkCacheEvictionTests(_LowCpkCacheCaseBase):
         self.assertEqual(_helpers._LOW_CPK_CACHE_MAX_ENTRIES, 500,
                          '容量口径变了就要连同本条一起改')
         keys = _cache_keys(cache)
-        self.assertNotIn((99, 0, 0, 'CTA8290D', 1.0, 1.5, False, '', ''), keys,
+        self.assertNotIn((99, 0, 0, 'CTA8290D', 1.0, 1.5, False, False, '', ''), keys,
                          '第一条（最久未用）必须已被逐出')
-        self.assertIn((99, 0, 0, 'CTA8290D', 1.5, 1.5, False, '', ''), keys,
+        self.assertIn((99, 0, 0, 'CTA8290D', 1.5, 1.5, False, False, '', ''), keys,
                       '最新一条必须在')
 
     def test_eviction_is_lru_not_just_capacity(self):
@@ -428,11 +438,11 @@ class LowCpkCacheEvictionTests(_LowCpkCacheCaseBase):
 
         keys = _cache_keys(cache)
         self.assertEqual(len(keys), 500)
-        self.assertIn((98, 0, 0, 'CTA8290D', 1.0, 1.5, False, '', ''), keys,
+        self.assertIn((98, 0, 0, 'CTA8290D', 1.0, 1.5, False, False, '', ''), keys,
                       '刚命中过，不许逐')
-        self.assertNotIn((98, 0, 0, 'CTA8290D', 1.001, 1.5, False, '', ''), keys,
+        self.assertNotIn((98, 0, 0, 'CTA8290D', 1.001, 1.5, False, False, '', ''), keys,
                          '最久未用的那条才该走')
-        self.assertIn((98, 0, 0, 'CTA8290D', 9.9, 1.5, False, '', ''), keys)
+        self.assertIn((98, 0, 0, 'CTA8290D', 9.9, 1.5, False, False, '', ''), keys)
 
 
 class LowCpkCacheSingleFlightTests(_LowCpkCacheCaseBase):

@@ -115,6 +115,7 @@ export function useViewDataJump() {
       dataOnlyBin1: store.dataOnlyBin1,
       onlyFailTestItem: store.onlyFailTestItem,
       onlyLowCpk: store.onlyLowCpk,
+      cpkFiltered: store.onlyLowCpk && store.outlierHandling !== 'off',
       iqrMultiplier: store.iqrMultiplier,
       chartConfig: store.chartConfig,
       // 与子集面板同口径：当前排除规则一并下发（store 是规则唯一所有者）

@@ -43,6 +43,8 @@ function create() {
         dataOnlyBin1: store.dataOnlyBin1,
         onlyFailTestItem: store.onlyFailTestItem,
         onlyLowCpk: store.onlyLowCpk,
+        // 低 CPK 判定口径跟随异常值处理；开关没开时该旗标不影响结果
+        cpkFiltered: store.onlyLowCpk && store.outlierHandling !== 'off',
         iqrMultiplier: store.iqrMultiplier,
         chartConfig: store.chartConfig,
         // 子集面板与主图同口径：当前排除规则一并下发（store 是规则唯一所有者）
@@ -134,6 +136,8 @@ function create() {
       () => store.dataOnlyBin1,
       () => store.onlyFailTestItem,
       () => store.onlyLowCpk,
+      // 低 CPK 判定口径：仅在低CPK开关在用时有意义，关着时切换不重查
+      () => (store.onlyLowCpk ? store.outlierHandling : 'off'),
     ], () => {
       for (const panel of panels.value) void load(panel)
     })

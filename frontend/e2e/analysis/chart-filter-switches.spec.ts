@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { gotoApp } from '../helpers/nav'
 import { expectChartRendered, waitLoadingGone } from '../helpers/charts'
-import { selectAnalysisFile, listParams, ensureChartToggles } from '../helpers/params'
+import { selectAnalysisFile, listParams, ensureChartToggles, pickOutlierMode } from '../helpers/params'
 import { RECOMMENDED } from '../fixtures/test-data'
 
 /**
@@ -134,10 +134,28 @@ test.describe('@p1 图表配置数据筛选开关', { tag: ['@p1', '@analysis'] 
     const fastCpk = await fastCpkResp
     expect(fastCpk.request().postData() || '', '参数列表刷新请求应携带 only_low_cpk')
       .toContain('"only_low_cpk":true')
+    expect(fastCpk.request().postData() || '', '低CPK判定默认全量口径')
+      .toContain('"cpk_filtered":false')
     await waitLoadingGone(page.locator(SINGLE))
     const cpkParams = await listParams(page)
     expect(cpkParams.length, 'Fail∩低CPK 不应多于 Fail（空集算通过）').toBeLessThanOrEqual(failParams.length)
     await expectChartRendered(page.locator(`${SINGLE} .chart-wrapper`), 0)
+
+    // 低CPK判定口径跟随「异常值处理」：切裁剪范围后请求带 cpk_filtered=true
+    const caliberResp = page.waitForResponse(
+      (r) =>
+        r.url().includes('/analysis/histogram/') &&
+        r.request().method() === 'POST' &&
+        r.request().postData()?.includes('"only_low_cpk":true') === true &&
+        r.request().postData()?.includes('"cpk_filtered":true') === true &&
+        r.status() < 500,
+      { timeout: 20_000 },
+    )
+    await pickOutlierMode(page, '裁剪范围')
+    const caliber = await caliberResp
+    expect(caliber.request().postData() || '', '裁剪范围应把低CPK判定切到 filtered')
+      .toContain('"cpk_filtered":true')
+    await waitLoadingGone(page.locator(SINGLE))
   })
 
   test('忽略无测试值：请求携带开关且界面无错误', async ({ page }) => {

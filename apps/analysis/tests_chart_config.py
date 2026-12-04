@@ -109,31 +109,44 @@ class ChartConfigFilterTests(SimpleTestCase):
         self.assertEqual(set(resp.data['results'].keys()), {'FailOnly'})
 
     def test_fast_path_only_low_cpk_default_threshold(self):
-        """Fake user has no settings row → fallback 1.33, no crash."""
-        from apps.analysis.views import AnalysisViewSet
-        request = self._post({'file_id': 1, 'only_low_cpk': True})
-        resp = AnalysisViewSet.as_view({'post': 'histogram'})(request)
-        resp.render()
-        self.assertEqual(resp.status_code, 200, resp.content)
-        self.assertEqual(set(resp.data['results'].keys()), {'ParamLowCpk'})
-        self.assertNotIn('ParamMidCpk', resp.data['results'])  # 1.43 > 1.33
-        # FailOnly 含超限异常值（15.0）→ filtered CPK 健康 → 不列入（显示口径）
+        """Fake user has no settings row → fallback 1.33, no crash.
 
-    def test_fast_path_only_low_cpk_uses_filtered_cpk(self):
-        """低 CPK 判定无条件跟随 CPK 卡显示口径：异常值拉低的参数不列入。
-
-        Regression: 用户反馈「3.1897 (filtered)」这种剔除异常值后 CPK 健康
-        的参数也被列入了低 CPK 列表。前端 CPK 卡总是优先显示 filtered_cpk
-        （与异常值处理开关无关），因此默认（无 outlier_handling 参数）时
-        也不能把 ParamOutlierLow（含 14.4 异常值、filtered 健康）列入。
+        默认口径 = 全量 CPK（与「异常值处理=不处理」一致）：被超限异常值拉低的
+        FailOnly / ParamOutlierLow 也会列入；ParamMidCpk 1.43 > 1.33 不列入。
         """
         from apps.analysis.views import AnalysisViewSet
         request = self._post({'file_id': 1, 'only_low_cpk': True})
         resp = AnalysisViewSet.as_view({'post': 'histogram'})(request)
         resp.render()
         self.assertEqual(resp.status_code, 200, resp.content)
-        self.assertNotIn('ParamOutlierLow', resp.data['results'])
-        self.assertIn('ParamLowCpk', resp.data['results'])
+        self.assertEqual(
+            set(resp.data['results'].keys()),
+            {'FailOnly', 'ParamLowCpk', 'ParamOutlierLow'})
+        self.assertNotIn('ParamMidCpk', resp.data['results'])  # 1.43 > 1.33
+
+    def test_fast_path_only_low_cpk_can_use_filtered_cpk(self):
+        """cpk_filtered=true（异常值处理=裁剪）时才用剔除异常值后的 CPK 判定。
+
+        默认（不传旗标）= 全量 CPK；显式 cpk_filtered=true 后，被异常值拉低的
+        FailOnly / ParamOutlierLow 恢复健康口径，不再列入。
+        """
+        from apps.analysis.views import AnalysisViewSet
+        raw_req = self._post({'file_id': 1, 'only_low_cpk': True})
+        raw = AnalysisViewSet.as_view({'post': 'histogram'})(raw_req)
+        raw.render()
+        self.assertEqual(raw.status_code, 200, raw.content)
+        self.assertIn('ParamOutlierLow', raw.data['results'])
+        self.assertIn('FailOnly', raw.data['results'])
+
+        filtered_req = self._post({
+            'file_id': 1, 'only_low_cpk': True, 'cpk_filtered': True,
+        })
+        filtered = AnalysisViewSet.as_view({'post': 'histogram'})(filtered_req)
+        filtered.render()
+        self.assertEqual(filtered.status_code, 200, filtered.content)
+        self.assertNotIn('ParamOutlierLow', filtered.data['results'])
+        self.assertNotIn('FailOnly', filtered.data['results'])
+        self.assertIn('ParamLowCpk', filtered.data['results'])
 
     def test_fast_path_only_low_cpk_reads_user_setting(self):
         user = types.SimpleNamespace(
@@ -550,3 +563,5 @@ class MultiFileCorrelationFilterApiTests(SimpleTestCase):
         resp.render()
         self.assertEqual(resp.status_code, 400, resp.content)
         self.assertEqual(resp.data.get('code'), 'need_at_least_2_params')
+
+

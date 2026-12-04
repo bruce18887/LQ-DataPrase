@@ -189,6 +189,7 @@ describe('请求口径变化 → 已有子集面板重算（kde / iqr / 数据�
     store.dataOnlyBin1 = false
     store.onlyFailTestItem = false
     store.onlyLowCpk = false
+    store.outlierHandling = 'off'
     store.fileId = 1
     store.selectedParam = 'P1'
     await nextTick()
@@ -206,6 +207,7 @@ describe('请求口径变化 → 已有子集面板重算（kde / iqr / 数据�
     const body = post.mock.calls[0][1]
     expect(body.include_kde).toBe(true)
     expect(body.kde_variant).toBe('all')
+    expect(body.cpk_filtered).toBe(false)
   })
 
   it('关闭 KDE 曲线 → include_kde=false / kde_variant=null', async () => {
@@ -255,6 +257,29 @@ describe('请求口径变化 → 已有子集面板重算（kde / iqr / 数据�
       expect(post, `${key} 变化必须重发`).toHaveBeenCalledTimes(1)
       expect(post.mock.calls[0][1][bodyKey]).toBe(true)
     }
+  })
+
+  it('低CPK开启时切换异常值处理 → 以 cpk_filtered=true 重发', async () => {
+    const store = useSingleTabStore()
+    await seedPanel()
+    store.onlyLowCpk = true
+    await nextTick()
+    post.mockClear()
+
+    store.outlierHandling = 'clip'
+    await nextTick()
+
+    expect(post, '低CPK判定口径变化必须重发').toHaveBeenCalledTimes(1)
+    expect(post.mock.calls[0][1].cpk_filtered).toBe(true)
+  })
+
+  it('低CPK关闭时切换异常值处理 → 不重发（cpk_filtered 不影响结果）', async () => {
+    const store = useSingleTabStore()
+    await seedPanel()
+    store.outlierHandling = 'clip'
+    await nextTick()
+
+    expect(post).not.toHaveBeenCalled()
   })
 })
 

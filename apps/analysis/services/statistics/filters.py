@@ -70,21 +70,20 @@ def has_enough_test_values(df: pd.DataFrame, param: str,
 
 
 def _display_cpk(series: pd.Series, metadata: Dict, col: str,
-                 iqr_multiplier: float) -> float:
+                 iqr_multiplier: float, cpk_filtered: bool = False) -> float:
     """CPK judged by the same caliber the stats card displays.
 
-    The front end always prefers ``filtered_cpk`` when the backend computed
-    one (``useHistogram.ts`` shows ``r.filtered_cpk ?? r.cpk`` regardless of
-    the outlier-handling toggle), and histogram.py computes ``filtered_cpk``
-    for any column that has outliers.  So this mirrors histogram.py's
-    filtered computation unconditionally: bounds from ``detect_outliers_iqr``
-    expanded to spec limits, mean/std of the outlier-free subset (ddof=0),
-    guard ``normal_count > 1`` and ``std > 0``.  Otherwise the raw all-data
-    CPK is used — identical to what the card would show.
+    ``cpk_filtered=False``（默认）= 全量 CPK，对应「异常值处理=不处理」；
+    ``True`` = 剔除 IQR 异常值后的 CPK，对应「裁剪范围」。与 histogram.py
+    的 filtered 计算同源：bounds 由 ``detect_outliers_iqr`` 扩到规格限、
+    mean/std 取异常值外子集（ddof=0），守卫 ``normal_count > 1`` 与
+    ``std > 0``。这样 CPK 卡与「仅显示低CPK项」永远同一口径。
     """
     stats = compute_range_statistics(series, metadata, col)
     rdl = stats['rdl']
     cpk = compute_cpk(stats['mean'], stats['std'], rdl[0], rdl[1])['cpk']
+    if not cpk_filtered:
+        return cpk
     # Only the bounds matter here (no outlier value list needed) — skip
     # ``include_values`` so the hot filter path doesn't build it.
     outlier_info = detect_outliers_iqr(
@@ -109,17 +108,17 @@ def _display_cpk(series: pd.Series, metadata: Dict, col: str,
 def compute_low_cpk_test_items(df: pd.DataFrame, metadata: Dict,
                                threshold: float,
                                iqr_multiplier: float = 1.5,
-                               params: Optional[List[str]] = None) -> Set[str]:
+                               params: Optional[List[str]] = None,
+                               cpk_filtered: bool = False) -> Set[str]:
     """Return the set of test items whose *displayed* CPK (against RDL
     limits) is below *threshold*.
 
     Only columns with valid spec limits are considered — items without
     limits cannot be judged and are simply not included.  Zero-std columns
     yield cpk == 0.0 and therefore count as low-CPK, consistent with the
-    histogram's own cpk value.  The judged CPK follows the stats card
-    (``_display_cpk``): columns whose raw CPK is dragged low by an outlier
-    but whose filtered CPK is healthy are NOT listed — otherwise the list
-    would contain ``3.19 (filtered)`` entries the user sees as healthy.
+    histogram's own cpk value.  The judged CPK follows the stats card and
+    the 「异常值处理」 switch: default ``cpk_filtered=False`` = 全量 CPK
+    （不处理）；``True`` = 剔除 IQR 异常值后的 CPK（裁剪范围）。
 
     ``params`` narrows the scan to the given candidate columns.  The
     compute path passes the requested params only (a param switch must not
@@ -138,7 +137,8 @@ def compute_low_cpk_test_items(df: pd.DataFrame, metadata: Dict,
         series = filter_finite(get_1d_from(df, col))
         if len(series) == 0:
             continue
-        if _display_cpk(series, metadata, col, iqr_multiplier) < threshold:
+        if _display_cpk(series, metadata, col, iqr_multiplier,
+                        cpk_filtered) < threshold:
             low_cpk.add(col)
     return low_cpk
 
@@ -150,7 +150,8 @@ def filter_test_items(df: pd.DataFrame, metadata: Dict, params: List[str], *,
                       cpk_threshold: float = 1.33,
                       fail_items: Optional[Set[str]] = None,
                       iqr_multiplier: float = 1.5,
-                      low_cpk_items: Optional[Set[str]] = None) -> List[str]:
+                      low_cpk_items: Optional[Set[str]] = None,
+                      cpk_filtered: bool = False) -> List[str]:
     """Filter *params* by the test-item-level chart-config switches.
 
     ``df`` is the working DataFrame (usually the Bin1-filtered one) used for
@@ -181,6 +182,7 @@ def filter_test_items(df: pd.DataFrame, metadata: Dict, params: List[str], *,
         low_cpk_items = compute_low_cpk_test_items(
             df, metadata, cpk_threshold,
             iqr_multiplier=iqr_multiplier, params=params,
+            cpk_filtered=cpk_filtered,
         )
 
     result = []

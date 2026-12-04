@@ -40,6 +40,8 @@ export type TabFilterPayload = {
   data_only_bin1?: boolean
   only_fail_test_item?: boolean
   only_low_cpk?: boolean
+  /** 低 CPK 判定口径：true=剔除异常值后的 CPK（异常值处理=裁剪） */
+  cpk_filtered?: boolean
   iqr_multiplier?: number
   /** 请求级排除规则：列表本身也按排除后的帧算，全排除时后端回 400 empty_exclusions */
   exclusions?: ExclusionRule[]

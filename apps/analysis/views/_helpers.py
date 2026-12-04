@@ -31,9 +31,13 @@ _low_cpk_cache = KeyedLRU(_LOW_CPK_CACHE_MAX_ENTRIES)
 
 
 def _low_cpk_cache_key(datafile, threshold, iqr_multiplier, data_only_bin1,
+                       cpk_filtered: bool = False,
                        exclusions_key: str = '', frame_key: str = ''):
     """低 CPK 集合的键：``(路径或行号, mtime_ns, size, format_type, threshold, iqr,
-    bin1, exclusions_key, frame_key)``。
+    bin1, cpk_filtered, exclusions_key, frame_key)``。
+
+    ``cpk_filtered`` 是低 CPK 判定口径（False=全量 / True=剔除异常值），
+    两种口径的集合本就不同，必须各占一条键。
 
     路径族的第一元是 ``resolve_file_path(datafile.file_path)`` —— 盘上同一只文件的两行、
     两个 owner 解析出同一个字符串，因此共享一条；``datafile.id`` 不在键里，按行号做键
@@ -62,25 +66,26 @@ def _low_cpk_cache_key(datafile, threshold, iqr_multiplier, data_only_bin1,
         if path:
             st = os.stat(path)
             return (path, st.st_mtime_ns, st.st_size, format_type,
-                    threshold, iqr_multiplier, data_only_bin1, exclusions_key,
-                    frame_key)
+                    threshold, iqr_multiplier, data_only_bin1, cpk_filtered,
+                    exclusions_key, frame_key)
     except (OSError, AttributeError):
         pass
     return (datafile.id, 0, 0, format_type, threshold, iqr_multiplier,
-            data_only_bin1, exclusions_key, frame_key)
+            data_only_bin1, cpk_filtered, exclusions_key, frame_key)
 
 
 def cached_low_cpk_items(datafile, df, metadata,
                          threshold: float, iqr_multiplier: float,
                          data_only_bin1: bool,
+                         cpk_filtered: bool = False,
                          exclusions_key: str = '',
                          frame_key: str = '') -> Set[str]:
     """低 CPK 参数集合（跨 histogram/multi_lot/correlation 端点共享缓存）。
 
     key 是**内容坐标** ``(解析后的绝对路径, mtime_ns, size, format_type, threshold,
-    iqr_multiplier, data_only_bin1, exclusions_key, frame_key)``（形状见
-    ``_low_cpk_cache_key``）：集合是 ``(df, metadata, threshold, iqr_multiplier,
-    data_only_bin1, exclusions_key)`` 的纯函数。df/metadata 不是「只随盘上文件变」：它们由
+    iqr_multiplier, data_only_bin1, cpk_filtered, exclusions_key, frame_key)``
+    （形状见 ``_low_cpk_cache_key``）：集合是 ``(df, metadata, threshold,
+    iqr_multiplier, data_only_bin1, cpk_filtered, exclusions_key)`` 的纯函数。df/metadata 不是「只随盘上文件变」：它们由
     ``get_parser(datafile.format_type)`` 产出，同一路径的两行可以标成不同格式
     （``DataFile.file_path`` 无唯一约束）⇒ ``format_type`` 与内容坐标一起进键，同一坐标
     才必然同一份结果。``exclusions_key`` 同理：排除后的帧与未排除的帧行集合不同，必须
@@ -98,15 +103,16 @@ def cached_low_cpk_items(datafile, df, metadata,
     （R6③ patch 消费方绑定）就静默失效了。每调用一次的 dict 查找成本可忽略。
     """
     key = _low_cpk_cache_key(
-        datafile, threshold, iqr_multiplier, data_only_bin1, exclusions_key,
-        frame_key)
+        datafile, threshold, iqr_multiplier, data_only_bin1, cpk_filtered,
+        exclusions_key, frame_key)
 
     def compute():
         from apps.analysis.services.statistics import (
             filter_bin1_rows, compute_low_cpk_test_items)
         work_df = filter_bin1_rows(df, metadata) if data_only_bin1 else df
         return set(compute_low_cpk_test_items(
-            work_df, metadata, threshold, iqr_multiplier=iqr_multiplier))
+            work_df, metadata, threshold, iqr_multiplier=iqr_multiplier,
+            cpk_filtered=cpk_filtered))
 
     return _low_cpk_cache.get_or_compute(key, compute)
 
@@ -131,6 +137,9 @@ def parse_filter_flags(request):
         'data_only_bin1': get_bool_param(request, 'data_only_bin1'),
         'only_fail_test_item': get_bool_param(request, 'only_fail_test_item'),
         'only_low_cpk': get_bool_param(request, 'only_low_cpk'),
+        # 低 CPK 判定口径：False=全量 CPK（默认，异常值处理=不处理），
+        # True=剔除 IQR 异常值后的 CPK（裁剪范围）
+        'cpk_filtered': get_bool_param(request, 'cpk_filtered'),
         'iqr_multiplier': get_param_float(request, 'iqr_multiplier', 1.5),
     }
 

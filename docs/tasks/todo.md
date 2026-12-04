@@ -3427,3 +3427,42 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 ## 遗留
 
 - `docs/intro/public/assets/11-analysis.png` 仍显示旧标签「KDE含超限」（版本徽标亦为 v0.9.0）；下次介绍书收口按 §8 配方重拍，本次只更新文字与 features 数据。
+
+# 任务：CPK 口径跟随「异常值处理」开关（2026-12-04）
+
+用户拍板：CPK 卡、`仅显示低CPK项` 列表、侧栏参数筛选、CL 自定义限双卡全部跟随开关；**不处理 = 全量 CPK（默认）**，裁剪 = 剔除 IQR 异常值后的 CPK。多文件 tab 无该开关，默认全量。
+
+## 计划
+
+- [x] 后端新增请求旗标 `cpk_filtered`（默认 false = 全量）：`_display_cpk` / `compute_low_cpk_test_items` / `filter_test_items` 透传
+- [x] 低 CPK 缓存键加入 `cpk_filtered`；histogram 快/慢路径、multi_lot、correlation、correlation_matrix 全部透传（多文件不带 ⇒ 默认全量）
+- [x] histogram 响应新增 `filtered_custom_cpk` / level / color（CL 双卡跟随）
+- [x] T1：默认低 CPK 集合改为全量口径；`cpk_filtered=true` 恢复 filtered；缓存键判别；CL filtered custom（新增 `tests_low_cpk_caliber.py`，`tests_chart_config.py` 守住 600 行）
+- [x] 前端 `buildCpkCards` 跟随 `useFiltered`（不处理→全量，裁剪→filtered；移除 `(cut)`）；CL 双卡用 filtered custom
+- [x] 前端请求接线：`useHistogram`、`useTabFileParams` 载荷、SingleParamTab / CorrelationToolsTab / useViewDataJump、子集 `buildSubsetRequest`；仅 `onlyLowCpk` 开启时口径变化才重查
+- [x] T2：histogramCpk / selectionGeometry / subsetPanels 更新（全量 144 文件 / 2403 例绿）；多文件不发送该旗标
+- [x] 定向 e2e：`chart-filter-switches.spec.ts` 11 passed（新增默认 false / 裁剪 true 接线断言）
+- [x] 定向 e2e：`correlation-matrix-default-cap` 修掉「参数列表未就绪读到 0 → 误判参数不足而 skip」的 race（先等 fast-path 响应再解析）
+- [x] 验证：T2 全量 144 文件 / 2404 例绿；apps.analysis 266 例绿；受影响 T1 156 例绿；build / lint:e2e / intro-check 绿
+- [x] 定向 e2e：`chart-filter-switches` 11 passed；`correlation-matrix-default-cap` 3 passed（修 race 后）
+- [x] affected 门禁：首轮 lint / vitest / intro / backend ok，e2e:全量 675 例 · 真红 0 · 负载抖动 4 复跑绿，唯一拦点 = 上述 skip；修 race 后 `--no-backend` 复跑 `RESULT: PASS`（backend 档 SKIP，依据首轮 ok；e2e:全量 675 例 · 真红 0 · 负载抖动 5 复跑绿）
+
+## 完成
+
+- 后端：`cpk_filtered` 贯穿 `filters._display_cpk` / `compute_low_cpk_test_items` / `filter_test_items` 与共享低 CPK 缓存键；histogram 快/慢路径、multi_lot（列表与分布）、correlation、correlation_matrix 全部透传。默认 false = 全量 CPK；多文件不带旗标 ⇒ 默认全量。
+- histogram 响应新增 `filtered_custom_cpk(_level/_color)`：CL 双卡在裁剪口径下用 filtered mean/std 对自定义限重算。
+- 前端：`buildCpkCards` 改为跟随 `useFiltered`；CL 双卡只有在 filtered RDL 与 filtered Custom 都在时才整对切裁剪，否则整对回退全量。移除上批的 `(cut)` 标记。
+- 请求接线：`useHistogram` 恒带 `cpk_filtered`；参数列表载荷（SingleParamTab / CorrelationToolsTab / useTabFileParams）与子集请求（buildSubsetRequest / useViewDataJump）在 `onlyLowCpk` 开启时才让 `outlierHandling` 进入载荷与 watch 源，避免无关切换触发重查。
+- 文档：介绍书 `05-analysis` 与 `features/analysis.ts` 同步「CPK 卡与低 CPK 判定跟随异常值处理」口径。
+
+## 验证
+
+- T2 全量：144 文件 / 2404 例绿（histogramCpk 9、selectionGeometry 41、subsetPanels 15）。
+- T1：apps.analysis 266 例、受影响 156 例、后端全套（首轮 affected）全绿。
+- build / lint:e2e / intro-check 绿；定向 e2e 两文件 14 例全绿。
+- affected 最终 `RESULT: PASS`（backend 档 SKIP 的依据是首轮同树 backend ok）。
+
+## 遗留
+
+- 口径变更的预期副作用：默认（不处理）下，被单个超限异常值拉低全量 CPK 的参数会重新出现在「仅显示低CPK项」列表（用户拍板，原 2026 回归行为反转）。
+- `docs/intro/public/assets/11-analysis.png` 截图仍是旧 UI（沿用上一任务遗留，待介绍书收口重拍）。

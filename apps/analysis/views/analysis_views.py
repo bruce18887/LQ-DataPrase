@@ -113,8 +113,9 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
         # 一次读账号阈值：B 阈 = 「仅低 CPK 项」判定线，三值 = cpk_level/cpk_color 分级线
         cpk_thresholds = get_cpk_thresholds(request.user)
         cpk_threshold = cpk_thresholds.cpk_b
-        # 低 CPK 判定跟随前端统计卡显示口径（有异常值即用 filtered CPK），
-        # iqr_multiplier 影响异常值集合，须与直方图计算一致。
+        # 低 CPK 判定跟随「异常值处理」开关：cpk_filtered=true（裁剪范围）才用
+        # 剔除异常值后的 CPK，默认全量；iqr_multiplier 影响异常值集合，须同源。
+        cpk_filtered = get_bool_param(request, 'cpk_filtered')
         iqr_multiplier = get_param_float(request, 'iqr_multiplier', 1.5)
         df_full = df
 
@@ -137,6 +138,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
                 low_cpk_items = _cached_low_cpk_items(
                     datafile, df, metadata,
                     cpk_threshold, iqr_multiplier, data_only_bin1,
+                    cpk_filtered=cpk_filtered,
                     exclusions_key=exclusions_key)
             # data_only_bin1 narrows the frame before the base param list is
             # derived, so the list is consistent with the histogram stats.
@@ -163,6 +165,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
                 fail_items=fail_items,
                 iqr_multiplier=iqr_multiplier,
                 low_cpk_items=low_cpk_items,
+                cpk_filtered=cpk_filtered,
             )
             # Some parsers (CTA8280F trailing comma) yield an unnamed column
             # whose empty string name passes the dtype check (all-NaN is float64)
@@ -201,6 +204,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
             cpk_threshold=cpk_threshold,
             fail_items=fail_items,
             iqr_multiplier=iqr_multiplier,
+            cpk_filtered=cpk_filtered,
         )
 
         range_type = get_param(request, 'range_type', 'RDL')
@@ -438,7 +442,8 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
                         # datafile 行随 loaded 一起带回来，不再第二轮按 fid 重查
                         low_cpk_items = _cached_low_cpk_items(
                             full_datafile, full_df, metadata,
-                            cpk_threshold, iqr_multiplier, flags['data_only_bin1'])
+                            cpk_threshold, iqr_multiplier, flags['data_only_bin1'],
+                            cpk_filtered=flags['cpk_filtered'])
                     per_file.append(set(filter_test_items(
                         df, metadata, common_params,
                         ignore_no_test_value=flags['ignore_no_test_value'],
@@ -448,6 +453,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
                         fail_items=fail_items,
                         iqr_multiplier=iqr_multiplier,
                         low_cpk_items=low_cpk_items,
+                        cpk_filtered=flags['cpk_filtered'],
                     )))
                 common_params = [c for c in common_params if all(c in s for s in per_file)]
             response = {
@@ -516,7 +522,8 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
             if flags['only_low_cpk']:
                 low_cpk_items = _cached_low_cpk_items(
                     datafile, df, metadata,
-                    cpk_threshold, iqr_multiplier, flags['data_only_bin1'])
+                    cpk_threshold, iqr_multiplier, flags['data_only_bin1'],
+                    cpk_filtered=flags['cpk_filtered'])
             work_df = filter_bin1_rows(df, metadata) if flags['data_only_bin1'] else df
             # 防御性重放：参数在该文件被筛掉（非 fail 项/非低 CPK/无测试值）→
             # 跳过该文件（与 histogram compute-path 的 no_valid_params 同口径）
@@ -529,6 +536,7 @@ class AnalysisViewSet(HeavyActionMixin, FileCorrelationActions,
                 fail_items=fail_items,
                 iqr_multiplier=iqr_multiplier,
                 low_cpk_items=low_cpk_items,
+                cpk_filtered=flags['cpk_filtered'],
             )
             if not keep:
                 continue

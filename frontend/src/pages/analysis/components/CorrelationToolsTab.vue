@@ -204,6 +204,8 @@ const corrFlags = computed(() => ({
   data_only_bin1: dataOnlyBin1.value,
   only_fail_test_item: onlyFailTestItem.value,
   only_low_cpk: onlyLowCpk.value,
+  // 低CPK判定口径跟随本 tab 的异常值处理；低CPK关着时不构成重取依赖
+  cpk_filtered: onlyLowCpk.value && outlierHandling.value !== 'off',
   iqr_multiplier: iqrMultiplier.value,
 }))
 
@@ -299,7 +301,12 @@ function reloadCorrelation() {
 // 筛选开关与敏感度变化 → 重发散点（X/Y 已选时）+ 矩阵参数与过滤后列表求交集
 // 修剪。本 tab 隐藏时不重发（全文件重算）：记一笔欠账，切回来再补。
 let reloadOwed = false
-watch([ignoreNoTestValue, dataOnlyBin1, onlyFailTestItem, onlyLowCpk, ignoreNoLimit, iqrMultiplier], () => {
+watch([
+  ignoreNoTestValue, dataOnlyBin1, onlyFailTestItem, onlyLowCpk, ignoreNoLimit,
+  iqrMultiplier,
+  // 低CPK判定口径：仅在低CPK开关在用时有意义
+  () => (onlyLowCpk.value ? outlierHandling.value : 'off'),
+], () => {
   // 参数列表由本 tab 的 useTabFileParams 联动刷新；本页修剪过期选中项防 400
   if (props.active === false) {
     reloadOwed = true

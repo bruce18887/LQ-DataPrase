@@ -83,6 +83,8 @@ export function useHistogram(
       data_only_bin1: dataOnlyBin1.value,
       only_fail_test_item: onlyFailTestItem.value,
       only_low_cpk: onlyLowCpk.value,
+      // 低 CPK 判定口径跟随异常值处理（不处理=全量，裁剪=剔除异常值）
+      cpk_filtered: outlierHandling.value !== 'off',
       site_only_item_fail: siteOnlyItemFail.value,
       include_kde: showKde.value,
       kde_variant: showKde.value ? (kdeIncludeFail.value ? 'all' : 'filtered') : null,
@@ -176,7 +178,11 @@ export function useHistogram(
   watch(rangeType, () => loadHistogram())
   watch([customLow, customHigh], () => { if (rangeType.value === 'CL') loadHistogram() })
   watch(iqrMultiplier, () => loadHistogram())
-  watch(outlierHandling, () => { if (lastResults) histogramUpdateView(lastResults) })
+  watch(outlierHandling, () => {
+    if (lastResults) histogramUpdateView(lastResults)
+    // 低CPK开关在用 ⇒ 判定口径也变了，当前参数是否保留要由后端按新旗标重判
+    if (onlyLowCpk.value) loadHistogram()
+  })
   watch(getSelectedFileId, () => { if (getSelectedFileId() && localSelectedParam.value) loadHistogram() })
   // 排除规则：增删 chip 都要重算（deep 因为规则是对象数组，chip 的 lo/hi 可能原地改）
   watch(exclusions, () => loadHistogram(), { deep: true })

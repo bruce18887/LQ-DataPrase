@@ -70,6 +70,7 @@ class CorrelationScatterActions:
             low_cpk_items = cached_low_cpk_items(
                 datafile, df, metadata,
                 cpk_threshold, iqr_multiplier, flags['data_only_bin1'],
+                cpk_filtered=flags['cpk_filtered'],
                 frame_key='coord-dedupe')
         if flags['data_only_bin1']:
             df = filter_bin1_rows(df, metadata)
@@ -87,6 +88,7 @@ class CorrelationScatterActions:
             fail_items=fail_items,
             iqr_multiplier=iqr_multiplier,
             low_cpk_items=low_cpk_items,
+            cpk_filtered=flags['cpk_filtered'],
         )
         if len(keep) < 2:
             return error_response(

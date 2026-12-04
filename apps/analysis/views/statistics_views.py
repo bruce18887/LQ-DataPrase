@@ -294,6 +294,7 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
             low_cpk_items = cached_low_cpk_items(
                 datafile, df, metadata,
                 cpk_threshold, iqr_multiplier, flags['data_only_bin1'],
+                cpk_filtered=flags['cpk_filtered'],
                 frame_key='coord-dedupe')
         if flags['data_only_bin1']:
             df = filter_bin1_rows(df, metadata)
@@ -310,6 +311,7 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
                 fail_items=fail_items,
                 iqr_multiplier=iqr_multiplier,
                 low_cpk_items=low_cpk_items,
+                cpk_filtered=flags['cpk_filtered'],
             )
 
         # 截断放在所有筛选之后、进计算之前：total_params 是「本来会算的全部」，truncated

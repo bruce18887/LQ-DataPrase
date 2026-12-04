@@ -222,6 +222,7 @@ describe('buildSubsetRequest', () => {
   const ctx = {
     fileId: 7, ignoreNoLimit: true, ignoreNoTestValue: true, dataOnlyBin1: true,
     onlyFailTestItem: true, onlyLowCpk: true, iqrMultiplier: 2.0,
+    cpkFiltered: true,
     chartConfig: ['limit', 'kde', 'kde_full'],
   }
   it('forces DR + null custom limits + carries selection', () => {
@@ -238,6 +239,7 @@ describe('buildSubsetRequest', () => {
     expect(body.ignore_no_test_value).toBe(true)
     expect(body.only_fail_test_item).toBe(true)
     expect(body.only_low_cpk).toBe(true)
+    expect(body.cpk_filtered).toBe(true)
     expect(body.selection).toEqual(sel)
   })
   it('chips 选区原样携带（点级载荷不丢 site/site_col）', () => {
@@ -278,6 +280,7 @@ describe('buildSubsetRequest', () => {
       dataOnlyBin1: false,
       onlyFailTestItem: false,
       onlyLowCpk: false,
+      cpkFiltered: false,
       iqrMultiplier: 1.5,
       chartConfig: ['kde'],
       exclusions,

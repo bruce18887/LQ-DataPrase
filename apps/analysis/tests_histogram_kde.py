@@ -72,9 +72,43 @@ class CustomLimitCpkApiTests(SimpleTestCase):
         self.assertIsNotNone(r['custom_cpk_level'])
         self.assertIn(r['custom_cpk_color'],
                       ('green', 'orange', 'darkorange', 'red', 'gray'))
+        # 无异常值 → 没有裁剪口径的自定义 CPK
+        self.assertIsNone(r['filtered_custom_cpk'])
         # Custom bounds echoed back so the chart can draw the CL markLines.
         self.assertEqual(r['custom_low'], 10.40)
         self.assertEqual(r['custom_high'], 10.50)
+
+    def test_cl_mode_returns_filtered_custom_cpk_with_outlier(self):
+        """裁剪口径下 CL 双卡跟随开关：filtered_custom_cpk 与 filtered 统计同源。"""
+        from apps.analysis.views import AnalysisViewSet
+
+        vals = [10.4480 + 0.0005 * i for i in range(20)] + [14.4]
+        df = pd.DataFrame({'Param0': vals})
+        metadata = {'format': 'CTA8280F', 'mins': {'Param0': '8.0'},
+                    'maxs': {'Param0': '14.3'}, 'units': {'Param0': 'uA'}}
+        factory, force_authenticate, restore = self._patched_view(df, metadata)
+        self.addCleanup(restore)
+
+        request = self._authed_post(factory, force_authenticate,
+                                    '/api/v1/analysis/histogram/', {
+            'file_id': 1, 'params': ['Param0'], 'range_type': 'CL',
+            'custom_low': 10.42, 'custom_high': 10.48,
+        })
+        response = AnalysisViewSet.as_view({'post': 'histogram'})(request)
+        response.render()
+
+        self.assertEqual(response.status_code, 200, response.content)
+        r = response.data['results']['Param0']
+        self.assertTrue(r['outlier_info']['has_outliers'])
+        self.assertIsNotNone(r['filtered_cpk'])
+        self.assertIsNotNone(r['filtered_custom_cpk'])
+        self.assertNotEqual(r['filtered_custom_cpk'], r['custom_cpk'],
+                            '裁剪口径的 custom CPK 必须与全量值分开')
+        self.assertIsNotNone(r['filtered_custom_cpk_level'])
+        self.assertIn(r['filtered_custom_cpk_color'],
+                      ('green', 'orange', 'darkorange', 'red', 'gray'))
+        self.assertEqual(r['custom_low'], 10.42)
+        self.assertEqual(r['custom_high'], 10.48)
 
     def test_non_cl_mode_returns_null_custom_cpk(self):
         """Outside CL the custom_cpk fields stay null."""

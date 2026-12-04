@@ -361,6 +361,8 @@ useTabFileParams({
     data_only_bin1: dataOnlyBin1.value,
     only_fail_test_item: onlyFailTestItem.value,
     only_low_cpk: onlyLowCpk.value,
+    // 低CPK判定口径跟随异常值处理；短路径保证低CPK关着时不会把它变成重取依赖
+    cpk_filtered: onlyLowCpk.value && outlierHandling.value !== 'off',
     iqr_multiplier: iqrMultiplier.value,
     // 参数列表也按排除后的帧算（全排除时快路径 400 empty_exclusions → 列表空 →
     // exclusionsExhausted 空态）。只发白名单字段（`toRequestExclusions` 重建 +

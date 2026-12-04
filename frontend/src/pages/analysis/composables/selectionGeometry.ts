@@ -140,6 +140,8 @@ export interface SubsetRequestCtx {
   dataOnlyBin1: boolean
   onlyFailTestItem: boolean
   onlyLowCpk: boolean
+  /** 低 CPK 判定口径：true=剔除异常值后的 CPK（异常值处理=裁剪） */
+  cpkFiltered: boolean
   iqrMultiplier: number
   chartConfig: string[]
   /** 请求级排除规则（与主图同口径）：子集面板不得绕过当前排除 */
@@ -161,6 +163,7 @@ export function buildSubsetRequest(ctx: SubsetRequestCtx, param: string, selecti
     data_only_bin1: ctx.dataOnlyBin1,
     only_fail_test_item: ctx.onlyFailTestItem,
     only_low_cpk: ctx.onlyLowCpk,
+    cpk_filtered: ctx.cpkFiltered,
     include_kde: showKde,
     kde_variant: showKde ? (ctx.chartConfig.includes('kde_full') ? 'all' : 'filtered') : null,
     exclusions: toRequestExclusions(ctx.exclusions ?? []),
