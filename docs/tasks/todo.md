@@ -3393,3 +3393,37 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - 合并导出最多 100 文件时内存峰值（解析帧 + concat）；合并逻辑在 API 与 job runner 重复，可抽共享纯函数；`_dedupe_ids` 在类型归一前做（`1`/`"1"` 会留两条）。
 - 迷你图固定 `diePx: 8`，密集晶圆 320px 可能难读；多图切模式/着色需再点「加载」（无 dirty 提示）；合并 metadata-from-latest 未断言；sync-fallback 分支未实跑；e2e 测试 timeout 300s 小于内部等待和。
 - `view-data.spec.ts:1474` 存量几何 flake 不修；`dashboard/dashboard.spec.ts` 列头排序 skip 待登记 `expected-skips.json`。
+
+# 任务：KDE / 子集面板口径同步修复（2026-12-04）
+
+根因：后端「一次请求只回一条 KDE 曲线」的设计派生出子集面板不重查、主图过渡错配；另有「KDE含超限」名实不符与 CPK 卡不吃异常值处理开关两处口径不自洽。
+
+## 计划
+
+- [x] 子集面板重查：watch 全部请求口径（chartConfig 的 kde/kde_full、iqrMultiplier、5 个数据筛选），纯渲染项不触发
+- [x] 子集面板 T2：kde_full / iqrMultiplier / dataOnlyBin1 变化重发且请求体正确；`limit` 变化不重发（13 例绿）
+- [x] 后端响应回带归一后的 `kde_variant`，T1 钉 all / filtered / 回退 / 未知值四种形态（12 例绿）
+- [x] 前端 `resolveKdeCurve` 纯函数：按响应口径选条，错配返回 null；HistogramChart 接线；T2 覆盖（7 例绿）
+- [x] 「KDE含超限」改名「KDE含异常值」，同步注释、e2e 选择器与介绍书文案
+- [x] CPK 卡：不处理却显示 filtered CPK 时加 `(cut)`；抽纯函数走 T2（6 例绿）
+- [x] 验证：vitest 全量（144 文件 / 2399 例绿）、后端 274 例绿、`npm run build` 绿、`npm run lint:e2e` 绿
+- [x] affected 门禁：lint / vitest / e2e:analysis（55 文件 · 210 例 · 真红 0 · 负载抖动 3 复跑绿）/ e2e:P0 全 ok；backend 首轮唯一红 = 既有 `test_job_cancel.RealPoolQueueWindowTests.test_cancellability_flips_at_workers_plus_extra_queued_calls`（隔离复跑 OK，todo 多处同形 flake）⇒ 独占重跑 `manage.py test apps.analysis test.backend` 得 `Ran 2898 / OK (skipped=17)`
+- [x] `npm run intro:build` + `node scripts/intro/check.mjs` PASS
+
+## 完成
+
+- 子集面板（useSubsetPanels）：detached scope 增加请求口径 watch（chartConfig 的 kde/kde_full、iqrMultiplier、5 个数据筛选），口径变化对全部已有面板重查；纯渲染项（Limit/σ线/柱宽）不触发。固定为 chips/serials 的面板同样跟随，切参数冻结 value_range 的既定语义不变。
+- KDE 选条：后端 `compute_histogram_stats` 响应回带归一后的 `kde_variant`；前端新增 `histogramKde.resolveKdeCurve`，按**响应**口径选条，开关刚翻转、响应口径不符时返回 null（宁可暂时不画也不画错口径）；`HistogramChart` 接线。
+- 命名：UI「KDE含超限」→「KDE含异常值」，同步源码注释、T1 docstring、e2e 文案选择器、介绍书 `05-analysis` 与 `features/analysis.ts`。
+- CPK 卡：新增 `histogramCpk.buildCpkCards` 纯函数；「异常值处理=不处理」却显示 filtered CPK 时值后缀 ` (cut)`，CL 双卡与低 CPK 列表口径不变。
+
+## 验证
+
+- T2 全量：144 文件 / 2399 例绿（新增 histogramKde 7、histogramCpk 6、subsetPanels +4）。
+- T1：apps.analysis 274 例绿；后端全套 `Ran 2898 / OK (skipped=17)`（门禁同命令独占复跑）。
+- 构建：`npm run build`、`npm run lint:e2e`、`npm run intro:build`、`node scripts/intro/check.mjs` PASS。
+- affected 门禁：lint / vitest / e2e:analysis（210 例 · 真红 0 · 3 个负载抖动复跑绿）/ e2e:P0 全 ok；backend 首轮唯一红为既有 `test_job_cancel` 负载时序 flake（隔离复跑 OK）。
+
+## 遗留
+
+- `docs/intro/public/assets/11-analysis.png` 仍显示旧标签「KDE含超限」（版本徽标亦为 v0.9.0）；下次介绍书收口按 §8 配方重拍，本次只更新文字与 features 数据。

@@ -4,6 +4,7 @@ import { useAsyncData } from '../../../composables/useAsyncData'
 import { useCoalescedCall } from '../../../composables/useCoalescedCall'
 import { useThemeStore } from '../../../stores/theme'
 import { toRequestExclusions, type ExclusionRule } from '../exclusionRules'
+import { buildCpkCards } from './histogramCpk'
 
 export function useHistogram(
   getSelectedFileId: () => number | null,
@@ -46,7 +47,7 @@ export function useHistogram(
 
   // 请求保序由 useAsyncData 内建守卫保证（过期 run() 返回 null 且不落地）
   // KDE 是切换测试项的单价大头（实测一条 ~32ms / 整个 histogram ~90ms），而图表
-  // 只显示其中一条：「KDE含超限」勾选→全量那条，未勾→裁剪那条（无异常值时后端
+  // 只显示其中一条：「KDE含异常值」勾选→全量那条，未勾→裁剪那条（无异常值时后端
   // 回退成全量那条）。所以把这两件事告诉后端，别每次都算两条。
   const showKde = computed(() => chartConfig.value.includes('kde'))
   const kdeIncludeFail = computed(() => chartConfig.value.includes('kde_full'))
@@ -118,23 +119,9 @@ export function useHistogram(
     const s3max = useFiltered && r.filtered_sigma3_max != null ? r.filtered_sigma3_max : r.sigma3_max
     const s6min = useFiltered && r.filtered_sigma6_min != null ? r.filtered_sigma6_min : r.sigma6_min
     const s6max = useFiltered && r.filtered_sigma6_max != null ? r.filtered_sigma6_max : r.sigma6_max
-    // CL 模式下后端用 custom 限值重算了 CPK：与 RDL CPK 不同时并排显示
-    // 修改前（CPK(RDL)）与修改后（CPK(Custom)）两张卡，否则维持单卡。
-    const showCustomCpk =
-      rangeType.value === 'CL' &&
-      r.custom_cpk != null &&
-      r.cpk != null &&
-      r.custom_cpk !== r.cpk
-    const cpkCards: { label: string; value: string; color?: string }[] = []
-    if (showCustomCpk) {
-      cpkCards.push(
-        { label: 'CPK(RDL)', value: `${r.cpk.toFixed(4)} (${r.cpk_level})`, color: clrs.value[r.cpk_color] ?? undefined },
-        { label: 'CPK(Custom)', value: `${r.custom_cpk.toFixed(4)} (${r.custom_cpk_level})`, color: clrs.value[r.custom_cpk_color] ?? undefined },
-      )
-    } else {
-      // filtered CPK 也带评级标签（后端 filtered_cpk_level/color），与其他卡片格式一致
-      cpkCards.push({ label: 'CPK', value: r.filtered_cpk != null ? `${r.filtered_cpk.toFixed(4)} (${r.filtered_cpk_level ?? 'filtered'})` : (r.cpk != null ? `${r.cpk.toFixed(4)} (${r.cpk_level})` : '-'), color: clrs.value[r.filtered_cpk_color ?? r.cpk_color] ?? undefined })
-    }
+    // CPK 卡口径在纯函数里（T2 承载）：CL 双卡 / 单卡优先 filtered；
+    // 「不处理」却显示 filtered 时值带 (cut)，与范围表同词。
+    const cpkCards = buildCpkCards(r, rangeType.value, useFiltered, clrs.value)
     statCards.value = [
       { label: 'N', value: r.total_count?.toLocaleString() ?? '-' },
       { label: 'Mean', value: displayMean?.toFixed(4) ?? '-' },

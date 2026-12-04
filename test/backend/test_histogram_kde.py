@@ -117,7 +117,7 @@ def test_degenerate_inputs_return_none():
 
 
 def test_kde_curves_split_by_outlier_inclusion():
-    """「KDE含超限」数据源：``kde_curve`` 含超限 fail 峰（全量），
+    """「KDE含异常值」数据源：``kde_curve`` 含超限 fail 峰（全量），
     ``filtered_kde_curve`` 剔除 IQR 异常值（主峰保真）。"""
     vals = np.concatenate([RNG.normal(11.0, 0.8, 500), [30.0] * 20])
     # DR 模式：X 轴覆盖数据范围，fail=30 落在可见轴内

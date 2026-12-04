@@ -2,7 +2,7 @@
 
 背景（2026-10-17 实测，ETS88 35,246 行 × 1,702 测试项那只样例文件）：一次切换发
 **两个**请求，且 histogram 计算里 64ms/90ms 花在**两条** KDE 曲线上，而界面只显示
-其中一条（``HistogramChart.vue`` 按「KDE含超限」二选一，``filtered_kde_curve`` 为
+其中一条（``HistogramChart.vue`` 按「KDE含异常值」二选一，``filtered_kde_curve`` 为
 None 时回退全量）。所以：
 
 1. 站点表改由 histogram 响应承载 ⇒ 必须与 ``/statistics/site_stats/`` **逐字段相等**，
@@ -177,6 +177,8 @@ class HistogramKdeOnDemandTests(SwitchRequestHarness):
         r = self.histogram('ParamOutlier')
         self.assertIsNotNone(r.get('kde_curve'))
         self.assertIsNotNone(r.get('filtered_kde_curve'))
+        self.assertIsNone(r.get('kde_variant'),
+                          '不传旗标时响应回带的 variant 必须是 None')
 
     def test_include_kde_false_computes_neither(self):
         r = self.histogram('ParamOutlier', include_kde=False)
@@ -187,8 +189,10 @@ class HistogramKdeOnDemandTests(SwitchRequestHarness):
         self.assertIsNotNone(r['cpk'])
 
     def test_variant_all_returns_only_raw_with_fail_bump(self):
-        """「KDE含超限」= 只要全量那条：fail 峰可见，且不产出裁剪曲线。"""
+        """「KDE含异常值」= 只要全量那条：fail 峰可见，且不产出裁剪曲线。"""
         r = self.histogram('ParamOutlier', range_type='DR', kde_variant='all')
+        self.assertEqual(r.get('kde_variant'), 'all',
+                         '响应必须回带本次算的是哪条曲线（前端据此丢弃陈旧口径）')
         curve = r['kde_curve']
         self.assertIsNotNone(curve)
         self.assertIsNone(r.get('filtered_kde_curve'))
@@ -198,6 +202,7 @@ class HistogramKdeOnDemandTests(SwitchRequestHarness):
 
     def test_variant_filtered_returns_only_filtered_without_fail_bump(self):
         r = self.histogram('ParamOutlier', range_type='DR', kde_variant='filtered')
+        self.assertEqual(r.get('kde_variant'), 'filtered')
         curve = r.get('filtered_kde_curve')
         self.assertIsNotNone(curve, '有异常值时必须给出裁剪曲线')
         self.assertIsNone(r.get('kde_curve'), '只算一条：全量那条不该出现在响应里')
@@ -208,11 +213,14 @@ class HistogramKdeOnDemandTests(SwitchRequestHarness):
     def test_variant_filtered_without_outliers_falls_back_to_raw(self):
         """无异常值时界面本就回退全量曲线 → 回退的那一条必须是算出来的那条。"""
         r = self.histogram('Param0', kde_variant='filtered')
+        self.assertEqual(r.get('kde_variant'), 'filtered',
+                         '回退算全量那条时，回带的仍是请求口径（前端据此走 filtered 回退）')
         self.assertIsNotNone(r.get('kde_curve'))
         self.assertIsNone(r.get('filtered_kde_curve'))
 
     def test_unknown_variant_falls_back_to_legacy_both(self):
         """非法值不改语义：白名单外一律按旧口径两条都算。"""
         r = self.histogram('ParamOutlier', kde_variant='nonsense')
+        self.assertIsNone(r.get('kde_variant'), '白名单外归一为 None 后回带')
         self.assertIsNotNone(r.get('kde_curve'))
         self.assertIsNotNone(r.get('filtered_kde_curve'))

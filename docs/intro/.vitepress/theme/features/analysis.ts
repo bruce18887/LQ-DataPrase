@@ -23,7 +23,7 @@ export const analysisSingle: Feat[] = [
   { id: 'analysis.single.kde-fallback', t: 'KDE 内存降级提示', d: '服务端内存紧张时只省略 KDE 曲线，柱体、N、Mean、STD、CPK 与规格限照常给出。', how: '看到「内存紧张，已省略 KDE 曲线」时继续读统计量；需要曲线可降低并发或稍后重试。' },
   { id: 'analysis.single.range-comparison', t: '六种范围与对比表', d: 'RDL / DR / CL / S3 / S4 / S6 六种口径；左表常驻列出 Low / High / Gap，并高亮当前范围行。', how: '切换范围类型后读高亮行；怀疑限值过紧时比较各口径 Gap。' },
   { id: 'analysis.single.custom-limit', t: 'CL 自定义上下限', d: '选择 CustomLimit 后出现下限和上限输入，精度到 6 位；下限大于上限会被拒绝，CL 与 RDL CPK 不同时统计条会并列显示。', how: '选 CL → 填上下限 → 看自定义限线和 CPK(Custom)。' },
-  { id: 'analysis.single.chart-elements', t: 'Limit / σ / KDE / 正态开关', d: '显示元素包括 Limit、3σ、4σ、6σ、KDE、KDE 含超限和正态分布；默认开启 Limit、6σ 与 KDE，其余关闭。', how: '按需勾选叠层；「KDE 含超限」切换全量或 IQR 裁剪曲线。' },
+  { id: 'analysis.single.chart-elements', t: 'Limit / σ / KDE / 正态开关', d: '显示元素包括 Limit、3σ、4σ、6σ、KDE、KDE 含异常值和正态分布；默认开启 Limit、6σ 与 KDE，其余关闭。', how: '按需勾选叠层；「KDE 含异常值」切换全量或 IQR 剔除曲线。' },
   { id: 'analysis.single.histogram-settings', t: '直方图齿轮', d: '标题栏齿轮调柱宽与柱体重合；默认 20% / 5%，柱宽上限随 Site 系列数和重合度联动，避免柱组越过 bin 或规格限。', how: '点直方图标题栏齿轮，拖滑杆后立即重绘。' },
   { id: 'analysis.single.serial-settings', t: '序列列与齿轮', d: '多序列列候选时面板头可选序列列，留空为自动检测；齿轮提供按 Site 拆分、纵向抖动、点径和透明度。', how: '换 Dut / Part 观察趋势时选序列列；量化点压成横线时开纵向抖动。' },
   { id: 'analysis.single.serial-style-memory', t: '序列点径自动档', d: '点径和透明度按总点数自动分档，手动调整在数据重载后恢复自动；按 Site 拆分和纵向抖动是会话级偏好。', how: '小文件可手动增大点径；重新加载后以「自动」标记为准。' },

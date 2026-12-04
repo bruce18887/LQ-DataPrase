@@ -30,6 +30,7 @@ import { useChart } from '../../../composables/useChart'
 import { useEChartsTheme } from '../../../utils/echarts-theme'
 import { clampBarValue, formatPercent, formatAxisValue, getBarGroupPad, getMaxBarWidthPercent, getSiteColors8, buildChartToolbox } from '../../../utils/chart-bar'
 import { activeBinIndices } from '../composables/histogramBins'
+import { resolveKdeCurve } from '../composables/histogramKde'
 import { buildHistogramLimitGroups, histogramAxisBounds, resolveRangeEndpoints, type HistogramLimitInput } from '../composables/histogramLimitLines'
 import { buildLimitTitleOption } from '../composables/chartTitle'
 import { histogramDegradedHint } from '../histogramDegraded'
@@ -178,13 +179,17 @@ function buildOption() {
   // 公式单一来源在后端），与 KDE/标记线同源原则一致——前端不再本地实现高斯公式
   const normalCurve = useFilteredStats && r.filtered_normal_curve != null ? r.filtered_normal_curve : r.normal_curve
   const hasNormal = showNormal && Array.isArray(normalCurve) && normalCurve.length > 1
-  // KDE curve data source: 「KDE含超限」开关全局生效、与异常值模式解耦——
+  // KDE curve data source: 「KDE含异常值」开关全局生效、与异常值模式解耦——
   // on → full-data curve (out-of-spec values surface as their own bump);
   // off → IQR-filtered curve (main peak faithful); 无异常值时
   // filtered_kde_curve 为 None → 回退全量曲线。
+  // 选条按**响应回带的 kde_variant**（不是当前开关）：开关刚翻转、新响应未到时
+  // resolveKdeCurve 返回 null——宁可暂时不画，也不拿旧口径曲线顶替。
   const includeFailKde = props.chartConfig.includes('kde_full')
-  const kdeCurve = includeFailKde || r.filtered_kde_curve == null ? r.kde_curve : r.filtered_kde_curve
-  const hasKde = props.chartConfig.includes('kde') && Array.isArray(kdeCurve) && kdeCurve.length > 1
+  const kdeCurve = props.chartConfig.includes('kde')
+    ? resolveKdeCurve(r, includeFailKde)
+    : null
+  const hasKde = kdeCurve != null
   // Density axes are independent: KDE gets its own purple axis on the far
   // left, the normal curve keeps the original orange axis on the right.
   // Base axes are the percent axis plus the optional All Site axis; axis
@@ -245,7 +250,7 @@ function buildOption() {
     series.push({ name: '正态分布', type: 'line', data: normalCurve as any[], smooth: true, itemStyle: { color: AXIS.normal }, lineStyle: { color: AXIS.normal, width: 3 }, symbol: 'none', yAxisIndex: normalAxisIdx, z: 10 })
   }
 
-  if (hasKde) {
+  if (kdeCurve) {
     series.push({ name: 'KDE曲线', type: 'line', data: kdeCurve, smooth: true, itemStyle: { color: AXIS.kde }, lineStyle: { color: AXIS.kde, width: 3 }, symbol: 'none', yAxisIndex: kdeAxisIdx, z: 10 })
   }
 

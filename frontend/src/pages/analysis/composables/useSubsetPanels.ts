@@ -121,6 +121,22 @@ function create() {
     watch(() => store.exclusionRules, () => {
       for (const panel of panels.value) void load(panel)
     }, { deep: true })
+    // 其余进 buildSubsetRequest 的口径（KDE 选条、IQR 倍数、5 个数据筛选）同样
+    // 必须重查：SubsetPanelBody 传的是活的 store.chartConfig，只重渲染不重查会
+    // 出现「新开关配旧结果」。只 watch 派生开关——Limit/σ线等纯渲染项进不了
+    // 请求体，跟着重查只是白烧一轮（与 useHistogram 的 watch 源同口径）。
+    watch([
+      () => store.chartConfig.includes('kde'),
+      () => store.chartConfig.includes('kde_full'),
+      () => store.iqrMultiplier,
+      () => store.ignoreNoLimit,
+      () => store.ignoreNoTestValue,
+      () => store.dataOnlyBin1,
+      () => store.onlyFailTestItem,
+      () => store.onlyLowCpk,
+    ], () => {
+      for (const panel of panels.value) void load(panel)
+    })
   })
 
   return { panels, create: createPanel, remove, clearAll, retry }

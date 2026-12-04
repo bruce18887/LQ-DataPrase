@@ -298,7 +298,7 @@ histogram-multiseries-clip.spec.ts:191 | 柱宽/重合 slider 联动 | T2 | aria
 histogram-multiseries-clip.spec.ts:236 | Site 统计表格式 Yield=xx.xxx%(n) | T2 | site7Row toMatch(/\d+\.\d{3}%\(\d+\)/) | vitest（需把行格式化抽成纯函数）
 iqr-multiplier-propagation.spec.ts:41 | 页头切「宽松 3.0x IQR」后以 3.0 重发 | T3③ | expect(seen.at(-1)).toBe(3) | 后端补 iqr_multiplier=3.0 边界；出站段见决策点 D3
 kde-curve.spec.ts:45 | 默认勾选且图例含 KDE曲线，可切换 | T3① | legendText()).toContain('KDE曲线') | 无（ECharts SVG 图例文本）
-kde-curve.spec.ts:77 | 「KDE含超限」默认关、可切换 | T3① | not.toHaveClass(/is-checked/) | 无
+kde-curve.spec.ts:77 | 「KDE含异常值」默认关、可切换 | T3① | not.toHaveClass(/is-checked/) | 无
 kde-curve.spec.ts:102 | 正态分布开关仍独立 | T3① | legendText()).not.toContain('正态分布') | 无
 ```
 

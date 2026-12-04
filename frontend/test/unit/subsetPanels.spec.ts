@@ -171,6 +171,93 @@ describe('useSubsetPanels 单例生命周期（detached effectScope）', () => {
   })
 })
 
+describe('请求口径变化 → 已有子集面板重算（kde / iqr / 数据筛选）', () => {
+  beforeEach(() => {
+    setActivePinia(pinia)
+    post.mockReset()
+  })
+
+  /** 清面板后再复位请求口径（复位本身不得命中遗留面板），最后种一块面板。 */
+  async function seedPanel() {
+    const store = useSingleTabStore()
+    const api = useSubsetPanels()
+    api.clearAll()
+    store.chartConfig = ['limit', 's6', 'kde']
+    store.iqrMultiplier = 1.5
+    store.ignoreNoLimit = false
+    store.ignoreNoTestValue = false
+    store.dataOnlyBin1 = false
+    store.onlyFailTestItem = false
+    store.onlyLowCpk = false
+    store.fileId = 1
+    store.selectedParam = 'P1'
+    await nextTick()
+    api.panels.value = [fakePanel()]
+    post.mockResolvedValue({ data: { results: { P1: { total_count: 3 } } } })
+  }
+
+  it('勾选 KDE含异常值 → 面板以 kde_variant=all 重发', async () => {
+    const store = useSingleTabStore()
+    await seedPanel()
+    store.chartConfig = ['limit', 's6', 'kde', 'kde_full']
+    await nextTick()
+
+    expect(post, 'kde 口径变化必须重发（面板是派生数据）').toHaveBeenCalledTimes(1)
+    const body = post.mock.calls[0][1]
+    expect(body.include_kde).toBe(true)
+    expect(body.kde_variant).toBe('all')
+  })
+
+  it('关闭 KDE 曲线 → include_kde=false / kde_variant=null', async () => {
+    const store = useSingleTabStore()
+    await seedPanel()
+    store.chartConfig = ['limit', 's6']
+    await nextTick()
+
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post.mock.calls[0][1].include_kde).toBe(false)
+    expect(post.mock.calls[0][1].kde_variant).toBeNull()
+  })
+
+  it('纯渲染开关变化（Limit）→ 不重发', async () => {
+    const store = useSingleTabStore()
+    await seedPanel()
+    store.chartConfig = ['s6', 'kde']
+    await nextTick()
+
+    expect(post, 'Limit 只影响渲染，不该触发子集重算').not.toHaveBeenCalled()
+  })
+
+  it('iqrMultiplier 变化 → 以新倍数重发', async () => {
+    const store = useSingleTabStore()
+    await seedPanel()
+    store.iqrMultiplier = 3
+    await nextTick()
+
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post.mock.calls[0][1].iqr_multiplier).toBe(3)
+  })
+
+  it('5 个数据筛选开关变化 → 请求体逐项跟随', async () => {
+    const store = useSingleTabStore()
+    await seedPanel()
+    const cases = [
+      ['ignoreNoLimit', 'ignore_no_limit'],
+      ['ignoreNoTestValue', 'ignore_no_test_value'],
+      ['dataOnlyBin1', 'data_only_bin1'],
+      ['onlyFailTestItem', 'only_fail_test_item'],
+      ['onlyLowCpk', 'only_low_cpk'],
+    ] as const
+    for (const [key, bodyKey] of cases) {
+      post.mockClear()
+      ;(store as any)[key] = true
+      await nextTick()
+      expect(post, `${key} 变化必须重发`).toHaveBeenCalledTimes(1)
+      expect(post.mock.calls[0][1][bodyKey]).toBe(true)
+    }
+  })
+})
+
 describe('空态 — result 为 null 不写 error（面板据此渲染无重试的 el-empty）', () => {
   beforeEach(() => {
     setActivePinia(pinia)

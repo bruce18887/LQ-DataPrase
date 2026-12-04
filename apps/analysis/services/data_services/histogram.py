@@ -139,13 +139,15 @@ def compute_histogram_stats(df, metadata, param, site_col,
     ``iqr_multiplier`` controls outlier detection sensitivity (default 1.5).
 
     ``include_kde``/``kde_variant`` 是切测试项的单价开关（实测一条 KDE 曲线 ~32ms，
-    而界面只显示一条，见 ``HistogramChart.vue`` 的「KDE含超限」二选一）：
+    而界面只显示一条，见 ``HistogramChart.vue`` 的「KDE含异常值」二选一）：
       - 两者都不传（默认）= 旧口径，两条曲线都算 —— 导出与历史用例依赖这个默认值；
       - ``include_kde=False`` = 一条都不算（前端没勾 KDE 曲线时）；
-      - ``kde_variant='all'`` = 只算全量那条（勾了「KDE含超限」）；
+      - ``kde_variant='all'`` = 只算全量那条（勾了「KDE含异常值」）；
       - ``kde_variant='filtered'`` = 只算剔除异常值那条；该参数没有异常值时界面
         本来就读全量曲线，所以回退成只算全量那条 —— 任何组合下 KDE 最多算一条。
-    响应仍用原来那两个键（``kde_curve`` / ``filtered_kde_curve``），前端无需改选取逻辑。
+    响应仍用原来那两个键（``kde_curve`` / ``filtered_kde_curve``），并回带本次归一后的
+    ``kde_variant``：前端据此判断「这条响应算的是不是当前开关要的那条」，开关刚翻转、
+    新响应未到时不拿旧口径曲线顶替（``resolveKdeCurve``）。
 
     ``site_stats`` 的判定限跟随 ``range_type``（CL 时跟用户自定义限），与 Site 统计
     表原本单独调的 ``/statistics/site_stats/`` 同口径 —— 两者共用
@@ -280,7 +282,7 @@ def compute_histogram_stats(df, metadata, param, site_col,
     # normal curve pair: ``kde_curve`` covers ALL data (so out-of-spec / fail
     # values surface as their own bump, and off-mode bars stay consistent),
     # ``filtered_kde_curve`` drops IQR outliers (main peak stays faithful).
-    # The front-end picks by its「KDE含超限」toggle (``filtered`` 为 None 时回退
+    # The front-end picks by its「KDE含异常值」toggle (``filtered`` 为 None 时回退
     # 全量那条)，且裁剪口径由 ``outlierHandling`` 在前端挑选、不额外发请求。
     # 一条 KDE ≈32ms（实测 ETS88 35k 行 × 200 采样网格），而界面只显示一条，
     # 所以 ``kde_variant`` 只算要用的那条；默认（两个键都可能出值）保持旧口径。
@@ -384,6 +386,9 @@ def compute_histogram_stats(df, metadata, param, site_col,
         'bin_counts': bin_counts,
         'kde_curve': kde_curve,
         'filtered_kde_curve': filtered_kde_curve,
+        # 回带本次请求归一后的口径（None = 旧口径两条都算）：前端按响应而不是
+        # 当前开关选曲线，开关翻转后到新响应到达前不会拿旧口径曲线顶替。
+        'kde_variant': kde_variant,
         # 降级上报：哪条曲线因内存不足没算出来（空数组也恒带，前端可直接读）
         'degraded': list(degraded or []),
         'normal_curve': normal_curve,

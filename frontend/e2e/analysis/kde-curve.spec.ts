@@ -34,7 +34,7 @@ function kdeCheckbox(page: import('@playwright/test').Page) {
 }
 
 function kdeFullCheckbox(page: import('@playwright/test').Page) {
-  return page.locator(`${SINGLE} .config-checkboxes .el-checkbox`).filter({ hasText: 'KDE含超限' })
+  return page.locator(`${SINGLE} .config-checkboxes .el-checkbox`).filter({ hasText: 'KDE含异常值' })
 }
 
 function normalCheckbox(page: import('@playwright/test').Page) {
@@ -74,7 +74,7 @@ test.describe('@p1 KDE曲线显示开关', { tag: ['@p1', '@analysis'] }, () => 
       .toContain('KDE曲线')
   })
 
-  test('「KDE含超限」开关默认关闭，可勾选切换且不影响 KDE 曲线显示', async ({ page }) => {
+  test('「KDE含异常值」开关默认关闭，可勾选切换且不影响 KDE 曲线显示', async ({ page }) => {
     await gotoApp(page, '/analysis')
     await selectAnalysisFile(page, RECOMMENDED.analysis)
     await expect(page.getByRole('tab', { name: /单文件分析/ })).toBeVisible({ timeout: 20_000 })
@@ -82,7 +82,7 @@ test.describe('@p1 KDE曲线显示开关', { tag: ['@p1', '@analysis'] }, () => 
     await expectChartRendered(page.locator(`${SINGLE} .chart-wrapper`), 0)
 
     // 默认状态：未勾选（保持剔除口径主峰保真）
-    await expect(kdeFullCheckbox(page), 'KDE含超限应默认未勾选').not.toHaveClass(/is-checked/)
+    await expect(kdeFullCheckbox(page), 'KDE含异常值应默认未勾选').not.toHaveClass(/is-checked/)
 
     // 勾选 → 选中态，图例 KDE曲线 仍在（曲线数据源切换，形状变化由后端单测覆盖）
     await kdeFullCheckbox(page).click()

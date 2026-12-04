@@ -171,7 +171,7 @@ class KdeCurveApiTests(SimpleTestCase):
         self.assertEqual(_num_peaks([p[1] for p in curve]), 2)
 
     def test_histogram_api_kde_curves_split_by_outlier_inclusion(self):
-        """「KDE含超限」数据源对：fail 数据 → kde_curve 全量 + filtered_kde_curve
+        """「KDE含异常值」数据源对：fail 数据 → kde_curve 全量 + filtered_kde_curve
         剔除；无异常值 → filtered_kde_curve 为 None。"""
         from apps.analysis.views import AnalysisViewSet
 

@@ -167,9 +167,9 @@ test.describe('@p1 异常值处理', { tag: ['@p1', '@analysis'] }, () => {
     test.skip(!found, '当前数据文件未找到含异常值的参数')
 
     const outlierSelect = filterControl(page, 'outlier-handling')
-    const kdeFullCheckbox = page.locator(`${SINGLE} .config-checkboxes .el-checkbox`).filter({ hasText: 'KDE含超限' })
+    const kdeFullCheckbox = page.locator(`${SINGLE} .config-checkboxes .el-checkbox`).filter({ hasText: 'KDE含异常值' })
 
-    // 确保 RDL + 不处理（默认状态，KDE 默认勾选、含超限默认不勾选）
+    // 确保 RDL + 不处理（默认状态，KDE 默认勾选、含异常值默认不勾选）
     const rangeSelect = page.locator(`${SINGLE} .config-section`).filter({ hasText: '范围类型' }).locator('.el-select').first()
     await rangeSelect.click()
     await page.locator('.el-select-dropdown__item:visible').filter({ hasText: 'RowDataLimit' }).first().click()
@@ -178,13 +178,13 @@ test.describe('@p1 异常值处理', { tag: ['@p1', '@analysis'] }, () => {
     await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '不处理' }).first().click()
     await waitLoadingGone(page.locator(SINGLE))
 
-    // off + 开关关（默认）：KDE = 剔除曲线（不含超限数据，主峰忠实）
+    // off + 开关关（默认）：KDE = 剔除曲线（不含 IQR 异常值，主峰忠实）
     await expect
       .poll(async () => findSeriesData(await getHistogramChartOption(page), 'KDE曲线'), { timeout: 10_000 })
       .toBeTruthy()
     const kdeOffFiltered = findSeriesData(await getHistogramChartOption(page), 'KDE曲线')
 
-    // off + 勾选「KDE含超限」→ 全量曲线（含超限数据）——开关全局生效的关键断言
+    // off + 勾选「KDE含异常值」→ 全量曲线（含 IQR 异常值）——开关全局生效的关键断言
     await kdeFullCheckbox.click()
     await expect(kdeFullCheckbox, '勾选后应为选中态').toHaveClass(/is-checked/)
     // 陈旧选项是剔除曲线，不可能通过 not.toEqual → 条件等待可安全替代固定 500ms
@@ -211,7 +211,7 @@ test.describe('@p1 异常值处理', { tag: ['@p1', '@analysis'] }, () => {
       .poll(async () => findSeriesData(await getHistogramChartOption(page), 'KDE曲线'), { timeout: 10_000 })
       .toEqual(kdeOffFull)
     const kdeClipFull = findSeriesData(await getHistogramChartOption(page), 'KDE曲线')
-    expect(kdeClipFull, 'clip 下勾选含超限应为全量曲线（= off 勾选）').toEqual(kdeOffFull)
+    expect(kdeClipFull, 'clip 下勾选含异常值应为全量曲线（= off 勾选）').toEqual(kdeOffFull)
 
     // 清理：取消开关、恢复不处理
     await kdeFullCheckbox.click()
