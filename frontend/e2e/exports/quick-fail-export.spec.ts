@@ -16,11 +16,13 @@ import { paramKeysFromHistogram } from '../helpers/params'
  * 所以文件选择 / 等 histogram 的既有小工具**内联在此**，不回头重构那个文件。
  *
  * fail 分布全部来自 `page.route` 的 stub（与真实文件的 fail 数据无关），X 固定为 3：
- * 前 5 个真实参数依次给 1 / 9 / 0 / 5 / 2 ⇒ 有 fail 的是第 1、2、4、5 个，按计数降序前 3 名 =
- * P[1](9)、P[3](5)、P[4](2)，按数据列序输出仍是 [P[1], P[3], P[4]]。
- * 这条「5 个候选、X=3」的形状钉的是 **X 真的读进了选取**：若 `failTopN` 绑定失效
- * （恒取默认 10），会选满全部 4 个有 fail 的项而红；P[0](1) 计 1 落在第 4 名，
- * 正是「取 3 还是取全部」的分界。排名序/数据序的纯判据已在 T2 写全，这里不重复。
+ * 前 5 个真实参数依次给 3 / 9 / 0 / 5 / 2 ⇒ 有 fail 的是第 1、2、4、5 个，按计数降序前 3 名 =
+ * P[1](9)、P[3](5)、P[0](3)，按**数据列序**输出为 [P[0], P[1], P[3]]。
+ * 排名序 [P1,P3,P0] ≠ 数据序 [P0,P1,P3]：这组计数让 toEqual 同时钉住「取前 3 名」和
+ * 「输出还原数据列序」两件事（旧夹具 [1,9,0,5,2] 下两序恰好相同，顺序断言不承重）。
+ * 这条「5 个候选、X=3」的形状还钉住 **X 真的读进了选取**：若 `failTopN` 绑定失效
+ * （恒取默认 10），会选满全部 4 个有 fail 的项而红；P[4](2) 计 2 落在第 4 名，
+ * 正是「取 3 还是取全部」的分界。排名序/数据序的纯判据已在 T2 写全，这里只留接线证明。
  */
 
 interface FailRow {
@@ -87,8 +89,8 @@ test.describe('@p2 导出 - 快速导出 Total Fail 测试项', { tag: ['@p2', '
       throw new Error(`导出夹具只有 ${P.length} 个参数 ⇒ 快速导出用例的 stub 需要 ≥ 5 个，换夹具`)
     }
 
-    // fail 分布完全来自 stub：第 1/2/3/4/5 个参数依次 1/9/0/5/2（其余不在 overview 里 = 无 fail）
-    const stubRows: FailRow[] = [1, 9, 0, 5, 2].map((count, i) => ({
+    // fail 分布完全来自 stub：第 1/2/3/4/5 个参数依次 3/9/0/5/2（其余不在 overview 里 = 无 fail）
+    const stubRows: FailRow[] = [3, 9, 0, 5, 2].map((count, i) => ({
       name: P[i],
       total_fail_count: count,
     }))
@@ -127,11 +129,12 @@ test.describe('@p2 导出 - 快速导出 Total Fail 测试项', { tag: ['@p2', '
 
     const [submitReq, download] = await Promise.all([submitReqPromise, downloadPromise])
 
-    // 请求体：前 3 名（计数 9、5、2）按**数据列序**输出 ⇒ P[1]、P[3]、P[4]；
-    // 若 X 绑定失效恒取默认 10，会选满 4 个有 fail 的项（多出 P[0]）而红。
+    // 请求体：前 3 名（计数 9、5、3）按**数据列序**输出 ⇒ P[0]、P[1]、P[3]。
+    // 排名序 [P1,P3,P0] ≠ 数据序 [P0,P1,P3]，故顺序断言承重（只按排名序还原会红）；
+    // 若 X 绑定失效恒取默认 10，会选满 4 个有 fail 的项（多出 P[4]）而红。
     const body = submitReq.postDataJSON() as Record<string, any>
     expect(body.format, '快速导出固定走 xlsx').toBe('xlsx')
-    expect(body.params, '按 Total Fail 降序取前 3 名，再按测试数据列序还原').toEqual([P[1], P[3], P[4]])
+    expect(body.params, '按 Total Fail 降序取前 3 名，再按测试数据列序还原').toEqual([P[0], P[1], P[3]])
 
     // 可见反馈：选中项已写回参数选择器
     await expect(panel.locator('.step-count')).toContainText(`已选 3 / 共 ${P.length} 个`)
@@ -140,7 +143,7 @@ test.describe('@p2 导出 - 快速导出 Total Fail 测试项', { tag: ['@p2', '
       expect(download.suggestedFilename().toLowerCase()).toMatch(/\.xlsx$/)
     } else {
       // 与既有 exports 用例同一宽松语义：没捕到下载只记日志（失败提示由产品/轮询负责）
-      console.log(`[quick-fail-export] 未捕获下载（${P[1]}, ${P[3]}, ${P[4]}）`)
+      console.log(`[quick-fail-export] 未捕获下载（${P[0]}, ${P[1]}, ${P[3]}）`)
     }
   })
 })
