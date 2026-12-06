@@ -1,7 +1,8 @@
 <template>
   <!-- Bin 分布卡（指南 §11.3 ⑦）：全套对齐单文件定稿——
        Pareto + Site 柱线双列 + Bin×Site 表格/热力图页签 + UPH 紧凑行；
-       阶段下拉在卡头（范围随胶囊过滤收窄），单阶段现算口径不变。 -->
+       阶段下拉在卡头（范围随胶囊过滤收窄），默认「全部合计」跨文件聚合，
+       显式选回单阶段时按该文件单文件口径重绘。 -->
   <CollapsibleSection title="Bin 分布" default-open @toggle="onBinSectionToggle">
     <!-- 图标走 #title 出口；title 摘掉 emoji 后仍是这颗折叠按钮的可访问名 -->
     <template #title><el-icon aria-hidden="true"><List /></el-icon> Bin 分布</template>

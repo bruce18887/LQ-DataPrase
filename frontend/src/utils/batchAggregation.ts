@@ -6,9 +6,9 @@
  * - aggregateSiteYield → site_pass_data 同构（Site/Yield/Total/PassCount）
  * - aggregateBinSiteTable → { bin_table_data, bin_site_columns } 同构
  * - aggregateUph → UphData 同构
- *   （**注意：当前没有生产消费方** —— UphCard.vue 走 analysisApi 拿单文件 UPH，
- *   批次汇总另有后端数据源。此函数连同 batchAggregation.spec.ts 的断言一起，
- *   是「后端 aggregation.py 的前端同构参考实现」，改它等于改那份规格，不是删了就完事。）
+ *   （本支起 BatchBinSection 的「全部合计」口径已消费它：`phases.some(p => p.uph)` 为真时
+ *   聚合出批次合计 UPH；单阶段仍走各自文件的数据。此函数连同 batchAggregation.spec.ts 的断言
+ *   也是「后端 aggregation.py 的前端同构参考实现」，改它等于改那份规格，不是删了就完事。）
  *
  * 仅当 stageFilter 非空时使用（未过滤时直接用后端批次级数据，避免双源漂移）。
  */

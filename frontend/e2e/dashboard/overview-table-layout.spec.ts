@@ -47,6 +47,11 @@ for (const theme of ['light', 'night'] as const) {
         const wrap = page.locator('.overview-table .el-scrollbar__wrap').first()
         await expect(page.locator('.overview-table .el-table__row').first()).toBeVisible()
 
+        // Range 列承重：PARAM_A 合成行 min 0.8 / max 1.2 ⇒ 极差按 4 位小数渲染为 0.4000
+        // （列错位、公式回退或显示 N/A 都会让这条红；同行为 0.4000 的列只有 Range 一列）
+        const paramARow = page.locator('.overview-table .el-table__row').filter({ hasText: 'PARAM_A' }).first()
+        await expect(paramARow.locator('td').filter({ hasText: '0.4000' })).toHaveCount(1)
+
         const overflow = await wrap.evaluate((el) => el.scrollWidth - el.clientWidth)
         expect(overflow).toBeGreaterThan(0)
 

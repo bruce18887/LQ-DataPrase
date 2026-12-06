@@ -68,7 +68,7 @@
         :bin-site-columns="binSiteColumns"
       />
 
-      <!-- 测试项总览（12 列表格 + CPK 比例条 + Top 10 Only Fail chip） -->
+      <!-- 测试项总览（13 列表格 + CPK 比例条 + Top 10 Only Fail chip） -->
       <TestItemOverviewSection
         :items="testItemOverview"
         :file-id="data?.file_id || null"

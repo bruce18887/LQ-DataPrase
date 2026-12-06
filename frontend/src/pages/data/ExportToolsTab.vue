@@ -130,12 +130,20 @@ const { exporting, batchActive, batchProgress, batchQueuePosition, exportSigmaLi
 
 // Load params when file changes
 watch(() => props.fileId, async (fileId) => {
+  // 一进入就清空两份：`params` 是「当前文件列」的唯一来源，留着旧文件的列会让
+  // 快速导出按钮（判据 `params.length === 0`）在新列就绪的窗口里仍可点，
+  // 拿上一个文件的列序去选，误报「没有 Total Fail」或静默少选。
   localParams.value = []
-  if (!fileId) { params.value = []; return }
+  params.value = []
+  if (!fileId) return
   try {
     const { data } = await api.post('/analysis/histogram/', { file_id: fileId, params: [] })
+    // 过期响应不得覆盖新文件的列：fileId 是本次闭包的快照，期间又切了文件就丢弃。
+    if (props.fileId !== fileId) return
     params.value = Object.keys(data.results || {})
   } catch {
+    // 失败分支同样要先判快照，避免旧请求的清空动作落到新文件头上。
+    if (props.fileId !== fileId) return
     params.value = []
   }
 }, { immediate: true })

@@ -201,6 +201,8 @@ test.describe('批次阶段解析 UI（胶囊过滤/树形汇总/回退）', { t
       await expect(binSiteTitle).toContainText('全部合计')
       // UIS 过滤后只有 1 个文件 → 合计值即单文件 Total，记录作后续对比基准
       const uisTotal = await readBinSiteTotalAll(page)
+      // 后续「× 4」「等于单文件」两条断言都以这份基数成立；基数为 0 时它们会空转成 0 == 0
+      expect(uisTotal, '4× 断言需要非零基数').toBeGreaterThan(0)
       // compact 后 GAP 以 3 个 pills 展示（最高/最低/差异）
       // 注意：单文件 pane 也有 .uph-card（v-show 隐藏），必须限定 .batch-yield-tab 作用域
       await expect(batchRoot.locator('.yield-pill')).toHaveCount(3)
