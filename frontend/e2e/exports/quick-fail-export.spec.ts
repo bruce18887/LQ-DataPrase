@@ -15,8 +15,11 @@ import { paramKeysFromHistogram } from '../helpers/params'
  * 另按 600 行红线：`e2e/exports/exports.spec.ts` 已 599 行，本用例必须独立成文件，
  * 所以文件选择 / 等 histogram 的既有小工具**内联在此**，不回头重构那个文件。
  *
- * fail 分布全部来自 `page.route` 的 stub（与真实文件的 fail 数据无关），X 固定为 2：
- * 前 4 个真实参数依次给 1 / 9 / 0 / 5 ⇒ 前 2 名 = 第 2、第 4 个参数，按数据列序输出仍是这个顺序。
+ * fail 分布全部来自 `page.route` 的 stub（与真实文件的 fail 数据无关），X 固定为 3：
+ * 前 4 个真实参数依次给 1 / 9 / 0 / 5 ⇒ 有 fail 的只有第 1、2、4 个，按计数降序前 3 名 = P[1](9)、
+ * P[3](5)、P[0](1)；按数据列序输出是 [P[0], P[1], P[3]]，而「退回排名序」的输出是
+ * [P[1], P[3], P[0]] —— 两者不同，顺序断言才真的暴露「没按数据序」。
+ * （X=2 时前 2 名恰好是 P[1]、P[3]，其排名序与数据序**相同**，那条断言对「输出顺序」是空转的。）
  */
 
 interface FailRow {
@@ -69,8 +72,8 @@ async function pickFirstFileAndWaitHistogram(page: Page) {
 }
 
 test.describe('@p2 导出 - 快速导出 Total Fail 测试项', { tag: ['@p2', '@exports'] }, () => {
-  test('前 2 个 Total Fail 测试项：回填参数选择器并提交 xlsx 作业', async ({ page }) => {
-    // 后面的真实作业（2 个参数 × 图表）与下载属于本条的收尾，按既有 exports 用例同样给足时间
+  test('前 3 个 Total Fail 测试项：回填参数选择器并提交 xlsx 作业', async ({ page }) => {
+    // 后面的真实作业（3 个参数 × 图表）与下载属于本条的收尾，按既有 exports 用例同样给足时间
     test.slow()
 
     await gotoApp(page, '/data')
@@ -94,11 +97,11 @@ test.describe('@p2 导出 - 快速导出 Total Fail 测试项', { tag: ['@p2', '
     await expect(page.getByTestId('quick-fail-row')).toContainText('快速导出 · 前')
     await expect(page.getByTestId('quick-fail-row')).toContainText('按 Total Fail 降序选取，导出顺序按测试数据列序')
 
-    // X = 2：el-input-number 的 data-testid 落在根 div 上，内部 <input> 才是可填值元素
+    // X = 3：el-input-number 的 data-testid 落在根 div 上，内部 <input> 才是可填值元素
     const nInput = page.getByTestId('quick-fail-n').locator('input')
-    await nInput.fill('2')
+    await nInput.fill('3')
     await nInput.blur()
-    await expect(nInput).toHaveValue('2')
+    await expect(nInput).toHaveValue('3')
 
     const exportBtn = page.getByTestId('quick-fail-export')
     // 参数列表就绪前按钮是禁用的（params.length === 0）
@@ -123,19 +126,20 @@ test.describe('@p2 导出 - 快速导出 Total Fail 测试项', { tag: ['@p2', '
 
     const [submitReq, download] = await Promise.all([submitReqPromise, downloadPromise])
 
-    // 请求体：前 2 名（计数 9、5）按**数据列序**输出 ⇒ P[1]、P[3]
+    // 请求体：前 3 名（计数 9、5、1）按**数据列序**输出 ⇒ P[0]、P[1]、P[3]；
+    // 若实现把输出退回排名序，这里会拿到 [P[1], P[3], P[0]] 而红。
     const body = submitReq.postDataJSON() as Record<string, any>
     expect(body.format, '快速导出固定走 xlsx').toBe('xlsx')
-    expect(body.params, '按 Total Fail 降序取前 2 名，再按测试数据列序还原').toEqual([P[1], P[3]])
+    expect(body.params, '按 Total Fail 降序取前 3 名，再按测试数据列序还原').toEqual([P[0], P[1], P[3]])
 
     // 可见反馈：选中项已写回参数选择器
-    await expect(panel.locator('.step-count')).toContainText(`已选 2 / 共 ${P.length} 个`)
+    await expect(panel.locator('.step-count')).toContainText(`已选 3 / 共 ${P.length} 个`)
 
     if (download) {
       expect(download.suggestedFilename().toLowerCase()).toMatch(/\.xlsx$/)
     } else {
       // 与既有 exports 用例同一宽松语义：没捕到下载只记日志（失败提示由产品/轮询负责）
-      console.log(`[quick-fail-export] 未捕获下载（${P[1]}, ${P[3]}）`)
+      console.log(`[quick-fail-export] 未捕获下载（${P[0]}, ${P[1]}, ${P[3]}）`)
     }
   })
 })

@@ -203,12 +203,21 @@ function onFailTopNChange(value: number | undefined) {
 
 async function onQuickFailExport() {
   if (!props.fileId || quickFailLoading.value) return
+  // 发起时就把「这一次请求属于哪个文件」和「那一刻的参数列序」锁定下来：
+  // 本组件在 DataManagement 里跨 fileId 常驻，await 期间用户可能切文件，
+  // 而 watch(fileId) 会把 params 清空或换成新文件的那一套。
+  const fid = props.fileId
+  const avail = params.value.slice()
   quickFailLoading.value = true
   try {
     // /summary/ 有进程内缓存，这一发就是仪表板那一次的口径（total_fail_count 来自同一算法）。
-    const { data } = await analysisApi.getDashboard(props.fileId)
+    const { data } = await analysisApi.getDashboard(fid)
+    // 在飞期间切了文件：这一发属于旧文件，直接丢弃 —— 不提示、不提交（loading 仍由 finally 复位）。
+    // 少了这道闸会有两种坏：新文件参数尚未回填时误报「无 fail 项」，或用 A 的排名去组
+    // B 的选取、再由 onExportBatch 按当前 props.fileId 提交成 B 的作业（useExport 重取 fileId）。
+    if (props.fileId !== fid) return
     const rows = (data?.test_item_overview ?? []) as FailOverviewRow[]
-    const picked = pickTopFailParams(rows, failTopN.value, params.value)
+    const picked = pickTopFailParams(rows, failTopN.value, avail)
     if (!picked.length) {
       ElMessage.warning('当前文件没有 Total Fail 测试项可导出')
       return
