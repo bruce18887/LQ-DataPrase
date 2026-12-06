@@ -69,6 +69,13 @@
           <span v-else class="cell-na">N/A</span>
         </template>
       </el-table-column>
+      <!-- Range 列：极差 = max − min，后端同一组原始值相减后下发（4 位小数） -->
+      <el-table-column prop="range" label="Range" width="100" align="right" sortable="custom">
+        <template #default="{ row }">
+          <span v-if="row.range != null">{{ fmtNum(row.range) }}</span>
+          <span v-else class="cell-na">N/A</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="lsl" label="LSL" width="100" align="right" sortable="custom">
         <template #default="{ row }">
           <span v-if="row.lsl !== null">{{ fmtNum(row.lsl) }}</span>

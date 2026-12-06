@@ -202,6 +202,8 @@ export interface TestItemOverview {
   std: number | null
   min: number | null
   max: number | null
+  /** 极差 = max − min（后端同源原始值相减，4 位小数）；无有效数据时 null */
+  range: number | null
   lsl: number | null
   usl: number | null
   cpk: number | null

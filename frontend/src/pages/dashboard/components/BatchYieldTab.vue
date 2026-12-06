@@ -171,7 +171,7 @@
         </el-table>
       </CollapsibleSection>
 
-      <!-- 7. Bin 分布（阶段下拉可选范围随阶段过滤收窄；卡内各表/图均按所选单阶段切换） -->
+      <!-- 7. Bin 分布（阶段下拉可选范围随阶段过滤收窄；卡内默认跨文件「全部合计」，也可切到所选单阶段） -->
       <BatchBinSection
         ref="binSectionRef"
         :phases="filteredPhases"

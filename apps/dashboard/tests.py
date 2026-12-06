@@ -81,7 +81,8 @@ class TestItemOverviewUnitTests(SimpleTestCase):
         p4 = next(r for r in rows if r['name'] == 'P4')
         self.assertEqual(p4['fail_count'], 2)
         self.assertEqual(p4['percentage'], 40.0)
-        for key in ('mean', 'std', 'min', 'max', 'lsl', 'usl', 'cpk', 'cpk_level', 'cpk_color'):
+        for key in ('mean', 'std', 'min', 'max', 'range',
+                    'lsl', 'usl', 'cpk', 'cpk_level', 'cpk_color'):
             self.assertIsNone(p4[key], f'{key} 应为 None')
 
     def test_numeric_stats_correct(self):
@@ -93,6 +94,7 @@ class TestItemOverviewUnitTests(SimpleTestCase):
         self.assertAlmostEqual(p1['std'], 1.1180, places=3)
         self.assertEqual(p1['min'], 1.0)
         self.assertEqual(p1['max'], 4.0)
+        self.assertEqual(p1['range'], 3.0)  # max - min
         self.assertEqual(p1['lsl'], 0.5)
         self.assertEqual(p1['usl'], 5.0)
         self.assertEqual(p1['unit'], 'V')
@@ -133,6 +135,7 @@ class TestItemOverviewUnitTests(SimpleTestCase):
         self.assertEqual(rows[0]['data_count'], 0)
         self.assertIsNone(rows[0]['cpk'])
         self.assertIsNone(rows[0]['mean'])
+        self.assertIsNone(rows[0]['range'])
 
     def test_inf_cells_excluded_from_stats(self):
         """±inf 单元格不得进统计（回归 /summary/ 500）。
@@ -158,6 +161,7 @@ class TestItemOverviewUnitTests(SimpleTestCase):
         self.assertEqual(row['mean'], 2.0)
         self.assertEqual(row['min'], 1.0)
         self.assertEqual(row['max'], 3.0)
+        self.assertEqual(row['range'], 2.0)  # inf 剔除后 max - min
         self.assertTrue(math.isfinite(row['std']))
         # 出口判据：整行必须能被严格 JSON 序列化（DRF 用的就是 allow_nan=False）
         json.dumps(row, allow_nan=False)
@@ -257,7 +261,7 @@ class SummaryApiGageTests(APITestCase):
         # a9916979 起仪表板总览带 Total Fail 两列（include_total_fail=True）。
         # 这条用例依赖 SampleData，缺料年代一直 skip；2026-11-27 种子恢复后暴露。
         expected_keys = {
-            'name', 'data_count', 'mean', 'std', 'min', 'max', 'lsl', 'usl',
+            'name', 'data_count', 'mean', 'std', 'min', 'max', 'range', 'lsl', 'usl',
             'cpk', 'cpk_level', 'cpk_color', 'unit', 'fail_count', 'percentage',
             'total_fail_count', 'total_fail_percentage',
         }

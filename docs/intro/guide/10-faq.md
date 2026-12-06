@@ -42,7 +42,7 @@
 
 <details class="faq"><summary>查看数据表头的「Valid N · Fail N」会随筛选变化吗？</summary><div class="faq-a">不会。在工具栏开启「表头统计」后，两个计数都按整个文件固定计算，不随表格的 Pass/Fail、Site 或列筛选变化；Valid（有效）是到达该测试项且读数有限的芯片数，Fail 是该测试项失败的芯片数，包含同时在多项测试中失败的芯片；读数非有限（空 / ±∞）的芯片按数据缺失，不计为 Fail，红色异常格也只标记有限且越限的读数。关闭开关后回到紧凑表头。</div></details>
 
-<details class="faq"><summary>仪表板的 Total Fail 和 Only Fail 有什么区别？百分比怎么算？</summary><div class="faq-a">Total Fail 是该测试项失败的芯片数，含同时在其他测试项也失败的芯片，读数非有限（空 / ±∞）的芯片按数据缺失不计入；占比分母是该参数读数有限的芯片数。Only Fail 只统计全部测试项中只有该项失败的芯片，每颗芯片最多只计入一个测试项，占比分母是到达该测试项的有效芯片数。测试项总览为 12 列，Top 10 榜单与 HTML 报表标题为「Top 10 Only Fail 测试项」；请求不再设 200 参数封顶。</div></details>
+<details class="faq"><summary>仪表板的 Total Fail 和 Only Fail 有什么区别？百分比怎么算？</summary><div class="faq-a">Total Fail 是该测试项失败的芯片数，含同时在其他测试项也失败的芯片，读数非有限（空 / ±∞）的芯片按数据缺失不计入；占比分母是该参数读数有限的芯片数。Only Fail 只统计全部测试项中只有该项失败的芯片，每颗芯片最多只计入一个测试项，占比分母是到达该测试项的有效芯片数。测试项总览为 13 列（Min、Max 之后新增 Range = Max − Min，保留 4 位小数，无有效读数显示 N/A），Top 10 榜单与 HTML 报表标题为「Top 10 Only Fail 测试项」，离线 HTML 报表的总览仍为 12 列、不含 Range；请求不再设 200 参数封顶。</div></details>
 
 <details class="faq"><summary>SFTP 搜索为什么有时显示「引擎 client」？</summary><div class="faq-a">平台优先探测服务器端 grep 加速；服务器不支持 exec、或关键词含非 ASCII 字符等情况下自动回落客户端扫描。状态条会写明回落原因（如「Channel closed.」），结果口径一致，只是速度换兼容。</div></details>
 

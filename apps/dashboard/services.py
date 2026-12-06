@@ -134,7 +134,7 @@ def compute_test_item_overview(df, metadata, fail_stats, thresholds=None):
         row = {
             'name': param,
             'data_count': 0,
-            'mean': None, 'std': None, 'min': None, 'max': None,
+            'mean': None, 'std': None, 'min': None, 'max': None, 'range': None,
             'lsl': None, 'usl': None,
             'cpk': None, 'cpk_level': None, 'cpk_color': None,
             'unit': metadata.get('units', {}).get(param, ''),
@@ -162,8 +162,12 @@ def compute_test_item_overview(df, metadata, fail_stats, thresholds=None):
                     row['data_count'] = int(len(data_series))
                     row['mean'] = round(float(data_series.mean()), 4)
                     row['std'] = round(float(data_series.std(ddof=0)), 4)
-                    row['min'] = round(float(data_series.min()), 4)
-                    row['max'] = round(float(data_series.max()), 4)
+                    # min/max 只取一次原始值，range 由同一组值相减（避免二次取极值口径漂移）
+                    min_v = float(data_series.min())
+                    max_v = float(data_series.max())
+                    row['min'] = round(min_v, 4)
+                    row['max'] = round(max_v, 4)
+                    row['range'] = round(max_v - min_v, 4)
 
                     # resolve_spec_limits 对缺失/占位/字面 'Min'/'Max' 返回 None。
                     # 旧写法用 parse_limit_string(..., 0.0, 0.0) + _has_valid_limit，

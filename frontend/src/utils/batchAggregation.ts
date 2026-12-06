@@ -6,9 +6,9 @@
  * - aggregateSiteYield → site_pass_data 同构（Site/Yield/Total/PassCount）
  * - aggregateBinSiteTable → { bin_table_data, bin_site_columns } 同构
  * - aggregateUph → UphData 同构
- *   （**注意：当前没有生产消费方** —— UphCard.vue 走 analysisApi 拿单文件 UPH，
- *   批次汇总另有后端数据源。此函数连同 batchAggregation.spec.ts 的断言一起，
- *   是「后端 aggregation.py 的前端同构参考实现」，改它等于改那份规格，不是删了就完事。）
+ *   （本支起 BatchBinSection 的「全部合计」口径已消费它：`phases.some(p => p.uph)` 为真时
+ *   聚合出批次合计 UPH；单阶段仍走各自文件的数据。此函数连同 batchAggregation.spec.ts 的断言
+ *   也是「后端 aggregation.py 的前端同构参考实现」，改它等于改那份规格，不是删了就完事。）
  *
  * 仅当 stageFilter 非空时使用（未过滤时直接用后端批次级数据，避免双源漂移）。
  */
@@ -89,6 +89,26 @@ function binSortKey(a: string, b: string): number {
 function formatBinLabel(name: string): string {
   const n = Number(name)
   return Number.isFinite(n) ? `Bin ${n}` : `Bin ${name}`
+}
+
+/**
+ * 按 bin 名跨阶段累加计数（Bin 构成 Pareto 的合计口径）；按 binSortKey 排序保证确定性。
+ * 空名与非有限值跳过，空 value 按 0 累计；无数据返回 []。
+ */
+export function aggregateBinPie(phases: BatchAggPhase[]): { name: string; value: number }[] {
+  const counts = new Map<string, number>()
+  for (const phase of phases) {
+    for (const binfo of phase.bin_info ?? []) {
+      const name = String(binfo.name ?? '')
+      if (!name) continue
+      const value = Number(binfo.value ?? 0)
+      if (!Number.isFinite(value)) continue
+      counts.set(name, (counts.get(name) ?? 0) + value)
+    }
+  }
+  return [...counts.keys()]
+    .sort((a, b) => binSortKey(a, b))
+    .map((name) => ({ name, value: counts.get(name)! }))
 }
 
 /**

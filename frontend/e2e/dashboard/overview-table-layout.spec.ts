@@ -33,8 +33,8 @@ for (const theme of ['light', 'night'] as const) {
             top_n: 200,
             quality_alerts: [],
             test_item_overview: [
-              { name: 'PARAM_A', data_count: 10, mean: 1, std: 0.1, min: 0.8, max: 1.2, lsl: 0.5, usl: 1.5, cpk: 1.8, cpk_level: 'A', cpk_color: 'green', unit: 'V', fail_count: 0, percentage: 0 },
-              { name: 'PARAM_B', data_count: 10, mean: 2, std: 0.2, min: 1.5, max: 2.5, lsl: 1, usl: 3, cpk: 1.2, cpk_level: 'C', cpk_color: 'orange', unit: 'A', fail_count: 2, percentage: 20 },
+              { name: 'PARAM_A', data_count: 10, mean: 1, std: 0.1, min: 0.8, max: 1.2, range: 0.4, lsl: 0.5, usl: 1.5, cpk: 1.8, cpk_level: 'A', cpk_color: 'green', unit: 'V', fail_count: 0, percentage: 0 },
+              { name: 'PARAM_B', data_count: 10, mean: 2, std: 0.2, min: 1.5, max: 2.5, range: 1.0, lsl: 1, usl: 3, cpk: 1.2, cpk_level: 'C', cpk_color: 'orange', unit: 'A', fail_count: 2, percentage: 20 },
             ],
           },
         }))
@@ -46,6 +46,11 @@ for (const theme of ['light', 'night'] as const) {
         await gotoApp(page, '/dashboard')
         const wrap = page.locator('.overview-table .el-scrollbar__wrap').first()
         await expect(page.locator('.overview-table .el-table__row').first()).toBeVisible()
+
+        // Range 列承重：PARAM_A 合成行 min 0.8 / max 1.2 ⇒ 极差按 4 位小数渲染为 0.4000
+        // （列错位、公式回退或显示 N/A 都会让这条红；同行为 0.4000 的列只有 Range 一列）
+        const paramARow = page.locator('.overview-table .el-table__row').filter({ hasText: 'PARAM_A' }).first()
+        await expect(paramARow.locator('td').filter({ hasText: '0.4000' })).toHaveCount(1)
 
         const overflow = await wrap.evaluate((el) => el.scrollWidth - el.clientWidth)
         expect(overflow).toBeGreaterThan(0)
