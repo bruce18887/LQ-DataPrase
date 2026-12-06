@@ -14,6 +14,36 @@
 
         <template v-else>
           <ExportParamSelector v-model="localParams" :params="params" />
+          <!-- 快速导出：从 /summary/ 的 Total Fail 计数里挑前 X 个（判据是纯函数
+               `composables/exportFailTop.ts`，e2e 只证明这条接线）。插在「选择参数」步骤
+               正下方：它做的是**帮用户选参数**，不该跑到导出按钮那一步后面。 -->
+          <div class="quick-fail-row" data-testid="quick-fail-row">
+            <div class="quick-fail-controls">
+              <span class="quick-fail-label">快速导出 · 前</span>
+              <el-input-number
+                :model-value="failTopN"
+                size="small"
+                :min="1"
+                :max="100"
+                :step="1"
+                aria-label="快速导出测试项数"
+                data-testid="quick-fail-n"
+                class="quick-fail-n"
+                @update:model-value="onFailTopNChange"
+              />
+              <span class="quick-fail-label">个 Total Fail 测试项 ·</span>
+              <el-button
+                size="small"
+                :loading="quickFailLoading"
+                :disabled="exporting || params.length === 0"
+                data-testid="quick-fail-export"
+                @click="onQuickFailExport"
+              >
+                <el-icon aria-hidden="true"><Download /></el-icon> 快速导出 Excel
+              </el-button>
+            </div>
+            <div class="quick-fail-hint">按 Total Fail 降序选取，导出顺序按测试数据列序</div>
+          </div>
           <ExportGroupingCard v-model="grouping" :params="localParams" />
           <ExportChartConfig
             v-model:chart-config="chartConfig"
@@ -39,8 +69,9 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Histogram } from '@element-plus/icons-vue'
+import { Histogram, Download } from '@element-plus/icons-vue'
 import api from '../../api'
+import { analysisApi } from '../../api/analysis'
 import { useExport } from '../analysis/composables/useExport'
 import { jobFailureView } from '../../composables/jobPolling'
 import { useSingleTabStore } from '../../stores/analysisTabs'
@@ -50,6 +81,7 @@ import ExportGroupingCard from './components/export/ExportGroupingCard.vue'
 import ExportChartConfig from './components/export/ExportChartConfig.vue'
 import ExportActions from './components/export/ExportActions.vue'
 import { safeGetItem, safeSetItem } from '../../utils/safeStorage'
+import { pickTopFailParams, type FailOverviewRow } from './composables/exportFailTop'
 import {
   groupingExportBlocked, groupingValidationError, hasGroupingRules, parseGroupingConfig, resolveGroups,
   type GroupingConfig,
@@ -67,6 +99,9 @@ const singleTab = useSingleTabStore()
 const params = ref<string[]>([])
 const localParams = ref<string[]>([])
 const localSigma = ref(3)
+/** 快速导出的 X（1–100，默认 10）。只用于选取，不进请求体（导出作业不知道「前几名」）。 */
+const failTopN = ref(10)
+const quickFailLoading = ref(false)
 const chartConfig = ref<string[]>(singleTab.chartConfig)
 const barWidthPercent = ref(singleTab.barWidthPercent)
 const ignoreNoLimit = ref(singleTab.ignoreNoLimit)
@@ -158,6 +193,36 @@ function onExportBatch(format: string) {
     ElMessage[view.level](view.text)
   })
 }
+
+// el-input-number 清空输入时发射 undefined，保持原值；越界钳到 1–100（与 :min/:max 同口径）。
+// 不钳的话「前 0 个」「前 100000 个」会被原样交给选取函数 —— 前者静默什么都不导，后者等于全选。
+function onFailTopNChange(value: number | undefined) {
+  if (value == null) return
+  failTopN.value = Math.min(100, Math.max(1, Math.floor(value)))
+}
+
+async function onQuickFailExport() {
+  if (!props.fileId || quickFailLoading.value) return
+  quickFailLoading.value = true
+  try {
+    // /summary/ 有进程内缓存，这一发就是仪表板那一次的口径（total_fail_count 来自同一算法）。
+    const { data } = await analysisApi.getDashboard(props.fileId)
+    const rows = (data?.test_item_overview ?? []) as FailOverviewRow[]
+    const picked = pickTopFailParams(rows, failTopN.value, params.value)
+    if (!picked.length) {
+      ElMessage.warning('当前文件没有 Total Fail 测试项可导出')
+      return
+    }
+    // 先写回参数选择器（用户看得见选了哪几个），再走与「批量导出 Excel」同一条作业通路：
+    // 图表开关 / Sigma / 分组配置全部沿用当前界面状态。
+    localParams.value = picked
+    onExportBatch('xlsx')
+  } catch {
+    // 取数失败的提示交回 axios 拦截器（单声源）—— 页面再补一句就是两条同义 toast（lessons 2026-10-23）。
+  } finally {
+    quickFailLoading.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -212,6 +277,41 @@ function onExportBatch(format: string) {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.quick-fail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: var(--bg-2);
+}
+
+.quick-fail-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* 窄窗口兜底：整行换行，而不是把数值框挤没（同族实测见 lessons 2026-10-23） */
+  flex-wrap: wrap;
+}
+
+.quick-fail-label {
+  font-size: var(--p-fs-dense);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+/* 宽度锁死：el-input-number 默认 flex: 0 1 auto，会被同行的说明文案压到输入区 0px */
+.quick-fail-n {
+  width: 96px;
+  flex: 0 0 auto;
+}
+
+.quick-fail-hint {
+  font-size: var(--p-fs-micro);
+  color: var(--text-3);
 }
 
 /* Night theme overrides */
