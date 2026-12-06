@@ -1397,3 +1397,12 @@
 - **规则①**：主题补救按主题设 token——light 保留原 12% `--error` 淡红底 + 红字，night 才用深红底白字；不要让 dark 的高对比值渗到 light。
 - **规则②**：双主题组件 e2e 要**分别**断言计算色与对比度；light 的 `color-mix(..., transparent)` 在 Chromium 序列化为 `color(srgb r g b / a)`，断言前需解析 alpha 并合成到白底再算对比度。
 - **回查**：`frontend/src/styles/design-tokens.css` 的 light/night `--fail-row-*`、`frontend/e2e/analysis/site-fail-highlight.spec.ts` 的 `parseColor`/`overWhite`。
+
+## 2026-12-06 功能增强批：排序断言要让两种序分得开、介绍书首页计数是手写的
+
+- **现象**：quick-fail e2e 用计数 [1,9,0,5,2] + X=3，前 3 名恰好等于数据序 ⇒ 把实现改回排名序仍绿；`theme/intro-layout:43` 在收口门禁红（期望 544 实收 543），而 `node scripts/intro/check.mjs` 一直 PASS。
+- **规则①（选谁 vs 按什么顺序输出是两个判据）**：夹具必须让「排名序」与「数据序」产生不同结果——本批改成 [3,9,0,5,2] 后排名序 [P1,P3,P0] ≠ 数据序 [P0,P1,P3]；同时保留第 5 个非零候选，使「X 绑定失效恒取 10」也红。只验个数或只验顺序都会漏一半。
+- **规则②（介绍书首页计数手写）**：`docs/intro/index.md` 的「可检索能力」是手写数字，新增 `theme/features/*.ts` 功能项会让 `releasedFeatureIds` +1；check.mjs 不查这条，只有 `e2e/theme/intro-layout.spec.ts:43` 会红。加功能项 = 同步首页数字 + 跑该 e2e。
+- **规则③（无权重工作树跑门禁）**：重演 2026-12-03——新 worktree 没有 `tasks/e2e-nightly` 会让 `--slots=auto` 退 1 slot、25min 被杀判 `VOID (infra)`；拷主检出最新一轮含 `results.json/merged.json` 的目录进 `tasks/e2e-nightly/` 即可 4 slot（本批 676 例 14.0–16.3min）。
+- **规则④（存量红归属）**：稳定红先看「最后修改者」——`git log -- <spec> <product-file>` 都落在基点提交且本支 diff 为空 ⇒ 上一批引入，不归本支、另开工单；别用「上一批说它绿过」反推本批。批内 e2e 夹具的算术错误（改用例数值）要在修复波内自证红→还原→绿。
+- **回查**：`frontend/e2e/exports/quick-fail-export.spec.ts`、`docs/intro/index.md`、`docs/intro/.vitepress/theme/features/data.ts`、`frontend/e2e/theme/intro-layout.spec.ts`、`frontend/src/pages/analysis/composables/useTabFileParams.ts:188-190`。

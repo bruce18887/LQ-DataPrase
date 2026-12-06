@@ -3473,8 +3473,27 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 
 ## 计划
 
-- [ ] Task 1：批次良率 Bin 分布「全部合计」（默认项；卡内四块跨文件聚合；e2e batch-phase 改新口径）
-- [ ] Task 2：测试项总览 Range 列（后端 range = max − min；前端插在 Max 与 LSL 之间；HTML 报表不加列）
-- [ ] Task 3：导出工具快速导出前 X 个 Total Fail 测试项（默认 10；按 Total Fail 降序选取、按数据列序导出；直接复用 Excel 作业）
-- [ ] Task 4：介绍书同步（03-dashboard / 10-faq / 04-data / features/data.ts）
-- [ ] 收口：全量 T2 + 后端全套 + 全量池 + intro check + 整支评审
+- [x] Task 1：批次良率 Bin 分布「全部合计」（默认项；卡内四块跨文件聚合；e2e batch-phase 改新口径）
+- [x] Task 2：测试项总览 Range 列（后端 range = max − min；前端插在 Max 与 LSL 之间；HTML 报表不加列）
+- [x] Task 3：导出工具快速导出前 X 个 Total Fail 测试项（默认 10；按 Total Fail 降序选取、按数据列序导出；直接复用 Excel 作业）
+- [x] Task 4：介绍书同步（03-dashboard / 10-faq / 04-data / features/data.ts）
+- [x] 收口：全量 T2 + 后端全套 + 全量池 + intro check + 整支评审
+
+## 实施（子代理驱动，6 提交）
+
+- 提交：`2c946e82` 计划与清单 → `1ce510e5` Bin 全部合计 → `ac642a7f` Range 列 → `930b2529` 快速导出 → `dc772235` 修复轮 1（竞态 + e2e 承重）→ `1f018023` 介绍书 → `a104efc2` 最终修复波（竞态/计数/加固）→ `811b1952` e2e 夹具窄修正。
+- 实现者 × 6、任务评审 × 4、限定复审 × 2、整支最终评审 × 1（APPROVED_WITH_FIXES → 修复后 ALL_ADDRESSED）。
+
+## Review（2026-12-06）
+
+- **T2**：`npx vitest run` 145 文件 / 2419 passed。
+- **T1**：`manage.py test test.backend apps.<12>` → `Ran 3655 tests in 1257s / OK (skipped=17)`，零 FAIL/ERROR。
+- **收口门禁**（`test:e2e:affected --base b8ddc0b5`，HEAD 811b1952）：lint / vitest / intro-check / backend 四档 ok；e2e 全量 676 例 / 16.3min / unexpected 5 / flaky 2 / skipped 22，复跑判级 真红 1 · 负载抖动 4 ⇒ `RESULT: FAIL`。
+  - 真红 = `analysis/chart-filter-switches.spec.ts:38`，**存量**：该 spec 与 `useTabFileParams.ts` 最后修改者均为基点提交 `b8ddc0b5`，本支对两者 diff 为空；空载单跑两次稳定红（scheduleRefresh 250ms 去重与测试两击时序）。
+  - 墙钟 16.3min > 15min 硬阈值：同树上一轮（修复前）14.0min、计划用例数未变 ⇒ 归因负载抖动，记录为观察项。
+  - 本批回归 `theme/intro-layout:43`（首页计数 543）已在最终修复波修为 544 并复跑 18 passed。
+- **定向 e2e**：batch-phase 3 / dashboard P1 11 / overview-table-layout 6 / quick-fail-export 3 / intro-layout 18 passed。
+- **已修**：快速导出切文件竞态（watch 清 params + 过期响应丢弃）；介绍书首页计数 543→544；quick-fail e2e 夹具 [3,9,0,5,2] 使顺序断言承重（红→还原→绿自证）；Range `!= null` 防御；4 处过时注释。
+- **缓办 minors**：UPH 合计门控 `some(p=>p.uph)` 对真实后端恒真（无 UPH 批次显示 0 + 「批次汇总」徽标，建议后续改 `total_tested > 0`）；`phaseOverallYield` 无可见载体（SiteYieldAnalysis 自 gauge 删除后不渲染）；快速导出 catch 无 `console.error`；重名行不补足；失效回退/门控/加权良率缺 T2；介绍书 `02-dashboard.png`/`29-night.png` 截图仍 12 列（发布前重拍）。
+- **存量/另开工单**：`data/view-data.spec.ts:1474` 几何债（todo.md:619-622/1199/3287 已登记）；`analysis/chart-filter-switches.spec.ts:38` 上一批引入的确定性红（建议：改测试两击时序或 scheduleRefresh 去重口径）。
+- **台账与证据**：`tasks/enhance3-sdd/`（progress.md + 各任务报告 + 全部 review package），git-ignored。
