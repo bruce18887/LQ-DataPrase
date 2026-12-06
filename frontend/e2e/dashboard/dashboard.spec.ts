@@ -364,7 +364,7 @@ test.describe('仪表板', { tag: ['@dashboard'] }, () => {
   })
 
   /**
-   * 测试项总览（TestItemOverviewSection.vue）：12 列全宽表格（排序/分页/点击行跳转分析页）
+   * 测试项总览（TestItemOverviewSection.vue）：13 列全宽表格（排序/分页/点击行跳转分析页）
    * + 卡头双复选框行级过滤 + CPK 四色堆叠比例条 + Top 10 Only Fail 信息 chip 行。
    */
   test('@p1 测试项总览表格渲染（表头 + 比例条 + chip）', async ({ page }) => {
@@ -376,8 +376,8 @@ test.describe('仪表板', { tag: ['@dashboard'] }, () => {
     const table = page.locator('.overview-table')
     await expect(table).toBeVisible({ timeout: 20_000 })
 
-    // 表头列（12 列：Total Fail 与 Only Fail 并列）
-    const headers = ['参数名称', '数据点数', 'Mean', 'STD', 'Min', 'Max',
+    // 表头列（13 列：Max 后 Range 列；Total Fail 与 Only Fail 并列）
+    const headers = ['参数名称', '数据点数', 'Mean', 'STD', 'Min', 'Max', 'Range',
       'LSL', 'USL', 'CPK', 'CPK Level', 'Total Fail', 'Only Fail']
     for (const h of headers) {
       await expect(table.locator('th', { hasText: h }).first(), `表头应含 ${h}`).toBeVisible()
