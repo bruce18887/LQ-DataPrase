@@ -3466,3 +3466,15 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 
 - 口径变更的预期副作用：默认（不处理）下，被单个超限异常值拉低全量 CPK 的参数会重新出现在「仅显示低CPK项」列表（用户拍板，原 2026 回归行为反转）。
 - `docs/intro/public/assets/11-analysis.png` 截图仍是旧 UI（沿用上一任务遗留，待介绍书收口重拍）。
+
+# 任务：功能增强三件套（2026-12-06，feat/total-bin-range-quick-export）
+
+计划：`docs/superpowers/plans/2026-12-06-total-bin-range-quick-export.md`（分支基点 b8ddc0b5，工作树 `LQ-DataPrase-feat-enhance`）。
+
+## 计划
+
+- [ ] Task 1：批次良率 Bin 分布「全部合计」（默认项；卡内四块跨文件聚合；e2e batch-phase 改新口径）
+- [ ] Task 2：测试项总览 Range 列（后端 range = max − min；前端插在 Max 与 LSL 之间；HTML 报表不加列）
+- [ ] Task 3：导出工具快速导出前 X 个 Total Fail 测试项（默认 10；按 Total Fail 降序选取、按数据列序导出；直接复用 Excel 作业）
+- [ ] Task 4：介绍书同步（03-dashboard / 10-faq / 04-data / features/data.ts）
+- [ ] 收口：全量 T2 + 后端全套 + 全量池 + intro check + 整支评审
