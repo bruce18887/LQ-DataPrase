@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { BatchAggPhase, BatchUph } from '../../src/utils/batchAggregation'
 import {
+  aggregateBinPie,
   aggregateBinSiteTable,
   aggregateSiteYield,
   aggregateUph,
@@ -51,6 +52,58 @@ describe('aggregateSiteYield', () => {
     expect(aggregateSiteYield(phases, ['1'])).toEqual([
       { site: '1', pass: 6, total: 8, yield: 75 },
     ])
+  })
+})
+
+describe('aggregateBinPie', () => {
+  it('跨阶段同名 bin 累加，输出按 binSortKey 排序（Pass 最前、数字升序）', () => {
+    const phases: BatchAggPhase[] = [
+      {
+        stage: 'FT',
+        bin_info: [
+          { name: '2', value: 2, pct: '' },
+          { name: '1', value: 3, pct: '' },
+        ],
+      },
+      {
+        stage: 'QA',
+        bin_info: [
+          { name: '3', value: 1, pct: '' },
+          { name: '1', value: 4, pct: '' },
+        ],
+      },
+    ]
+    // 输入顺序 2/1 + 3/1 → 输出 Pass bin(1) 最前、其余数字升序
+    expect(aggregateBinPie(phases)).toEqual([
+      { name: '1', value: 7 },
+      { name: '2', value: 2 },
+      { name: '3', value: 1 },
+    ])
+  })
+
+  it('缺 bin_info / 空名 / 非有限值容错；空 value 按 0 累计', () => {
+    const phases: BatchAggPhase[] = [
+      { stage: 'FT' },
+      {
+        stage: 'QA',
+        bin_info: [
+          { name: '', value: 5, pct: '' },
+          { name: '1', value: Number.NaN, pct: '' },
+          { name: '2', value: Number.POSITIVE_INFINITY, pct: '' },
+          { name: '3', value: undefined as unknown as number, pct: '' },
+          { name: '4', value: 2, pct: '' },
+        ],
+      },
+    ]
+    expect(aggregateBinPie(phases)).toEqual([
+      { name: '3', value: 0 },
+      { name: '4', value: 2 },
+    ])
+  })
+
+  it('空 phases → []', () => {
+    expect(aggregateBinPie([])).toEqual([])
+    expect(aggregateBinPie([{ stage: 'FT', bin_info: [] }])).toEqual([])
   })
 })
 

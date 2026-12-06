@@ -31,18 +31,22 @@ const BATCH_BASE_DIR = path.join(DATA_DIR, 'media', 'data', 'admin', 'batch')
 
 /**
  * 读取 Bin × Site 交叉表「Total」行的 All Site 总数（fixed-right 克隆列）。
- * Total 行的 all_site 为原始数字（非 "n (pct%)" 格式化），取该行最后一个数字。
+ * Total 行的 all_site 为原始数字（非 "n (pct%)" 格式化），单元格带千分位（如 "10,100"）。
+ * 注意：tr.textContent 会把相邻单元格拼在一起（无分隔符），所以不能整体取「最后一个数字」，
+ * 必须精确取该行最后一个带数字的单元格再解析。
  */
 async function readBinSiteTotalAll(page: import('@playwright/test').Page): Promise<number> {
-  const fixedCols = page.locator('.bin-site-cross .el-table__fixed-right tbody tr').last()
-  const row = (await fixedCols.count()) > 0
-    ? fixedCols
+  const fixedRow = page.locator('.bin-site-cross .el-table__fixed-right tbody tr').last()
+  const row = (await fixedRow.count()) > 0
+    ? fixedRow
     : page.locator('.bin-site-cross .el-table tbody tr').last()
   await expect(row).toBeVisible()
-  const text = (await row.textContent()) || ''
-  const nums = text.match(/\d+/g) || []
-  expect(nums.length).toBeGreaterThan(0)
-  return Number(nums[nums.length - 1])
+  const cell = row.locator('td').filter({ hasText: /\d/ }).last()
+  await expect(cell).toBeVisible()
+  const text = ((await cell.textContent()) || '').trim()
+  const value = Number(text.replace(/,/g, ''))
+  expect(Number.isFinite(value), `Total 行 All Site 应可解析，实际 "${text}"`).toBe(true)
+  return value
 }
 
 test.describe('批次阶段解析 UI（胶囊过滤/树形汇总/回退）', { tag: ['@p2', '@batch'] }, () => {
@@ -182,39 +186,54 @@ test.describe('批次阶段解析 UI（胶囊过滤/树形汇总/回退）', { t
       // ── 7.6 QA 数量校验横幅：本批次无 QA 文件 → 横幅不渲染（v-if 门控）──
       await expect(page.locator('.qa-banner')).toHaveCount(0)
 
-      // ── 7.7 Bin 分布卡：Site 良率 GAP pills / Bin×Site / UPH 均按「所选单阶段」显示 ──
+      // ── 7.7 Bin 分布卡：默认「全部合计」口径（阶段过滤为 UIS → 合计即该 1 个文件）──
       const binHeader = page.locator('.el-card__header', { hasText: 'Bin 分布' }).first()
       const binToggle = binHeader.locator('button')
       // 判据取 aria-expanded，不再读按钮文案（图标化后「展开」二字进了 aria-label）
       if ((await binToggle.getAttribute('aria-expanded')) === 'false') {
         await binToggle.click()
       }
-      // 阶段过滤为 UIS（1 个文件，选择器必选 UIS1.0）：记录 Bin×Site 单文件 Total
+      const batchRoot = page.locator('.batch-yield-tab')
+      const binSiteTitle = batchRoot.locator('.bin-sub-title').filter({ hasText: 'Bin × Site' }).first()
+      const phaseSelect = page.locator('.bin-selector .el-select')
+      // 下拉默认选中「全部合计」，分区标题的阶段标识同为「全部合计」
+      await expect(page.locator('.bin-selector')).toContainText('全部合计')
+      await expect(binSiteTitle).toContainText('全部合计')
+      // UIS 过滤后只有 1 个文件 → 合计值即单文件 Total，记录作后续对比基准
       const uisTotal = await readBinSiteTotalAll(page)
       // compact 后 GAP 以 3 个 pills 展示（最高/最低/差异）
       // 注意：单文件 pane 也有 .uph-card（v-show 隐藏），必须限定 .batch-yield-tab 作用域
-      const batchRoot = page.locator('.batch-yield-tab')
       await expect(batchRoot.locator('.yield-pill')).toHaveCount(3)
       await expect(batchRoot.locator('.yield-pill').first()).toContainText('%')
-      // UPH 卡片（当前所选单阶段口径）
+      // UPH 卡片（合计口径：至少一个文件带 uph 即聚合）
       await expect(batchRoot.locator('.uph-card').first()).toBeVisible()
-      // 分区标题带当前所选阶段标识（重设计后为 bin-sub-title 小标题）
-      await expect(
-        batchRoot.locator('.bin-sub-title').filter({ hasText: 'Bin × Site' }).first(),
-      ).toContainText('UIS1.0')
 
-      // ── 8) 再次点击 UIS 胶囊取消过滤 → 恢复全部 ──
+      // ── 8) 再次点击 UIS 胶囊取消过滤 → 恢复全部；合计选择保持，范围变为 4 个文件 ──
       await page.locator('.stage-chip').filter({ hasText: 'UIS' }).first().click()
       await expect(phaseRows).toHaveCount(4)
       await expect(
         phaseTable.locator('td.el-table-fixed-column--left').filter({ hasText: hwShortName }),
       ).toBeVisible()
-      // 单阶段口径：UIS1.0 仍在可选列表中 → 选择器保持所选，Bin×Site 仍是该单文件合计
+      // 合计恒为合法值 → 选择保持「全部合计」，小标题不变
+      await expect(page.locator('.bin-selector')).toContainText('全部合计')
+      await expect(binSiteTitle).toContainText('全部合计')
+      // 4 个文件是同一份样例的复制 → 合计 = 单文件 × 4
       const allTotal = await readBinSiteTotalAll(page)
-      expect(allTotal, 'Bin×Site 为单阶段口径：恢复全部后仍显示 UIS1.0 单文件合计').toBe(uisTotal)
+      expect(allTotal, '取消过滤后合计覆盖 4 个文件（单文件 × 4）').toBe(uisTotal * 4)
+
+      // 显式选回单阶段 UIS1.0：小标题跟随，Bin×Site 回到单文件口径
+      await phaseSelect.click()
+      await page
+        .locator('.el-select-dropdown:visible').last()
+        .locator('.el-select-dropdown__item')
+        .filter({ hasText: 'UIS1.0' })
+        .first()
+        .click()
+      await expect(binSiteTitle).toContainText('UIS1.0')
+      const uisSingleTotal = await readBinSiteTotalAll(page)
+      expect(uisSingleTotal, '显式选择 UIS1.0 后回到单文件合计').toBe(uisTotal)
 
       // 切换阶段选择器到另一单阶段（CP1）：分区标题随之更新，Bin×Site 按 CP1 单文件重绘
-      const phaseSelect = page.locator('.bin-selector .el-select')
       await phaseSelect.click()
       await page
         .locator('.el-select-dropdown:visible').last()
@@ -222,9 +241,7 @@ test.describe('批次阶段解析 UI（胶囊过滤/树形汇总/回退）', { t
         .filter({ hasText: 'CP1' })
         .first()
         .click()
-      await expect(
-        batchRoot.locator('.bin-sub-title').filter({ hasText: 'Bin × Site' }).first(),
-      ).toContainText('CP1')
+      await expect(binSiteTitle).toContainText('CP1')
       const cpTotal = await readBinSiteTotalAll(page)
       // 4 个文件是同一份样例的复制 → 任意单阶段合计都等于 UIS 单文件合计
       expect(cpTotal, '切换到 CP1 后 Bin×Site 仍为单文件口径（4 文件为同一份样例复制）').toBe(uisTotal)

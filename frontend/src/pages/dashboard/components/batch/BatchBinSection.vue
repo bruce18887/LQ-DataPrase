@@ -17,6 +17,11 @@
           size="small"
           style="width: 200px"
         >
+          <el-option
+            v-if="phases.length"
+            :label="`全部合计（${phases.length} 个文件）`"
+            :value="TOTAL_PHASE"
+          />
           <el-option v-for="p in phases" :key="phaseKey(p)" :label="phaseLabel(p)" :value="phaseKey(p)" />
         </el-select>
       </div>
@@ -25,7 +30,7 @@
     <!-- 图表双列：Bin 构成 Pareto + Site 良率柱线组合（<900px 堆叠） -->
     <div class="bin-charts">
       <div class="chart-box">
-        <div class="cb-title">Bin 构成 <span class="cb-phase">（{{ selectedPhase || '-' }}）</span></div>
+        <div class="cb-title">Bin 构成 <span class="cb-phase">（{{ selectedPhaseLabel }}）</span></div>
         <BinDistribution :bin-pie-data="phaseBinPieData" />
       </div>
       <SiteYieldAnalysis
@@ -37,7 +42,7 @@
 
     <!-- Bin × Site 交叉表（表格 / 热力图页签） -->
     <div class="bin-sub-title">
-      Bin × Site 交叉表 <span class="cb-phase">（{{ selectedPhase || '-' }}）</span>
+      Bin × Site 交叉表 <span class="cb-phase">（{{ selectedPhaseLabel }}）</span>
     </div>
     <BinSiteCrossTable
       v-if="phaseBinSite.bin_table_data.length"
@@ -51,7 +56,7 @@
     <!-- UPH 紧凑明细行 -->
     <div class="bin-sub-title">
       <el-icon aria-hidden="true"><Lightning /></el-icon> UPH 效率明细
-      <span class="cb-phase">（{{ selectedPhase || '-' }}）</span>
+      <span class="cb-phase">（{{ selectedPhaseLabel }}）</span>
     </div>
     <UphCard v-if="phaseUph" embedded :uph-data="phaseUph" />
     <el-empty v-else :image-size="60" description="该阶段无 UPH 数据" class="bin-subpanel-empty" />
@@ -61,7 +66,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onActivated } from 'vue'
 import { Filter, Lightning, List } from '@element-plus/icons-vue'
-import { aggregateSiteYield, aggregateBinSiteTable } from '../../../../utils/batchAggregation'
+import { aggregateBinPie, aggregateSiteYield, aggregateBinSiteTable, aggregateUph } from '../../../../utils/batchAggregation'
 import CollapsibleSection from '../../../../components/common/CollapsibleSection.vue'
 import SiteYieldAnalysis from '../SiteYieldAnalysis.vue'
 import BinSiteCrossTable from '../BinSiteCrossTable.vue'
@@ -86,18 +91,38 @@ const scopeLabel = computed(() => {
 const selectedPhase = ref('')
 const binSectionOpen = ref(true) // Bin 分布卡默认展开
 
+/** 阶段下拉的「全部合计」哨兵值：跨当前范围内全部文件合计。 */
+const TOTAL_PHASE = '__total__'
+const isTotal = computed(() => selectedPhase.value === TOTAL_PHASE)
+
 // Ref to child chart components
 const siteYieldRef = ref<InstanceType<typeof SiteYieldAnalysis>>()
 const binSiteRef = ref<InstanceType<typeof BinSiteCrossTable>>()
 
-// ── 单阶段口径：Site 良率 / Bin×Site / UPH 与阶段下拉一致，
-//    全部从「所选阶段（单个文件）」现算，随阶段选择器切换 ──
+// ── 合计 / 单阶段口径：卡内四块（Pareto / Site 良率 / Bin×Site / UPH）与阶段下拉一致；
+//    合计按 props.phases 全量累加，单阶段从「该文件」现算 ──
+const selectedPhaseLabel = computed(() => {
+  if (isTotal.value) return '全部合计'
+  if (!selectedPhase.value) return '-'
+  const p = props.phases.find((x: any) => phaseKey(x) === selectedPhase.value)
+  return p ? phaseLabel(p) : '-'
+})
+
 const phaseBinPieData = computed(() => {
+  if (isTotal.value) return aggregateBinPie(props.phases)
   const info = selectedPhaseData.value?.bin_info || []
   return info.map((b: any) => ({ name: String(b.name), value: b.value || 0 }))
 })
 
 const phaseSiteYieldRows = computed(() => {
+  if (isTotal.value) {
+    return aggregateSiteYield(props.phases, props.sortedSites).map((r) => ({
+      Site: r.site,
+      Yield: r.yield,
+      Total: r.total,
+      PassCount: r.pass,
+    }))
+  }
   if (!selectedPhaseData.value) return []
   return aggregateSiteYield([selectedPhaseData.value], props.sortedSites).map((r) => ({
     Site: r.site,
@@ -108,16 +133,33 @@ const phaseSiteYieldRows = computed(() => {
 })
 
 const phaseBinSite = computed(() => {
+  if (isTotal.value) return aggregateBinSiteTable(props.phases, props.sortedSites)
   if (!selectedPhaseData.value) return { bin_table_data: [] as Record<string, any>[], bin_site_columns: [] as string[] }
   return aggregateBinSiteTable([selectedPhaseData.value], props.sortedSites)
 })
 
-const phaseUph = computed(() => selectedPhaseData.value?.uph ?? null)
+const phaseUph = computed(() => {
+  // 只有至少一个文件带 UPH 时才聚合（全缺 → 空态，不用全零对象冒充有数据）
+  if (isTotal.value) return props.phases.some((p: any) => p.uph) ? aggregateUph(props.phases) : null
+  return selectedPhaseData.value?.uph ?? null
+})
 
-const phaseOverallYield = computed(() => Number(selectedPhaseData.value?.yield_pct) || 0)
+const phaseOverallYield = computed(() => {
+  if (isTotal.value) {
+    let pass = 0
+    let total = 0
+    for (const p of props.phases) {
+      pass += Number(p.pass_count ?? 0) || 0
+      total += Number(p.total ?? 0) || 0
+    }
+    if (!(total > 0)) return 0
+    return Math.round((pass / total) * 100 * 100) / 100
+  }
+  return Number(selectedPhaseData.value?.yield_pct) || 0
+})
 
 const selectedPhaseData = computed(() => {
-  if (!props.phases.length || !selectedPhase.value) return null
+  if (isTotal.value || !props.phases.length || !selectedPhase.value) return null
   return props.phases.find((p: any) => phaseKey(p) === selectedPhase.value) || null
 })
 
@@ -133,10 +175,11 @@ function onBinSectionToggle(open: boolean) {
   binSectionOpen.value = open
 }
 
-// 阶段过滤后选中的 Bin 阶段可能已不存在 → 回退到首个阶段
+// 阶段过滤后当前选择可能失效（合计恒合法）→ 失效回退到「全部合计」，无文件时回空
 watch(() => props.phases, () => {
-  if (!selectedPhase.value || !props.phases.some((p: any) => phaseKey(p) === selectedPhase.value)) {
-    selectedPhase.value = props.phases.length ? phaseKey(props.phases[0]) : ''
+  const legal = new Set<string>([TOTAL_PHASE, ...props.phases.map((p: any) => phaseKey(p))])
+  if (!legal.has(selectedPhase.value)) {
+    selectedPhase.value = props.phases.length ? TOTAL_PHASE : ''
   }
 }, { deep: true, immediate: true })
 

@@ -92,6 +92,26 @@ function formatBinLabel(name: string): string {
 }
 
 /**
+ * 按 bin 名跨阶段累加计数（Bin 构成 Pareto 的合计口径）；按 binSortKey 排序保证确定性。
+ * 空名与非有限值跳过，空 value 按 0 累计；无数据返回 []。
+ */
+export function aggregateBinPie(phases: BatchAggPhase[]): { name: string; value: number }[] {
+  const counts = new Map<string, number>()
+  for (const phase of phases) {
+    for (const binfo of phase.bin_info ?? []) {
+      const name = String(binfo.name ?? '')
+      if (!name) continue
+      const value = Number(binfo.value ?? 0)
+      if (!Number.isFinite(value)) continue
+      counts.set(name, (counts.get(name) ?? 0) + value)
+    }
+  }
+  return [...counts.keys()]
+    .sort((a, b) => binSortKey(a, b))
+    .map((name) => ({ name, value: counts.get(name)! }))
+}
+
+/**
  * 按阶段汇总 Site 良率（pass/total/yield），与后端 site_pass_data 同构。
  * 仅保留该阶段有数据（total>0）的站点 —— 无数据的站点画 0% 会误导。
  */
