@@ -236,7 +236,7 @@ GUARD_SITE_TOTAL = 13
 HELPER_SITES = {
     'apps/datafiles/views/_helpers.py': {'remove_media_files': 1},
     'apps/datafiles/views/batch_views.py': {'remove_media_dir': 2},
-    'apps/datafiles/views/browse_views.py': {'delete_orphaned_disk_files': 1},
+    'apps/datafiles/views/consistency_views.py': {'delete_orphaned_disk_files': 1},
     # DATA-2：单文件上传的发布段与补偿段各一次 ``publish_media_part``（后者把
     # ``.bak-*`` 原子换回最终名），首发失败回滚走 ``remove_media_files``。
     'apps/datafiles/views/upload_publish.py': {

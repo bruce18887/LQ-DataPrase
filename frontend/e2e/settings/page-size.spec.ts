@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { gotoApp } from '../helpers/nav'
+import { openViewTab } from '../helpers/viewTab'
 import { SEEDED_FILES } from '../fixtures/test-data'
 
 /**
@@ -37,20 +38,6 @@ async function putPageSize(page: Page, value: number) {
   expect(status, `PUT page_size=${value}`).toBe(200)
 }
 
-/** 文件列表服务端搜索定位 → 点「查看」进「查看数据」tab。 */
-async function openViewTab(page: Page, filename: string) {
-  await gotoApp(page, '/data')
-  const searchInput = page.locator('input[placeholder="搜索文件名/产品/格式/标签"]')
-  await searchInput.fill(filename.slice(0, 15))
-  const row = page
-    .locator('.el-table .el-table__row')
-    .filter({ hasText: filename.slice(0, 12) })
-    .first()
-  await expect(row).toBeVisible({ timeout: 30_000 })
-  await row.getByTestId('file-action-view').click()
-  await expect(page.locator('.ag-root').first()).toBeVisible({ timeout: 30_000 })
-}
-
 test.describe('每页行数设置', { tag: ['@settings'] }, () => {
   test('@p1 账号设为 200：「查看数据」分页请求块大小跟随，且 ag-grid 与页码算式一致', async ({ page }) => {
     await gotoApp(page, '/dashboard')
@@ -80,8 +67,16 @@ test.describe('每页行数设置', { tag: ['@settings'] }, () => {
       // view-data.spec.ts 的 ensureRowRendered）：实测给它赋 scrollTop 能触发 IRM 续块请求，
       // 而给 .ag-center-cols-viewport 赋 scrollTop 等不到第二次请求（机制未查证，见 e2e/README）。
       // 滚到第 220 行（30px/行）= 落在 200 行块的第二块里，而不是滚到底翻到最后一页。
-      await page.locator('.ag-body-vertical-scroll-viewport')
-        .evaluate((el) => { el.scrollTop = 220 * 30 })
+      // 先等首块行挂上、视口真的可滚：视口还没内容时 scrollTop 会被钳回 0，一发请求都不会有
+      // （2026-12-05 实测这一发没触发 page=2，30s 后超时，重试即绿）。行高从 DOM 读，别写死 30。
+      const vScroll = page.locator('.ag-body-vertical-scroll-viewport')
+      const anyRow = page.locator('.ag-center-cols-container .ag-row').first()
+      await expect(anyRow).toBeVisible({ timeout: 15_000 })
+      const rowHeight = await anyRow.evaluate((el) => el.getBoundingClientRect().height)
+      await expect
+        .poll(() => vScroll.evaluate((el) => el.scrollHeight - el.clientHeight), { timeout: 10_000 })
+        .toBeGreaterThan(220 * rowHeight)
+      await vScroll.evaluate((el, y) => { el.scrollTop = y }, 220 * rowHeight)
 
       const url2 = new URL((await secondBrowse).url())
       expect(url2.searchParams.get('page_size'), '续取块大小也必须跟随设置').toBe('200')

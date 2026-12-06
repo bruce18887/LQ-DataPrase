@@ -1,25 +1,28 @@
+## 远端开发边界（优先适用）
+
+- **Nathan 是唯一项目工作区**：源码和项目文档读写、Git、依赖、构建、测试、验证和清理均在 Nathan 执行。控制端只留连接引导和 Claude 指令；不克隆、不建本地 worktree，不下载或落盘源码、项目数据、日志或构建产物。SSH 只读调研也只取必要片段，避免大输出被工具自动保存到控制端。
+- 通过 `nathan-win` 使用非交互 SSH（`BatchMode=yes`、`StrictHostKeyChecking=yes`）。远端默认 `cmd.exe`；先 `cd /d "%USERPROFILE%\Desktop\DataPrase\LQ-DataPrase"` 成功，再用 `&&` 执行项目命令。SSH 不可用时报告原因，不回退到控制端开发。
+- **按执行地判断状态**：本文的项目工作树、Git hooks、依赖、样例、监听端口和日志均指 Nathan；历史实测值不视为 Nathan 当前配置。浏览器走读在 Nathan 执行，截图、trace 和报告也只留在 Nathan。
+- **长任务断线**：在 Nathan 记录运行标识、进程或监听信息、日志路径和退出状态。SSH 断开不等于任务退出；重连先查原运行的进程、日志、可用报告和端口，确认结论或确认任务已停止后再决定是否重跑。只回收能确认属于本轮的进程和产物，不全局杀进程，不触碰 `Data/`。
+
 ## Workflow Orchestration（工作流编排）
 
 ### 1. Plan Node Default（默认计划节点）
 
-- 任何非琐碎任务（3+ 步或架构决策）必须进入计划模式。
-- 一旦出现偏差，立即停止并重新规划，不要继续硬推。
-- 验证步骤也要使用计划模式，而非仅用于构建。
-- 提前写详细规格，减少歧义。
+- 非琐碎变更或涉及架构决策的实施须先进入计划模式。纯只读审查不要求进入实施计划模式或写 `docs/tasks/todo.md`；清楚的小改动不因命令步数多而升级。
+- **先只读预检，再进计划模式**：在普通模式通过 SSH 读取 Nathan 的规则、相关 lessons、工作树状态及拟改范围；预检期间不写项目文件。再进入计划模式，用已取得的信息拟定方案和验证步骤，获批后才实施。
+- **已在计划模式且缺远端事实**：不要发 SSH（即使只跑 `git status`），不要换工具或子代理绕过 hook。若现有信息不足以制定实施方案，只提交只读预检方案供审批；退出后先补齐事实，再按需提交实施计划。预检获批不等于获批修改项目。
+- 同一份计划列明变更范围、验证门禁和通过标准，实现和计划内验证只审批一次；范围、方案或风险出现实质变化时停止并重新规划。控制端的审批摘要不落源码、数据或产物。
 
 ### 2. Subagent Strategy（子代理策略）
 
-- 大量使用子代理，保持主上下文窗口干净。
-- 将研究、探索、并行分析全部外包给子代理。
-- 复杂问题时，通过子代理投入更多算力。
-- 每个子代理只专注一个方向。
+- 复杂任务优先把独立调研或复核交给子代理，每个子代理只负责一个方向。委派时明确 Nathan、SSH 命令和本地禁区；没有合规的 SSH 能力时只分配不需访问项目文件的工作，不用代理绕过权限。
+- 并行默认只读。需要并行写入时先分清文件归属；`todo.md`、`lessons.md` 等共享记录由主会话协调更新，保留已有条目。
 
 ### 3. Self-Improvement Loop（自我改进循环）
 
-- 用户任何一次纠正后，立即更新 `docs/tasks/lessons.md` 并记录模式。
-- 写规则防止自己重复犯错。
-- 无情迭代 lessons，直到错误率下降。
-- 每次会话开始时，先复习项目相关 lessons。
+- 用户纠正工作方式或指出可复发的错误时，按 `docs/tasks/lessons.md` 的维护约定补充或更新规则；普通需求变化不记为教训。
+- 每次会话开始时，在 Nathan 读取通用规则及与当前任务相关的条目，不整份输出。
 
 ### 4. Verification Before Done（完成前验证）
 
@@ -37,19 +40,14 @@
 
 ### 6. Autonomous Bug Fixing（自主 Bug 修复）
 
-- 收到 bug 报告后直接修复，无需用户手把手。
-- 指向日志、错误、失败测试，然后解决。
-- 用户无需上下文切换。
-- 自动修复失败的 CI 测试。
+- 收到 bug 或 CI 失败报告后，自主查看日志、定位根因、修复并验证，无需用户逐步指导。非琐碎修复仍须遵守计划审批；不把用户尚未授权的提交或推送当作收尾动作。
 
 ## Task Management（任务管理）
 
-1. **先规划**：将计划写入 `docs/tasks/todo.md`，使用可勾选清单。
-2. **验证计划**：实现前先 check-in。
-3. **跟踪进度**：每完成一项即标记。
-4. **解释变更**：每步提供高层总结。
-5. **记录结果**：在 `docs/tasks/todo.md` 末尾添加 review 部分。
-6. **捕捉教训**：纠正后更新 `docs/tasks/lessons.md`。
+1. **记录计划**：非琐碎变更获批后、实现前，在 Nathan 的 `docs/tasks/todo.md` 增量追加带主题的可勾选清单，不覆盖其他任务。
+2. **跟踪与复盘**：完成一项就勾选，说明关键进展；在本任务条目末尾添加 review，记录实际验证结果、跳过项与原因。
+3. **文件归属**：计划、复盘和教训放 `docs/tasks/`；临时脚本、运行日志和测试产物放 Nathan 的 `tasks/`；正式指南、参考资料和介绍书分别放 `docs/` 下的对应目录；Claude 指令留在 `.claude/`。
+4. **Git 交付**：只在用户要求时提交或推送；未提交时用工作树差异和验证记录确认成果。历史 lessons 写的「完成即提交」不是授权。
 
 ## Core Principles（核心原则）
 
@@ -68,7 +66,7 @@ IO 壳与全仓断言 `frontend/test/unit/lineLimit.spec.ts`（T2 档，`cd fron
 约 0.6s、不开浏览器，**CI 的 vitest 步骤已经在跑它**）。以下为适用面界定，红字与豁免都以它为准。
 
 - **计数对象**：`git ls-files '*.py' '*.ts' '*.vue'` 命中的**被跟踪**文件。未跟踪的、被 `.gitignore`
-  掉的（含 `.venv/` 第三方包）一律不算——普查必须走 `git ls-files`，不走目录递归。
+  掉的（含 `.venv/` 第三方包）一律不算——普查必须走 `git ls-files`，不走目录递归。验证如有新建且尚未索引的适用文件，须单独检查其行数，不能仅凭门禁通过就视为已覆盖。
 - **行数口径**：按 `\n` 切分后去掉末尾空串（末尾换行不算一行）。实测与 `wc -l` 在本仓 778 个
   in-scope 文件上**逐字相同**，所以 Windows 工作树（CRLF）与 Linux CI（LF）同值。
 - **`.vue` 怎么数**：**整个文件**算一份，即 `<template>` + `<script>` + `<style>` 全部计数，
@@ -86,31 +84,33 @@ IO 壳与全仓断言 `frontend/test/unit/lineLimit.spec.ts`（T2 档，`cd fron
   「后端 Django 代码」）、`*.md` 与 `docs/**`。这条边界不是遮掩：上述类别 2026-10-27 实测 0 件超 600。
 - **要豁免一个新文件**：往 `EXEMPT` 写精确行数 + 理由（哪一次工单、为什么不该由本闸拦当下改动）。
   只拆文件的工单与挂这条绊线是 `docs/tasks/todo.md`「留给拍板」第 6 条的两个取向，别混着做。
-测试用的文件必须放在test目录下
-非指南和Claude.md文件需要放在tasks目录下（临时脚本/日志），正式文档放在docs目录下
-所有新完成开发或修改的功能都要添加或维护测试用例，但**先选层再写断言**：
+
+## 测试与执行环境
+
+所有新增或修改的功能都要添加或维护测试用例，**先选层再写断言**。测试放 `docs/reference/testing-gates.md` §2 指定的对应套件目录；维护既有用例不因本规则搬迁。
 **判据与门禁节奏的正文只有一份，在 `docs/reference/testing-gates.md`（入库跟踪）——必读，本文件不再维护正文。**
 实现是 `scripts/affected-rules.mjs`，由 `frontend/test/unit/e2eAffectedDecide.spec.ts` 钉住，
 所以**改分层判据/门禁阈值本身只需 `npx vitest run`，不许为此开一轮浏览器全量**。
 设计 rationale 与存量普查在 `docs/superpowers/specs/2026-09-26-e2e-tier-and-affected-gate-design.md`、`docs/reference/e2e-tier-triage.md`。
 
-- 一句话口径（详见上面那份文档）：每批 commit 前 `npm run test:e2e:affected`；功能收口 / FF 并入本地 master 前
+- 一句话口径（详见上面那份文档）：每批 commit 前 `npm run test:e2e:affected`；功能收口 / FF 并入 Nathan 工作树的 master 前
   `node scripts/e2e_pool.mjs --slots=4` + 后端全套；`NO AFFECTED TESTS` 不是绿灯；并行度只有 `--slots` 一个旋钮；跑完释放端口。
 - **push 前一条命令**（§6.5 那四步的执行体，判据在 `scripts/prepush-history-check.mjs`、钉在 `prepushHistoryCheck.spec.ts`）：
   `node scripts/prepush-history-check.mjs` —— 打印本次会被带出去的提交清单与守卫根/密钥/`.gitignore` 漂移，末行 `RESULT:`。
   `githooks/pre-push` 只是载体，**装了才响，而「装」是仓库本地配置**（`git config core.hooksPath githooks`，换机器就没了）；
-  想知道本机此刻到底会不会响：`node scripts/prepush-history-check.mjs --self-check`。别把「写了钩子」当「在跑门禁」。
-- **本机实测值，不是通用结论**（本文件已入库，换机器先重跑下面这条命令再套用）：给服务选监听端口前先问临时端口区间 `netsh int ipv4 show dynamicport tcp`，本机是 **1024–15000**
-  （非默认），slot 基址因此从 8101/3101 挪到 **21001/22001**，这是**端口卫生**；扫占用的正则必须 1–5 位
+  确认 Nathan 工作树此刻到底会不会响：`node scripts/prepush-history-check.mjs --self-check`。别把「写了钩子」当「在跑门禁」。
+- **端口卫生**：给服务选端口前，在 Nathan 执行 `netsh int ipv4 show dynamicport tcp` 并核对当前监听。历史实测临时端口区间为 **1024–15000**
+  （非默认），slot 基址因此从 8101/3101 挪到 **21001/22001**；扫占用的正则必须 1–5 位
   （`\d{4}` 会漏掉五位端口，于是永远报「空闲」，两个池就会抢同一组口）。
   **别把这条当掉线的修法**：换基址后 slot 的 preview 照样掉，N=4 轮约半数会掉 1–2 个服务、掉完就成片
   `ERR_CONNECTION_REFUSED`，**真因未定**，别归因给端口。
-- 后端套件的失败**不要默认归因给编码**：那条「不带 `PYTHONUTF8=1` 稳定假红 6 条」在 2026-10-16 已被本地 A/B 否证（详见 `docs/reference/testing-gates.md` §4）。
-- **`Data/` 是本机私有真实样例，任何清理都不许碰**（2026-11-27 用户点名）：`/Data/` 被 `.gitignore` 整目录忽略（含 `Data/SampleData` 种子），
+- 后端套件的失败**不要默认归因给编码**：那条「不带 `PYTHONUTF8=1` 稳定假红 6 条」在 2026-10-16 已被当时的 A/B 实验否证（详见 `docs/reference/testing-gates.md` §4）。
+- **`Data/` 是 Nathan 上的私有真实样例，任何清理都不许碰**（2026-11-27 用户点名）：`/Data/` 被 `.gitignore` 整目录忽略（含 `Data/SampleData` 种子），
   `git clean -fdx`、worktree 清理、`rm -rf` 都会把它整棵删掉，而它不随 clone 传播、删了**不能从 git 恢复**。
   清理只许走白名单回收器 `npm run clean`（`Data/` 已写进 `scripts/test_data_gc.py` 的禁区）；
-  缺料时用 `python scripts/restore_sample_data.py --all --apply` 从本机既有副本恢复（源与布局见脚本 docstring）。
-任何前端改动都要去维护两套主题：dark和light
+  缺料时用 `python scripts/restore_sample_data.py --all --apply` 从 Nathan 上的既有副本恢复（源与布局见脚本 docstring）。
+
+任何前端改动都要维护 dark 和 light 两套主题。
 
 ## 产品介绍书定期维护（docs/intro/）
 

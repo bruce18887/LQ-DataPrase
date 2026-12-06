@@ -90,7 +90,7 @@ class EvictCallSiteScanTests(SimpleTestCase):
         # 合并 / 取消合并随 Task 5 从 file_views.py 搬到 combine_views.py，
         # 仍是「每个都是按路径淘汰」这两处，只是归属文件换了
         'apps/datafiles/views/combine_views.py': 2,  # CombineFilesView.post / UncombineFilesView.post
-        'apps/datafiles/views/browse_views.py': 1,   # _delete_orphaned_db
+        'apps/datafiles/views/consistency_views.py': 1,   # _delete_orphaned_db
         'apps/datafiles/views/batch_views.py': 2,    # 批次目录 / 子批目录
     }
     TOTAL = 8

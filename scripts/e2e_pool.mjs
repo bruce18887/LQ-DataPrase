@@ -21,7 +21,8 @@ import {
   allocatePortBlock, assertSafeRelPath, autoSlots, buildSlotManifest, classifyReds, classifySlotHealth, collectedSkips,
   listPlan, mergeRunStats, planGuard, skipRegistryReport, validateSkipRegistry,
   LIVENESS_MISSES, LIVENESS_TIMEOUT_MS, nextLivenessState,
-  normalizeTotalMs, parseArgs, parsePassthrough, partitionFiles, poolExitCode, poolGateOutcome, roundVerdict, slotEnv,
+  htmlReportRequested, normalizeTotalMs, parseArgs, parsePassthrough, partitionFiles, poolExitCode, poolGateOutcome,
+  roundVerdict, slotEnv,
 } from '../frontend/e2e/helpers/pool-core.mjs'
 
 // Windows 上 npx/npm 是 .cmd，必须经 cmd.exe 起；一律用 argv 数组而不是拼 shell 字符串 ——
@@ -42,6 +43,8 @@ const PW_EXTRA = parsePassthrough(process.env.E2E_PW_ARGS)   // 调用方透传�
 const EXPECTED_SKIPS = path.join(ROOT, 'frontend', 'e2e', 'helpers', 'expected-skips.json')
 const RUN_ID = new Date().toISOString().slice(11, 19).replace(/:/g, '') + `-${process.pid}`
 const PORT_SPAN = 60
+// HTML 报告是可选产物，给固定上限：卡住就树杀，别把跑完的门禁挂在这里（2026-12-05 事故）。
+const HTML_REPORT_TIMEOUT_MS = 120_000
 // 基址会进 cmd 的 argv 与 Django 的库名：空格/引号/元字符一律拒绝，别让它变成解析歧义
 if (/["'`$&|<>\s]/.test(E2E_BASE) || path.join(E2E_BASE, 'template', 'db.sqlite3').length > 63) {
   throw new Error(`LQDP_E2E_ROOT 不可用：需无空格引号且拼出的库名 ≤63 字符（Django 对 sqlite 也查），当前 ${E2E_BASE}`)
@@ -49,7 +52,7 @@ if (/["'`$&|<>\s]/.test(E2E_BASE) || path.join(E2E_BASE, 'template', 'db.sqlite3
 const log = (...a) => console.log('[pool]', ...a)
 
 const ARGS = parseArgs(process.argv.slice(2), {
-  slots: 'auto', 'timeout-min': '25', 'only-slot': undefined, 'dry-run': false, 'keep-slots': false,
+  slots: 'auto', 'timeout-min': '25', 'only-slot': undefined, 'dry-run': false, 'keep-slots': false, html: false,
 })
 if (ARGS.unknown.length) {
   console.error(`[pool] 未知参数：${ARGS.unknown.join(' ')} —— 拒绝启动。拼错的开关不能当成没写（--slots=1 被忽略过一次，等于偷偷改了并行度）`)
@@ -208,6 +211,19 @@ function killSlotTree(child) {
       child.kill('SIGKILL')
     }
   } catch { /* 已退出 */ }
+}
+
+/**
+ * 有界的外部命令：到点树杀（同 killSlotTree 的理由），返回 { code, timedOut }。
+ * 只给可选步骤用 —— 测试本身仍由 runSlot 管，别把两套超时混在一起。
+ */
+function runBounded(tool, args, { cwd, timeoutMs, stdio = 'inherit' }) {
+  return new Promise((resolve) => {
+    const child = spawn(CMD, ['/c', tool, ...args], { cwd, shell: false, stdio })
+    let timedOut = false
+    const killer = setTimeout(() => { timedOut = true; killSlotTree(child) }, timeoutMs)
+    child.on('close', (code) => { clearTimeout(killer); resolve({ code: code ?? 1, timedOut }) })
+  })
 }
 
 function runSlot(m, files, timeoutMs, aliveFlags) {
@@ -397,6 +413,7 @@ async function runRecheck(redFiles) {
 }
 
 async function main() {
+  const t0 = Date.now()
   await prefetchPorts()
   const { byFile: durations, perSpecMs: basisPerSpec } = latestDurations()
   const only = ARGS.onlySlot === undefined ? null : Number(ARGS.onlySlot)
@@ -457,6 +474,7 @@ async function main() {
     redisDb: 12 + i, secretKey: `e2e-slot-${i}-${RUN_ID}-padded-to-32bytes`, blobRoot, evidenceRoot,
   }))
   manifests.forEach(prepareSlot)
+  const prepareMs = Date.now() - t0
 
   const timeoutMs = Number(ARGS['timeout-min']) * 60_000
   const started = Date.now()
@@ -477,6 +495,7 @@ async function main() {
 
   // 红文件自动复跑判级（只有整轮不是崩池时才做 —— 崩池轮的复跑同样不可信）
   let recheck = null
+  const recheckStarted = Date.now()
   if (verdict === 'MEASURED') {
     const redFiles = [...new Set(perSlot.flatMap((r) => (r.missing ? [] : r.redFiles ?? [])))].sort()
     if (redFiles.length) {
@@ -485,6 +504,7 @@ async function main() {
       recheck = { redFiles, results, ...classifyReds(redFiles, results) }
     }
   }
+  const recheckMs = Date.now() - recheckStarted
   // GATE-1 对账（纯函数判据在 pool-core.poolExitCode，这里只算输入）：
   // ① 非零 slot 退出码必须被「该 slot 的红文件全部被复跑判成负载抖动」解释，否则记为未解释；
   // ② 计划用例数 plannedSpecs 已在起 slot 前由 list 通路数出（pool-core.listPlan，与执行侧
@@ -528,13 +548,27 @@ async function main() {
   merged.gate = { gated: gate.gated, hard: gate.hard, advisory: gate.advisory }
   const outDir = process.env.LQDP_E2E_OUTDIR || path.join(ROOT, 'tasks', 'e2e-pool', 'latest')
   fs.mkdirSync(outDir, { recursive: true })
+  merged.stages = { prepareMs, mainMs: spanMs, recheckMs, reportMs: null, totalMs: null }
   fs.writeFileSync(path.join(outDir, 'merged.json'), JSON.stringify(merged, null, 2), 'utf-8')
 
-  try {
-    const mergedReport = runTool('npx', ['playwright', 'merge-reports', blobRoot, '--reporter=html'],
-      { cwd: FRONTEND, stdio: 'inherit' })
-    if (mergedReport.status !== 0) throw new Error(`exit=${mergedReport.status}`)
-  } catch (e) { log('HTML 合并失败（统计不受影响）:', e.message) }
+  // 报告是可选产物：默认不生成，生成时也有上限。门禁的结论只取上面那份证据。
+  const reportStarted = Date.now()
+  if (!htmlReportRequested(ARGS.html, process.env)) {
+    log(`HTML 报告按需生成，本轮跳过（需要时加 --html 或 LQDP_E2E_HTML=1；blob 在 ${blobRoot}）`)
+  } else {
+    const report = await runBounded('npx', ['playwright', 'merge-reports', blobRoot, '--reporter=html'],
+      { cwd: FRONTEND, timeoutMs: HTML_REPORT_TIMEOUT_MS })
+    if (report.timedOut) {
+      log(`HTML 合并在 ${HTML_REPORT_TIMEOUT_MS / 1000}s 内没结束 ⇒ 已树杀（统计与退出码不受影响，blob 保留）`)
+    } else if (report.code !== 0) {
+      log(`HTML 合并失败（exit=${report.code}，统计与退出码不受影响）`)
+    } else {
+      log('HTML 报告已生成 → frontend/playwright-report')
+    }
+  }
+  merged.stages.reportMs = Date.now() - reportStarted
+  merged.stages.totalMs = Date.now() - t0
+  fs.writeFileSync(path.join(outDir, 'merged.json'), JSON.stringify(merged, null, 2), 'utf-8')
 
   codes.forEach((c, i) => {
     if (c === 0) return
@@ -581,6 +615,9 @@ async function main() {
       + ' ⇒ 整轮不可信，退 1')
   }
   log(`merged.json → ${path.join(outDir, 'merged.json')}`)
+  log(`耗时：准备 ${(merged.stages.prepareMs / 1000).toFixed(1)}s · 主跑 ${(merged.stages.mainMs / 1000).toFixed(1)}s`
+    + ` · 复跑 ${(merged.stages.recheckMs / 1000).toFixed(1)}s · 报告 ${(merged.stages.reportMs / 1000).toFixed(1)}s`
+    + ` · 合计 ${(merged.stages.totalMs / 1000).toFixed(1)}s（stages 已写入 merged.json）`)
   // INFRA 轮不清现场：崩过一次就知道清掉日志有多误事（证据本身已在 slot 目录之外）
   if (ARGS.keepSlots || verdict !== 'MEASURED') log(`slot 镜像保留在 ${path.join(SLOTS_ROOT, RUN_ID)}`)
   else manifests.forEach((m) => fs.rmSync(m.dataDir, { recursive: true, force: true }))

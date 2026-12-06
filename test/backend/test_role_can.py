@@ -8,7 +8,7 @@
   `role_can(role, '<功能键>')`。把任一行退回硬编码 `role != 'administrator'`
   会让那处的表调用消失，于是这一侧红。正则允许换行与实参改名，所以「把调用拆成
   两行」这种无害重排不会误报。
-- ban 侧：整份 `browse_views.py` 逐行禁「同一行既有 `role` 又有角色字面量」。
+- ban 侧：整份 `browse_views.py` / `consistency_views.py` 逐行禁「同一行既有 `role` 又有角色字面量」。
   只查守卫区是不够的：把 `role = 'administrator'` 写在分发行之下、或在别的分支里
   手写角色比较，require 侧两条正则照样命中，行为矩阵也逐字不变 ⇒ 其余判据全绿。
   行为矩阵分不清「视图里硬编码 administrator」与「表里 data_delete 恰好只有
@@ -37,6 +37,7 @@ from apps.accounts.permissions import (  # noqa: E402
 User = get_user_model()
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+CONSISTENCY_VIEWS = os.path.join(REPO_ROOT, 'apps', 'datafiles', 'views', 'consistency_views.py')
 BROWSE_VIEWS = os.path.join(
     REPO_ROOT, 'apps', 'datafiles', 'views', 'browse_views.py',
 )
@@ -137,8 +138,8 @@ class RoleCanTests(TestCase):
         request.user = User(role='administrator')
         self.assertTrue(permission.has_object_permission(request, View(), None))
 
-    def test_browse_views_gate_calls_the_table(self):
-        with open(BROWSE_VIEWS, encoding='utf-8') as handle:
+    def test_consistency_views_gate_calls_the_table(self):
+        with open(CONSISTENCY_VIEWS, encoding='utf-8') as handle:
             src = handle.read()
         start = src.index(_POST_DEF)
         end = src.index(_FIRST_DISPATCH, start)
@@ -149,20 +150,22 @@ class RoleCanTests(TestCase):
             with self.subTest(feature=feature):
                 self.assertRegex(guard, pattern)
 
-    def test_browse_views_has_no_handwritten_role_gate(self):
+    def test_views_have_no_handwritten_role_gate(self):
         # require 侧只看得见守卫区，且区内的调用还在时它无从分辨实参被改写；
         # 这一侧扫全文，任何一行把「角色比较」和「角色字面量」写在一起都算违规。
-        with open(BROWSE_VIEWS, encoding='utf-8') as handle:
-            src = handle.read()
-        offenders = []
-        for line in src.splitlines():
-            if line.lstrip().startswith('#'):
-                continue
-            if not re.search(r'\brole\b', line):
-                continue
-            if any(f"'{name}'" in line for name in _ROLE_NAMES):
-                offenders.append(line.strip())
-        self.assertEqual(offenders, [], '视图里仍有手写的角色门禁')
+        for path in (BROWSE_VIEWS, CONSISTENCY_VIEWS):
+            with self.subTest(path=path):
+                with open(path, encoding='utf-8') as handle:
+                    src = handle.read()
+                offenders = []
+                for line in src.splitlines():
+                    if line.lstrip().startswith('#'):
+                        continue
+                    if not re.search(r'\brole\b', line):
+                        continue
+                    if any(f"'{name}'" in line for name in _ROLE_NAMES):
+                        offenders.append(line.strip())
+                self.assertEqual(offenders, [], '视图里仍有手写的角色门禁')
 
 
 if __name__ == '__main__':

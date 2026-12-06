@@ -98,7 +98,10 @@ export default defineConfig({
     baseURL: FRONTEND_URL,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure',
+    // 默认**不录**：录制给每个用例都跑一次 ffmpeg，四槽并发下实测空隙 195s→69s、主跑 538→492s
+    // （675/675、0 unexpected，2026-12-05 A/B）。失败排查仍靠 `on-first-retry` 的 trace。
+    // 需要视频时显式 `PW_VIDEO=1`。
+    video: process.env.PW_VIDEO === '1' ? 'retain-on-failure' : 'off',
     channel: 'msedge',
     actionTimeout: 15_000,
     navigationTimeout: 30_000,

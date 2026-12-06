@@ -325,3 +325,6 @@ export interface PoolExitInput {
 
 /** 池的退出码：崩池 3 / 真红、硬门槛、未解释项（含 skip 口径下限）、执行数<计划数 1 / 复跑只判出抖动 0 / 其余按原始信号判 */
 export declare function poolExitCode(input: PoolExitInput): 0 | 1 | 3
+
+/** 是否生成 HTML 报告：默认 false，只有 `--html` 或 `LQDP_E2E_HTML=1/true` 才 true */
+export declare function htmlReportRequested(flag?: boolean, env?: Record<string, string | undefined>): boolean

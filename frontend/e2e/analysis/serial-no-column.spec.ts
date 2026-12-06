@@ -337,9 +337,31 @@ test.describe('序列分布：无序列号列错误提示 + Site12358 修复验�
     )
 
     // 候选 >1 → 选择器可见，当前值为自动检测的 Serial_No
-    const selector = page.locator(`${SINGLE} .serial-col-selector`)
+    const controls = page.locator(`${SINGLE} .chart-h__controls`).filter({
+      has: page.getByTestId('serial-settings-btn'),
+    })
+    const selector = controls.locator(':scope > .serial-col-selector')
+    const gear = controls.locator(':scope > [data-testid="serial-settings-btn"]')
+    const label = selector.locator('.serial-col-selector__label')
     await expect(selector).toBeVisible({ timeout: 15_000 })
     await expect(selector).toContainText('Serial_No')
+    await expect(gear).toBeVisible()
+
+    // 拆分不能引入布局容器、丢掉 scoped 样式或让标签固定在一套主题的颜色。
+    const root = page.locator('html')
+    const theme = await root.getAttribute('data-theme')
+    expect(['light', 'night']).toContain(theme)
+    await expect(selector).toHaveCSS('display', 'flex')
+    await expect(label).toHaveCSS('white-space', 'nowrap')
+    const labelColor = await label.evaluate((el) => getComputedStyle(el).color)
+    const toggle = page.locator('button.theme-toggle')
+    await toggle.click()
+    await expect(root).toHaveAttribute('data-theme', theme === 'light' ? 'night' : 'light')
+    await expect(selector).toHaveCSS('display', 'flex')
+    await expect(label).not.toHaveCSS('color', labelColor)
+    await expect(gear).toBeVisible()
+    await toggle.click()
+    await expect(label).toHaveCSS('color', labelColor)
 
     // 切换到 Dut_No → 重新请求，响应 serial_col=Dut_No。
     // 用键盘交互绕开 popper 可见性判定（页面存在多个含 Dut_No 文本的下拉项，

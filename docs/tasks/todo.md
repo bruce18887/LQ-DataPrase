@@ -3466,3 +3466,102 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 
 - 口径变更的预期副作用：默认（不处理）下，被单个超限异常值拉低全量 CPK 的参数会重新出现在「仅显示低CPK项」列表（用户拍板，原 2026 回归行为反转）。
 - `docs/intro/public/assets/11-analysis.png` 截图仍是旧 UI（沿用上一任务遗留，待介绍书收口重拍）。
+
+
+## SingleParamTab 序列图控件拆分试点（第一批）
+
+仅迁移序列列选择器、设置齿轮与专属样式；父组件保留业务状态、请求和监听。
+
+- [x] 复核 Nathan 工作树、相关 lessons 和测试门禁。
+- [x] 在未改业务代码时，用 E2E 池建立 serial-no-column 与 serial-overlap 基线；不通过则暂停。
+- [x] 同目录抽出 SerialChartControls，保留 DOM、slot、选择器、弹层与两套主题；按覆盖缺口维护测试。
+- [x] 验证行数、单测、构建、lint、定向 E2E、两套主题和 affected 门禁。
+- [x] 收口运行全量 E2E 池及后端全套，确认自起进程回收，记录 review。
+
+### Review
+
+- Nathan 初始工作树干净，HEAD `b8ddc0b5`；在未改业务代码时，用 `node scripts/e2e_pool.mjs --slots=2 -- e2e/analysis/serial-no-column.spec.ts e2e/analysis/serial-overlap.spec.ts` 验证。
+- 池统计计划/实际 15/15，MEASURED，unexpected 0，flaky 1，skipped 0；`serial-no-column` 9 例首跑全过。`serial-overlap` 双主题快照首跑在 `gotoApp` (`frontend/e2e/helpers/nav.ts:14`) 等待 `.main-layout` 15 秒超时，自动 retry #1 通过；故障发生于序列控件交互之前，未判定入口波动根因。
+- 证据：`C:/lqdp-e2e/slots/024013-26412/slot0.results.json`。池运行结束后，21001、21002、22001、22002 均无监听。
+- 两槽基线出现 flaky 后先暂停实施，未把自动重试通过视为零 flaky 基线。
+
+独占复验（`--slots=1`，同一对 spec、组件及测试未改）：15/15，MEASURED，unexpected 0、flaky 0、skipped 0；双主题用例首跑通过。证据：`C:/lqdp-e2e/slots/024311-66192/slot0.results.json`。基线检查通过，恢复试点实施。
+
+改后阶段：Vitest 144 文件 / 2405 例（含行数门禁）、lint:e2e、build 通过；独占定向 E2E 15/15，MEASURED，unexpected 0、flaky 0、skipped 0，含选择器布局/双主题及齿轮既有交互。受影响门禁与收口验证仍在进行。
+
+恢复 SSH 后读取原 affected 日志：`RESULT: PASS`（lint:e2e、Vitest、analysis、附带 P0 四档通过）。analysis 实测 210/210，1 次自动重试、2 个红文件独占复跑转绿（池判为负载抖动），真红 0；P0 14/14，零 flaky。后端原任务仍有活动进程，不重复运行，待退出再起四槽池。
+
+后端全套（原进程）最终 `Ran 3655 tests in 1301.996s`、`OK (skipped=17)`；确认原进程和池端口释放后，才启动四槽全量 E2E。
+
+四槽全量 E2E（`node scripts/e2e_pool.mjs --slots=4`，run `030930-69888`）：675/675（含 setup 8），MEASURED。首轮 unexpected 4、flaky 3、skipped 22；4 个首轮红 spec 均经池内独占复跑转绿，confirmed / unresolved / hard / advisory 均为空。机器可读证据：`tasks/e2e-pool/serial-chart-controls-full/merged.json`。
+
+收尾：统计已落盘、测试监听已释放后，Playwright 的可选 HTML 合并仍阻塞；核对进程树后，只停止本轮 HTML reporter 的叶进程，未中断测试或终止已有开发服务。原测试池随后记录 `FULL_POOL_EXIT 0`（`tasks/serial-chart-controls-full.log`）；确认该任务进程均退出，21001–21060 / 22001–22060 无监听。HTML 报告未确认完整，以 merged.json 为准；未重跑全量。
+
+试点结果：`SingleParamTab.vue` 600 → 576 行，`SerialChartControls.vue` 88 行，无新增豁免；仅迁移控件和样式，父组件仍拥有原请求、筛选和状态。未提交、未推送，后续批次不在本次范围。
+
+## 2026-12-05 — Nathan 远程开发规则收敛
+
+- [x] 核对两端规则、现有任务记录和测试分层目录，确认不接管现有功能改动。
+- [x] 统一远端边界、计划与审批、子代理、任务文件和断线后的验证流程。
+- [x] 检查文档差异，确认原任务内容及业务改动未变，并记录 review。
+
+### Review
+
+- 控制端仅保留连接引导，Nathan 的 `.claude/CLAUDE.md` 是项目流程正文；门禁与介绍书要求未改。
+- 规则断言、原有 todo 字节前缀、无关 diff 哈希和 `git diff --check` 均通过。仅改规则文档，未运行应用测试或构建；未提交、未推送。
+
+
+## 后端第二批：迁移 DataConsistencyCheckView
+
+- [x] 核对旧路径消费者、静态守卫与现有测试；选择 T1 后端契约并运行短基线。 定向基线 120 项全部通过（76.895 秒，`BASELINE_EXIT 0`）；原始日志 `tasks/consistency-view-batch2-baseline.log`。
+- [x] 将一致性检查视图及专属依赖迁入 `consistency_views.py`；保持公开导出、路由、权限、响应、并发保护与缓存失效不变；同步测试 patch 及守卫 owner/覆盖。 `browse_views.py` 595 → 289 行；新模块 307 行；比对类 AST 一致。
+- [x] 运行定向后端与 Vitest（含 600 行门禁），检查同一类体、实际 diff 与原有未提交内容。 定向后端 120 项通过（80.757 秒，`TARGETED_EXIT 0`）；Vitest 144 文件 / 2405 例通过（`UNIT_EXIT 0`，含行数门禁）。日志：`tasks/consistency-view-batch2-targeted.log`、`tasks/consistency-view-batch2-unit.log`。
+- [ ] 串行运行收口门禁（affected、后端全套、四槽全量），记录远端日志、退出码与端口回收情况。
+
+阶段结果：原 affected 完成（`AFFECTED_EXIT 1`，见 `tasks/consistency-view-batch2-affected.log`）。lint、Vitest、受影响后端 2859 项（17 跳过）及 P0 12/12 通过。analysis+data 执行 396/396；两个失败 spec 独占复跑转绿，但 `subset-drilldown.spec.ts` 串行组的前置失败使两例在首轮被跳过，门禁按白名单外 skip 阻断。保留门禁及台账原样；后端全套、四槽全量尚未执行。
+
+## 四槽 E2E 主跑尾槽优化
+
+- [x] 读取最慢槽原始报告，运行筛选与导出两份 spec 的定向基线。 基线 17/17，0 红、0 重试，单次定向未复现历史问题。
+- [x] 只修参数列表监听竞态和虚拟文件下拉夹具定位；保留断言、并行度与门槛。 类型检查和行数门禁通过。
+- [x] 定向复验并比较耗时；通过后跑一次四槽全量，记录各槽与主跑墙钟。 定向通过：17/17，0 红、0 重试，主跑 35.3s → 34.7s；单轮不足以证明提速。 四槽全量已启动，池 PID 31108、包装进程 PID 30128；日志 `tasks/e2e-tail-latency-full.log`，退出记录 `tasks/e2e-tail-latency-full.exit`，产物 `tasks/e2e-pool/tail-latency-full/merged.json`。
+
+**四槽验收结论**：run `085045-31108`，675/675 执行（含台账内 skip 22），硬门槛全过，HTML 生成完成，退出码 0，测试端口释放。主跑 698.585s → 629.731s（-68.854s，约 -9.9%）；本轮命令全程 686.566s。
+目标两例均首跑通过：仅用 Pass 数据 2.4s；导出大列表 1.8s。其余首轮红文件 `grouped-export`、`settings` 独占复跑均通过；另有 1 条 Playwright 内重试通过。无确认失败或未决项。
+最慢槽从 slot0（旧约 697s）转为 slot2（本轮 627.5s；其余 546.6s / 489.8s / 543.9s）。本轮为单次全量观测，不保证长期提速；未更改并发、分桶或报告策略，未跑后端全套（本轮仅维护 E2E 用例，不作功能收口）。
+
+## 四槽 E2E 稳定性与分阶段优化
+
+- [x] 第一批：修复批量导出夹具和设置计数边界，定向复验后四槽收口。 定向重复 18/18、零重试，类型与行数门禁通过。四槽池 PID 29024（包装进程 30280），日志 `tasks/e2e-stability-full.log`、退出记录 `tasks/e2e-stability-full.exit`、汇总 `tasks/e2e-pool/stability-full/merged.json`。
+- [x] 第二批：阶段计时与有界按需 HTML，独立验证退出行为。
+- [x] 第三批：用可比完整报告回放权重；达到收益标准才切默认（结论：不切）。
+  **第一批验收**：run `110029-29024` 四槽 675/675（含台账内 skip 22），unexpected 0 · flaky 0，硬门槛全过，退出码 0；两条目标用例首跑通过（批量导出 3.8s、设置 1.8s）。主跑 538.3s，本轮命令合计 575.1s；各槽 524/489/492/537s。
+  **第二批验收**：默认收尾只打印一行「HTML 按需生成」并按统计退出；`--html` 会真正生成（单例轮报告阶段 1.2s）。两种收尾的 `stages` 均已写入 merged.json，`wallMs` 仍是主跑语义；120s 上限与树杀只覆盖可选报告，未动测试超时。
+  **第三批结论（不切换默认权重）**：三轮完整四槽报告做留一轮回放，中位数权重覆盖 136/137 文件（现权重只覆盖 98–99），最重桶的**用例耗时**下降 10–16s（450→436、449→433、465→455）。但同批轮次每槽**未归属开销**（槽墙钟 − 用例耗时）在 44–118s 之间漂移，单轮墙钟跨轮噪声约 ±80s ⇒ 检出 10–16s 需要多轮 A/B，达不到「主跑至少改善 30s」的切换标准，保持现有权重来源与分桶不变。
+
+## 四槽并发空隙（视频录制 A/B）
+**顶部带 1px 抖动的真因（2026-12-05）**：同一条用例单槽连跑 5 次，量到的表格上缘是 412 / 413 / 414 —— 顶部带异步凑齐，原断言拿的是收敛中的一帧。新增 `helpers/geometry.ts::settledBoundingBox`（连续 3 次采样一致才量），量出的**稳定值 412**，高度关系 290 仍成立；据此把常量从 413 订正到 412（注释记 2026-10-17 的 413 是未收敛值）。`view-data.spec.ts` 行数 1883→1885 已同步 `line-limit.mjs`，`ViewFileTabs.vue` 的旧常量引用一并订正。8 次重复：7 绿，唯一红是另一起 30s 文件行等待超时（与几何无关）。
+
+
+- [x] 用 PW_NO_VIDEO=1 跑一轮四槽全量，与 run `110029-29024`（538.3s，0 unexpected / 0 flaky）对比墙钟、空隙与门禁。 已启动：池 PID 15400（包装进程 5488），日志 `tasks/e2e-ab-no-video.log`、退出记录 `tasks/e2e-ab-no-video.exit`、汇总 `tasks/e2e-pool/ab-no-video/merged.json`。基线 run `110029-29024`：主跑 538.3s、0 unexpected、0 flaky、675/675。
+- [x] 视频默认改为 off（`PW_VIDEO=1` 可开）。**结论按三轮复核修正**：空隙稳定 196s→69/78/71s、每槽通过耗时平均 −18s，但**墙钟收益未被复现**——干净轮 `123543-41348` 492.1s，确认轮 `133531-30716` **536.6s**（675/675、0 unexpected、3 flaky），与基线 538.3s 持平；首轮 `114328-15400` 因失败污染（空隙 78s、主跑 654s）不参与判定。墙钟被重试吃掉：确认轮 slot0 两次 `view-data` 重试就占 37s（30s 等文件行 + 6s 滚动判据），另有 `multi-file` 一次 3s。视频关闭本身不改判据、只减 CPU/磁盘与空隙，故保留；但**不得**把 492.1s 当作常态引用。
+
+## 重试开销治理（2026-12-05 晚）
+
+- [x] `viewTab` 开文件前置：`fill` 后补 Enter。证据：失败窗口内后端**没有任何 `/files/?search=` 请求**，500ms 防抖被首屏加载吞掉；组件自带 Enter 会 `flush(true)`。验证：质量概览条 ×6 全绿（单次 1–3s，此前 30s 超时）。
+- [x] `multi-file` 图例改为轮询后取值。证据：选中参数若未发新请求，读到的还是上一帧图，3s 红后重试即绿。验证：该用例 ×4 全绿。
+- [x] `view-data` 定位 Fail 单元格：点击前**重新钉行**并用钉住后的 `scrollTop` 作「未动」基线。证据：失败时 `off=180 center=180`——行在前置断言期间漂到正中，跳转判据三条全落空。验证：×4 全绿（各约 2s）。
+- [x] 四槽全量验证（run `012520-25220`）：675/675 · unexpected 0 · flaky 3 · 退出码 0，主跑 555.7s；**三条目标签名均未再出现**。剩余重试是另外三处：`view-data` 固定列下拉 17s、`site-fail-highlight` 的 beforeAll 钩子 60s 超时、`settings/page-size` 30s `waitForRequest`。其中钩子那次前后 60s 内后端零请求，证据不足，未改。
+- [x] `settings/page-size` 分页用例：改用共享 `viewTab` 助手（继承 Enter 补发），滚动前先等首块行挂上、行高从 DOM 读，避免视口未就绪时 `scrollTop` 被钳回 0。验证：×4 全绿（每轮 2 条各 1–2s）。
+- **`site-fail-highlight` 的 60s 钩子不是用例问题**：同一秒该槽 preview 以 `0xC0000409` 崩溃（`preview-slot2.log` 记 `存活=207428ms 第1次`），监督器 1s 后重生，钩子在服务缺席期间等满 60s。近 40 次 preview 退出里 **39 次都是 `0xC0000409`**、stderr 无任何字节，属于既有未定真因的基础设施问题，本轮未改用例超时。
+- 备注：`view-data.spec.ts` 行数 1885→1891，已同步 `line-limit.mjs`。
+
+
+## preview 崩溃取证（0xC0000409）
+
+- 现象：近 40 次 preview 进程退出中 39 次是 `0xC0000409`，stderr 0 字节；单槽与四槽都会出现，存活 6s–637s。
+- 本轮取证：`NODE_OPTIONS=--report-on-fatalerror --report-directory=C:/lqdp-e2e/reports` 跑一轮四槽（日志 `tasks/e2e-crashprobe.log`、退出记录 `tasks/e2e-crashprobe.exit`、汇总 `tasks/e2e-pool/crashprobe/merged.json`）。若崩溃时生成 `report.*.json`，按 stack/heap 线索定位；若没有，说明不是 V8 fatal（更像 CRT abort 或原生栈溢出），下一档才考虑 WER LocalDumps（需管理员）或 procdump。
+- [x] 取证结果（run `014503-37172`，675/675 · 0 unexpected · 2 flaky · 主跑 513.1s）：slot1 的 preview 在存活 105s 时仍以 `0xC0000409` 退出，**但 `C:/lqdp-e2e/reports` 一个文件都没有** ⇒ 不是 V8 fatal（`--report-on-fatalerror` 未触发）。
+- [x] 进一步取证：Application 日志近 80 条 EventID 1000 里 **node.exe 0 条** ⇒ 该退出不走 WER 的未处理异常路径，形状符合 CRT `abort()` / `__fastfail`（会跳过 WER）。
+- [x] 环境线索：Nathan 注册了两个杀毒产品（**腾讯电脑管家**、Windows Defender）；同一台机器在 2026-12-05 09:31 记录过 `Explorer.EXE` 的 `0xc0000409 (BEX64)` 崩溃。二者同码，指向环境层干预而非 Vite 逻辑。
+- [ ] 待用户处置：把项目目录（`LQ-DataPrase`、`C:lqdp-e2e`）与 `node.exe` 加入两套杀毒软件的排除项，然后连跑 3 轮四槽统计 preview 崩溃次数（当前基线：近 40 次退出 39 次崩溃）。不做排除就继续查需要管理员级 WER LocalDumps 或 procdump，收益低于先排除干扰。

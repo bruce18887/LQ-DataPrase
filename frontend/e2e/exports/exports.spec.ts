@@ -492,44 +492,22 @@ test.describe('@p2 导出 - Export Tools Tab', { tag: ['@p2', '@exports'] }, () 
     await gotoApp(page, '/data')
     await page.locator('.tab-btn').filter({ hasText: '导出工具' }).click()
 
-    // 选择**指定**文件（重试一次：并行负载下 /files/ API 可能未返回、选项为 0）。Task 9B 起不再是
-    // `options.first()`：默认那一发只有 41 个参数，「第 301 项够得着」这个用户报的形状在 41 项上
-    // 表示不出来（41 < 旧封顶 300，截不截断长成一个样）；ETS88 现测 1,723 个参数，与
-    // param-dropdown-full-list 同一份夹具。
-    const fileSelect = page.locator('.active-file-banner:visible .el-select').first()
+    // 虚拟下拉只渲染当前窗口，先按文件名过滤；ETS88 的参数数须超过旧封顶 300。
+    const fileSelect = page.locator('.active-file-banner:visible .banner-file-select')
     await fileSelect.click()
-    const dropdown = page.locator('.el-select-dropdown:visible')
-    await dropdown.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => {})
-    let options = dropdown.locator('.el-select-dropdown__item:not(.is-disabled)')
-    let count = await waitForOptions(options)
-    if (count === 0) {
-      await page.keyboard.press('Escape')
-      await dropdown.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-      await fileSelect.click()
-      await dropdown.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => {})
-      options = dropdown.locator('.el-select-dropdown__item:not(.is-disabled)')
-      count = await waitForOptions(options)
-    }
-    if (count === 0) {
-      await page.keyboard.press('Escape')
-      test.skip(true, '无可用上传文件')
-      return
-    }
-    // 等待参数列表加载（注册先于触发点击，R2④）
-    const histogramResp = page
-      .waitForResponse(
-        (r) => /\/analysis\/histogram\/?/.test(new URL(r.url()).pathname) && r.status() === 200,
-        { timeout: 15_000 },
-      )
-      .catch(() => null)
-    // 自动等到 /files/options/ 落地为止；夹具真的不在这台库里就是**红**，不改 skip
-    const bigFileOption = options.filter({ hasText: SEEDED_FILES.ETS88_FT }).first()
+    await fileSelect.locator('input').fill(SEEDED_FILES.ETS88_FT)
+    const dropdown = popperOf(page, 'dp-file-select-dropdown')
+    const bigFileOption = dropdown.getByRole('option').filter({ hasText: SEEDED_FILES.ETS88_FT })
     await expect(bigFileOption, `导出夹具里找不到 ${SEEDED_FILES.ETS88_FT} ⇒ 大列表判据无从谈起`).toBeVisible({
       timeout: 15_000,
     })
-    await bigFileOption.click()
-    await dropdown.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-    await histogramResp
+    const [histogramResp] = await Promise.all([
+      page.waitForResponse(
+        (r) => /\/analysis\/histogram\/?/.test(new URL(r.url()).pathname) && r.status() === 200,
+        { timeout: 15_000 },
+      ).catch(() => null),
+      bigFileOption.click(),
+    ])
 
     const panel = page.locator('.export-tools')
 

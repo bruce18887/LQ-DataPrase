@@ -216,7 +216,11 @@ test.describe('@p1 系统设置页', { tag: ['@p1', '@settings'] }, () => {
   test('@p1 保存后脏基线复位 dirty：按钮置灰、提示回来且只 PUT 一次', async ({ page }) => {
     const puts: string[] = []
     page.on('request', (r) => {
-      if (r.method() === 'PUT' && /\/auth\/settings\//.test(r.url())) puts.push(r.postData() ?? '')
+      if (r.method() !== 'PUT' || !/\/auth\/settings\//.test(r.url())) return
+      const body = r.postData() ?? ''
+      // 只排除独立的图表记忆后台写入；其它设置 PUT（含重复保存）仍计入。
+      if (!/^\s*\{\s*"analysis_chart_state"\s*:/.test(body) ||
+          Object.keys(r.postDataJSON() ?? {}).length !== 1) puts.push(body)
     })
 
     await gotoApp(page, '/settings')
@@ -269,7 +273,7 @@ test.describe('@p1 系统设置页', { tag: ['@p1', '@settings'] }, () => {
 
       // ④ 整段只发过一发 PUT（再点一次就发第二发）
       await page.waitForTimeout(1_000)
-      expect(puts, `本次交互发出了 ${puts.length} 发 PUT /auth/settings/，应为 1 条`).toHaveLength(1)
+      expect(puts, `本次交互发出了 ${puts.length} 发设置 PUT（不含独立图表记忆），应为 1 条`).toHaveLength(1)
     } finally {
       // ③ 那发 PUT 走的是产品保存通路，`chart_dpi=200` 是**真存进共享 admin 账号**的
       // （不像 :144 那条可以只断请求体）⇒ 必须复位，否则漏给后续用例。

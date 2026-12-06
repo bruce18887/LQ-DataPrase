@@ -42,27 +42,21 @@ test.describe('@p1 图表配置数据筛选开关', { tag: ['@p1', '@analysis'] 
     await waitLoadingGone(page.locator(SINGLE))
     await expectChartRendered(page.locator(`${SINGLE} .chart-wrapper`), 0)
 
-    const respPromise = page.waitForResponse(histogramReqWith('"data_only_bin1":true'), { timeout: 20_000 })
-    await toggleFilter(page, '仅用Pass数据(Bin1)')
-    const resp = await respPromise
+    // 两条请求由同一次切换触发；防抖可能合并快速关开，不会补发参数列表请求。
+    const [resp, fast] = await Promise.all([
+      page.waitForResponse(histogramReqWith('"data_only_bin1":true'), { timeout: 20_000 }),
+      page.waitForResponse(
+        (r) =>
+          r.url().includes('/analysis/histogram/') &&
+          r.request().method() === 'POST' &&
+          r.request().postData()?.includes('"data_only_bin1":true') === true &&
+          r.request().postData()?.includes('"params":') === false &&
+          r.status() < 500,
+        { timeout: 20_000 },
+      ),
+      toggleFilter(page, '仅用Pass数据(Bin1)'),
+    ])
     expect(resp.request().postData() || '', '直方图请求应携带 data_only_bin1').toContain('"data_only_bin1":true')
-    await waitLoadingGone(page.locator(SINGLE))
-    await expectChartRendered(page.locator(`${SINGLE} .chart-wrapper`), 0)
-
-    // 参数列表刷新请求同样携带开关（快路径，body 无 params 字段）
-    const fastResp = page.waitForResponse(
-      (r) =>
-        r.url().includes('/analysis/histogram/') &&
-        r.request().method() === 'POST' &&
-        r.request().postData()?.includes('"data_only_bin1":true') === true &&
-        r.request().postData()?.includes('"params":') === false &&
-        r.status() < 500,
-      { timeout: 20_000 },
-    )
-    // 再切回再勾选，确保捕获到列表刷新请求
-    await toggleFilter(page, '仅用Pass数据(Bin1)')
-    await toggleFilter(page, '仅用Pass数据(Bin1)')
-    const fast = await fastResp
     expect(fast.request().postData() || '', '参数列表请求应携带 data_only_bin1').toContain('"data_only_bin1":true')
     await waitLoadingGone(page.locator(SINGLE))
     await expectChartRendered(page.locator(`${SINGLE} .chart-wrapper`), 0)

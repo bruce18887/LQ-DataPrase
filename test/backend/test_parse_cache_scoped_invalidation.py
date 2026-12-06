@@ -393,7 +393,7 @@ class ConsistencyScopingTests(_CallSiteBase):
 
         这是 G1 存在的理由最纯粹的一档：HEAD 在这个分支上是**无条件** ``clear_parse_cache()``，
         于是「跑了一次一致性检查、什么都没删」也要让全站重解析。
-        仓内可复现的反证（不依赖任何日志）：把 ``browse_views._delete_orphaned_db`` 末尾那句
+        仓内可复现的反证（不依赖任何日志）：把 ``DataConsistencyCheckView._delete_orphaned_db`` 末尾那句
         ``evict_parse_cache_for_paths(deleted_paths)`` 换回 ``clear_parse_cache()`` 再跑本例，
         ``len(self.cache)`` 与 ``clears`` 两条当场红。
         """

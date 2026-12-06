@@ -58,7 +58,7 @@ export const EXEMPT = [
   },
   {
     path: 'frontend/e2e/data/view-data.spec.ts',
-    lines: 1883,
+    lines: 1891,
     reason:
       '同目录里最大的一份，且是 e2e 存量红清单的锚（台账与计划引它一律按用例标题 + 提交号，' +
       '不再写行号——2026-11-13 批1 复审为此订正过一批漂移的行号锚）。' +

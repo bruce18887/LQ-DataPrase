@@ -45,8 +45,9 @@ from .browse_views import (  # noqa: F401
     FileActivateView,
     ParseHistoryListView,
     DataBrowserView,
-    DataConsistencyCheckView,
 )
+
+from .consistency_views import DataConsistencyCheckView  # noqa: F401
 
 from .usage_views import (  # noqa: F401
     FileUsageView,

@@ -5,6 +5,7 @@ import { openViewTab, openFileInViewTab } from '../helpers/viewTab'
 import { captureDownload } from '../helpers/download'
 import { COL_POPPER, elSelectByPlaceholder, PIN_COL_POPPER, popperOf } from '../helpers/elplus'
 import { expectWindowRows, MAX_WINDOW_ROWS, windowItems } from '../helpers/selectV2'
+import { settledBoundingBox } from '../helpers/geometry'
 
 /**
  * 窗口行数上界与「DOM 里只该有窗口那几行」那条判据的形状现在住在 `helpers/selectV2.ts`
@@ -1372,6 +1373,12 @@ test.describe('数据管理 → 查看数据页优化', { tag: ['@data'] }, () =
     const hScroll = page.locator('.ag-body-horizontal-scroll-viewport')
     const before = await hScroll.evaluate((el) => el.scrollLeft)
 
+    // 前置断言期间 IRM 仍会让 rowTop 漂移：实测行漂到正中后，跳转判据三条全部落空变成空判
+    // （off=center=180、scrollTop 也变了，但那是漂移不是跳转）。点击前再钉一次，并以钉住后的
+    // scrollTop 作为「原地未动」的基线。
+    await pinRowToViewportTop()
+    const vBaseline = await vScroll.evaluate((el) => el.scrollTop)
+
     // 右键该行 pinned bin 单元格 → 点菜单项
     await binCell(farRow, info.bin).click({ button: 'right' })
     const menu = page.locator('.bin-cell-menu')
@@ -1403,8 +1410,8 @@ test.describe('数据管理 → 查看数据页优化', { tag: ['@data'] }, () =
           const nowTop = await vScroll.evaluate((el) => el.scrollTop)
           const atTop = off <= 2
           const atBottom = off >= vpH - 32
-          const unmoved = nowTop === vBefore
-          return atTop || atBottom || unmoved ? 'ok' : `off=${Math.round(off)} center=${Math.round(centerOffset)} scrollTop ${vBefore}→${nowTop}`
+          const unmoved = nowTop === vBaseline
+          return atTop || atBottom || unmoved ? 'ok' : `off=${Math.round(off)} center=${Math.round(centerOffset)} scrollTop ${vBaseline}→${nowTop}`
         },
         { timeout: 5_000 },
       )
@@ -1467,9 +1474,10 @@ test.describe('数据管理 → 查看数据页优化', { tag: ['@data'] }, () =
    * 加上多文件标签条之后定的）。
    *
    * 两条断言各挡一种回归，缺一不可：
-   * - 表格上缘 413px：谁再往顶部带加一行而没同步 `TABLE_TOP_OFFSET`，这里红。
+   * - 表格上缘 412px：谁再往顶部带加一行而没同步 `TABLE_TOP_OFFSET`，这里红。
    * - 表格高 == innerHeight - 290：常量被改动而没重新量顶部带，这里红。
-   * 两个数都是实测（1280/1440/1920/2560 四档宽度下顶部带同为 413px，不折行）。
+   * 2026-10-17 记的是 413px；2026-12-05 用稳定采样（`settledBoundingBox`）连测 8 次全是 412，
+   * 高度关系 290 不变 ⇒ 413 是**顶部带还没收敛时**量到的值。收敛后再量才是这条要钉的几何。
    */
   test('@p2 顶部带：操作按钮在文件横幅内，表格高度与实测占位对齐', async ({ page }) => {
     await openViewTab(page, SEEDED_FILES.CTA8280F_FT)
@@ -1494,10 +1502,10 @@ test.describe('数据管理 → 查看数据页优化', { tag: ['@data'] }, () =
     await expect(page.getByText(/共\s+\d+\s+条数据/).first()).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('.el-loading-mask:visible')).toHaveCount(0)
 
-    const band = await page.locator('.ag-grid-wrapper').boundingBox()
+    const band = await settledBoundingBox(page.locator('.ag-grid-wrapper'))
     expect(band, '表格容器无盒模型').not.toBeNull()
-    expect(Math.round(band!.y), '表格上缘位置变了，但 TABLE_TOP_OFFSET 没跟着重量').toBe(413)
     const innerH = await page.evaluate(() => window.innerHeight)
+    expect(Math.round(band!.y), '表格上缘位置变了，但 TABLE_TOP_OFFSET 没跟着重量').toBe(412)
     expect(Math.round(band!.height), '表格高度（取整后）不再等于 innerHeight - TABLE_TOP_OFFSET(290)').toBe(innerH - 290)
   })
 

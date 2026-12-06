@@ -119,7 +119,7 @@ const emit = defineEmits<{
 
 /* 关闭位原先是文本 ×（14px / line-height 1 ⇒ 盒高 14）。换成 el-icon 后显式
    撑成同一盒高：inline-flex 吃掉行内基线的半行间隙，`height: 1em` 跟字号走——
-   标签条总高因此逐像素不变（顶部带 413px 的几何判据不跟着动）。 */
+   标签条总高因此逐像素不变（顶部带的几何判据不跟着动；该常量 2026-12-05 用稳定采样定为 412px）。 */
 .vf-tab__close {
   flex-shrink: 0;
   display: inline-flex;

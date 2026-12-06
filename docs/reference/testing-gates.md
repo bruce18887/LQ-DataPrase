@@ -230,6 +230,14 @@ flake 8 的依据：基线 `c8302689` 与同日 Wave 1 收口轮的 flake 都是
 
 每次提交前的检查集：`npx vitest run` + `npm run lint:e2e` + `npm run build`（含 `vue-tsc -b`）。
 
+用例产物默认**不录视频**（`frontend/playwright.config.ts`）：录制为每个用例跑一次 ffmpeg，四槽空隙稳定由 196s 降到 69–78s，每槽通过耗时平均 −18s；**墙钟收益未被复现**（干净轮 492s / 确认轮 537s，基线 538s），因为重试一次就能吃掉 20–40s。失败排查由 `trace: on-first-retry` 承担，需要视频时显式 `PW_VIDEO=1`。
+
+池收尾的报告与计时（2026-12-05）：HTML 报告**默认不生成** —— 报告只是诊断产物，统计落盘、端口释放之后
+再卡在 `merge-reports` 不该继续占着门禁（实测卡住过一轮收尾）。需要时加 `--html` 或 `LQDP_E2E_HTML=1`，
+且固定 120s 上限，超时树杀、只记一行、不影响退出码。`merged.json` 的 `stages` 分记
+`prepareMs / mainMs / recheckMs / reportMs / totalMs`，`wallMs` 仍是**主跑**语义（不含复跑与报告），
+读趋势和 15min 硬门槛时别换成 `totalMs`。
+
 ## 6. CI 检出的自足性（2026-10-16 三条根因）
 
 CI 跑的是**干净检出**，本机绿不代表它绿。这三条都是「本机在跑、CI 永远红」的形状：

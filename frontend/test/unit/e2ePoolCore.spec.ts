@@ -7,7 +7,7 @@ import {
   autoSlots, allocatePortBlock, partitionFiles, assertSafeRelPath, buildSlotManifest, slotEnv, mergeRunStats, parseArgs,
   normalizeTotalMs, SERIAL_REF_PER_SPEC_MS, classifySlotHealth, roundVerdict,
   nextLivenessState, LIVENESS_MISSES, LIVENESS_TIMEOUT_MS, classifyReds, parsePassthrough, poolGateOutcome,
-  listPlan, poolExitCode,
+  listPlan, poolExitCode, htmlReportRequested,
 } from '../../e2e/helpers/pool-core.mjs'
 // 退化阈值的唯一来源：池的硬门槛用例只引它、不再复制一份数（2026-11-30 ceiling 660 → 720 的教训）。
 import { THRESHOLDS } from '../../e2e/helpers/nightly-gates.mjs'
@@ -554,5 +554,16 @@ describe('poolExitCode（池的退出码决策）', () => {
       verdict: 'MEASURED', recheck: recheckGreen, gate: gateOk,
       codes: [0, 0], unexpected: 0, unexplainedSkips: 1,
     })).toBe(1)
+  })
+})
+
+describe('htmlReportRequested（HTML 报告默认按需）', () => {
+  it('默认不生成；只有 --html 或 LQDP_E2E_HTML=1/true 才生成', () => {
+    expect(htmlReportRequested(false, {})).toBe(false)
+    expect(htmlReportRequested(undefined, { LQDP_E2E_HTML: '0' })).toBe(false)
+    expect(htmlReportRequested(undefined, { LQDP_E2E_HTML: '' })).toBe(false)
+    expect(htmlReportRequested(true, {})).toBe(true)
+    expect(htmlReportRequested(false, { LQDP_E2E_HTML: '1' })).toBe(true)
+    expect(htmlReportRequested(undefined, { LQDP_E2E_HTML: ' TRUE ' })).toBe(true)
   })
 })

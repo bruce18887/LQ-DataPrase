@@ -514,6 +514,18 @@ export function poolGateOutcome(rep, slots, { fullRun }) {
  * 计划数**不是 stats.expected**：那是按结局分桶的通过数，红/skip 只会把它压到执行数之下，
  * 拿它对账这条 arm 恒绿（见 listPlan 的头注，实测轮 013950-61200：649 计划 vs 630 通过）。
  */
+/**
+ * 本轮要不要生成 HTML 报告：默认**不生成**。
+ * 报告只是诊断产物，不该拦住已经跑完的门禁（2026-12-05 实测上一轮统计已落盘、端口已释放，
+ * 命令却卡在 merge-reports 不返回）。只有显式 `--html`（true）或 `LQDP_E2E_HTML=1/true`
+ * 才开 —— 只认这两个来源，避免第三种「看起来该出报告」的隐式规则。
+ */
+export function htmlReportRequested(flag, env = {}) {
+  if (flag === true) return true
+  const v = String(env.LQDP_E2E_HTML ?? '').trim().toLowerCase()
+  return v === '1' || v === 'true'
+}
+
 export function poolExitCode({
   verdict, recheck, gate, codes = [], unexpected = 0,
   unexplainedCodes = [], plannedSpecs, executedSpecs, unexplainedSkips = 0, skipFloor = null,

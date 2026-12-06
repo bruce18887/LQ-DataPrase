@@ -22,7 +22,7 @@ from rest_framework.test import APITestCase
 
 from apps.datafiles.models import DataFile
 from apps.datafiles.utils import extract_stage
-from apps.datafiles.views import browse_views
+from apps.datafiles.views import consistency_views
 
 MIN_CSV = (
     b'[GENERAL],\nTester_Type,CTA8290DPlus,\n[Data]\n'
@@ -189,7 +189,7 @@ class FileInfoManualFieldsTests(APITestCase):
             return 'BPD12345', ''
 
         with mock.patch.object(
-                browse_views, '_resolve_product_code',
+                consistency_views, '_resolve_product_code',
                 side_effect=resolve_then_manual_patch):
             resp = self.client.post('/api/v1/consistency-check/', {
                 'action': 'fix_product_codes',

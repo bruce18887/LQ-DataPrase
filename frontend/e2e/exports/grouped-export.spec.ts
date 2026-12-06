@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 
 import { EXPORT_PARAM_POPPER, popperOf } from '../helpers/elplus'
 import { gotoApp } from '../helpers/nav'
+import { SEEDED_FILES } from '../fixtures/test-data'
 
 test.describe('@p2 导出 - 测试项归类', { tag: ['@p2', '@exports'] }, () => {
   test('添加分类后批量导出 Excel：提交 202 且触发下载', async ({ page }) => {
@@ -9,17 +10,25 @@ test.describe('@p2 导出 - 测试项归类', { tag: ['@p2', '@exports'] }, () =
     await gotoApp(page, '/data')
     await page.locator('.tab-btn').filter({ hasText: '导出工具' }).click()
 
-    const fileSelect = page.locator('.active-file-banner:visible .el-select').first()
+    // 共享文件列表的第一项可能没有可导出参数；通过搜索选择固定夹具。
+    const fileSelect = page.locator('.active-file-banner:visible .banner-file-select')
     await fileSelect.click()
-    const dropdown = page.locator('.el-select-dropdown:visible')
-    const options = dropdown.locator('.el-select-dropdown__item:not(.is-disabled)')
-    await expect(options.first()).toBeVisible({ timeout: 15_000 })
-    const histogram = page.waitForResponse(
-      (r) => /\/analysis\/histogram\/?/.test(new URL(r.url()).pathname) && r.status() === 200,
-      { timeout: 15_000 }).catch(() => null)
-    await options.first().click()
-    await page.keyboard.press('Escape')
-    await histogram
+    await fileSelect.locator('input').fill(SEEDED_FILES.BUYOFF_FT)
+    const dropdown = popperOf(page, 'dp-file-select-dropdown')
+    const fixture = dropdown.getByRole('option').filter({ hasText: SEEDED_FILES.BUYOFF_FT })
+    await expect(fixture).toBeVisible({ timeout: 15_000 })
+    const [histogram] = await Promise.all([
+      page.waitForResponse((r) => {
+        const request = r.request()
+        if (request.method() !== 'POST' || !new URL(r.url()).pathname.endsWith('/analysis/histogram/')) return false
+        const body = request.postDataJSON()
+        return Array.isArray(body?.params) && body.params.length === 0 && typeof body.file_id === 'number'
+      }, { timeout: 15_000 }),
+      fixture.click(),
+    ])
+    expect(histogram.status(), '导出夹具的参数请求应返回 200').toBe(200)
+    expect(Object.keys((await histogram.json()).results ?? {}), '导出夹具必须有可选参数').not.toHaveLength(0)
+    await expect(dropdown).toBeHidden()
 
     const panel = page.locator('.export-tools')
     const paramSelect = panel.locator('.el-select').filter({ hasText: '点击选择要导出的参数' }).first()

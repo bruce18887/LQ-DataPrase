@@ -177,48 +177,24 @@
           <el-empty v-else description="3D 柱阵数据加载中" />
         </template>
 
-        <!-- 序列分布专属控件（序列列选择器 + 齿轮）：按 Site 拆分 / 点径 / 透明度在齿轮里。
-             选择器 2026-10-17 从图体内上提到这里：它原先独占一行 32px，而面板头才是
-             一图专属控件的既定位置（直方图柱宽、箱线控件都在这儿）。 -->
         <template #controls-serial>
-          <div
-            v-if="showSerialColSelector"
-            class="serial-col-selector"
-          >
-            <span class="serial-col-selector__label">序列列</span>
-            <el-select
-              :model-value="activeSerialCol"
-              size="small"
-              class="serial-col-selector__select"
-              @update:model-value="(v: string) => { serialCol = v }"
-            >
-              <el-option
-                v-for="c in serialDistData?.serial_candidates || []"
-                :key="c"
-                :label="c"
-                :value="c"
-              />
-            </el-select>
-          </div>
-          <ChartSettingsPopover
-            popper-class="dp-serial-settings-popper"
-            testid="serial-settings-btn"
-            title="序列分布设置"
-          >
-            <SerialSettingsForm
-              :can-split="canSplit"
-              :split-by-site="splitBySite"
-              :jitter="jitter"
-              :eff-size="effSize"
-              :size-auto-hint="sizeAutoHint"
-              :eff-opacity-pct="effOpacityPct"
-              :opacity-auto-hint="opacityAutoHint"
-              @update:split-by-site="(v: boolean) => { splitBySite = v }"
-              @update:jitter="(v: boolean) => { jitter = v }"
-              @update:point-size="(v: number) => { pointSizeOverride = v }"
-              @update:opacity-pct="(v: number) => { opacityOverridePct = v }"
-            />
-          </ChartSettingsPopover>
+          <SerialChartControls
+            :show-serial-col-selector="showSerialColSelector"
+            :active-serial-col="activeSerialCol"
+            :serial-candidates="serialDistData?.serial_candidates ?? []"
+            :can-split="canSplit"
+            :split-by-site="splitBySite"
+            :jitter="jitter"
+            :eff-size="effSize"
+            :size-auto-hint="sizeAutoHint"
+            :eff-opacity-pct="effOpacityPct"
+            :opacity-auto-hint="opacityAutoHint"
+            @update:serial-col="serialCol = $event"
+            @update:split-by-site="splitBySite = $event"
+            @update:jitter="jitter = $event"
+            @update:point-size="pointSizeOverride = $event"
+            @update:opacity-pct="opacityOverridePct = $event"
+          />
         </template>
 
         <!-- 直方图专属控件（齿轮）：柱宽/柱体重合，图标题栏右上角同屏 -->
@@ -278,7 +254,7 @@ import { getMaxBarWidthPercent } from '../../../utils/chart-bar'
 import ChartConfigPanel from './ChartConfigPanel.vue'
 import ChartSettingsPopover from './ChartSettingsPopover.vue'
 import HistogramSettingsForm from './HistogramSettingsForm.vue'
-import SerialSettingsForm from './SerialSettingsForm.vue'
+import SerialChartControls from './SerialChartControls.vue'
 import DataFilterSection from './DataFilterSection.vue'
 import AnalysisFilePicker from './AnalysisFilePicker.vue'
 import RangeComparisonTable from './RangeComparisonTable.vue'

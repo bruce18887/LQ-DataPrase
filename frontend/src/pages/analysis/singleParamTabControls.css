@@ -3,26 +3,6 @@
    后逼近 600 行约束，而「面板头控件 / 图表面板宿主 / 排除空态」这类 chrome 样式与
    组件逻辑本就分属两块，整块外置后组件本体只留布局与编排。 */
 
-/* 面板头的序列列选择器：slot 内容带本组件 scope，样式留在本文件。
-   原在 SerialChart 图体内独占一行（24+8=32px），2026-10-17 上提到 .chart-h__controls。
-   宽度从 200 收到 150 让位给齿轮；面板头挤不下时先缩 .chart-h__title（它有
-   overflow:hidden + ellipsis，自动最小尺寸=0），控件与被裁的按钮顺序不受影响。 */
-.serial-col-selector {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.serial-col-selector__label {
-  font-size: var(--p-fs-dense);
-  color: var(--el-text-color-secondary);
-  white-space: nowrap;
-}
-.serial-col-selector__select {
-  width: 150px;
-  max-width: 100%;
-}
-
 /* 面板头的「回到默认视角」：与 ChartPanel 自带 ⤢/× 同尺寸族（slot 内容带本组件
    scope，样式写在这里而不是 Site3DChart 内） */
 .site3d-view-reset {

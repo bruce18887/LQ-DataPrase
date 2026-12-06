@@ -143,10 +143,13 @@ test.describe('@p1 多文件分析', { tag: ['@p1', '@analysis'] }, () => {
     expect(limitsParam, 'BUYOFF 共有参数中应存在含规格限的参数').not.toBeNull()
 
     // 图例：每文件一项 + per-file limit 线（新实现：每个文件独立显示）
-    const legend = (await page.locator(`${TAB} text`).allTextContents()).join(' | ')
+    // 图例随图表重绘落地：选中参数后若没发新请求，这一帧可能还是上一张图，
+    // 一次性读会偶发读空（2026-12-05 四槽实测 3s 红、重试即绿）。先轮询到出现再取。
+    const readLegend = async () => (await page.locator(`${TAB} text`).allTextContents()).join(' | ')
+    await expect.poll(readLegend, { timeout: 10_000 }).toMatch(/USL|LSL/)
     // 新实现中，limit线不再合并为"规格限"，而是每个文件独立显示
     // 图例应包含文件名和 limit 信息
-    expect(legend, '图例应出现 USL/LSL 信息').toMatch(/USL|LSL/)
+    const legend = await readLegend()
     // 不应再出现良率对比（已移除）
     expect(legend).not.toMatch(/良率对比/)
   })
