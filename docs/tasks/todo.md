@@ -3595,3 +3595,10 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - **缓办 minors**：UPH 合计门控 `some(p=>p.uph)` 对真实后端恒真（无 UPH 批次显示 0 + 「批次汇总」徽标，建议后续改 `total_tested > 0`）；`phaseOverallYield` 无可见载体（SiteYieldAnalysis 自 gauge 删除后不渲染）；快速导出 catch 无 `console.error`；重名行不补足；失效回退/门控/加权良率缺 T2；介绍书 `02-dashboard.png`/`29-night.png` 截图仍 12 列（发布前重拍）。
 - **存量/另开工单**：`data/view-data.spec.ts:1474` 几何债（todo.md:619-622/1199/3287 已登记）；`analysis/chart-filter-switches.spec.ts:38` 上一批引入的确定性红（建议：改测试两击时序或 scheduleRefresh 去重口径）。
 - **台账与证据**：`tasks/enhance3-sdd/`（progress.md + 各任务报告 + 全部 review package），git-ignored。
+
+## 合并（2026-12-06，用户点头，本地合并未 push）
+
+- 合并提交 `bd52474b`（`--no-ff`）并入本地 master。主检出合并前已前进到 `b60504c1`（他会话：一致性视图拆分 + e2e 几何/时序修复）；唯一冲突 `docs/tasks/todo.md` 的两边追加段，已保留双方内容。
+- **合并树验证全绿**：T2 145 文件 / 2421 passed；`lint:e2e` / `build` 通过；后端全套 `Ran 3655 tests in 948s / OK (skipped=17)`；四槽全量池 `676 例 · 8.9min · unexpected 0 · flaky 0 · skipped 22 · MEASURED`。
+- 分支收口时的两条存量红（`view-data:1474` 几何、`chart-filter-switches:38` 时序）在合并树不再出现——由 `b60504c1` 的 `helpers/geometry.ts` 稳定采样与 spec 两击时序修复覆盖；上节「另开工单」两条不再需要。
+- 分支 `feat/total-bin-range-quick-export` 与工作树已清理；台账保留在 `tasks/enhance3-sdd/`。
