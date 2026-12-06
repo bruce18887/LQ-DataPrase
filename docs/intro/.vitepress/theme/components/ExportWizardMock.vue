@@ -128,6 +128,7 @@ onBeforeUnmount(clearJobTimer)
         <header><span class="step-no">1</span><strong>选择参数</strong><span class="m-label">已选 {{ selList.length }} / 共 {{ allParams.length }} 个</span></header>
         <div class="m-toolbar"><input v-model="q" class="m-input" placeholder="搜索测试项" style="width:210px"><button class="m-btn" @click="allParams.forEach(p => sel[p] = true)">全选</button><button class="m-btn" @click="Object.keys(sel).forEach(k => sel[k] = false)">清空</button><span class="m-label">搜索后 Enter 全选匹配</span></div>
         <div class="chips"><button v-for="p in visParams" :key="p" class="chipx" :class="{ on: sel[p] }" @click="sel[p] = !sel[p]">{{ p }}<span v-if="sel[p]"> ×</span></button></div>
+        <p class="section-note">真实页面在本区提供「快速导出 · 前 X 个 Total Fail 测试项」：X 默认 10、可设 1–100，按 Total Fail 降序选取后一键导出 Excel；导出顺序仍按测试数据列序，沿用当前图表开关与分组配置。</p>
       </section>
       <section class="export-section">
         <header><span class="step-no">2</span><strong>测试项归类</strong><span class="m-label">可选 · 前缀 / 后缀 / 包含</span></header>

@@ -14,12 +14,12 @@ export const SHOTS: Record<string, Shot> = {
     ],
   },
   dash: {
-    src: '/assets/02-dashboard.png', w: 2000, h: 1127, cap: '图 2-1 · 仪表板 · 单文件 12 列测试项总览与 Top 10 Only Fail（DEMO_FT_LOTD.csv）',
+    src: '/assets/02-dashboard.png', w: 2000, h: 1127, cap: '图 2-1 · 仪表板 · 单文件测试项总览与 Top 10 Only Fail（DEMO_FT_LOTD.csv）',
     hs: [
       { x: 90.85, y: 2.44, t: '版本更新铃铛', d: '顶栏铃铛展示当前版本更新速览与完整版本历程入口。', featureIds: ['global.topbar.version-bell', 'global.topbar.release-notes'], since: '0.9.0' },
       { x: 87.87, y: 2.44, t: '版本徽标', d: '显示当前网页端版本号，点击打开关于对话框。', featureIds: ['global.topbar.version-bell'] },
-      { x: 94.3, y: 97.26, t: 'Total Fail / Only Fail', d: '测试项总览 12 列同时展示总失败与仅该项失败；榜单在总览表下方沿用同一口径。', featureIds: ['dashboard.single.only-fail-top10', 'dashboard.single.overview.record-count', 'dashboard.single.test.columns', 'dashboard.single.test.col-fail', 'dashboard.single.test.cap-hint'], since: '0.9.0' },
-      { x: 17.41, y: 88.94, t: '12 列测试项总览', d: '参数、统计、规格、CPK 与双失败口径集中在一张可排序表中。', featureIds: ['dashboard.single.test-overview', 'dashboard.single.test.columns'], since: '0.9.0' },
+      { x: 94.3, y: 97.26, t: 'Total Fail / Only Fail', d: '测试项总览同时展示总失败与仅该项失败；榜单在总览表下方沿用同一口径。', featureIds: ['dashboard.single.only-fail-top10', 'dashboard.single.overview.record-count', 'dashboard.single.test.columns', 'dashboard.single.test.col-fail', 'dashboard.single.test.cap-hint'], since: '0.9.0' },
+      { x: 17.41, y: 88.94, t: '测试项总览', d: '参数、统计、规格、CPK 与双失败口径集中在一张可排序表中。', featureIds: ['dashboard.single.test-overview', 'dashboard.single.test.columns'], since: '0.9.0' },
       { x: 22.4, y: 15.35, t: '单文件选择器', d: '切换文件后整页指标与图表同步重算。', featureIds: ['dashboard.single.file-select.control'] },
     ],
   },
@@ -262,7 +262,7 @@ export const SHOTS: Record<string, Shot> = {
     hs: [
       { x: 84.78, y: 2.26, t: '主题切换', d: '一键切换浅色与夜间主题。', featureIds: ['global.topbar.theme'] },
       { x: 56, y: 19.95, t: '夜间总览带', d: '同一布局使用夜间语义色，Pass、Fail、Yield 与 UPH 保持可辨。', featureIds: ['dashboard.single.overview-strip', 'dashboard.single.overview.pass-fail'] },
-      { x: 17.41, y: 88.94, t: '12 列测试项总览', d: '夜间模式保留完整的参数统计、CPK 与失败口径。', featureIds: ['dashboard.single.test-overview', 'dashboard.single.test.columns'], since: '0.9.0' },
+      { x: 17.41, y: 88.94, t: '测试项总览', d: '夜间模式保留完整的参数统计、CPK 与失败口径。', featureIds: ['dashboard.single.test-overview', 'dashboard.single.test.columns'], since: '0.9.0' },
       { x: 94.3, y: 97.26, t: 'Total Fail / Only Fail', d: '夜间模式下 Total Fail 与 Only Fail 对照保持一致。', featureIds: ['dashboard.single.only-fail-top10', 'dashboard.single.test.col-fail'], since: '0.9.0' },
     ],
   },

@@ -19,6 +19,8 @@ const loading = ref(false)
 const exporting = ref(false)
 const updated = ref('')
 const binPhase = ref('')
+/** 阶段下拉的「全部合计」哨兵值：跨当前范围内全部文件合计（与真实页面同口径）。 */
+const TOTAL_BIN = '__total__'
 const qaOpen = ref(false)
 const openStages = reactive<Record<string, boolean>>({})
 const openFiles = reactive<Record<string, boolean>>({})
@@ -35,10 +37,23 @@ const rows = computed<PhaseRow[]>(() => stages.value.flatMap((name) =>
     rows: Number(file[1]), pass: Number(file[2]),
   }))))
 const visibleRows = computed(() => rows.value.filter((row) => !stage.value || row.stage === stage.value))
-const selectedBin = computed(() => visibleRows.value.find((row) => row.key === binPhase.value) || null)
+const isTotalBin = computed(() => binPhase.value === TOTAL_BIN)
+/** 合计口径的伪文件行：数量取当前范围各文件之和，供四个子区复用同一套聚合函数。 */
+const totalBinRow = computed<PhaseRow | null>(() => {
+  const list = visibleRows.value
+  if (!list.length) return null
+  const totalRows = list.reduce((sum, row) => sum + row.rows, 0)
+  const totalPass = list.reduce((sum, row) => sum + row.pass, 0)
+  return { key: TOTAL_BIN, stage: '全部合计', file: ['', totalRows, totalPass, '', ''], rows: totalRows, pass: totalPass, index: 0 }
+})
+const selectedBin = computed(() => isTotalBin.value
+  ? totalBinRow.value
+  : visibleRows.value.find((row) => row.key === binPhase.value) || null)
+const selectedBinLabel = computed(() => isTotalBin.value ? '全部合计' : selectedBin.value?.stage || '')
 
 watch(visibleRows, (list) => {
-  if (!list.some((row) => row.key === binPhase.value)) binPhase.value = list[0]?.key || ''
+  const legal = new Set([TOTAL_BIN, ...list.map((row) => row.key)])
+  if (!legal.has(binPhase.value)) binPhase.value = list.length ? TOTAL_BIN : ''
 }, { immediate: true })
 
 const allSummary = computed(() => stages.value.map((name) => {
@@ -268,17 +283,17 @@ onBeforeUnmount(() => {
       </details>
 
       <details class="mock-section collapse" open>
-        <summary>Bin 分布 <span>卡内所有读数均为所选单阶段现算</span></summary>
+        <summary>Bin 分布 <span>默认全部合计，可下拉单阶段</span></summary>
         <div class="bin-toolbar">
-          <label>查看阶段 <select v-model="binPhase" class="m-select"><option v-for="row in visibleRows" :key="row.key" :value="row.key">{{ row.stage }} · {{ row.file[0] }}</option></select></label>
+          <label>阶段范围 <select v-model="binPhase" class="m-select"><option v-if="visibleRows.length" :value="TOTAL_BIN">全部合计（{{ visibleRows.length }} 个文件）</option><option v-for="row in visibleRows" :key="row.key" :value="row.key">{{ row.stage }} · {{ row.file[0] }}</option></select></label>
           <span>{{ stage || '全部阶段' }}（{{ visibleRows.length }} 个文件）</span>
         </div>
         <template v-if="selectedBin">
           <div class="bin-grid">
-            <div class="bin-card"><h5>Bin 构成（{{ selectedBin.stage }}）</h5><div v-for="bin in bins" :key="bin.name" class="bin-row"><span>{{ bin.name }}</span><i :class="bin.pass ? 'pass' : 'fail'" :style="{ width: `${bin.value / maxBin * 100}%` }"></i><b>{{ bin.value }} · {{ pct(bin.value / selectedBin.rows * 100) }}%</b></div></div>
-            <div class="bin-card"><h5>Site 良率（{{ selectedBin.stage }}）</h5><div v-for="(site, index) in selectedSites" :key="index" class="site-row"><span>Site {{ index + 1 }}</span><i :class="site.yield >= 95 ? 'pass' : site.yield >= 90 ? 'warn' : 'fail'" :style="{ width: `${site.yield}%` }"></i><b>{{ pct(site.yield) }}%</b></div></div>
+            <div class="bin-card"><h5>Bin 构成（{{ selectedBinLabel }}）</h5><div v-for="bin in bins" :key="bin.name" class="bin-row"><span>{{ bin.name }}</span><i :class="bin.pass ? 'pass' : 'fail'" :style="{ width: `${bin.value / maxBin * 100}%` }"></i><b>{{ bin.value }} · {{ pct(bin.value / selectedBin.rows * 100) }}%</b></div></div>
+            <div class="bin-card"><h5>Site 良率（{{ selectedBinLabel }}）</h5><div v-for="(site, index) in selectedSites" :key="index" class="site-row"><span>Site {{ index + 1 }}</span><i :class="site.yield >= 95 ? 'pass' : site.yield >= 90 ? 'warn' : 'fail'" :style="{ width: `${site.yield}%` }"></i><b>{{ pct(site.yield) }}%</b></div></div>
           </div>
-          <h5>Bin × Site 交叉表（{{ selectedBin.stage }}）</h5>
+          <h5>Bin × Site 交叉表（{{ selectedBinLabel }}）</h5>
           <div class="m-table-wrap"><table class="m-table"><thead><tr><th>Bin</th><th v-for="site in 4" :key="site">Site {{ site }}</th><th>合计</th></tr></thead><tbody><tr v-for="bin in bins" :key="bin.name"><td>{{ bin.name }}</td><td v-for="(count, index) in bin.sites" :key="index" :title="`行内占比 ${pct(bin.value ? count / bin.value * 100 : 0)}%`">{{ count }}（{{ pct(bin.value ? count / bin.value * 100 : 0) }}%）</td><td>{{ bin.value }}（{{ pct(bin.value / selectedBin.rows * 100) }}%）</td></tr></tbody></table></div>
           <div class="uph-line"><b>UPH {{ uph(selectedBin).uph.toFixed(1) }}</b><span>平均 {{ uph(selectedBin).avg.toFixed(4) }} 秒</span><span>总耗时 {{ uph(selectedBin).seconds.toFixed(1) }} 秒</span><span>并行站点 4</span><span class="tag ok">自动检测 Test_Time</span></div>
         </template>
