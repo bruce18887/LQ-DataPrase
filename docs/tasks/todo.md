@@ -3602,3 +3602,9 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - **合并树验证全绿**：T2 145 文件 / 2421 passed；`lint:e2e` / `build` 通过；后端全套 `Ran 3655 tests in 948s / OK (skipped=17)`；四槽全量池 `676 例 · 8.9min · unexpected 0 · flaky 0 · skipped 22 · MEASURED`。
 - 分支收口时的两条存量红（`view-data:1474` 几何、`chart-filter-switches:38` 时序）在合并树不再出现——由 `b60504c1` 的 `helpers/geometry.ts` 稳定采样与 spec 两击时序修复覆盖；上节「另开工单」两条不再需要。
 - 分支 `feat/total-bin-range-quick-export` 与工作树已清理；台账保留在 `tasks/enhance3-sdd/`。
+
+## 后续调整（2026-12-06）：快速导出 → 快速选择
+
+- 用户拍板：不做一键自动导出；改为「快速选择前 X 个 Total Fail 测试项」——只回填参数选择器，核对/增删后再点现有「批量导出 Excel / PPT」。
+- 改动：`ExportToolsTab.vue` 的按钮/文案/aria/testid 改为快速选择（handler 不再调用 `onExportBatch`，成功后提示已选数量并保留切文件竞态防护）；e2e 改为「点击不提交作业 + 回填 3 项 + 手动导出请求体按数据列序」；介绍书 `04-data` / `ExportWizardMock` / `features/data.ts` 同步。
+- 验证：T2 145 文件 / 2421 passed；lint:e2e / build 绿；`INTRO-CHECK PASS`；定向 e2e `3 passed (23.4s)`；affected 门禁 `RESULT: PASS · 计划 4 档全部执行`（e2e 全量 676 例 · 9.9min · unexpected 0 · flaky 2 · skipped 22）。

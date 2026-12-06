@@ -14,19 +14,19 @@
 
         <template v-else>
           <ExportParamSelector v-model="localParams" :params="params" />
-          <!-- 快速导出：从 /summary/ 的 Total Fail 计数里挑前 X 个（判据是纯函数
-               `composables/exportFailTop.ts`，e2e 只证明这条接线）。插在「选择参数」步骤
-               正下方：它做的是**帮用户选参数**，不该跑到导出按钮那一步后面。 -->
+          <!-- 快速选择：从 /summary/ 的 Total Fail 计数里挑前 X 个并回填参数选择器
+               （判据是纯函数 `composables/exportFailTop.ts`，e2e 只证明这条接线）。
+               它做的是**帮用户选参数**，不提交作业；导出仍走下方「批量导出 Excel / PPT」。 -->
           <div class="quick-fail-row" data-testid="quick-fail-row">
             <div class="quick-fail-controls">
-              <span class="quick-fail-label">快速导出 · 前</span>
+              <span class="quick-fail-label">快速选择 · 前</span>
               <el-input-number
                 :model-value="failTopN"
                 size="small"
                 :min="1"
                 :max="100"
                 :step="1"
-                aria-label="快速导出测试项数"
+                aria-label="快速选择测试项数"
                 data-testid="quick-fail-n"
                 class="quick-fail-n"
                 @update:model-value="onFailTopNChange"
@@ -35,14 +35,14 @@
               <el-button
                 size="small"
                 :loading="quickFailLoading"
-                :disabled="exporting || params.length === 0"
-                data-testid="quick-fail-export"
-                @click="onQuickFailExport"
+                :disabled="params.length === 0"
+                data-testid="quick-fail-select"
+                @click="onQuickFailSelect"
               >
-                <el-icon aria-hidden="true"><Download /></el-icon> 快速导出 Excel
+                <el-icon aria-hidden="true"><Select /></el-icon> 快速选择
               </el-button>
             </div>
-            <div class="quick-fail-hint">按 Total Fail 降序选取，导出顺序按测试数据列序</div>
+            <div class="quick-fail-hint">按 Total Fail 降序选取并回填上方选择器；导出顺序仍按测试数据列序</div>
           </div>
           <ExportGroupingCard v-model="grouping" :params="localParams" />
           <ExportChartConfig
@@ -69,7 +69,7 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Histogram, Download } from '@element-plus/icons-vue'
+import { Histogram, Select } from '@element-plus/icons-vue'
 import api from '../../api'
 import { analysisApi } from '../../api/analysis'
 import { useExport } from '../analysis/composables/useExport'
@@ -209,7 +209,7 @@ function onFailTopNChange(value: number | undefined) {
   failTopN.value = Math.min(100, Math.max(1, Math.floor(value)))
 }
 
-async function onQuickFailExport() {
+async function onQuickFailSelect() {
   if (!props.fileId || quickFailLoading.value) return
   // 发起时就把「这一次请求属于哪个文件」和「那一刻的参数列序」锁定下来：
   // 本组件在 DataManagement 里跨 fileId 常驻，await 期间用户可能切文件，
@@ -220,20 +220,19 @@ async function onQuickFailExport() {
   try {
     // /summary/ 有进程内缓存，这一发就是仪表板那一次的口径（total_fail_count 来自同一算法）。
     const { data } = await analysisApi.getDashboard(fid)
-    // 在飞期间切了文件：这一发属于旧文件，直接丢弃 —— 不提示、不提交（loading 仍由 finally 复位）。
-    // 少了这道闸会有两种坏：新文件参数尚未回填时误报「无 fail 项」，或用 A 的排名去组
-    // B 的选取、再由 onExportBatch 按当前 props.fileId 提交成 B 的作业（useExport 重取 fileId）。
+    // 在飞期间切了文件：这一发属于旧文件，直接丢弃 —— 不提示、不写选择器（loading 仍由 finally 复位）。
+    // 少了这道闸会有两种坏：新文件参数尚未回填时误报「无 fail 项」，或用 A 的排名与列序写进 B 的选择器。
     if (props.fileId !== fid) return
     const rows = (data?.test_item_overview ?? []) as FailOverviewRow[]
     const picked = pickTopFailParams(rows, failTopN.value, avail)
     if (!picked.length) {
-      ElMessage.warning('当前文件没有 Total Fail 测试项可导出')
+      ElMessage.warning('当前文件没有 Total Fail 测试项可选')
       return
     }
-    // 先写回参数选择器（用户看得见选了哪几个），再走与「批量导出 Excel」同一条作业通路：
-    // 图表开关 / Sigma / 分组配置全部沿用当前界面状态。
+    // 只回填参数选择器（用户可核对/增删）；导出仍由下方「批量导出 Excel / PPT」触发，
+    // 图表开关 / Sigma / 分组配置沿用当前界面状态，作业按测试数据列序出图。
     localParams.value = picked
-    onExportBatch('xlsx')
+    ElMessage.success(`已选择 ${picked.length} 个 Total Fail 测试项`)
   } catch {
     // 取数失败的提示交回 axios 拦截器（单声源）—— 页面再补一句就是两条同义 toast（lessons 2026-10-23）。
   } finally {
