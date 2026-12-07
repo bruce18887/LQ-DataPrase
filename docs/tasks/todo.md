@@ -3619,3 +3619,14 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - 门禁（`npm run test:e2e:affected`；`src/utils/` 命中全局清单 ⇒ 全量档）两轮：
   第一轮 `RESULT: FAIL`——唯一红文件 `exports/quick-fail-export.spec.ts` 复跑转绿（真红 0，判负载抖动）；拦点是白名单外 skip `dashboard/dashboard.spec.ts::@p1 测试项总览点击列头排序`（todo 里多次记过的存量待登记项，非本批引入）⇒ 已补进 `frontend/e2e/helpers/expected-skips.json`。
   第二轮 `RESULT: PASS`（677 例 · 8.6min · unexpected 1 → 复跑判负载抖动 · flaky 1 · skipped 22）；仅剩 1 条 stale skip 建议行（不拦）。
+
+## 任务：审查整改（2026-12-07，master 工作树）
+
+来源：2026-12-07 对 `bd52474b`/`e7eae682`/`089ffa29` 的代码审查结论。只改缺陷与本批引入的问题，不扩范围；按用户要求实施，未授权提交。
+
+- [x] UPH 合计门控改「有可累计 UPH」判定：`hasUphData(phases)`（total_tested>0 且 total_time_seconds>0）进 `batchAggregation.ts`，T2 覆盖全缺/全零/缺时间/任一可用；`BatchBinSection` 消费，无 UPH 批次回空态而非全零卡。单阶段分支同一潜在缺陷（后端零值对象使空态不可达）一并改走同一判定
+- [x] 删除 `phaseOverallYield` 死计算与 `:overall-yield` 绑定（gauge 删除后无可见载体）；`SiteYieldAnalysis.overallYield` 改可选缺省 0，DashboardPage 调用不变
+- [x] `pickTopFailParams` 重名行先按名合并（取最大计数、首个行序）再排名，避免重复名占名额导致选不满 X；T2 补重名用例
+- [x] 清理过时注释：`exportFailTop.ts`「并提交导出」、`ExportToolsTab.vue`「快速导出」×2、`batchAggregation.ts`「仅当 stageFilter 非空时使用」
+- [x] 快速选择 catch 补 `console.error` 留痕（用户提示仍交 axios 拦截器单声源）
+- Review（2026-12-07）：TDD 先红后绿——新用例首跑红（`hasUphData` 缺失 + 重名占名额 `['A'] ≠ ['A','B']`），实现后定向 37 passed；全量 T2 145 文件 / 2430 passed（较整改前 +5 例）；`npx vue-tsc -b` 退出码 0。未跑 T3/affected 门禁（本轮未提交，按用户「实施」范围）；如要提交再按 `testing-gates.md` 补 affected 档。
