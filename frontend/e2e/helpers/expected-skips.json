@@ -21,6 +21,10 @@
   },
   {
     "file": "dashboard/dashboard.spec.ts",
+    "title": "@p1 测试项总览点击列头排序（CPK 升序/降序）"
+  },
+  {
+    "file": "dashboard/dashboard.spec.ts",
     "title": "@p2 §3 批次良率 Bin 分布卡 4 子 section 全部渲染"
   },
   {

@@ -3608,3 +3608,14 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - 用户拍板：不做一键自动导出；改为「快速选择前 X 个 Total Fail 测试项」——只回填参数选择器，核对/增删后再点现有「批量导出 Excel / PPT」。
 - 改动：`ExportToolsTab.vue` 的按钮/文案/aria/testid 改为快速选择（handler 不再调用 `onExportBatch`，成功后提示已选数量并保留切文件竞态防护）；e2e 改为「点击不提交作业 + 回填 3 项 + 手动导出请求体按数据列序」；介绍书 `04-data` / `ExportWizardMock` / `features/data.ts` 同步。
 - 验证：T2 145 文件 / 2421 passed；lint:e2e / build 绿；`INTRO-CHECK PASS`；定向 e2e `3 passed (23.4s)`；affected 门禁 `RESULT: PASS · 计划 4 档全部执行`（e2e 全量 676 例 · 9.9min · unexpected 0 · flaky 2 · skipped 22）。
+
+## 任务：图表复制图片带上 toolbox UI + 暗色导出透明底（2026-12-07）
+
+- [x] 根因：`chart-clipboard.ts` 取图未传 `excludeComponents: ['toolbox']`（hover 标题「复制图片」随同一 view 被截入）；图表 option 背景是 `transparent`，取图不补 DOM 底色 ⇒ 夜模式白字粘到白底文档/聊天不可读。
+- [x] 修复（用户拍板：跟随当前主题 + 保存一并修）：复制与 SPC 保存统一经 `resolveChartBackdrop()`（沿 DOM 祖先合成不透明底色，双主题跟随屏幕，无 DOM 兜底白底）补底；复制取图显式排除 toolbox。
+- [x] T2：`chartClipboard.spec.ts` 扩到 7 例（排除+底色+半透明合成+回退+SVG 栅格化铺底）。
+- [x] T3：新增 `analysis/chart-copy-image.spec.ts`（真实 hover+点击 → 观测 toolbox 实际 `api.getDataURL` 参数 → 剪贴板 PNG 四角不透明；用 `inst._api` 包装，`chart.getDataURL` 观测不到——ExtensionAPI 初始化即绑定）；`spc.spec.ts` 导出断言补不透明底色。
+- Review（2026-12-07）：T2 145 文件 / 2425 passed；`lint:e2e` / `build` 绿；定向 e2e 5 passed（chart-copy 1 + SPC 导出 2 + setup 2）；人工目检夜/亮两主题复制产物落盘 `tasks/copy-image-probe/`。
+- 门禁（`npm run test:e2e:affected`；`src/utils/` 命中全局清单 ⇒ 全量档）两轮：
+  第一轮 `RESULT: FAIL`——唯一红文件 `exports/quick-fail-export.spec.ts` 复跑转绿（真红 0，判负载抖动）；拦点是白名单外 skip `dashboard/dashboard.spec.ts::@p1 测试项总览点击列头排序`（todo 里多次记过的存量待登记项，非本批引入）⇒ 已补进 `frontend/e2e/helpers/expected-skips.json`。
+  第二轮 `RESULT: PASS`（677 例 · 8.6min · unexpected 1 → 复跑判负载抖动 · flaky 1 · skipped 22）；仅剩 1 条 stale skip 建议行（不拦）。

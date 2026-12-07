@@ -1430,3 +1430,12 @@
 - **规则③（无权重工作树跑门禁）**：重演 2026-12-03——新 worktree 没有 `tasks/e2e-nightly` 会让 `--slots=auto` 退 1 slot、25min 被杀判 `VOID (infra)`；拷主检出最新一轮含 `results.json/merged.json` 的目录进 `tasks/e2e-nightly/` 即可 4 slot（本批 676 例 14.0–16.3min）。
 - **规则④（存量红归属）**：稳定红先看「最后修改者」——`git log -- <spec> <product-file>` 都落在基点提交且本支 diff 为空 ⇒ 上一批引入，不归本支、另开工单；别用「上一批说它绿过」反推本批。批内 e2e 夹具的算术错误（改用例数值）要在修复波内自证红→还原→绿。
 - **回查**：`frontend/e2e/exports/quick-fail-export.spec.ts`、`docs/intro/index.md`、`docs/intro/.vitepress/theme/features/data.ts`、`frontend/e2e/theme/intro-layout.spec.ts`、`frontend/src/pages/analysis/composables/useTabFileParams.ts:188-190`。
+
+## 2026-12-07 图表取图：excludeComponents 不传就不排除；透明 option 背景要补 DOM 底色
+
+- **现象**：暗色主题点「复制图片」，粘出来的图右上角带着保存/复制图标和 hover 标题「复制图片」（用户截图即此）；整图背景全透明——夜模式白字粘到白底文档/聊天里不可读。
+- **根因①**：`api.getDataURL({ pixelRatio: 2 })` 只有**显式传** `excludeComponents: ['toolbox']` 才会先隐藏组件 view（`node_modules/echarts/lib/core/echarts.js` 的 `getDataURL` 实现）；ECharts 内置 saveAsImage 的默认值会传，自写的复制链路漏了。hover 中的标题是 toolbox icon 的 textContent，同属该 view，一并被截。
+- **根因②**：所有图 option `backgroundColor: 'transparent'`，视觉底色来自 DOM 祖先；取图不补底色 ⇒ 夜模式（浅色字）导出即「浅字透明底」。
+- **规则①**：任何自写图示捕获都要与内置 saveAsImage 对齐：`excludeComponents` 显式传；需要底色时沿 DOM 祖先合成不透明背景（`resolveChartBackdrop`，处理半透明卡片与 `color(srgb …)`），双主题跟随屏幕，别写单主题常量。
+- **规则②**：`ExtensionAPI` 在初始化时就 `bind(ecInstance[method])` 固定方法引用——e2e 要观测 toolbox 实际取图调用，必须包装 `inst._api.getDataURL`（或更底层 painter），包装 `chart.getDataURL` 观测不到。
+- **回查**：`frontend/src/utils/chart-clipboard.ts`、`frontend/src/utils/chart-png.ts`、`frontend/e2e/analysis/chart-copy-image.spec.ts`、`frontend/e2e/analysis/spc.spec.ts`。

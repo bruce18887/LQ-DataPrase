@@ -3,6 +3,7 @@ import { getInstanceByDom, type ECharts } from 'echarts'
 import { ElMessage } from 'element-plus'
 
 import { buildChartToolbox, type ChartToolboxOptions } from './chart-bar'
+import { resolveChartBackdrop } from './chart-clipboard'
 import { downloadBlob, sanitizeFilename } from './download'
 
 function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
@@ -24,7 +25,13 @@ function loadSvgImage(dataUrl: string): Promise<HTMLImageElement> {
 }
 
 async function exportChartPng(chart: ECharts, name: string): Promise<void> {
-  const backgroundColor = chart.getOption().backgroundColor
+  // 图表 option 背景是 transparent，画面底色来自 DOM 祖先：显式指定了不透明
+  // 背景才用 option 值，否则按祖先实际底色补底（夜模式白字不会导出成透明底）。
+  const optionBackground = chart.getOption().backgroundColor
+  const backgroundColor =
+    typeof optionBackground === 'string' && optionBackground && optionBackground !== 'transparent'
+      ? optionBackground
+      : resolveChartBackdrop(chart.getDom())
   const isCanvasPainter = chart.getZr().painter.getType() === 'canvas'
   // getDataURL 是 ECharts 原生 saveAsImage 的捕获入口，只有它会先按
   // excludeComponents 隐藏 component view；renderToCanvas 不读取该选项。
@@ -44,10 +51,8 @@ async function exportChartPng(chart: ECharts, name: string): Promise<void> {
     canvas.height = Math.ceil(chart.getHeight() * 2)
     const context = canvas.getContext('2d')
     if (!context) throw new Error('PNG canvas context unavailable')
-    if (backgroundColor) {
-      context.fillStyle = backgroundColor as string
-      context.fillRect(0, 0, canvas.width, canvas.height)
-    }
+    context.fillStyle = backgroundColor
+    context.fillRect(0, 0, canvas.width, canvas.height)
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
     blob = await canvasToBlob(canvas)
   }

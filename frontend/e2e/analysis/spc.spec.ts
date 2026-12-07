@@ -278,7 +278,8 @@ async function exportChartPng(page: Page, selector = CAPABILITY_CHART): Promise<
   const renderCalls = await chart.evaluate((element: any) => element.__spcPngRenderCalls)
   expect(renderCalls[0], '导出应先通过支持排除组件的 ECharts 入口').toMatchObject({
     method: 'getDataURL',
-    options: { excludeComponents: ['toolbox'] },
+    // 图表 option 背景是 transparent，导出必须补 DOM 祖先的不透明底色
+    options: { excludeComponents: ['toolbox'], backgroundColor: expect.stringMatching(/^rgb\(\d+, \d+, \d+\)$/) },
   })
 }
 
