@@ -99,7 +99,7 @@ const singleTab = useSingleTabStore()
 const params = ref<string[]>([])
 const localParams = ref<string[]>([])
 const localSigma = ref(3)
-/** 快速导出的 X（1–100，默认 10）。只用于选取，不进请求体（导出作业不知道「前几名」）。 */
+/** 快速选择的 X（1–100，默认 10）。只用于选取，不进请求体（导出作业不知道「前几名」）。 */
 const failTopN = ref(10)
 const quickFailLoading = ref(false)
 const chartConfig = ref<string[]>(singleTab.chartConfig)
@@ -131,7 +131,7 @@ const { exporting, batchActive, batchProgress, batchQueuePosition, exportSigmaLi
 // Load params when file changes
 watch(() => props.fileId, async (fileId) => {
   // 一进入就清空两份：`params` 是「当前文件列」的唯一来源，留着旧文件的列会让
-  // 快速导出按钮（判据 `params.length === 0`）在新列就绪的窗口里仍可点，
+  // 快速选择按钮（判据 `params.length === 0`）在新列就绪的窗口里仍可点，
   // 拿上一个文件的列序去选，误报「没有 Total Fail」或静默少选。
   localParams.value = []
   params.value = []
@@ -233,8 +233,10 @@ async function onQuickFailSelect() {
     // 图表开关 / Sigma / 分组配置沿用当前界面状态，作业按测试数据列序出图。
     localParams.value = picked
     ElMessage.success(`已选择 ${picked.length} 个 Total Fail 测试项`)
-  } catch {
-    // 取数失败的提示交回 axios 拦截器（单声源）—— 页面再补一句就是两条同义 toast（lessons 2026-10-23）。
+  } catch (error) {
+    // 取数失败的提示交回 axios 拦截器（单声源）—— 页面再补一句就是两条同义 toast（lessons 2026-10-23）；
+    // console 留痕供排障，不弹第二条。
+    console.error('[quick-select] 获取 Total Fail 摘要失败', error)
   } finally {
     quickFailLoading.value = false
   }

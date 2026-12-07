@@ -44,10 +44,12 @@ const { colors } = useEChartsTheme()
 
 const props = withDefaults(defineProps<{
   siteYieldData: { Site: string; Yield: string | number; Total: number; PassCount: number }[]
-  overallYield: number
+  /** 兼容保留：gauge 删除后良率由总览条承载；批次卡不再传，DashboardPage 仍传 */
+  overallYield?: number
   /** 兼容保留：gauge 删除后单文件/批次均为紧凑形态，参数不再生效 */
   compact?: boolean
 }>(), {
+  overallYield: 0,
   compact: false,
 })
 

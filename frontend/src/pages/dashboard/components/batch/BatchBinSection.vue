@@ -37,7 +37,6 @@
       <SiteYieldAnalysis
         ref="siteYieldRef"
         :site-yield-data="phaseSiteYieldRows"
-        :overall-yield="phaseOverallYield"
       />
     </div>
 
@@ -67,7 +66,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onActivated } from 'vue'
 import { Filter, Lightning, List } from '@element-plus/icons-vue'
-import { aggregateBinPie, aggregateSiteYield, aggregateBinSiteTable, aggregateUph } from '../../../../utils/batchAggregation'
+import { aggregateBinPie, aggregateSiteYield, aggregateBinSiteTable, aggregateUph, hasUphData } from '../../../../utils/batchAggregation'
 import CollapsibleSection from '../../../../components/common/CollapsibleSection.vue'
 import SiteYieldAnalysis from '../SiteYieldAnalysis.vue'
 import BinSiteCrossTable from '../BinSiteCrossTable.vue'
@@ -140,23 +139,11 @@ const phaseBinSite = computed(() => {
 })
 
 const phaseUph = computed(() => {
-  // 只有至少一个文件带 UPH 时才聚合（全缺 → 空态，不用全零对象冒充有数据）
-  if (isTotal.value) return props.phases.some((p: any) => p.uph) ? aggregateUph(props.phases) : null
-  return selectedPhaseData.value?.uph ?? null
-})
-
-const phaseOverallYield = computed(() => {
-  if (isTotal.value) {
-    let pass = 0
-    let total = 0
-    for (const p of props.phases) {
-      pass += Number(p.pass_count ?? 0) || 0
-      total += Number(p.total ?? 0) || 0
-    }
-    if (!(total > 0)) return 0
-    return Math.round((pass / total) * 100 * 100) / 100
-  }
-  return Number(selectedPhaseData.value?.yield_pct) || 0
+  // 后端无数据也返回零值 uph 对象，不能按「键存在」判定：用可累计判定（total_tested 与
+  // total_time_seconds 均 > 0），全无 → 空态，不用全零对象冒充有数据
+  if (isTotal.value) return hasUphData(props.phases) ? aggregateUph(props.phases) : null
+  const single = selectedPhaseData.value
+  return single && hasUphData([single]) ? (single.uph ?? null) : null
 })
 
 const selectedPhaseData = computed(() => {

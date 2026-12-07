@@ -6,6 +6,7 @@ import {
   aggregateBinSiteTable,
   aggregateSiteYield,
   aggregateUph,
+  hasUphData,
 } from '../../src/utils/batchAggregation'
 
 // 本文件钉的是「与 apps/batch_report/aggregation.py 同构」这条注释承诺（见源文件头）。
@@ -224,5 +225,28 @@ describe('aggregateUph', () => {
       by_site: [],
       site_count: 0,
     })
+  })
+})
+
+describe('hasUphData', () => {
+  it('无 uph 键 / 后端空结构 / 全零 ⇒ false（前端应回空态而不是全零卡）', () => {
+    expect(hasUphData([])).toBe(false)
+    expect(hasUphData([{ stage: 'FT' }])).toBe(false)
+    // compute_uph 无数据时也返回对象：键存在但 total_tested=0
+    expect(hasUphData([
+      { stage: 'FT', uph: uph() },
+      { stage: 'QA', uph: uph({ source: 'unavailable' }) },
+    ])).toBe(false)
+  })
+
+  it('有测试数但缺耗时（aggregateUph 不计入累计）⇒ false', () => {
+    expect(hasUphData([{ stage: 'FT', uph: uph({ total_tested: 10 }) }])).toBe(false)
+  })
+
+  it('任一阶段可累计（total_tested>0 且 total_time_seconds>0）⇒ true', () => {
+    expect(hasUphData([
+      { stage: 'FT', uph: uph() },
+      { stage: 'QA', uph: uph({ total_tested: 5, total_time_seconds: 12.5 }) },
+    ])).toBe(true)
   })
 })

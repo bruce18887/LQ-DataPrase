@@ -55,6 +55,17 @@ describe('pickTopFailParams', () => {
       const rows = [row('', 9), row('   ', 8), row('A', 1)]
       expect(pickTopFailParams(rows, 3, ['A'])).toEqual(['A'])
     })
+
+    it('重名行先按名合并再排名，重复名不占名额（仍能选满 X 个）', () => {
+      // 不合并时前二 = A(9)、A(8)，输出只剩 1 个；合并后 = A(9)、B(1)
+      const rows = [row('A', 9), row('A', 8), row('B', 1), row('C', 1)]
+      expect(pickTopFailParams(rows, 2, ['A', 'B', 'C'])).toEqual(['A', 'B'])
+    })
+
+    it('重名合并取最大计数（不是首个行序的计数）', () => {
+      const rows = [row('A', 2), row('A', 9), row('B', 5)]
+      expect(pickTopFailParams(rows, 1, ['A', 'B'])).toEqual(['A'])
+    })
   })
 
   describe('n 的归一化', () => {

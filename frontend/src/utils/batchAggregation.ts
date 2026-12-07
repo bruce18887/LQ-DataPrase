@@ -6,11 +6,12 @@
  * - aggregateSiteYield → site_pass_data 同构（Site/Yield/Total/PassCount）
  * - aggregateBinSiteTable → { bin_table_data, bin_site_columns } 同构
  * - aggregateUph → UphData 同构
- *   （本支起 BatchBinSection 的「全部合计」口径已消费它：`phases.some(p => p.uph)` 为真时
+ *   （本支起 BatchBinSection 的「全部合计」口径已消费它：hasUphData(phases) 为真时
  *   聚合出批次合计 UPH；单阶段仍走各自文件的数据。此函数连同 batchAggregation.spec.ts 的断言
  *   也是「后端 aggregation.py 的前端同构参考实现」，改它等于改那份规格，不是删了就完事。）
  *
- * 仅当 stageFilter 非空时使用（未过滤时直接用后端批次级数据，避免双源漂移）。
+ * BatchBinSection 的合计与单阶段口径都走这里的前端聚合（合计 = 当前阶段过滤后的全量 phases，
+ * 单阶段 = 只传该文件一项），不再区分 stageFilter 是否为空。
  */
 
 export interface BatchPhaseBin {
@@ -203,6 +204,21 @@ export function aggregateBinSiteTable(
   binTableData.push(totalRow)
 
   return { bin_table_data: binTableData, bin_site_columns: columns }
+}
+
+/**
+ * 是否至少一个阶段有可累计的 UPH（与 aggregateUph 的贡献判定一致：
+ * total_tested>0 且 total_time_seconds>0）。全为假时前端应显示空态——
+ * 后端 compute_uph 无数据也返回零值结构，不能按「uph 键存在」判定有数据。
+ */
+export function hasUphData(phases: BatchAggPhase[]): boolean {
+  return phases.some((phase) => {
+    const uph = phase.uph
+    if (!uph) return false
+    const tested = Math.trunc(Number(uph.total_tested ?? 0) || 0)
+    const time = Number(uph.total_time_seconds ?? 0) || 0
+    return tested > 0 && time > 0
+  })
 }
 
 /**

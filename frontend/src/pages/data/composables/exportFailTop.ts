@@ -2,7 +2,8 @@
  * 导出工具「快速导出前 X 个 Total Fail 测试项」的选取判据。
  *
  * 纯函数：入参是 `/summary/` 的 `test_item_overview` 行与导出参数列表，
- * 出参是**要写进参数选择器并提交导出**的参数名数组。无 DOM / 无网络 / 无 store。
+ * 出参是**回填参数选择器**的参数名数组（导出由现有「批量导出 Excel / PPT」单独触发）。
+ * 无 DOM / 无网络 / 无 store。
  *
  * 两条口径分开表达（`frontend/test/unit/exportFailTop.spec.ts` 钉住）：
  * - **选谁**：按 `total_fail_count` 降序取前 n；计数并列按原始行序（summary 的行序 = df 列序）；
@@ -25,7 +26,9 @@ export function pickTopFailParams(rows: FailOverviewRow[], n: number, available?
   if (limit === 0 || !rows || rows.length === 0) return []
 
   const allow = available ? new Set(available) : null
-  const candidates: Array<{ name: string; count: number; rowIndex: number }> = []
+  // 同名行先合并（取最大计数、保留首个行序）：重复名若逐行参赛会占掉部分名额，
+  // 输出去重后就不足 limit。df 允许重复列名，summary 的行序即列序。
+  const byName = new Map<string, { name: string; count: number; rowIndex: number }>()
 
   rows.forEach((row, rowIndex) => {
     const name = typeof row?.name === 'string' ? row.name : ''
@@ -34,14 +37,16 @@ export function pickTopFailParams(rows: FailOverviewRow[], n: number, available?
     const count = Number(row?.total_fail_count ?? 0)
     if (!Number.isFinite(count) || count <= 0) return
     if (allow && !allow.has(name)) return
-    candidates.push({ name, count, rowIndex })
+    const existing = byName.get(name)
+    if (!existing || count > existing.count) {
+      byName.set(name, { name, count, rowIndex: existing?.rowIndex ?? rowIndex })
+    }
   })
 
-  if (candidates.length === 0) return []
+  if (byName.size === 0) return []
 
   // 选谁：计数降序，并列按原始行序
-  const picked = candidates
-    .slice()
+  const picked = [...byName.values()]
     .sort((a, b) => (b.count - a.count) || (a.rowIndex - b.rowIndex))
     .slice(0, limit)
 
