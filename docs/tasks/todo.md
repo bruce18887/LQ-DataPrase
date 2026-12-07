@@ -3630,3 +3630,16 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - [x] 清理过时注释：`exportFailTop.ts`「并提交导出」、`ExportToolsTab.vue`「快速导出」×2、`batchAggregation.ts`「仅当 stageFilter 非空时使用」
 - [x] 快速选择 catch 补 `console.error` 留痕（用户提示仍交 axios 拦截器单声源）
 - Review（2026-12-07）：TDD 先红后绿——新用例首跑红（`hasUphData` 缺失 + 重名占名额 `['A'] ≠ ['A','B']`），实现后定向 37 passed；全量 T2 145 文件 / 2430 passed（较整改前 +5 例）；`npx vue-tsc -b` 退出码 0。未跑 T3/affected 门禁（本轮未提交，按用户「实施」范围）；如要提交再按 `testing-gates.md` 补 affected 档。
+
+## 部署（2026-12-07，服务器 bpsemi@100.121.94.114 → 1.0.0-rc.2）
+
+- 版本：`da9a8c56`（`chore(release): bump to 1.0.0-rc.2…`）；本地 tag `v1.0.0-rc.2`（未 push 公共仓库）。带出 `6b005688..da9a8c56` 共 159 个提交（含审查整改两个提交）。
+- 构建：主树 `npm run build` → 76 assets，index sha256 `775716bc…`，`tasks/dist-1.0.0-rc.2.tar.gz`（6.77MB）；`INTRO-CHECK PASS`（版本 v1.0.0-rc.2 同源）；T2 145 文件 / 2430 passed。
+- 备份：`~/lqdp-backup/lqdp-20261207133353.sqlite3`（632KB，`backup_db`）；`~/dist-backup-6b005688.tar.gz`（6.78MB）；回滚分支 `server-rollback-20261207-6b005688`。
+- 代码：本机直推 `master:deploy-rc2-20261207`（pre-push `RESULT: PASS`）→ 服务器 `git reset --hard da9a8c56`、删临时分支、`update-ref refs/remotes/origin/master`；playwright Linux 漂移 stash pop 与 `b60504c1` 的 video 行相邻冲突，按 HEAD 版本重放 5 处 `BROWSER_CHANNEL` 解决。
+- 迁移：`migrate --check` 先退 1 → `datafiles.0012_normalize_program_name` / `0013_datafile_display_name_stage_override` OK → 复查退 0。
+- dist：替换后 index sha256 与本地逐字一致，index 引用 `assets/index-B0CCh2Zf.js`；76 assets。
+- 重启：旧 runserver 停止、端口释放 → `setsid nohup ./start_backend.sh 18000 127.0.0.1`；health 200、新 PID 99782、日志 `Traceback|ERROR` 0。
+- 验收：服务器本地 `/` 200（1707B）、`/pages/analysis` 200、nginx 8124 200；公网 `https://125.69.67.169:18124/` 200 且引用新 index；Playwright（`tasks/verify-rc2-deploy.cjs`）：徽标 `v1.0.0-rc.2`、/analysis /data /dashboard 均渲染、dashboard 总览 100 行且含 Range 列、console 0 error；截图 `tasks/verify-rc2-*.png`。
+- 回滚：代码 `git checkout server-rollback-20261207-6b005688` + `tar xzf ~/dist-backup-6b005688.tar.gz -C frontend` + 重启；本批含 0012 数据规范化，代码回滚需配停服后覆盖升级前 `db.sqlite3` 快照。
+- 备注：解包时曾把 tar 内 `dist/` 误解到仓库根（根下另有一份 git-ignored 构建产物目录），随后已正确解到 `frontend/dist`；根 `dist/` 未被服务引用，仅多出本次构建产物，未清理。
