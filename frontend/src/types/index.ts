@@ -40,6 +40,17 @@ export interface UserSettings {
   default_hidden_columns: string[]
   /** 文件名自动换行（文件列表 + 批次列表共同生效，默认开启） */
   filename_wrap: boolean
+  /**
+   * 产物保留天数（个人中心「存储」卡读写；`UserSetting.artifact_retention_days`，default=7）。
+   * GET /auth/settings/ **恒返回**本键与下面的配额 ⇒ 声明为必选。
+   */
+  artifact_retention_days: number
+  /**
+   * 共享存储配额（字节，null = 不限；上传数据与产物同一只池）。
+   * GET 恒返回；在 PUT /auth/settings/ 里是 read_only —— 只有管理员配额接口
+   * （`api/personal.putAdminUserQuota`）能改。
+   */
+  storage_quota_bytes: number | null
 }
 
 /** 系统设置页完整设置项（GET/PUT /auth/settings/ 的载荷）。 */
@@ -60,6 +71,17 @@ export interface SettingsData {
   filename_wrap: boolean
   /** 单文件分析图表记忆总开关（布局+勾选跟随账号；关=完全不记忆） */
   analysis_chart_memory: boolean
+  /**
+   * 产物保留天数（GET /auth/settings/ 恒返回，`UserSetting` default=7）。
+   * 个人中心「存储」卡负责读写；系统设置页不渲染它 —— `defaults` 里放后端同款默认值
+   * 只为满足本类型，仅当用户点「恢复默认设置」时它才会变成脏键并被 PUT 回去。
+   */
+  artifact_retention_days: number
+  /**
+   * 共享存储配额（字节，null = 不限；GET 恒返回）。PUT /auth/settings/ 里 read_only，
+   * 改配额只走管理员配额接口。
+   */
+  storage_quota_bytes: number | null
 }
 
 export interface DataCombination {
