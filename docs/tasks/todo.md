@@ -3653,4 +3653,5 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - [x] Task 3 ZIP 成员 `*.part` + 原子发布，失败清 part；不留下截断 `.csv`
 - [x] Task 4 活动临时文件注册表 + `shutdown` 清理（SFTP 下载/落盘）
 - [x] Task 5 活动临时文件注册表（上传 staging / 头像临时文件）
-- [ ] 收口：逐任务测试、`test_media_guard_sites`、600 行与相关后端套件
+- [x] 收口：逐任务测试、`test_media_guard_sites`、600 行与相关后端套件
+- Review（2026-12-09）：逐任务 TDD + 审查通过（5 个任务各含 RED/GREEN 证据）；最终全分支审查 `With fixes`，唯一 Important（`apps/datafiles/tests.py` 行数豁免 1993→2024）已由 `986f1797` 修复并复核，无新增 Critical/Important。验证：`lineLimit.spec.ts` 15/15；相关后端跨面套件 `Ran 673 tests ... OK`（330.6s）；`test_media_guard_sites` 账本精确匹配；`git diff --check` 通过。全量后端套件曾跑 15min 超时（发现 3695 例、无汇总行）未计绿；Playwright 未跑（无前端/e2e 改动）。未 push、未合并 master。遗留 minor（`.bak-*` 重叠用例、junction 过滤、ZIP 临时名唯一化、avatar 删失败保留注册等）均为非阻塞项。
