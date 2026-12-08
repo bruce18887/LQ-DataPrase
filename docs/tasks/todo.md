@@ -3653,7 +3653,7 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - [x] T1 personal app 骨架 + FileActivity/Artifact 模型 + UserSetting 保留期/配额字段
 - [x] T2 活动留痕服务与四处挂钩（分析加载器 / browse / 批次列表 / 权重解析）
 - [x] T3 产物落盘服务 + 7 处同步导出接入（gage/buyoff/批次报告×2/权重/相关性/export 同步分支）
-- [ ] T4 作业完成登记 + backfill_job_artifacts 回填命令
+- [x] T4 作业完成登记 + backfill_job_artifacts 回填命令
 - [ ] T5 个人与管理员活动/产物 API + 下载（管理员查看+下载）
 - [ ] T6 共享配额（上传+产物合计）与六个强制点
 - [ ] T7 按用户保留期清理（prune_jobs 改造 + prune_personal 命令 + 部署 timer 文档）
