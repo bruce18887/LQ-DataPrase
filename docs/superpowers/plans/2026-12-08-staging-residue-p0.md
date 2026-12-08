@@ -128,10 +128,14 @@ wc -l apps/datafiles/views/_helpers.py
   - `snapshot() -> frozenset[str]`：当前在册路径。
   - `discard_all() -> list[str]`：取快照并清空，逐个 `os.remove`；`FileNotFoundError` 忽略，其它 `OSError` 记 warning 并返回失败路径；绝不抛。
 - `apps/common/shutdown.py::_cleanup`：在 `_close_job_pools()` 之后、`_close_database_connections()` 之前调用 `active_temp.discard_all()`；失败不影响退出。
-- `apps/sftp/staging.py::fetch_media_file`：创建 part 前 `register(part_path)`；`finally` 中先按现有语义 discard（未发布时），再 `unregister(part_path)`。
-- `apps/sftp/downloads.py`：
-  - `download_file_events`：`part_path` 确定后 `register`；在 `GeneratorExit`、一般异常、发布失败、注册失败、成功 `yield done` 之前都 `unregister`；保证正常结束后注册表无该路径。
-  - `download_dir_events`：每个文件的 `part_path` 创建前 `register`；单文件清理、发布失败、发布成功、外层 `GeneratorExit`/超时/异常清理处都 `unregister`；`current_partial` 的清空仍按 Task 2 的时序（发布/丢弃之后）。
+- **注销收敛在既有发布/丢弃原语**（避免在每个生成器分支重复接线，且 `downloads.py` 已 590 行）：
+  - `apps/datafiles/views/media_publish.py::publish_media_part`：`os.replace` 成功后 `active_temp.unregister(part_path)`；replace 抛错时保留在册（由调用方 discard 或关停清理兜底）。
+  - `media_publish.discard_media_part`：删除成功或文件本就不存在后 `active_temp.unregister(part_path)`；删除抛 `OSError` 时保留在册，留给关停清理。
+  - `apps/sftp/local_paths.py::remove_partial`：`os.remove` 成功或 `FileNotFoundError` 后 `active_temp.unregister(file_path)`；其它 `OSError` 保留在册。
+- 生产者只负责**注册**：
+  - `apps/sftp/staging.py::fetch_media_file`：创建 part 前 `register(part_path)`；成功发布或失败 discard 会经上面的原语注销。
+  - `apps/sftp/downloads.py::download_file_events`：`part_path` 确定后 `register`；后续发布/discard/`_remove_partial` 均走上面的原语注销。
+  - `download_dir_events`：每个文件的 `part_path` 创建前 `register`；发布/discard/`_remove_partial` 同样由原语注销；`current_partial` 的清空仍按 Task 2 的时序。
 - 更新 `test/backend/test_media_guard_sites.py` 的 `UNGUARDED_WRITES`：新增 `('apps/common/active_temp.py', 'discard_all', 'os.remove')`，次数 1，理由写明“关停路径 best-effort 清理，锁可能不可用/进程即将退出，不能被媒体锁阻塞”。
 
 ### 测试（先红后绿）
@@ -158,8 +162,8 @@ wc -l apps/common/active_temp.py apps/common/shutdown.py apps/sftp/downloads.py 
 ### 文件与行为
 
 - `apps/datafiles/views/_helpers.py::_stage_single_upload`：`mkstemp` 成功后立即 `active_temp.register(temp_path)`；现有异常分支 `unlink` 后 `unregister`。
-- `apps/datafiles/views/upload_publish.py::publish_staged_upload`：`finally` 中 `discard_media_part(temp_path)` 后 `active_temp.unregister(temp_path)`；`.bak-*` 不注册。
-- `apps/accounts/views_avatar.py::_atomic_write`：`mkstemp` 后 `register(temporary)`；异常分支 `unlink` 后仍要在 `finally` `unregister`；`os.replace` 成功后 `unregister`。
+- `apps/datafiles/views/upload_publish.py::publish_staged_upload`：`finally` 中 `discard_media_part(temp_path)` 已负责注销，不再重复调用；`.bak-*` 不注册。
+- `apps/accounts/views_avatar.py::_atomic_write`：`mkstemp` 后 `register(temporary)`；异常分支 `unlink` 后仍要在 `finally` `unregister`；`os.replace` 成功后 `unregister`（该路径不经过 media_publish 原语）。
 - 不改变上传补偿语义与头像原子替换语义；不新增 `.bak-*` 自动清理。
 
 ### 测试（先红后绿）
