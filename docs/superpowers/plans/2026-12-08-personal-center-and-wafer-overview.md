@@ -142,9 +142,9 @@
 
 **Files:**
 - Create: `apps/personal/pruning.py`、`management/commands/prune_personal.py`、`tests_pruning.py`
-- Modify: `apps/jobs/management/commands/prune_jobs.py`（选行按 owner 有效保留期 = `min(用户设置, --days)`；默认 `--days` 不变）、`deploy/lqdp-prune-jobs.service`（`--days=30` + 追加 `prune_personal --days=30`）、`docs/reference/server-deployment.md` §4
+- Modify: `apps/jobs/management/commands/prune_jobs.py`（选行按 owner 有效保留期 = `min(用户设置, --days)`；默认 `--days` 不变）、`apps/personal/views.py`（本人 activity/artifacts GET 入口的跨天惰性清理挂钩）、`deploy/lqdp-prune-jobs.service`（`--days=30` + 追加 `prune_personal --days=30`）、`docs/reference/server-deployment.md` §4
 
-**Interfaces:** `effective_retention_days(user, cap_days)`；`prune_user(user, cap_days) -> {'artifacts': n, 'activities': m}`（同步产物行+目录（`media_guard(context='prune_personal')`，父目录空则 rmdir）；活动行 `day < today - effective` 整批 delete；不碰 `job IS NOT NULL` 的产物行）。
+**Interfaces:** `effective_retention_days(user, cap_days)`；`prune_user(user, cap_days) -> {'artifacts': n, 'activities': m}`（同步产物行+目录（`media_guard(context='prune_personal')`，父目录空则 rmdir）；活动行 `day < today - effective` 整批 delete；不碰 `job IS NOT NULL` 的产物行）；`maybe_lazy_sweep(user)`（进程内 `(user_id, localdate)` 去重 + 锁，跨天首次对**当前用户**执行 `prune_user(user, 30)`，失败只 warning；只在本人 GET 入口调用，不在管理员跨用户读取时触发）。
 
 - [ ] Step 1: 写失败测试：用户 A 设 7、B 设 30，构造 20 天前同步产物 → A 删 B 留；活动行同日界限；`--days=10` 上限把 B 压到 10；作业类产物行不被 `prune_personal` 删除。
 - [ ] Step 2: 跑红。
