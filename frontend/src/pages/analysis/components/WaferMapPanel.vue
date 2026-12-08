@@ -80,7 +80,17 @@
         <div class="wafer-right">
           <el-card body-style="padding: 8px">
             <WaferFileMeta v-if="fileMetaView" :meta="fileMetaView" />
-            <div ref="chartRef" :style="{ height: localHeight + 'px' }" />
+            <!-- 缩略图的定位/容器查询锚点：绝对定位到图表区右下角 -->
+            <div class="wafer-chart-wrap">
+              <div ref="chartRef" :style="{ height: localHeight + 'px' }" />
+              <WaferOverviewMiniMap
+                v-if="waferData"
+                :data="waferData"
+                :color-by="localColorBy"
+                :window="zoomWindow"
+                @navigate="onMiniNavigate"
+              />
+            </div>
             <div v-if="paramFallbackNote" class="wafer-fallback-note">{{ paramFallbackNote }}</div>
           </el-card>
           <!-- CP 重测去重提示：仅 dedupe.applied 时渲染，非 CP 文件/旧后端无此节点 -->
@@ -118,6 +128,7 @@ import WaferFileMeta from './WaferFileMeta.vue'
 import WaferStatTables from './WaferStatTables.vue'
 import WaferExportDialog from './WaferExportDialog.vue'
 import WaferMultiMapSection from './WaferMultiMapSection.vue'
+import WaferOverviewMiniMap from './WaferOverviewMiniMap.vue'
 import { minMax } from '../../../utils/minmax'
 import {
   buildWaferOption, computeDieBaseSize, diePixelSize, dieSeriesPatch,
@@ -403,6 +414,19 @@ function onDataZoom(ev: any) {
   scheduleZoomPatch()
 }
 
+/* 缩略图导航：两轴各派发一次 dataZoom（百分比），主图 onDataZoom 再把窗口
+   同步回缩略图（dispatch 不重建 option，只更新窗口/尺寸补丁，不形成闭环抖动） */
+function onMiniNavigate(win: WaferZoomWindow) {
+  const chart = chartInstance.value
+  if (!chart) return
+  chart.dispatchAction({
+    type: 'dataZoom', dataZoomId: 'wafer-zoom-x', start: win.xStart, end: win.xEnd,
+  })
+  chart.dispatchAction({
+    type: 'dataZoom', dataZoomId: 'wafer-zoom-y', start: win.yStart, end: win.yEnd,
+  })
+}
+
 function buildOption() {
   if (!waferData.value) return {}
   const res = buildWaferOption({
@@ -509,6 +533,11 @@ void chartRef // bound to <div ref="chartRef"> in template
 .wafer-right {
   flex: 1 1 75%;
   min-width: 0;
+}
+/* 图表区相对定位 + 容器查询上下文：缩略图绝对定位其右下角，窄卡片里自隐藏 */
+.wafer-chart-wrap {
+  position: relative;
+  container-type: inline-size;
 }
 .wafer-left > :deep(.wafer-stat-tables) {
   display: flex;
