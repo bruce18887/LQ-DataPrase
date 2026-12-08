@@ -14,6 +14,8 @@
    最终名与目录内容一字不变（发布失败绝不留下补偿件）；
 5. 补偿自身失败 ⇒ 原始异常照样答出去，``.bak-*`` **留在盘上**（宁可留件也绝不 auto-delete
    真实数据），旧字节仍可人工恢复。
+6. staging 的 ``.upload-*.tmp`` 在解析时已进活动临时文件注册表，落库失败收尾后出册
+   （观察点必须放在 ``parse_file_meta``：发布原语在 ``write_row`` 之前就已注销）。
 
 隔离面：整个用例组跑在 ``override_settings(BASE_DIR=..., MEDIA_ROOT=临时目录)`` 内 ——
 ``media_publish.remove_media_files`` 会「向上摘空目录到 MEDIA_ROOT」，路径不在
@@ -38,6 +40,7 @@ from django.db import DatabaseError
 from django.test import TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 
+from apps.common import active_temp
 from apps.common.media_coordinator import media_guard
 from apps.datafiles.models import DataFile
 from apps.datafiles.views import _helpers
@@ -66,6 +69,9 @@ class UploadAtomicPublishTests(TransactionTestCase):
         self.client.force_authenticate(self.owner)
         # 错误契约测试要的是响应码，不是客户端把异常重抛出来。
         self.client.raise_request_exception = False
+        # 活动临时文件注册表是进程级全局的：先清空，避免前序用例的残留路径污染快照断言。
+        active_temp.discard_all()
+        self.addCleanup(active_temp.discard_all)
 
     # ------------------------------------------------------------------ 夹具
 
@@ -262,3 +268,42 @@ class UploadAtomicPublishTests(TransactionTestCase):
             backups[0].lower().endswith('.csv'),
             '备份件若以 .csv 结尾就会被孤儿导入当成未登记数据')
         self.assertEqual(DataFile.objects.count(), 1)
+
+    # ------------------- 5. 活动临时文件注册表：解析时在册、失败收尾后出册
+
+    def test_staging_temp_is_registered_during_parse_and_released_on_failure(self):
+        """``.upload-*.tmp`` 一落盘就要进注册表，落库失败收尾后必须出册。
+
+        观察点只能是 ``parse_file_meta``：发布原语（``publish_media_part``）在
+        ``write_row`` 之前就已把暂存件改名并注销，进到 ``write_row`` 时注册表里
+        本就看不到它——把断言放在那里必然假红。
+        """
+        from apps.datafiles.views import upload_publish
+
+        file_path = os.path.join(
+            _helpers._user_upload_dir(self.owner, 'single'), 'a.csv')
+        observed = []
+
+        def observing_parse(temp_path):
+            names = [os.path.basename(p) for p in active_temp.snapshot()]
+            observed.append(names)
+            self.assertTrue(
+                any(n.startswith('.upload-') and n.endswith('.tmp') for n in names),
+                f'解析时活动注册表里看不到 staging 暂存件：{names}')
+            return ('Unknown', None, {}, 0, 0, '')
+
+        def failing_write(_parsed):
+            raise DatabaseError('injected after publish')
+
+        with patch.object(_helpers, 'parse_file_meta', side_effect=observing_parse):
+            with self.assertRaises(DatabaseError):
+                upload_publish.publish_staged_upload(
+                    SimpleUploadedFile('a.csv', MIN_CSV), file_path, failing_write)
+
+        self.assertTrue(observed, 'parse_file_meta 没被调用（观察点失效）')
+        self.assertEqual(
+            frozenset(), active_temp.snapshot(), '收尾后 staging 暂存件仍在册')
+        # 清理会把空掉的 single 目录一并摘掉，用 glob 判「有没有 .upload-*.tmp」。
+        self.assertEqual(
+            glob(os.path.join(os.path.dirname(file_path), '.upload-*.tmp')), [],
+            '落库失败后目录里仍有 .upload-*.tmp 残片')

@@ -12,6 +12,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from apps.common import active_temp
 from apps.common.exceptions import UnsafeUsernameError
 from apps.common.media_coordinator import media_guard
 from apps.common.usernames import is_safe_username
@@ -127,6 +128,8 @@ def _stage_single_upload(uploaded_file, file_path):
     **只暂存不发布**：让最终名「一步到位」的那次 ``os.replace``，连同它的 ``.bak-*``
     补偿与回滚，一起交给 ``upload_publish.publish_staged_upload``（本文件已贴 600 行
     闸）。temp 的所有权随返回值交给调用方。
+    暂存件一落盘就登记进 ``active_temp``（进程强杀时关停/启动清扫的兜底面）；
+    正常出册收敛在调用方用的发布/丢弃原语，本函数的异常分支在这里自行注销。
     调用方（``FileUploadView``）已持 owner/path 导入锁，media 只做最内层，
     锁序见 ``apps/common/media_coordinator.py``。
     """
@@ -134,6 +137,7 @@ def _stage_single_upload(uploaded_file, file_path):
         prefix='.upload-', suffix='.tmp', dir=os.path.dirname(file_path),
     )
     os.close(fd)
+    active_temp.register(temp_path)
     try:
         with open(temp_path, 'wb') as dest:
             for chunk in uploaded_file.chunks():
@@ -142,6 +146,7 @@ def _stage_single_upload(uploaded_file, file_path):
     except BaseException:
         if os.path.exists(temp_path):
             os.unlink(temp_path)
+        active_temp.unregister(temp_path)
         raise
 
 
