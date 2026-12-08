@@ -274,6 +274,10 @@ UNGUARDED_WRITES = {
             '（OPS-6 C2 只收口 jobs 那两处，未含本条）。'),
     ('apps/datafiles/management/commands/migrate_user_paths.py', '_merge_tree', 'shutil.move'):
         (1, '已知未接锁：一次性路径迁移命令，约定停服维护窗口执行。'),
+    ('apps/datafiles/views/_helpers.py', '_safe_extract_zip', 'os.replace'):
+        (1, '词法在 helper 内，但整个 _safe_extract_zip 调用都在 '
+            '_register_zip_batch_locked 的 media_guard(context=\'zip extract\') 段内执行，'
+            '运行时在锁内；直接调用仅限测试/受控入口。'),
     ('apps/datafiles/views/media_publish.py', 'discard_media_part', 'os.remove'):
         (1, '只删 ``.part`` 残片（最终名从未出现），且失败清理绝不能被锁超时挡住。'),
     ('apps/jobs/runner.py', '_publish_part', 'os.replace'):

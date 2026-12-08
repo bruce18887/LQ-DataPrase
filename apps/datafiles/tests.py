@@ -17,6 +17,7 @@ import shutil
 import tempfile
 import time
 import zipfile
+from unittest import mock
 
 User = get_user_model()
 
@@ -1669,6 +1670,36 @@ class SafeExtractZipTests(TestCase):
             )
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_extract_failure_cleans_part_and_never_publishes_final(self):
+        """成员写失败时不得留下截断的最终名，也不得留下 ``.part`` 残片。"""
+        from apps.datafiles.views import _safe_extract_zip
+        tmp = tempfile.mkdtemp(prefix='safe_zip_')
+        self.addCleanup(shutil.rmtree, tmp, True)
+        archive = _zip_bytes({'a.csv': 'a\n1\n'})
+        with mock.patch(
+            'apps.datafiles.views._helpers.shutil.copyfileobj',
+            side_effect=OSError('boom'),
+        ):
+            extracted = _safe_extract_zip(io.BytesIO(archive), tmp)
+        self.assertEqual(extracted, [])
+        self.assertFalse(os.path.exists(os.path.join(tmp, 'a.csv')))
+        self.assertFalse(os.path.exists(os.path.join(tmp, 'a.csv.part')))
+
+    def test_success_leaves_no_part(self):
+        """成功解压只发布最终名，目录里不留 ``.part``。"""
+        from apps.datafiles.views import _safe_extract_zip
+        tmp = tempfile.mkdtemp(prefix='safe_zip_')
+        self.addCleanup(shutil.rmtree, tmp, True)
+        archive = _zip_bytes({'a.csv': 'a\n1\n'})
+        extracted = _safe_extract_zip(io.BytesIO(archive), tmp)
+        target = os.path.join(tmp, 'a.csv')
+        self.assertEqual(extracted, [target])
+        self.assertTrue(os.path.exists(target))
+        self.assertFalse(os.path.exists(target + '.part'))
+        self.assertEqual(
+            [f for f in os.listdir(tmp) if f.endswith('.part')], [],
+        )
 
 
 class ZipUploadTests(APITestCase):
