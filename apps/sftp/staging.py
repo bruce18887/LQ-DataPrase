@@ -19,6 +19,7 @@
 2026-11-29「先外移等量代码再接线」把写盘临界区整块放进来，调用点只剩一行。
 """
 
+from apps.common import active_temp
 from apps.datafiles.views.media_publish import (
     discard_media_part,
     publish_media_part,
@@ -34,8 +35,12 @@ def fetch_media_file(sftp, remote_path, final_path, context):
     （Windows 上目标 CSV 正被 Excel 打开是常态）、``media_guard`` 超时或锁路径坏掉，
     都走这一条；用 ``finally`` 而不是 ``except Exception``，所以 ``KeyboardInterrupt``
     同样不会把 part 漏在盘上。调用方沿用既有的 400 / 逐文件 warning 语义。
+
+    part 在传输前注册进 ``active_temp``（进程被强杀时关停/启动清扫才有人收它）；
+    注销由发布/丢弃原语完成，本函数不再重复接线。
     """
     part_path = final_path + PART_SUFFIX
+    active_temp.register(part_path)
     published = False
     try:
         sftp.get(remote_path, part_path)

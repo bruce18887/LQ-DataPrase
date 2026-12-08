@@ -25,6 +25,7 @@ import shutil
 
 from django.conf import settings
 
+from apps.common import active_temp
 from apps.common.media_coordinator import media_guard
 
 logger = logging.getLogger(__name__)
@@ -123,15 +124,29 @@ def publish_media_part(part_path, final_path, context='media publish'):
 
     SFTP 下载因此改为「传输写 part、锁内一次 ``os.replace``」：备份持锁期间最多
     拍到一个 ``.part``（不是最终名下的半截 CSV）；传输（网络）本身留在锁外。
+
+    发布成功后出册活动临时文件注册表（``apps.common.active_temp``）：part 已不存在，
+    关停清理不该再去删它。``os.replace`` 抛错时**保留在册**——失败分支自己
+    ``discard_media_part`` 能删就删，删不掉（占用/权限）由关停清理兜底。
     """
     with media_guard(context=context):
         os.replace(part_path, final_path)
+    active_temp.unregister(part_path)
 
 
 def discard_media_part(part_path):
-    """发布失败/放弃时清理 ``*.part``（best-effort，绝不掩盖原始异常）。"""
+    """发布失败/放弃时清理 ``*.part``（best-effort，绝不掩盖原始异常）。
+
+    删除成功、或文件本就不存在 ⇒ 出册；删除抛其它 ``OSError``（Windows 上被占用
+    是常态）⇒ **保留在册**，留给 ``active_temp.discard_all`` 在关停时再试一次。
+    """
+    if not part_path:
+        return
     try:
-        if part_path and os.path.exists(part_path):
-            os.remove(part_path)
+        os.remove(part_path)
+    except FileNotFoundError:
+        pass                          # 已被别处删掉：同样可以出册
     except OSError:
         logger.warning('Failed to remove staging part: %s', part_path, exc_info=True)
+        return
+    active_temp.unregister(part_path)

@@ -261,6 +261,10 @@ UNGUARDED_WRITES = {
         (1, 'media/avatars 同目录 temp→replace 原子改名，无截断窗口；头像与数据行无跨文件一致性要求。'),
     ('apps/accounts/views_avatar.py', '_remove_avatar_file', 'os.remove'):
         (1, '只删单个头像最终名：tar 拍到「有/无头像」皆完整状态，无半截文件风险。'),
+    ('apps/common/active_temp.py', 'discard_all', 'os.remove'):
+        (1, '关停路径 best-effort 清理：进程即将退出，media 锁可能不可用（持锁进程已走/'
+            '锁文件已删）或本就不该再排队，清理不能被媒体锁阻塞；只删在册的暂存 part/tmp，'
+            '不碰最终名，删不掉只记 warning。'),
     ('apps/common/backup.py', 'vacuum_into', 'os.replace'):
         (1, 'backup_db 产物发布（BASE_DIR/backups，非 MEDIA_ROOT 树）；经 backup_all 调用时已在同线程外层锁内。'),
     ('apps/common/management/commands/backup_all.py', '_run', 'os.replace'):

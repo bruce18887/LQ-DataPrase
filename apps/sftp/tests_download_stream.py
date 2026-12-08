@@ -18,12 +18,18 @@ from django.test import override_settings
 
 from rest_framework.test import APITestCase
 
+from apps.common import active_temp
 from apps.datafiles.models import DataFile
 from apps.datafiles.utils import resolve_file_path
 from apps.sftp import downloads as dl
 from apps.sftp.views import SftpViewSet
 
 User = get_user_model()
+
+
+def _registry_key(path):
+    """注册表内部归一化口径（``normcase(abspath())``），与 ``active_temp`` 一致。"""
+    return os.path.normcase(os.path.abspath(str(path)))
 
 
 class FakeRemoteFile:
@@ -89,6 +95,9 @@ class DownloadFileEventsTests(APITestCase):
     """download_file_events 生成器（绕过 HTTP 层，直接驱动）。"""
 
     def setUp(self):
+        # 活动临时文件注册表是进程级全局的：先清空，避免前序用例的残留干扰断言。
+        active_temp.discard_all()
+        self.addCleanup(active_temp.discard_all)
         self.user = User.objects.create_user(username='dl_stream', password='pw')
         self._tmp = tempfile.mkdtemp(prefix='sftp_stream_test_')
         self.addCleanup(lambda: shutil.rmtree(self._tmp, ignore_errors=True))
@@ -181,11 +190,47 @@ class DownloadFileEventsTests(APITestCase):
         self.assertFalse(os.path.exists(file_path))
         self.assertEqual(DataFile.objects.count(), 0)
 
+    def test_registry_tracks_part_while_streaming_then_clears_after_publish(self):
+        """传输中 part 必须在册（进程此时被杀才有人收它）；发布成功后必须出册。"""
+        sftp = FakeSftp(b'a,b\n1,2\n')
+        file_path = self._file_path('tracked.csv')
+        part_path = file_path + dl.PART_SUFFIX
+
+        gen = dl.download_file_events(
+            sftp, self.user, '/data/tracked.csv', file_path, 600)
+        next(gen)  # 第一个 progress 事件：part 已创建、尚未发布
+        self.assertIn(_registry_key(part_path), active_temp.snapshot(),
+                      '传输中的 .part 必须在活动临时文件注册表里')
+
+        rest = list(gen)
+        self.assertEqual(['done'], [e['event'] for e in rest], rest)
+        self.assertEqual(frozenset(), active_temp.snapshot(),
+                         '发布成功后 part 已改名，注册表不得留项')
+
+    def test_generator_exit_unregisters_part(self):
+        sftp = FakeSftp(b'a,b\n1,2\n')
+        file_path = self._file_path('cancel_registry.csv')
+        part_path = file_path + dl.PART_SUFFIX
+
+        gen = dl.download_file_events(
+            sftp, self.user, '/data/cancel.csv', file_path, 600)
+        next(gen)
+        self.assertIn(_registry_key(part_path), active_temp.snapshot())
+
+        with self.assertRaises(GeneratorExit):
+            gen.throw(GeneratorExit)
+
+        self.assertFalse(os.path.exists(part_path))
+        self.assertEqual(frozenset(), active_temp.snapshot(),
+                         '断连清理删掉 part 后必须同步出册')
+
 
 class DownloadFileStreamApiTests(APITestCase):
     """POST /api/v1/sftp/download_file_stream/ 契约。"""
 
     def setUp(self):
+        active_temp.discard_all()
+        self.addCleanup(active_temp.discard_all)
         self.user = User.objects.create_user(username='dl_api', password='pw')
         self.client.force_authenticate(self.user)
         self._tmp = tempfile.mkdtemp(prefix='sftp_stream_api_')

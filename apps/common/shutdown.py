@@ -28,10 +28,11 @@ What cleanup actually does — and deliberately does not
 Done, in this order: close the job executor's two pools (their in-flight jobs are
 reaped into terminal DB rows first, which is why this runs *before* the connection
 close; then each pool's management thread gets a bounded head start, which is what
-actually reaps the worker processes — see ``_pool_manager_threads``); close every
-database connection (SQLite checkpoints its WAL and releases the file lock on
-close); flush logs and stdout (Electron pipes them to ``userData/logs``); then
-exit 0.
+actually reaps the worker processes — see ``_pool_manager_threads``); delete the
+staging files still registered as active (``active_temp.discard_all`` — best-effort,
+no media lock, see that module); close every database connection (SQLite checkpoints
+its WAL and releases the file lock on close); flush logs and stdout (Electron pipes
+them to ``userData/logs``); then exit 0.
 
 **Not** done: waiting for in-flight work. A batch chart export can run for
 minutes; blocking quit on it would hang the user's app, and SQLite is
@@ -119,6 +120,8 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from apps.common import active_temp
 
 logger = logging.getLogger(__name__)
 
@@ -291,6 +294,12 @@ def _cleanup(reason: str) -> None:
 
     logger.info('Shutting down (%s)', reason)
     _close_job_pools()                # before the DB close — its reap writes rows
+    # Best-effort 删除仍在写的暂存件（``*.part`` 等）：关池之后再动盘，且不取 media
+    # 锁——进程即将退出，锁可能已被持锁进程带走或本就不该再排队，清理不能被它挡住。
+    try:
+        active_temp.discard_all()
+    except Exception as exc:  # noqa: BLE001 — cleanup must not raise
+        logger.warning('Shutdown: discarding active temp files failed: %r', exc)
     _close_database_connections()
     _flush_output()
 
