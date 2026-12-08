@@ -3643,3 +3643,27 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - 验收：服务器本地 `/` 200（1707B）、`/pages/analysis` 200、nginx 8124 200；公网 `https://125.69.67.169:18124/` 200 且引用新 index；Playwright（`tasks/verify-rc2-deploy.cjs`）：徽标 `v1.0.0-rc.2`、/analysis /data /dashboard 均渲染、dashboard 总览 100 行且含 Range 列、console 0 error；截图 `tasks/verify-rc2-*.png`。
 - 回滚：代码 `git checkout server-rollback-20261207-6b005688` + `tar xzf ~/dist-backup-6b005688.tar.gz -C frontend` + 重启；本批含 0012 数据规范化，代码回滚需配停服后覆盖升级前 `db.sqlite3` 快照。
 - 备注：解包时曾把 tar 内 `dist/` 误解到仓库根（根下另有一份 git-ignored 构建产物目录），随后已正确解到 `frontend/dist`；根 `dist/` 未被服务引用，仅多出本次构建产物，未清理。
+
+# 任务：个人中心（活动/产物/共享配额）与晶圆图全局缩略图（2026-12-08，feat/personal-center-wafer-mini）
+
+规格：`docs/superpowers/specs/2026-12-08-personal-center-and-wafer-overview-design.md`
+计划：`docs/superpowers/plans/2026-12-08-personal-center-and-wafer-overview.md`（13 任务，子代理驱动）
+
+## 计划
+- [ ] T1 personal app 骨架 + FileActivity/Artifact 模型 + UserSetting 保留期/配额字段
+- [ ] T2 活动留痕服务与四处挂钩（分析加载器 / browse / 批次列表 / 权重解析）
+- [ ] T3 产物落盘服务 + 7 处同步导出接入（gage/buyoff/批次报告×2/权重/相关性/export 同步分支）
+- [ ] T4 作业完成登记 + backfill_job_artifacts 回填命令
+- [ ] T5 个人与管理员活动/产物 API + 下载（管理员查看+下载）
+- [ ] T6 共享配额（上传+产物合计）与六个强制点
+- [ ] T7 按用户保留期清理（prune_jobs 改造 + prune_personal 命令 + 部署 timer 文档）
+- [ ] T8 晶圆图角落常驻可拖动缩略图（纯函数 T2 + 组件 + 面板集成）
+- [ ] T9 前端 API 客户端 + 标签表与后端 choices 双向钉死
+- [ ] T10 个人中心页 /me（资料/活动/产物/存储与保留期）
+- [ ] T11 用户管理详情抽屉（复用面板 + 管理员配额编辑）
+- [ ] T12 T3 e2e：缩略图拖动 / 个人中心 / 管理抽屉
+- [ ] T13 介绍书章节 + 门禁收口（affected 全量档 + 全量池 + 后端全套）
+
+## 完成
+
+## 验证
