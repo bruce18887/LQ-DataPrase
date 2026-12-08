@@ -21,7 +21,7 @@ import os
 import tempfile
 from unittest import mock
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from apps.common import active_temp, shutdown
 
@@ -111,6 +111,14 @@ class PrimitiveUnregisterTests(SimpleTestCase):
         self._dir = tempfile.TemporaryDirectory()
         self.addCleanup(self._dir.cleanup)
         self.root = self._dir.name
+        # 发布原语走真 media_guard：锁文件固定在 ``settings.BASE_DIR`` 下
+        # （``media_coordinator.lock_path``，不随 MEDIA_ROOT 搬）。不指走 BASE_DIR
+        # 就会把 ``.media-coordinator.lock`` 落在仓库根、污染工作树 —— 与
+        # ``test_upload_atomic_publish`` 的隔离面同一理由。还原先于临时目录删除
+        # （addCleanup 后进先出）。
+        base_dir_override = override_settings(BASE_DIR=self.root)
+        base_dir_override.enable()
+        self.addCleanup(base_dir_override.disable)
 
     def _file(self, name='a.csv.part'):
         path = os.path.join(self.root, name)
