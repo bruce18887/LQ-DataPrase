@@ -12,6 +12,9 @@
 - 同一 ``(user, day, action, subject_type, subject_key)`` 只留一行（命中时只更新
   ``subject_name``）；``subject_key`` 截断到 128、``subject_name`` 到 255 —— 列宽
   即契约，超长不截会让唯一键/写入直接失败。
+- 负向判据与正向同等承重：写库失败只 warning、绝不外抛；batch 缺参（400）/ 批次不存在
+  （404）、browse 未知 ``file_id`` / 他人文件（均 404）都不得留下活动行 —— 挂钩的**位置**
+  就是这些用例钉住的语义。
 
 跑法：``python manage.py test apps.personal.tests_activity``
 """
@@ -32,6 +35,7 @@ from apps.accounts.models import User
 from apps.datafiles import services as datafile_services
 from apps.datafiles.models import DataFile
 from apps.datafiles.utils import store_file_path
+from apps.personal import services as personal_services
 from apps.personal.models import FileActivity
 from apps.personal.services import (
     ACTION_BY_VIEW_ACTION, activity_for_view_action, record_activity,
@@ -99,6 +103,24 @@ class RecordActivityTests(TestCase):
         self.assertEqual(row.subject_key, ('weight:' + long_name)[:128])
         self.assertEqual(len(row.subject_name), 255)
         self.assertEqual(row.subject_name, long_name[:255])
+
+    def test_record_failure_is_swallowed_and_logged(self):
+        """best-effort 纪律：写库炸了只留一条 warning，绝不让业务响应跟着失败。"""
+        # patch 实际消费处的绑定（services 模块里的 FileActivity → 管理器实例），
+        # 从写入口看下去就是唯一那次 get_or_create。
+        with mock.patch.object(
+                personal_services.FileActivity.objects, 'get_or_create',
+                side_effect=RuntimeError('activity bookkeeping boom')):
+            with self.assertLogs('apps.personal.services', level='WARNING') as logs:
+                record_activity(
+                    self.user, 'analysis', subject_type='file',
+                    subject_key='1', subject_name='boom.csv',
+                )
+        self.assertEqual(FileActivity.objects.count(), 0)
+        self.assertTrue(
+            any('record_activity 失败' in line for line in logs.output),
+            logs.output,
+        )
 
     def test_anonymous_request_records_nothing(self):
         """未登录请求不是用户动作（loader 也可能被别的调用方复用）。"""
@@ -231,6 +253,28 @@ class BrowseActivityTests(ParsedFileActivityMixin, TestCase):
         self.assertEqual(row.subject_key, str(self.datafile.pk))
         self.assertEqual(row.subject_name, 'activity.csv')
 
+    def test_browse_unknown_file_records_nothing(self):
+        """不存在的 file_id 在 get_object_or_404 就 404，挂钩必须在它之后。"""
+        response = self.client.get(
+            '/api/v1/browse/', {'datafile_id': self.datafile.pk + 1000})
+        self.assertEqual(response.status_code, 404, response.content)
+        self.assertEqual(FileActivity.objects.count(), 0)
+
+    def test_browse_foreign_file_records_nothing(self):
+        """他人文件的 404 同理：没资格看的数据不算「看过」。"""
+        other = User.objects.create_user(
+            username='activity-other-owner', password='strong-pass-123',
+        )
+        foreign = DataFile.objects.create(
+            owner=other, filename='foreign.csv',
+            file_path='data/other/foreign.csv', file_size=1,
+            format_type='CTA8290D', file_type='single', status='ready',
+        )
+        response = self.client.get(
+            '/api/v1/browse/', {'datafile_id': foreign.pk})
+        self.assertEqual(response.status_code, 404, response.content)
+        self.assertEqual(FileActivity.objects.count(), 0)
+
     def test_browse_without_datafile_id_records_nothing(self):
         response = self.client.get('/api/v1/browse/')
         self.assertEqual(response.status_code, 400, response.content)
@@ -290,6 +334,19 @@ class BatchYieldDataActivityTests(TestCase):
         self.assertEqual(row.subject_key, 'batch:BATCH_2026')
         self.assertEqual(row.subject_name, 'BATCH_2026')
         self.assertIsNone(row.datafile_id)
+
+    def test_batch_yield_data_missing_param_records_nothing(self):
+        """缺 batch_name 在计算前就 400，挂钩必须排在计算成功之后。"""
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertEqual(FileActivity.objects.count(), 0)
+
+    def test_batch_yield_data_not_found_records_nothing(self):
+        """不存在的批次走真实 404 分支（compute 抛 BatchNotAvailableError），不记。"""
+        response = self.client.get(
+            self.url, {'batch_name': 'NO_SUCH_BATCH_2026_12_08'})
+        self.assertEqual(response.status_code, 404, response.content)
+        self.assertEqual(FileActivity.objects.count(), 0)
 
 
 class WeightParseActivityTests(TestCase):

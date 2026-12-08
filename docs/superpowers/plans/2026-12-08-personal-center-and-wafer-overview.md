@@ -68,14 +68,14 @@
 
 **Files:**
 - Create: `apps/personal/services.py`
-- Modify: `apps/analysis/views/_helpers.py`（`_load_df_from_request`、`_load_files_from_request` 成功返回前各一行挂钩，函数内 import 防环）、`apps/datafiles/views/browse_views.py`（`DataBrowserView.get` 解析出 datafile 后记 `view_data`）、`apps/datafiles/views/file_views.py`（`list` 带 `batch_name` 时记 `batch`）、`apps/weight/views.py`（parse 成功后记 `weight`）
+- Modify: `apps/analysis/views/_helpers.py`（`_load_df_from_request`、`_load_files_from_request` 成功返回前各一行挂钩，函数内 import 防环）、`apps/datafiles/views/browse_views.py`（`DataBrowserView.get` 解析出 datafile 后记 `view_data`）、`apps/datafiles/views/file_views.py`（`list` 带 `batch_name` 时记 `batch`，备用面——前端不传参）、`apps/batch_report/views.py`（`batch_yield_data` 计算成功后记 `batch`，批次活动的真实入口）、`apps/weight/views.py`（parse 成功后记 `weight`）
 - Test: `apps/personal/tests_activity.py`
 
-**Interfaces:** `record_request_activity(request, datafile)`、`record_activity(...)`、`ACTION_BY_VIEW_ACTION`（histogram/qqplot/boxplot/serial_distribution/site_stats/param_trend/multi_lot/low_cpk…→`analysis`；`wafer_map/wafer_map_multi/zonal_yield`→`wafer`；`spc_capability/spc_imr`→`spc`；`file_correlation*`→`correlation`；未知→`analysis`）。
+**Interfaces:** `record_request_activity(request, datafile)`、`record_activity(...)`、`ACTION_BY_VIEW_ACTION`（histogram/qqplot/boxplot/serial_distribution/site_stats/param_trend/multi_lot/low_cpk…→`analysis`；`wafer_map/wafer_map_multi/zonal_yield`→`wafer`；`spc_capability/spc_imr`→`spc`；`file_correlation*`→`correlation`；未知→`analysis`）。共五处挂钩：分析 loader 两处 / `/browse/` / `batch_yield_data` / weight。
 
 - [ ] Step 1: 写失败测试：`test_analysis_endpoint_records_one_row`（force_authenticate + POST histogram 两次，`FileActivity.objects.count()==1`，action='analysis'）；`test_browse_records_view_data`；`test_batch_list_with_batch_name_records_batch`；`test_unknown_view_action_falls_back_to_analysis`（直接调 `record_activity` 前的映射函数）。
 - [ ] Step 2: 跑测试预期红（无 services / 无记录）。
-- [ ] Step 3: 实现 services 与四处挂钩（全部 try/except warning；hook 内 `request.parser_context.get('view')` 取 action）。
+- [ ] Step 3: 实现 services 与五处挂钩（全部 try/except warning；hook 内 `request.parser_context.get('view')` 取 action）。
 - [ ] Step 4: 跑 `python manage.py test apps.personal apps.analysis.tests_api_contract apps.datafiles.tests` 绿。
 - [ ] Step 5: Commit `feat(personal): 文件活动服务端留痕与去重`。
 

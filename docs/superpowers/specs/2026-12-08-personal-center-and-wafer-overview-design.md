@@ -73,14 +73,16 @@ apps/personal/
 - `artifact_retention_days = IntegerField(default=7)`：序列化层钳 1–30。
 - `storage_quota_bytes = BigIntegerField(null=True, default=None)`：null = 不限；**仅管理员**可写（普通用户 PUT 忽略该键）。
 
-## 3. 活动挂钩点（服务端，全部共享入口）
+## 3. 活动挂钩点（服务端五处，全部共享入口）
 
 | 动作 | 挂钩位置 | 备注 |
 |---|---|---|
-| analysis / wafer / spc / correlation | `_load_df_from_request`、`_load_files_from_request` 成功后按 DRF `view.action` 名映射 | 映射表 `ACTION_BY_VIEW_ACTION`（histogram…→analysis；wafer_map/wafer_map_multi/zonal_yield→wafer；spc_*→spc；file_correlation*→correlation）；未知 action 归 analysis |
-| view_data | `DataBrowserView.get` 且 `file_id` 有效 | 分析页表格 tab 也走 `/browse/` ⇒ 同一文件可能出现 view_data + analysis 两条，属真实动作，不视为重复 |
-| batch | `DataFileViewSet.list` 带 `batch_name` 参数时 | subject 为批次名；列表页本身不算（必须选定批次） |
-| weight | `weight` 解析端点（POST parse） | subject 为上传文件名；不落 DataFile |
+| analysis / wafer / spc / correlation | `_load_df_from_request`、`_load_files_from_request` 成功后按 DRF `view.action` 名映射（第一、二处） | 映射表 `ACTION_BY_VIEW_ACTION`（histogram…→analysis；wafer_map/wafer_map_multi/zonal_yield→wafer；spc_*→spc；file_correlation*→correlation）；未知 action 归 analysis |
+| view_data | `DataBrowserView.get` 且 `file_id` 有效（第三处） | 分析页表格 tab 也走 `/browse/` ⇒ 同一文件可能出现 view_data + analysis 两条，属真实动作，不视为重复 |
+| batch | `BatchReportViewSet.batch_yield_data`（`/batch-report/batch_yield_data/`）计算成功（200）后（第四处） | subject 为批次名；**这是批次活动的真实入口**：仪表板批次页签每选一批发一次。缺参（400）/ 批次不可用（404）都不记。`DataFileViewSet.list` 带 `batch_name` 的挂钩保留为备用面（前端从不传参，不产生数据） |
+| weight | `weight` 解析端点（POST parse）成功后（第五处） | subject 为上传文件名；不落 DataFile |
+
+五处挂钩全部 best-effort：`record_activity` 自己吞异常（并发撞唯一键的 `IntegrityError` 静默忽略，其余 warning + `exc_info`），记账失败最多丢一行活动，绝不阻断业务响应。
 
 ## 4. 产物登记与下载
 
