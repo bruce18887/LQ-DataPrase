@@ -3643,3 +3643,14 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - 验收：服务器本地 `/` 200（1707B）、`/pages/analysis` 200、nginx 8124 200；公网 `https://125.69.67.169:18124/` 200 且引用新 index；Playwright（`tasks/verify-rc2-deploy.cjs`）：徽标 `v1.0.0-rc.2`、/analysis /data /dashboard 均渲染、dashboard 总览 100 行且含 Range 列、console 0 error；截图 `tasks/verify-rc2-*.png`。
 - 回滚：代码 `git checkout server-rollback-20261207-6b005688` + `tar xzf ~/dist-backup-6b005688.tar.gz -C frontend` + 重启；本批含 0012 数据规范化，代码回滚需配停服后覆盖升级前 `db.sqlite3` 快照。
 - 备注：解包时曾把 tar 内 `dist/` 误解到仓库根（根下另有一份 git-ignored 构建产物目录），随后已正确解到 `frontend/dist`；根 `dist/` 未被服务引用，仅多出本次构建产物，未清理。
+
+## 任务：临时文件残留 P0 整改（2026-12-08，fix/staging-residue-p0）
+
+来源：2026-12-08 审查「前端关闭 / 后端被杀」场景的上传、下载临时文件；实施计划见 `docs/superpowers/plans/2026-12-08-staging-residue-p0.md`。工作树 `.worktrees/staging-residue-p0`，不 push。
+
+- [ ] Task 1 启动清扫 `*.part` / `.upload-*.tmp` / `.avatar-*.tmp` / `mpl_*` / `lqdp_export_*`，`.bak-*` 只报告不删
+- [ ] Task 2 目录下载补偿进度事件断连窗口：`.part` 清理时序 + 回归用例
+- [ ] Task 3 ZIP 成员 `*.part` + 原子发布，失败清 part；不留下截断 `.csv`
+- [ ] Task 4 活动临时文件注册表 + `shutdown` 清理（SFTP 下载/落盘）
+- [ ] Task 5 活动临时文件注册表（上传 staging / 头像临时文件）
+- [ ] 收口：逐任务测试、`test_media_guard_sites`、600 行与相关后端套件
