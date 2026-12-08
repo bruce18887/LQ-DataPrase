@@ -150,6 +150,10 @@ class MyActivityView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        # 跨天惰性清理（计划 Task 7）：只在**本人**读取入口触发，进程内按
+        # (user, localdate) 去重；管理员跨用户端点刻意不挂（不替别人删文件）。
+        from .pruning import maybe_lazy_sweep
+        maybe_lazy_sweep(request.user)
         results, truncated = _activity_results(request.user,
                                                request.query_params)
         return Response({'results': results, 'truncated': truncated})
@@ -159,6 +163,8 @@ class MyArtifactsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        from .pruning import maybe_lazy_sweep
+        maybe_lazy_sweep(request.user)
         return Response(_artifact_page(request.user, request.query_params))
 
 

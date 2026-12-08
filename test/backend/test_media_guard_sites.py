@@ -226,8 +226,9 @@ GUARD_SITES = {
     'apps/jobs/management/commands/prune_jobs.py': 1,  # 复审 C2：rmtree 接锁（13 → 14）
     'apps/jobs/sftp_job.py': 1,                  # sftp job dir
     'apps/personal/services.py': 1,              # 2026-12-08 同步导出产物发布（persist_artifact，.part→replace）
+    'apps/personal/pruning.py': 1,               # T7 保留期清理：过期同步产物的 unlink（prune_personal/惰性清理）
 }
-GUARD_SITE_TOTAL = 14
+GUARD_SITE_TOTAL = 15
 
 #: ①' ``media_publish`` 自带锁原语的调用点：模块 → {原语: 次数}。
 #: ``apps/jobs/runner.py`` 那条是复审 C2 的 Django 侧发布通路（池子进程取不到锁时
@@ -298,10 +299,10 @@ UNGUARDED_WRITES = {
 #: ③ 落在 guard 节点词法内的最终名变更总数：media_publish 四原语 + zip cleanup rmtree
 #: + combine/uncombine 两移（复审 C1 报告的「11/13」按入口计，本账本按 with 节点计，
 #: 见 GUARD_SITES 注）+ 复审 C2 的 prune_jobs rmtree + 2026-12-08 个人中心产物发布
-#: replace。DATA-2 起没有「上传发布 replace」这一条：那次改名改调
+#: replace + T7 保留期清理的产物 unlink。DATA-2 起没有「上传发布 replace」这一条：那次改名改调
 #: ``media_publish.publish_media_part``，已经算在四原语里，
 #: 上传侧因此少一个自持 guard、补偿侧多一次同原语调用（受锁写点总数不变）。
-GUARDED_MUTATION_TOTAL = 9
+GUARDED_MUTATION_TOTAL = 10
 
 
 class ScannerSelfTests(SimpleTestCase):

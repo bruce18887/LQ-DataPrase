@@ -134,9 +134,11 @@ systemctl enable --now lqdp
   （解析缓存、SFTP 连接池）都只在单进程下成立，多 worker 换来的是 `database is locked`。
 - **不要用 cron 跑 `backup_db`**。cron 拿不到 `EnvironmentFile`，命令会因缺
   `LQDP_SERVER_BASE_DIR` 直接拒跑；用 `lqdp-backup.timer`。
-- **不要用 cron 跑 `prune_jobs`**。同样拿不到 `EnvironmentFile`，作业目录需要
-  `LQDP_SERVER_BASE_DIR`；用 `lqdp-prune-jobs.timer`。`--days=7` 是命令默认值，
-  保留期已定 7 天（2026-11-22 拍板）；改口径只改 `ExecStart` 的 `--days`，不要改命令本体。
+- **不要用 cron 跑 `prune_jobs` / `prune_personal`**。同样拿不到 `EnvironmentFile`，
+  作业目录与产物根都需要 `LQDP_SERVER_BASE_DIR`；用 `lqdp-prune-jobs.timer`。
+  T7 起保留期按用户生效：每用户 = `min(用户设置(默认 7 天，可设 1–30), --days)`，
+  模板里的 `--days=30` 是**全局上限**（放宽自 2026-11-22 的 7 天口径）；
+  改口径只改 `ExecStart` 的 `--days`，不要改命令本体。
 - **不要用 cron 跑 `backup_media`**。cron 拿不到 `EnvironmentFile`，`MEDIA_ROOT`/`BASE_DIR` 会错；
   用 `lqdp-backup-media.timer`。
 - **不要在环境文件的值后面写 `#` 注释**。systemd 不剥行内注释，`#` 之后的内容会成为值的一部分。
@@ -145,4 +147,4 @@ systemctl enable --now lqdp
 ## 验收与恢复
 
 首启六条验收、字体自检、SIGTERM 路径与恢复演练见指南 §1.2、§4、§7。
-`media/` 由 `backup_media` 每日 03:50 备份到 `/srv/lqdp-backup`（保留 7 份）；作业产物由 `lqdp-prune-jobs.timer` 按 `--days` 回收；SFTP 取回的数据文件仍不自动回收，1.0 口径是 **30 天人工清理**（不自动删除，磁盘水位 ≥80% 时优先清理最旧批次），详见指南 §5.6。
+`media/` 由 `backup_media` 每日 03:50 备份到 `/srv/lqdp-backup`（保留 7 份）；作业产物与同步产物/活动历史由 `lqdp-prune-jobs.timer` 按用户保留期（`--days` 为全局上限）回收；SFTP 取回的数据文件仍不自动回收，1.0 口径是 **30 天人工清理**（不自动删除，磁盘水位 ≥80% 时优先清理最旧批次），详见指南 §5.6。

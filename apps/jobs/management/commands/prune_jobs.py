@@ -1,5 +1,15 @@
 """`manage.py prune_jobs --days=7`：删掉超期的终态作业行与其结果目录。
 
+**保留期自 T7（2026-12-08）起按 owner 生效**：每行的有效保留期 =
+``min(UserSetting.artifact_retention_days（默认 7，钳 1–30）, --days)``
+（``apps/personal/pruning.effective_retention_days``，与 ``prune_personal`` 共用同一份
+口径）。因此 ``--days`` 是**全局上限/运维旋钮**，不是所有人的保留期：设了 30 天的用户
+在 ``--days=30`` 下留 30 天，没设的用户仍按默认 7 天清；``--days=0`` 保持「凡是结束
+了的都算超期」的全清语义（effective 恒为 0）。选行分两步：先用「每用户保留期的下限」
+（``min(--days, 1)`` 天）粗筛保住 ``finished_at`` 索引，再在循环里按 owner 的
+effective 过滤 —— 直接按 ``--days`` 粗筛会漏掉「用户设 7 天、20 天前结束、
+``--days=30``」这种按用户收紧的行。**目录定位、形状闸、归属闸、KEPT 语义一律未动。**
+
 作业产物落在 `MEDIA_ROOT/jobs/<owner>/<job>/`，不清会一直涨（一次批量图表几十 MB）。
 目录布局的唯一归属点是 `apps/jobs/executor.py::result_dirs`，本命令 import 它用，不再自己
 拼路径；围栏认的形状由判据拿 `result_dirs` 的产出**原样**反证（`PruneLayoutAgreementTests`）
@@ -59,6 +69,7 @@ from apps.common.media_coordinator import (
 from apps.datafiles.utils import resolve_file_path
 from apps.jobs.executor import result_dirs
 from apps.jobs.models import TERMINAL_STATUSES, Job
+from apps.personal.pruning import effective_retention_days
 
 JOBS_DIR_NAME = 'jobs'
 
@@ -182,9 +193,11 @@ def dir_targets(job) -> 'list[str]':
 def _prunable(job, cutoff) -> bool:
     """循环内的第二道「终态 + 已过保留期」判据；删目录与删行都只认它。
 
-    选行本就由 `handle()` 的 filter 保证，这里的重复是刻意的：**行删错能回滚，目录删错
-    不可逆**，所以落到盘上的那一步必须自己再确认一次。怎么测（以及为什么只能那么测）归
-    `PruneLoopGuardTests` 的类 docstring，这条判据的三个分支各一条用例，这里不复制那份说法。
+    T7 起 ``cutoff`` 是**该行 owner 的**有效保留期边界（``effective_retention_days``
+    见 ``apps/personal/pruning.py``），不是全局 ``--days`` —— 选行那一步只做粗筛，
+    这一道才是按用户生效的判据。名单仍是 ``TERMINAL_STATUSES`` 一处。
+    怎么测（以及为什么只能那么测）归 `PruneLoopGuardTests` 的类 docstring，这条判据的三个
+    分支各一条用例，这里不复制那份说法。
     """
     if job.status not in TERMINAL_STATUSES:
         return False
@@ -229,7 +242,7 @@ def _remove_dir(target: str) -> 'tuple[Outcome, str]':
 
 
 class Command(BaseCommand):
-    help = '删除超过 N 天的已结束作业行及其结果目录'
+    help = '删除超过各用户保留期（上限 --days 天）的已结束作业行及其结果目录'
 
     def add_arguments(self, parser):
         parser.add_argument('--days', type=int, default=7)
@@ -240,16 +253,28 @@ class Command(BaseCommand):
         days = options['days']
         if days < 0:
             raise CommandError('--days 不能为负')
-        cutoff = timezone.now() - timedelta(days=days)
+        now = timezone.now()
+        # T7：保留期按 owner 生效 —— effective = min(用户设置(默认 7,钳 1–30), --days)。
+        # 粗筛只保留索引可用性，边界取「每用户保留期的下限」：effective ≥ min(1, days)，
+        # 所以 1 天以内结束的行永远不该删；粗筛按 --days 会**漏掉**「A 设 7 天、
+        # --days=30、20 天前结束」的行（计划 Task 7 的 per-owner 判据正是这种形状，
+        # 因为 --days 是全局上限而不是所有人的保留期）。per-owner 过滤在循环里做，
+        # 对同一 owner 只查一次设置（retention_cache）。
+        coarse_cutoff = now - timedelta(days=min(days, 1))
         stale = Job.objects.filter(
             status__in=TERMINAL_STATUSES,
-            finished_at__lt=cutoff)
+            finished_at__lt=coarse_cutoff)
 
+        retention_cache = {}
         removed_rows = 0
         removed_dirs = 0
         kept_dirs = 0
         for job in stale.iterator():
-            if not _prunable(job, cutoff):
+            owner_days = retention_cache.get(job.owner_id)
+            if owner_days is None:
+                owner_days = effective_retention_days(job.owner, days)
+                retention_cache[job.owner_id] = owner_days
+            if not _prunable(job, now - timedelta(days=owner_days)):
                 continue
             targets = dir_targets(job)
             if options['dry_run']:
