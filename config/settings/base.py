@@ -116,6 +116,7 @@ INSTALLED_APPS = [
     'apps.sftp',
     'apps.jobs',
     'apps.weight',
+    'apps.personal',
 ]
 
 MIDDLEWARE = [

@@ -130,6 +130,12 @@ class UserSetting(models.Model):
     # （chart_renderer 的前车之鉴，见上方该字段注释）。
     analysis_chart_memory = models.BooleanField(default=True)
     analysis_chart_state = models.JSONField(default=dict, blank=True)
+    # 个人中心（spec 2026-12-08 §2）：产物登记与活动历史共用的保留天数，
+    # 序列化层钳 1–30（用户可设），清理端再与全局 --days 取 min。
+    artifact_retention_days = models.IntegerField(default=7)
+    # 共享空间池硬配额，字节；null = 不限。只由管理员配额接口写：
+    # 普通设置 PUT 里该键是只读的（serializer.read_only_fields）。
+    storage_quota_bytes = models.BigIntegerField(null=True, blank=True, default=None)
 
     class Meta:
         db_table = 'accounts_user_setting'
