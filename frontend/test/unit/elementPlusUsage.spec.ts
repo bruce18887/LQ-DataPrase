@@ -194,7 +194,7 @@ describe('element-plus 用量绊线', () => {
     expect(lists.installed).toContain('ElSelectV2')
   })
 
-  it('样式入口逐字等于清单全集（53 件），且没有重复行', () => {
+  it('样式入口逐字等于清单全集（52 件），且没有重复行', () => {
     const p = pluginLists()
     const expectStyled = [...EP_TEMPLATE_COMPONENTS, ...EP_PROGRAMMATIC, ...EP_DIRECTIVES].sort()
     expect(p.styled.length).toBe(new Set(p.styled).size)

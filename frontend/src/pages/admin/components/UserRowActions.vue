@@ -95,8 +95,10 @@
  * 仍留在父页。
  *
  * 定位契约：`data-testid="user-action-{detail|edit|toggle|reset|unlock|extend|delete}"`。
- * 文字按钮改成图标后 `getByText('编辑')` 一类的旧选择器全部失效，`e2e/admin/*.spec.ts`
- * 钉住这七颗的定位属性；`aria-label` 与 tooltip 同词（同一份 `labels` 常量喂两处，不会漂），
+ * 文字按钮改成图标后 `getByText('编辑')` 一类的旧选择器全部失效；其余六颗的定位属性由
+ * 既有 `e2e/admin/*.spec.ts` 钉住，`detail` 目前只有行布局用例覆盖「渲染出盒子」，
+ * 交互由 T12 的详情抽屉用例接手钉住。
+ * `aria-label` 与 tooltip 同词（同一份 `labels` 常量喂两处，不会漂），
  * 供读屏与 tooltip 用例共用。
  *
  * 颜色只用 EP 语义：`text` + `circle` 让按钮走 `--el-button-text-color`，删除那颗加
