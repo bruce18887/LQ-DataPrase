@@ -1,12 +1,21 @@
-"""个人中心服务层：文件活动留痕（spec 2026-12-08 §3）。
+"""个人中心服务层：文件活动留痕 + 产物落盘登记（spec 2026-12-08 §3/§4）。
 
 贯穿本文件的一条纪律：**记账绝不阻断业务**。对外入口自己吞掉异常
 （``IntegrityError`` 是并发撞唯一键的正常结果，其余一律 warning + exc_info），
-调用方拿不到异常，最坏情况只是少一条活动行。
+调用方拿不到异常，最坏情况只是少一条活动行 / 少一条产物。
 
 去重键 = ``(user, day, action, subject_type, subject_key)``（模型的唯一约束）：
 同一天对同一目标做同一类动作用一行表达；``subject_name`` 变了只更新那一列，
 同一只文件当天改过显示名不该多出一条历史。
+
+产物登记（spec §4，T3）是同文件的第二项职责：``persist_artifact`` 把同步导出的
+结果写到 ``MEDIA_ROOT/jobs/<owner_id>/artifacts/<YYYYmmdd_HHMMSS>-<uuid8>/<filename>``
+（``Artifact.rel_path`` 存相对 ``MEDIA_ROOT`` 的路径，读侧一律经
+``resolve_file_path`` 还原），并在 ``Artifact`` 表登记一行；任一步失败返回
+``None``，调用方回退内存流，导出照常 200。发布动作是
+``media_guard(context='personal_artifact')`` 内的 ``os.replace``（先写 ``.part``
+再发布，同 OPS-6 的 ``runner._write_out``）；站点账本在
+``test/backend/test_media_guard_sites.py``，删/挪本函数必须同步那里。
 """
 
 import io
@@ -148,6 +157,9 @@ def record_request_activity(request, datafile):
 # 列宽即契约：改模型字段时这两个上限跟着走，不存在两份数字漂移（同 SUBJECT_KEY_MAX）。
 ARTIFACT_NAME_MAX = Artifact._meta.get_field('display_name').max_length    # 255
 ARTIFACT_LABEL_MAX = Artifact._meta.get_field('source_label').max_length   # 255
+# 单段文件名的**字节**上限：POSIX (NAME_MAX) 与 NTFS 都是 255 字节 / UTF-16 单元；
+# 留 ``.part`` 后缀（5 字节）的余量后取 250。列宽 255 仍是字符口径的第二道约束。
+ARTIFACT_NAME_BYTE_MAX = 250
 
 
 def artifacts_root(owner_id):
@@ -160,20 +172,49 @@ def artifacts_root(owner_id):
     return os.path.join(str(settings.MEDIA_ROOT), 'jobs', str(owner_id), 'artifacts')
 
 
+def _truncate_bytes(text, limit):
+    """把 ``text`` 截到 ``os.fsencode`` 后的字节数 ≤ ``limit``。
+
+    逐字符累加而不是「先编码再切」：先切字节再 ``fsdecode`` 会把一个多字节字符劈成
+    半个序列（POSIX 的 surrogateescape 甚至会把它当合法名写进盘），换机器/换文件名
+    就是 ENAMETOOLONG 或乱码。名字最长几百字符，O(n) 足够。
+    """
+    if len(os.fsencode(text)) <= limit:
+        return text
+    used = 0
+    for index, char in enumerate(text):
+        size = len(os.fsencode(char))
+        if used + size > limit:
+            return text[:index]
+        used += size
+    return text
+
+
 def _artifact_filename(filename):
-    """下载名 → 盘上文件名：basename 化、按列宽截断、空值兜底。
+    """下载名 → 盘上文件名：basename 化、按单段字节截断、空值兜底。
 
     本仓调用方给的都是 ``render_export_filename`` 清洗过的名字（Windows 非法字符已换
     ``_``）；这里再做 basename 与截断只防两类直调：``..`` 穿出 stamped 目录，以及
-    超过 ``display_name`` 列宽的写入失败（列宽即契约，同 record_activity 的截断纪律）。
-    截断后再 rstrip 一次：Windows 会把结尾的 ``.``/空格 静默吃掉，那会让盘上名与
-    ``display_name`` 分家。
+    超过文件系统单段上限的写入失败。上限按**字节**（``os.fsencode``）而不是字符：
+    POSIX 的 NAME_MAX 是 255 字节，120 个汉字按字符截到 255 会写出 765 字节的名字
+    ⇒ ``ENAMETOOLONG``、产物静默丢失。扩展名完整保留（主体先按 250 − 扩展名 字节
+    截断），截断处不撕裂多字节字符。截断后再 rstrip 一次：Windows 会把结尾的
+    ``.``/空格 静默吃掉，那会让盘上名与 ``display_name`` 分家。
     """
     name = os.path.basename(str(filename or '').replace('\\', '/')).strip()
     name = name.rstrip('. ')
     if name in ('', '.', '..'):
         name = 'artifact'
-    return name[:ARTIFACT_NAME_MAX].rstrip('. ') or 'artifact'
+
+    root, ext = os.path.splitext(name)
+    root_limit = ARTIFACT_NAME_BYTE_MAX - len(os.fsencode(ext))
+    if root_limit <= 0:
+        # 扩展名自己顶满预算（异常输入）：退回整体字节截断，不再保后缀。
+        return _truncate_bytes(name, ARTIFACT_NAME_BYTE_MAX).rstrip('. ') or 'artifact'
+    body = _truncate_bytes(root, root_limit).rstrip('. ')
+    name = (body or 'artifact') + ext
+    # 列宽（255 字符）是第二道约束：字节截断后必然满足，留着表达「列宽即契约」。
+    return name[:ARTIFACT_NAME_MAX] or 'artifact'
 
 
 def persist_artifact(owner, kind, filename, content, source_label=''):
@@ -201,12 +242,9 @@ def persist_artifact(owner, kind, filename, content, source_label=''):
         final_path = resolve_file_path(rel_path)
         os.makedirs(os.path.dirname(final_path), exist_ok=True)
         # 传输/写 staging 在锁外（持锁时间只覆盖发布本身，media_coordinator 规则 3）。
-        # staging 中缀不能把文件名顶出组件上限（Windows 单段 255）：`<name>.part` 超界时
-        # 从 name 里借位 —— 最终名与 display_name 仍是完整的 255 截断值。
-        part_name = name + '.part'
-        if len(part_name) > ARTIFACT_NAME_MAX:
-            part_name = name[:ARTIFACT_NAME_MAX - len('.part')] + '.part'
-        part_path = os.path.join(os.path.dirname(final_path), part_name)
+        # name 已按 250 字节截断 ⇒ ``name + '.part'`` 必落在单段 255 之内，不需要借位
+        # （借位会让 staging 名与最终名不同，调试时容易把两者当成两件事）。
+        part_path = os.path.join(os.path.dirname(final_path), name + '.part')
         with open(part_path, 'wb') as handle:
             handle.write(content)
         with media_guard(context='personal_artifact'):

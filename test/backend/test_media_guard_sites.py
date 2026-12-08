@@ -403,9 +403,9 @@ class GuardLedgerTests(SimpleTestCase):
 
     def test_guard_site_total(self):
         self.assertEqual(GUARD_SITE_TOTAL, sum(self._counts().values()),
-                         '「13 个包裹点」是复审 C1 报告的说法；C2 给 prune_jobs 接锁后是 14，'
-                         '2026-12-08 个人中心同步导出产物发布 +1 ⇒ 15 之前先看清楚本账本：'
-                         '账本与总数必须一起改')
+                         '本账本的总数必须等于逐模块点名之和（现为 14）：'
+                         '2026-12-08 个人中心同步导出产物发布（persist_artifact）接入后'
+                         '由 13 变 14。删掉一处旧包裹点要连账本一起改，新增站点同理')
 
 
 class HelperLedgerTests(SimpleTestCase):

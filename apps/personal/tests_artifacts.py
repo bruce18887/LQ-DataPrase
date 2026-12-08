@@ -7,7 +7,8 @@
   ``display_name`` = 文件名）；staging 的 ``.part`` 不得留在盘上。
 - 落盘路径固定 ``jobs/<owner_id>/artifacts/<YYYYmmdd_HHMMSS>-<uuid8>/<filename>``
   ⇒ 同名文件两次导出天然不同 ``rel_path``（唯一键不靠去重撞库）。
-- 文件名按列宽截断到 255（``display_name`` 同值，列宽即契约）。
+- 文件名按「单段字节」截断到 ≤250 字节（POSIX 上限 255 字节，留 ``.part`` 余量），
+  扩展名完整保留、截断处不撕裂多字节字符；``display_name`` 同值且仍在 255 字符列宽内。
 - 任一步失败（本文件用 mock ``os.replace`` 抛 ``OSError`` 代表）⇒ 返回 ``None``、
   不写行、``apps.personal.services`` 记 warning；端点响应照常 200（回退内存流）——
   「导出不得因产物层失败而失败」是 spec §4 的降级承诺，负向判据与正向同等承重。
@@ -102,10 +103,29 @@ class PersistArtifactTests(MediaRootIsolationMixin, TestCase):
         artifact = persist_artifact(self.user, 'gage_report', long_name, b'data')
 
         self.assertIsNotNone(artifact)
-        self.assertEqual(255, len(artifact.display_name))
-        self.assertEqual(long_name[:255], artifact.display_name)
-        self.assertEqual(255, len(os.path.basename(artifact.rel_path)))
+        # 字节口径：POSIX 单段上限 255 字节，留 .part 余量后截到 250 字节；
+        # 扩展名完整保留（主体 245 + '.xlsx' 5 = 250）。
+        self.assertEqual('x' * 245 + '.xlsx', artifact.display_name)
+        self.assertEqual(250, len(os.fsencode(artifact.display_name)))
+        self.assertEqual(250, len(os.fsencode(os.path.basename(artifact.rel_path))))
         self.assertTrue(os.path.isfile(self._disk_path(artifact)))
+
+    def test_long_chinese_filename_truncated_by_bytes(self):
+        # 120 个汉字 = 360 字节：按**字符**截到 255 会写出 765 字节的单段名，
+        # POSIX 上 ENAMETOOLONG ⇒ 产物静默丢失。截断必须字节感知且不撕裂多字节字符。
+        long_name = '汉' * 120 + '.xlsx'
+        artifact = persist_artifact(
+            self.user, 'export_excel', long_name, b'PK\x03\x04')
+
+        self.assertIsNotNone(artifact)
+        name = artifact.display_name
+        self.assertLessEqual(len(os.fsencode(name)), 250)
+        self.assertTrue(name.endswith('.xlsx'), name)
+        # 245 字节主体只能装下 81 个汉字（243 字节），第 82 个会被完整跳过而非撕裂
+        self.assertEqual('汉' * 81 + '.xlsx', name)
+        self.assertEqual(name, os.path.basename(artifact.rel_path))
+        self.assertTrue(os.path.isfile(self._disk_path(artifact)))
+        self.assertEqual(os.path.getsize(self._disk_path(artifact)), artifact.size_bytes)
 
     def test_invalid_owner_returns_none(self):
         self.assertIsNone(persist_artifact(None, 'export_excel', 'a.xlsx', b'x'))

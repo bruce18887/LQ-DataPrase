@@ -360,6 +360,11 @@ class ExportEndpointTests(EndpointFixtureMixin, MediaProbeControlMixin, TestCase
             artifact.rel_path.startswith(f'jobs/{self.user.pk}/artifacts/'),
             artifact.rel_path)
         expected = str(Path(settings.MEDIA_ROOT, artifact.rel_path))
+        self.assertTrue(
+            before_media <= media_paths(),
+            '导出前后既有 MEDIA 文件少了：'
+            f'{sorted(before_media - media_paths())}'
+            '（只断「新增 == 产物一条」会把删除/挪走旧文件一起掩盖掉）')
         self.assertEqual({expected}, media_paths() - before_media,
                          '导出落盘只许新增这一条产物文件（权重数据本身仍不落盘）')
 
