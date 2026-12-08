@@ -220,7 +220,7 @@ def _ensure_bootstrap_admin(bind_host='127.0.0.1'):
 
 
 def _bootstrap(bind_host='127.0.0.1'):
-    """Run migrations, create superuser, collect static files."""
+    """Run migrations, create superuser, collect static files, sweep staging residue."""
     from django.conf import settings
     from django.core.management import call_command
 
@@ -278,6 +278,23 @@ def _bootstrap(bind_host='127.0.0.1'):
     print(f'[bootstrap] Database : {settings.DATABASES["default"]["NAME"]}', flush=True)
     print(f'[bootstrap] Media dir: {media}', flush=True)
     print(f'[bootstrap] Static   : {settings.STATIC_ROOT}', flush=True)
+
+    # 启动清扫：回收上次异常退出留下的 staging 残片（``.part`` / ``.upload-*.tmp`` /
+    # ``.avatar-*.tmp`` / ``lqdp_export_*.xlsx`` / ``mpl_*``）。规则与判据住在
+    # ``apps/common/staging_cleanup.py``，本文件只负责「在起服务前调一次 + 打一行摘要」。
+    # 刻意**不** fail-closed：清扫是 best-effort，任何异常都只打 warning ——
+    # 打包版黑启动（原因只在 stderr，Electron 的 startupOutput 只看 stdout）比残片更贵。
+    # import 放在这里而不是模块顶部：本模块在 ``django.setup()`` 之前被 import，
+    # 而 staging_cleanup → media_coordinator 的 import 链需要 app registry。
+    try:
+        from apps.common.staging_cleanup import sweep_stale_staging_from_settings
+        swept = sweep_stale_staging_from_settings()
+    except Exception as exc:  # noqa: BLE001 —— 清扫永不允许拦住启动
+        print(f'[bootstrap] Warning: staging sweep skipped: {exc}', flush=True)
+    else:
+        print(f'[bootstrap] Staging sweep: removed {swept["removed_files"]} file(s), '
+              f'{swept["removed_dirs"]} dir(s), reclaimed {swept["reclaimed_bytes"]} byte(s); '
+              f'{len(swept["backups"])} .bak-* kept', flush=True)
 
 
 def main():

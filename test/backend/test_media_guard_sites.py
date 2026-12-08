@@ -216,6 +216,9 @@ def scan_repo():
 GUARD_SITES = {
     'apps/common/management/commands/backup_all.py': 1,
     'apps/common/management/commands/backup_media.py': 1,
+    # 启动清扫（staging-residue-p0 Task 1）：删除段整块一个 guard，循环内两个原语
+    # （``os.remove`` / ``shutil.rmtree``）⇒ 计入 GUARDED_MUTATION_TOTAL 的 +2。
+    'apps/common/staging_cleanup.py': 1,
     # DATA-2 起上传发布整块挪进 ``upload_publish``（那里只调受锁原语、不自取 guard），
     # 本模块因此只剩 zip extract / zip cleanup 两处；上传那处的锁行为改由
     # ``test_upload_atomic_publish`` 现证。
@@ -226,7 +229,7 @@ GUARD_SITES = {
     'apps/jobs/management/commands/prune_jobs.py': 1,  # 复审 C2：rmtree 接锁（13 → 14）
     'apps/jobs/sftp_job.py': 1,                  # sftp job dir
 }
-GUARD_SITE_TOTAL = 13
+GUARD_SITE_TOTAL = 14
 
 #: ①' ``media_publish`` 自带锁原语的调用点：模块 → {原语: 次数}。
 #: ``apps/jobs/runner.py`` 那条是复审 C2 的 Django 侧发布通路（池子进程取不到锁时
@@ -290,10 +293,12 @@ UNGUARDED_WRITES = {
 }
 #: ③ 落在 guard 节点词法内的最终名变更总数：media_publish 四原语 + zip cleanup rmtree
 #: + combine/uncombine 两移（复审 C1 报告的「11/13」按入口计，本账本按 with 节点计，
-#: 见 GUARD_SITES 注）+ 复审 C2 的 prune_jobs rmtree。DATA-2 起没有「上传发布 replace」
+#: 见 GUARD_SITES 注）+ 复审 C2 的 prune_jobs rmtree + staging 清扫的一删一 rmtree
+#: （staging-residue-p0 Task 1：8 → 10，两个原语都在循环内、且**不许**藏进 helper，
+#: 否则这条词法判据看不见）。DATA-2 起没有「上传发布 replace」
 #: 这一条：那次改名改调 ``media_publish.publish_media_part``，已经算在四原语里，
 #: 上传侧因此少一个自持 guard、补偿侧多一次同原语调用（受锁写点总数不变）。
-GUARDED_MUTATION_TOTAL = 8
+GUARDED_MUTATION_TOTAL = 10
 
 
 class ScannerSelfTests(SimpleTestCase):

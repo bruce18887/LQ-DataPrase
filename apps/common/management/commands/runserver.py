@@ -20,9 +20,13 @@ AUTH-6（2026-11-30 拍板）。判据与文案都在 ``apps.common.bootstrap_gu
    （父 + 子）各扫一次也不会出现两条日志。
 """
 
+import logging
+
 from django.contrib.staticfiles.management.commands.runserver import Command as StaticfilesCommand
 
 from apps.common import bootstrap_guard
+
+logger = logging.getLogger(__name__)
 
 
 class Command(StaticfilesCommand):
@@ -36,4 +40,27 @@ class Command(StaticfilesCommand):
         """
         bind_host = getattr(self, 'addr', None) or options.get('addrport') or '::'
         bootstrap_guard.enforce_bootstrap_interlocks(bind_host)
+        self._sweep_staging_residue()
         super().run(**options)
+
+    @staticmethod
+    def _sweep_staging_residue():
+        """启动清扫 staging 残片（规则住在 ``apps/common/staging_cleanup.py``）。
+
+        与 ``standalone._bootstrap`` 调的是**同一个**函数；``import`` 放在函数内是为了
+        两个理由：① 模块级 import 会让 ``manage.py`` 的其它命令在没起服务时也背上
+        这条 import 链；② 测试与运维只需 patch 一个模块属性就能替换整段清扫。
+        **绝不阻断启动**：清扫是 best-effort，异常只记一条 warning。
+        """
+        try:
+            from apps.common.staging_cleanup import sweep_stale_staging_from_settings
+
+            swept = sweep_stale_staging_from_settings()
+        except Exception:  # noqa: BLE001 —— 清扫永不允许拦住启动
+            logger.warning('staging sweep skipped at startup', exc_info=True)
+            return
+        if swept['removed_files'] or swept['removed_dirs'] or swept['backups']:
+            logger.info(
+                'staging sweep: removed %d file(s) / %d dir(s), %d byte(s) reclaimed, '
+                '%d .bak-* kept', swept['removed_files'], swept['removed_dirs'],
+                swept['reclaimed_bytes'], len(swept['backups']))
