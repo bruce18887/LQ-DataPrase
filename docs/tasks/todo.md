@@ -3650,7 +3650,7 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 计划：`docs/superpowers/plans/2026-12-08-personal-center-and-wafer-overview.md`（13 任务，子代理驱动）
 
 ## 计划
-- [ ] T1 personal app 骨架 + FileActivity/Artifact 模型 + UserSetting 保留期/配额字段
+- [x] T1 personal app 骨架 + FileActivity/Artifact 模型 + UserSetting 保留期/配额字段
 - [ ] T2 活动留痕服务与四处挂钩（分析加载器 / browse / 批次列表 / 权重解析）
 - [ ] T3 产物落盘服务 + 7 处同步导出接入（gage/buyoff/批次报告×2/权重/相关性/export 同步分支）
 - [ ] T4 作业完成登记 + backfill_job_artifacts 回填命令
