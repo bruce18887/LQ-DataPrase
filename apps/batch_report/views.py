@@ -67,6 +67,14 @@ class BatchReportViewSet(HeavyActionMixin, viewsets.GenericViewSet):
             payload = compute_batch_yield_data(request.user, batch_name)
         except BatchNotAvailableError as e:
             return error_response('batch_not_available', str(e), 404)
+        # 活动留痕（spec 2026-12-08 §3）：这里才是「按批次请求」的真实入口——仪表板
+        # 批次页签每选一批发一次这个 GET，前端从不给 `/files/?batch_name=` 传参。
+        # 记账排在成功算出 payload 之后：404 与缺参数都不是用户看到了批次数据。
+        # best-effort（record_activity 自己吞异常），函数内 import 防循环。
+        from apps.personal import services as personal_services
+        personal_services.record_activity(
+            request.user, 'batch', subject_type='batch',
+            subject_key=f'batch:{batch_name}', subject_name=batch_name)
         return Response(payload)
 
     @action(detail=False, methods=['post'])

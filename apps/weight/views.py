@@ -8,9 +8,11 @@
 `UserSetting.objects.get_or_create`），它会**发 SQL**，并给「从没存过设置的账号」**INSERT 一行
 UserSetting**。那是本仓**全部既有导出通路共同**的形态、写的是账号设置而不是权重数据（spec §4），
 任何人后续要写「零 SQL / 零写入」的断言必须以「除这一行设置外」为前提。
-2026-12-08 起同族还有第二笔**记账写**：parse 成功给个人中心记一条 `weight` 活动
-（`apps/personal/services.record_activity`，spec 个人中心 §3）。它同样不属于权重数据，
-但 parse 的成功路径从此不再是「零 SQL」——`test_weight_api.py` 的对应断言已按这条收窄。）
+2026-12-08 起同族还有第二笔**记账写**：parse 成功会给个人中心向 `personal_fileactivity`
+写一行 `weight` 活动（`apps/personal/services.record_activity`，best-effort、失败不外抛，
+spec 个人中心 §3）。「不落库」的口径不变 —— 仍指不碰 DataFile/ParseHistory、不写
+MEDIA_ROOT；导出分支 `render_export_filename` 的 UserSetting 写同理，两者都不属于
+权重数据。但 parse 的成功路径从此不再是「零 SQL」——`test_weight_api.py` 的对应断言已按这条收窄。）
 
 错误形态（spec §3.3）：一律走 `apps/common/errors.py:14` 的 `error_response()`，HTTP 400，
 后端只给**稳定机器码 + 结构化 detail**，中文文案留在前端 `ERROR_CODE_MAP`（Task 7 进那四个新码）。

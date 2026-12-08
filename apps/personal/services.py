@@ -120,6 +120,9 @@ def record_request_activity(request, datafile):
             return
         action = getattr(_request_view(request), 'action', None)
         if not isinstance(action, str) or not action:
+            # 这条早退是查询预算契约的守卫：test/backend/test_analysis_load_db_count.py
+            # 逐条钉死两条 loader 的语句数（缓存命中只准 1 条 SELECT），没有 action
+            # 仍然记账会让那批用例整体转红。
             return
         record_activity(
             user, activity_for_view_action(action),

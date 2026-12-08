@@ -1,12 +1,14 @@
-"""个人中心活动留痕（T2）：服务层与四处挂钩。
+"""个人中心活动留痕（T2）：服务层与五处挂钩。
 
 判据口径（spec 2026-12-08-personal-center-and-wafer-overview-design.md §3、
-计划 Task 2）：
+计划 Task 2，批次入口按主控裁决修正）：
 
 - 分析类端点走 ``_load_df_from_request`` / ``_load_files_from_request``，成功后按
   DRF ``view.action`` 名映射成七类动作；映射表里没有的 action 归 ``analysis``。
 - ``/browse/`` 取到有效 datafile 记 ``view_data``；``/files/`` 带非空
   ``batch_name`` 记 ``batch``；权重解析成功记 ``weight``（不关联 DataFile）。
+- 批次活动的**真实入口**是 ``/batch-report/batch_yield_data/``（仪表板批次页签每选
+  一批发一次）；前端从不给 ``/files/?batch_name=`` 传参，那条挂钩保留但只是备用面。
 - 同一 ``(user, day, action, subject_type, subject_key)`` 只留一行（命中时只更新
   ``subject_name``）；``subject_key`` 截断到 128、``subject_name`` 到 255 —— 列宽
   即契约，超长不截会让唯一键/写入直接失败。
@@ -253,6 +255,41 @@ class BatchListActivityTests(ParsedFileActivityMixin, TestCase):
         response = self.client.get('/api/v1/files/')
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(FileActivity.objects.count(), 0)
+
+
+class BatchYieldDataActivityTests(TestCase):
+    """``/batch-report/batch_yield_data/`` 是「按批次请求」的真实入口。
+
+    仪表板批次页签每选一批就发一次这个 GET；前端对 ``/files/?batch_name=`` 从不传参
+    （2026-12-09 实测），所以批次活动的主入口在这里。计算本身 mock 成空 payload ——
+    本条只钉活动行的落地与 key 形状，批次载荷的判据仍在 ``apps.batch_report.tests``。
+    """
+
+    url = '/api/v1/batch-report/batch_yield_data/'
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='activity-batch-yield', password='strong-pass-123',
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_batch_yield_data_records_batch(self):
+        # R6③：patch 实际消费模块里的绑定（views 直接 from services import）。
+        with mock.patch(
+                'apps.batch_report.views.compute_batch_yield_data',
+                return_value={}) as compute:
+            response = self.client.get(self.url, {'batch_name': 'BATCH_2026'})
+        self.assertEqual(response.status_code, 200, response.content)
+        compute.assert_called_once_with(self.user, 'BATCH_2026')
+
+        row = FileActivity.objects.get()
+        self.assertEqual(row.user_id, self.user.pk)
+        self.assertEqual(row.action, 'batch')
+        self.assertEqual(row.subject_type, 'batch')
+        self.assertEqual(row.subject_key, 'batch:BATCH_2026')
+        self.assertEqual(row.subject_name, 'BATCH_2026')
+        self.assertIsNone(row.datafile_id)
 
 
 class WeightParseActivityTests(TestCase):
