@@ -168,9 +168,9 @@ wc -l apps/common/active_temp.py apps/common/shutdown.py apps/sftp/downloads.py 
 
 ### 测试（先红后绿）
 
-- 在 `test/backend/test_upload_atomic_publish.py` 增加一条注册表用例：直接驱动 `publish_staged_upload`，让 `write_row` 抛 `DatabaseError`（沿用文件既有测试夹具），断言抛错后 `active_temp.snapshot()` 为空且目录无 `.upload-*.tmp`。
-- 在 `apps/accounts/tests_avatar.py` 增加 `test_avatar_upload_leaves_no_active_temp_path`：走现有上传辅助函数，成功后 `active_temp.snapshot()` 为空；`setUp` 先 `active_temp.discard_all()`。
-- 先跑新增用例 RED（注册表未接），接完 GREEN；现有补偿/头像用例必须全绿。
+- 在 `test/backend/test_upload_atomic_publish.py` 增加一条注册表用例：直接驱动 `publish_staged_upload`，把 `write_row` 替换为“先断言 `active_temp.snapshot()` 中存在一个以 `.upload-` 开头、`.tmp` 结尾的路径，然后抛 `DatabaseError`”；断言抛错后 `active_temp.snapshot()` 为空、目录无 `.upload-*.tmp`。实现前 RED 的原因是 `write_row` 里看不到注册路径，而不是事后快照（事后为空在实现前也会成立）。
+- 在 `apps/accounts/tests_avatar.py` 增加 `test_avatar_upload_registers_and_releases_temp_path`：用 `mock.patch('apps.accounts.views_avatar.os.replace', side_effect=<断言注册表含 .avatar-*.tmp 后调用真实 replace>)`，走现有上传辅助函数；断言成功后 `active_temp.snapshot()` 为空。`setUp` 先 `active_temp.discard_all()`。
+- 先跑新增用例 RED（注册表在操作中找不到临时路径），接完 GREEN；现有补偿/头像用例必须全绿。
 
 ### 验证命令
 

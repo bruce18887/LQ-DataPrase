@@ -3650,7 +3650,7 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 
 - [x] Task 1 启动清扫 `*.part` / `.upload-*.tmp` / `.avatar-*.tmp` / `mpl_*` / `lqdp_export_*`，`.bak-*` 只报告不删
 - [x] Task 2 目录下载补偿进度事件断连窗口：`.part` 清理时序 + 回归用例
-- [ ] Task 3 ZIP 成员 `*.part` + 原子发布，失败清 part；不留下截断 `.csv`
-- [ ] Task 4 活动临时文件注册表 + `shutdown` 清理（SFTP 下载/落盘）
+- [x] Task 3 ZIP 成员 `*.part` + 原子发布，失败清 part；不留下截断 `.csv`
+- [x] Task 4 活动临时文件注册表 + `shutdown` 清理（SFTP 下载/落盘）
 - [ ] Task 5 活动临时文件注册表（上传 staging / 头像临时文件）
 - [ ] 收口：逐任务测试、`test_media_guard_sites`、600 行与相关后端套件
