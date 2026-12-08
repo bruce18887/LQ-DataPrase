@@ -10,8 +10,10 @@ EnvironmentFile=/etc/lqdp/server.env
 # 保留期口径（T7，2026-12-08）：每用户有效保留期 = min(用户设置(默认 7 天，可设 1–30), --days)；
 # --days 是**全局上限 / 运维旋钮**，不是所有人的保留期。默认 7 的历史口径已放宽为 30，
 # 让「用户自己设了 30 天」的产物真的留到 30 天；没设的用户仍按默认 7 天清。
-# 两条命令是平级（多个 ExecStart= 只有 Type=oneshot 允许，按顺序执行）：
-# 用 ExecStartPost= 的话 prune_jobs 一撞 media 锁非零退出就把 prune_personal 一起跳过，
-# 而两者的清理对象互不相干，不该互相连坐。
-ExecStart=/srv/lqdp-src/.venv/bin/python manage.py prune_jobs --days=30
+# 两条命令是两条平级 ExecStart=（只有 Type=oneshot 允许并顺序执行）。故障隔离靠前缀：
+# * prune_jobs 行带 `-`：它撞 media 锁（或任何其它失败）时只记 journal、**不阻断**
+#   prune_personal —— 两者清理对象互不相干，不该互相连坐。代价是它的失败**不体现**在
+#   unit 状态上，要在 `journalctl -u lqdp-prune-jobs.service` 里看。
+# * prune_personal 行不带 `-`：它失败仍会把 unit 置 failed（systemctl status 可见）。
+ExecStart=-/srv/lqdp-src/.venv/bin/python manage.py prune_jobs --days=30
 ExecStart=/srv/lqdp-src/.venv/bin/python manage.py prune_personal --days=30

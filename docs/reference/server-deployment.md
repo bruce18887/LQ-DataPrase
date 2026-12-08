@@ -306,8 +306,13 @@ journalctl -u lqdp-backup.service --no-pager         # 看到 [backup_all] 同�
 OPS-6 C2 起 `prune_jobs` 的 `rmtree` 也在同一把 media 锁里排队：撞上还在跑的备份会以
 `media 协调锁等待超时…` **非零退出**，行与目录都原样留给下一轮（不是丢数据，但那一晚没清盘，
 `journalctl -u lqdp-prune-jobs.service` 里要看得见这一句）。`prune_personal` 的删除同样在
-`media_guard(context='prune_personal')` 内；两条命令是平级 `ExecStart=`（不是
-`ExecStartPost=`），一条撞锁失败不会连坐另一条。
+`media_guard(context='prune_personal')` 内；它由本人页面 GET 触发的惰性清理只等 2 秒锁
+（备份持锁时请求不被挂住，超时只 warning、当天不再试），命令层仍等默认 30 秒。
+两条命令是两条平级 `ExecStart=`（不是 `ExecStartPost=`），且 `prune_jobs` 那行带 `-` 前缀：
+它撞锁或其它失败只记 journal、**不阻断**紧随其后的 `prune_personal`；`prune_personal` 不带
+`-`，它的失败仍会把 unit 置 failed。反过来，「unit 绿」**不**代表 `prune_jobs` 跑成功——
+要在 journal 里核对 `prune_jobs: 保留期上限 …` 那行与 ExecStart 的退出码，别把 unit 的成败
+读成两条命令都清干净了。
 
 - **没做过恢复演练的备份等于没有备份**。
 

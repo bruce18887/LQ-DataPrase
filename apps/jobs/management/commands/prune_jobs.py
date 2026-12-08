@@ -324,7 +324,7 @@ class Command(BaseCommand):
             removed_rows += 1
 
         self.stdout.write(self.style.SUCCESS(
-            f'prune_jobs: {days} 天前的已结束作业 → 删行 {removed_rows}、'
+            f'prune_jobs: 保留期上限 {days} 天 → 删行 {removed_rows}、'
             f'删目录 {removed_dirs}'
             + (f'、留盘 {kept_dirs}' if kept_dirs else '')
             + ('（dry-run，未改动）' if options['dry_run'] else '')))

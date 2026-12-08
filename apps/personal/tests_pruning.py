@@ -11,6 +11,10 @@
 * ``maybe_lazy_sweep`` 进程内按「用户 + 本地日期」去重：同一天重复请求只扫一次；
   失败也要记日期（否则每个请求都会重试同一件失败的事）。
 
+视图接线（本人 activity/artifacts GET 触发、管理员跨用户读取不触发）与「空壳
+``<stamp>-<uuid8>`` 目录删掉、``artifacts_root`` 本身留下」各有一组用例在文件尾
+（评审 B-2 / B-4 补的判据）。
+
 命令层（``prune_personal`` 与 ``prune_jobs`` 的 per-owner 选行）在
 ``apps/personal/tests_pruning_command.py``；这里只测函数层。
 
@@ -27,6 +31,7 @@ from unittest import mock
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from rest_framework.test import APITestCase
 
 from apps.accounts.models import UserSetting
 from apps.datafiles.utils import resolve_file_path
@@ -225,7 +230,8 @@ class LazySweepTests(PruneCaseMixin, TestCase):
             pruning.maybe_lazy_sweep(user)
             pruning.maybe_lazy_sweep(user)
             self.assertEqual(probe.call_count, 1, '同一天第二次请求又扫了一遍')
-            probe.assert_called_with(user, 30)
+            # 惰性路径必须用短锁窗口（评审 B-5）：备份持锁时 GET 不能挂 30 秒。
+            probe.assert_called_with(user, 30, lock_timeout=2.0)
             fake_tz.localdate.return_value = date(2026, 12, 10)
             pruning.maybe_lazy_sweep(user)
             self.assertEqual(probe.call_count, 2, '跨天后的第一次请求必须再扫')
@@ -240,3 +246,75 @@ class LazySweepTests(PruneCaseMixin, TestCase):
             self.assertIsNone(pruning.maybe_lazy_sweep(user))
             self.assertIsNone(pruning.maybe_lazy_sweep(user))
             self.assertEqual(probe.call_count, 1, '失败后同一天不应重试')
+
+
+class EmptyDirectoryCleanupTests(PruneCaseMixin, TestCase):
+    """空壳目录回收（评审 B-4）：stamped 子目录删掉，``artifacts_root`` 本身永不删。
+
+    根目录留着是因为并发的 ``services.persist_artifact`` 会往
+    ``jobs/<owner>/artifacts/<stamp>/`` 里 ``makedirs``：把根一起 rmdir 掉，那一发
+    导出就可能撞上「父目录刚被删」的窄窗口，产物静默丢失。
+    """
+
+    def test_empty_stamp_dirs_removed_but_artifacts_root_kept(self):
+        user = self._user('rmdir-root', retention=7)
+        _artifact, path = self._artifact(user, days_old=20)
+        stamp_dir = os.path.dirname(path)
+        root = artifacts_root(user.pk)
+        self.assertTrue(os.path.isdir(stamp_dir), '前置：stamped 子目录应已建好')
+
+        stats = pruning.prune_user(user, 30)
+
+        self.assertEqual(stats, {'artifacts': 1, 'kept': 0, 'activities': 0})
+        self.assertFalse(os.path.exists(stamp_dir),
+                         '删完最后一个产物后空壳 stamped 目录应被 rmdir')
+        self.assertTrue(
+            os.path.isdir(root),
+            'artifacts_root 被一起删了：并发 persist_artifact 的 makedirs 会踩空')
+
+
+class LazySweepHookTests(PruneCaseMixin, APITestCase):
+    """本人 GET 入口的惰性清理挂钩（评审 B-2）：只对本人触发、一天恰一次。
+
+    函数层去重由 ``LazySweepTests`` 钉住；这里钉的是**视图接线**：本人
+    activity/artifacts 各 GET 一次 ⇒ ``prune_user`` 恰好 1 次；管理员跨用户读取
+    ⇒ 0 次（不能在别人的浏览里删别人的文件）。
+    """
+
+    ACTIVITY_URL = '/api/v1/personal/activity/'
+    ARTIFACTS_URL = '/api/v1/personal/artifacts/'
+
+    EMPTY = {'artifacts': 0, 'kept': 0, 'activities': 0}
+
+    def _admin_url(self, user_id, leaf):
+        return f'/api/v1/personal/admin/users/{user_id}/{leaf}/'
+
+    def test_self_get_triggers_lazy_sweep_once(self):
+        user = self._user('lazy-hook-self')
+        self.client.force_authenticate(user)
+        with mock.patch.object(pruning, 'prune_user',
+                               return_value=self.EMPTY) as probe:
+            self.assertEqual(200, self.client.get(self.ACTIVITY_URL).status_code)
+            self.assertEqual(200, self.client.get(self.ARTIFACTS_URL).status_code)
+            self.assertEqual(
+                probe.call_count, 1, '本人两个入口同一天各 GET 一次，只应扫一遍')
+            # 同一天再 GET 不增（模块级 (user, localdate) 去重）。
+            self.assertEqual(200, self.client.get(self.ACTIVITY_URL).status_code)
+            self.assertEqual(probe.call_count, 1, '同一天重复读取又扫了一遍')
+
+    def test_admin_cross_user_get_does_not_trigger_sweep(self):
+        target = self._user('lazy-hook-target')
+        admin = User.objects.create_user(
+            username='lazy-hook-admin', password='x-prune-12345678',
+            role='administrator')
+        self.client.force_authenticate(admin)
+        with mock.patch.object(pruning, 'prune_user',
+                               return_value=self.EMPTY) as probe:
+            self.assertEqual(
+                200,
+                self.client.get(self._admin_url(target.pk, 'activity')).status_code)
+            self.assertEqual(
+                200,
+                self.client.get(self._admin_url(target.pk, 'artifacts')).status_code)
+        self.assertEqual(probe.call_count, 0,
+                         '管理员跨用户读取不得替别人清文件')
