@@ -1,5 +1,3 @@
-import io
-
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -8,7 +6,6 @@ from django.db.models import Count
 from django.http import Http404
 from django.utils import timezone
 import excelize
-from django.http import FileResponse
 
 from apps.export.excelize_helpers import make_header_style, make_data_style, save_excelize
 from apps.export.user_prefs import get_export_dpi
@@ -16,6 +13,11 @@ from apps.export.html_report import build_batch_html_report
 from apps.common.admission import HeavyActionMixin
 from apps.common.errors import error_response
 from apps.common.export_naming import base_export_context, render_export_filename
+# 活动留痕与产物登记共用同一服务层（T2/T3）：留痕 best-effort、落盘失败回退内存流，
+# 两条都不上升为业务失败。模块级 import 无循环 —— personal.services 的依赖面只有
+# models/media_coordinator/datafiles.utils。
+from apps.personal import services as personal_services
+from apps.personal.services import artifact_file_response, persist_artifact
 
 from apps.datafiles.lookup import owned_files_by_pk
 from apps.datafiles.models import DataFile
@@ -70,8 +72,7 @@ class BatchReportViewSet(HeavyActionMixin, viewsets.GenericViewSet):
         # 活动留痕（spec 2026-12-08 §3）：这里才是「按批次请求」的真实入口——仪表板
         # 批次页签每选一批发一次这个 GET，前端从不给 `/files/?batch_name=` 传参。
         # 记账排在成功算出 payload 之后：404 与缺参数都不是用户看到了批次数据。
-        # best-effort（record_activity 自己吞异常），函数内 import 防循环。
-        from apps.personal import services as personal_services
+        # best-effort（record_activity 自己吞异常）。
         personal_services.record_activity(
             request.user, 'batch', subject_type='batch',
             subject_key=f'batch:{batch_name}', subject_name=batch_name)
@@ -107,9 +108,13 @@ class BatchReportViewSet(HeavyActionMixin, viewsets.GenericViewSet):
              'batch_name': batch_name,
              'file_count': (payload.get('kpi') or {}).get('file_count', 0)},
         )
-        return FileResponse(io.BytesIO(html.encode('utf-8')), as_attachment=True,
-                            filename=fname,
-                            content_type='text/html; charset=utf-8')
+        html_bytes = html.encode('utf-8')
+        # 个人中心产物登记（spec §4）：source_label = 批次名。
+        artifact = persist_artifact(
+            request.user, 'batch_report_html', fname, html_bytes,
+            source_label=batch_name)
+        return artifact_file_response(
+            artifact, fname, 'text/html; charset=utf-8', html_bytes)
 
     @action(detail=False, methods=['post'])
     def generate_report(self, request):
@@ -187,6 +192,12 @@ class BatchReportViewSet(HeavyActionMixin, viewsets.GenericViewSet):
              'batch_name': request.data.get('batch_name', ''),
              'file_count': len(phases)},
         )
-        return FileResponse(io.BytesIO(save_excelize(f)), as_attachment=True,
-                           filename=fname,
-                           content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        excel_bytes = save_excelize(f)
+        # 个人中心产物登记（spec §4）：source_label = 请求里的批次名（可为空）。
+        artifact = persist_artifact(
+            request.user, 'batch_report_excel', fname, excel_bytes,
+            source_label=request.data.get('batch_name', ''))
+        return artifact_file_response(
+            artifact, fname,
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            excel_bytes)

@@ -9,12 +9,20 @@
 同一只文件当天改过显示名不该多出一条历史。
 """
 
+import io
 import logging
+import os
+import uuid
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.http import FileResponse
 from django.utils import timezone
 
-from .models import FileActivity
+from apps.common.media_coordinator import media_guard
+from apps.datafiles.utils import resolve_file_path
+
+from .models import Artifact, FileActivity
 
 logger = logging.getLogger(__name__)
 
@@ -133,3 +141,146 @@ def record_request_activity(request, datafile):
         )
     except Exception:
         logger.warning('record_request_activity 失败', exc_info=True)
+
+
+# ───────────────────────── 产物落盘登记（spec §4，T3） ─────────────────────────
+
+# 列宽即契约：改模型字段时这两个上限跟着走，不存在两份数字漂移（同 SUBJECT_KEY_MAX）。
+ARTIFACT_NAME_MAX = Artifact._meta.get_field('display_name').max_length    # 255
+ARTIFACT_LABEL_MAX = Artifact._meta.get_field('source_label').max_length   # 255
+
+
+def artifacts_root(owner_id):
+    """该用户的产物根（绝对路径）：``MEDIA_ROOT/jobs/<owner_id>/artifacts``。
+
+    与作业产物同族（``jobs/<owner>/...``），下载端的路径围栏只认这一个前缀。
+    每次导出在其下新开一个 ``<stamp>-<uuid8>`` 子目录 —— 同名文件两次导出不会
+    撞 ``rel_path`` 唯一键，重试也天然幂等（每次都是新路径）。
+    """
+    return os.path.join(str(settings.MEDIA_ROOT), 'jobs', str(owner_id), 'artifacts')
+
+
+def _artifact_filename(filename):
+    """下载名 → 盘上文件名：basename 化、按列宽截断、空值兜底。
+
+    本仓调用方给的都是 ``render_export_filename`` 清洗过的名字（Windows 非法字符已换
+    ``_``）；这里再做 basename 与截断只防两类直调：``..`` 穿出 stamped 目录，以及
+    超过 ``display_name`` 列宽的写入失败（列宽即契约，同 record_activity 的截断纪律）。
+    截断后再 rstrip 一次：Windows 会把结尾的 ``.``/空格 静默吃掉，那会让盘上名与
+    ``display_name`` 分家。
+    """
+    name = os.path.basename(str(filename or '').replace('\\', '/')).strip()
+    name = name.rstrip('. ')
+    if name in ('', '.', '..'):
+        name = 'artifact'
+    return name[:ARTIFACT_NAME_MAX].rstrip('. ') or 'artifact'
+
+
+def persist_artifact(owner, kind, filename, content, source_label=''):
+    """同步导出的统一落盘入口：文件 + ``Artifact`` 行，best-effort（绝不外抛）。
+
+    落盘纪律沿用 OPS-6（``apps/jobs/runner.py::_write_out`` 的既有形态）：先写
+    ``<filename>.part``，再在 ``media_guard(context='personal_artifact')`` 内一次
+    ``os.replace`` 发布 —— 最终名下只可能出现「还没有」与「完整」两种状态，备份 tar
+    拍不到半截产物。站点登记在 ``test/backend/test_media_guard_sites.py`` 的账本里，
+    删/挪本函数必须同步那里。
+
+    返回 ``None`` 表示产物层失败（任一步）：日志留 warning + exc_info，调用方必须
+    回退为内存流响应 —— 导出照常 200，产物层失败不上升为业务失败（spec §4 的降级承诺）。
+    """
+    if owner is None or getattr(owner, 'pk', None) is None:
+        logger.warning('persist_artifact 跳过：owner 无效（kind=%s）', kind)
+        return None
+
+    final_path = None
+    part_path = None
+    try:
+        name = _artifact_filename(filename)
+        stamp = timezone.localtime().strftime('%Y%m%d_%H%M%S')
+        rel_path = f'jobs/{owner.pk}/artifacts/{stamp}-{uuid.uuid4().hex[:8]}/{name}'
+        final_path = resolve_file_path(rel_path)
+        os.makedirs(os.path.dirname(final_path), exist_ok=True)
+        # 传输/写 staging 在锁外（持锁时间只覆盖发布本身，media_coordinator 规则 3）。
+        # staging 中缀不能把文件名顶出组件上限（Windows 单段 255）：`<name>.part` 超界时
+        # 从 name 里借位 —— 最终名与 display_name 仍是完整的 255 截断值。
+        part_name = name + '.part'
+        if len(part_name) > ARTIFACT_NAME_MAX:
+            part_name = name[:ARTIFACT_NAME_MAX - len('.part')] + '.part'
+        part_path = os.path.join(os.path.dirname(final_path), part_name)
+        with open(part_path, 'wb') as handle:
+            handle.write(content)
+        with media_guard(context='personal_artifact'):
+            os.replace(part_path, final_path)
+        artifact = Artifact.objects.create(
+            owner=owner,
+            kind=kind,
+            display_name=name,
+            rel_path=rel_path,
+            size_bytes=os.path.getsize(final_path),
+            source_label=str(source_label or '')[:ARTIFACT_LABEL_MAX],
+        )
+        return artifact
+    except Exception:
+        logger.warning(
+            'persist_artifact 失败（kind=%s, filename=%s）', kind, filename, exc_info=True)
+        _cleanup_failed_artifact(part_path, final_path)
+        return None
+
+
+def _cleanup_failed_artifact(part_path, final_path):
+    """失败回收（best-effort，绝不掩盖「返回 None」这个对外结果）。
+
+    ``.part`` 直删：最终名从未出现，且失败清理绝不能被锁超时挡住（与
+    ``runner._discard_part`` / ``media_publish.discard_media_part`` 同一条登记理由）。
+    已发布的最终名走受锁原语 ``remove_media_files``（与上传回滚同口径）；拿不到锁时
+    只剩 warning + 孤儿文件，由下一轮一致性/保留期清理收敛。
+    """
+    try:
+        if part_path and os.path.exists(part_path):
+            os.remove(part_path)
+    except OSError:
+        logger.warning('产物 staging 残片清理失败：%s', part_path, exc_info=True)
+    if not final_path or not os.path.exists(final_path):
+        return
+    try:
+        # 函数内 import：apps.datafiles.views 包的 __init__ 会拉起整组视图，服务层
+        # 顶层不该背这份重量；失败路径上跑一次也不进热路径。
+        from apps.datafiles.views.media_publish import remove_media_files
+        remove_media_files([final_path])
+    except Exception:
+        logger.warning('已发布产物回收失败：%s', final_path, exc_info=True)
+
+
+def artifact_file_response(artifact, filename, content_type, content):
+    """产物优先从磁盘流回；文件不可读时回退内存字节。
+
+    两路响应的下载语义完全一致（``as_attachment`` + 同一 ``filename``），区别只在
+    数据源 —— 导出结果不因产物层失败而失败，也不因保留期清理与下载并发而 500。
+    """
+    if artifact is not None:
+        try:
+            return FileResponse(
+                open(resolve_file_path(artifact.rel_path), 'rb'),
+                as_attachment=True, filename=filename, content_type=content_type)
+        except OSError:
+            logger.warning(
+                '产物重开失败，回退内存流：%s', artifact.rel_path, exc_info=True)
+    return FileResponse(io.BytesIO(content), as_attachment=True,
+                        filename=filename, content_type=content_type)
+
+
+def artifact_payload(artifact):
+    """列表行载荷（spec §4）：``size_bytes`` 是登记值，文件丢了置 null 且不可下载。"""
+    try:
+        exists = os.path.isfile(resolve_file_path(artifact.rel_path))
+    except OSError:
+        exists = False
+    return {
+        'id': artifact.pk,
+        'kind': artifact.kind,
+        'display_name': artifact.display_name,
+        'size_bytes': artifact.size_bytes if exists else None,
+        'source_label': artifact.source_label,
+        'created_at': artifact.created_at.isoformat() if artifact.created_at else None,
+        'downloadable': exists,
+    }

@@ -6,10 +6,7 @@
 权限声明全部不变，拆分的唯一动机是 ``analysis_views.py`` 的 600 行上限。
 """
 
-import io
-
 import pandas as pd
-from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 
 from rest_framework.decorators import action
@@ -26,6 +23,8 @@ from apps.analysis.services.file_correlation import (
 )
 from apps.common.params import get_param, get_param_float
 from apps.common.errors import error_response
+# 产物落盘登记（个人中心 spec §4）：失败降级由统一入口自己兜住（None ⇒ 内存流）。
+from apps.personal.services import artifact_file_response, persist_artifact
 
 from ._helpers import clean_data
 
@@ -134,9 +133,14 @@ class FileCorrelationActions:
              'file1': payload['file1_name'].rsplit('.', 1)[0],
              'file2': payload['file2_name'].rsplit('.', 1)[0]},
         )
-        return FileResponse(
-            io.BytesIO(buffer), as_attachment=True, filename=fname,
-            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        # 个人中心产物登记（spec §4）：source_label = 两个参与对比的源文件名快照。
+        artifact = persist_artifact(
+            request.user, 'correlation_export', fname, buffer,
+            source_label=f"{payload['file1_name']}、{payload['file2_name']}")
+        return artifact_file_response(
+            artifact, fname,
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            buffer)
 
 
 def _load_file_correlation_pair(request):

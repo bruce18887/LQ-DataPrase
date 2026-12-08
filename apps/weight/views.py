@@ -1,18 +1,21 @@
 # apps/weight/views.py
 """权重画图的端点：解析（Task 3）与 xlsx 导出（Task 5）。
 
-不落库、不落盘、不用 multipart（spec §4）。同步 FileResponse —— 作业化那条路要求 DataFile 行。
-（导出口径下「不落库」= 不碰 DataFile/ParseHistory、**不写 MEDIA_ROOT**；但「零写入」这话别说满：
-`render_export_filename`（`apps/common/export_naming.py::render_export_filename`）内部是
+不落库（权重数据）、不用 multipart（spec §4）。同步 FileResponse —— 作业化那条路要求 DataFile 行。
+「零写入」这话别说满，2026-12-08 起导出通路有**三笔**与权重数据无关的写入：
+① `render_export_filename`（`apps/common/export_naming.py::render_export_filename`）内部是
 `apps/accounts/services.py::get_user_setting(user, create=True)`（「缺失即建」，落到
 `UserSetting.objects.get_or_create`），它会**发 SQL**，并给「从没存过设置的账号」**INSERT 一行
-UserSetting**。那是本仓**全部既有导出通路共同**的形态、写的是账号设置而不是权重数据（spec §4），
-任何人后续要写「零 SQL / 零写入」的断言必须以「除这一行设置外」为前提。
-2026-12-08 起同族还有第二笔**记账写**：parse 成功会给个人中心向 `personal_fileactivity`
-写一行 `weight` 活动（`apps/personal/services.record_activity`，best-effort、失败不外抛，
-spec 个人中心 §3）。「不落库」的口径不变 —— 仍指不碰 DataFile/ParseHistory、不写
-MEDIA_ROOT；导出分支 `render_export_filename` 的 UserSetting 写同理，两者都不属于
-权重数据。但 parse 的成功路径从此不再是「零 SQL」——`test_weight_api.py` 的对应断言已按这条收窄。）
+UserSetting** —— 那是本仓**全部既有导出通路共同**的形态，写的是账号设置而不是权重数据；
+② parse 成功会给个人中心写一行 `weight` 活动（`apps/personal/services.record_activity`，
+best-effort、失败不外抛，个人中心 spec §3）；
+③ 导出成功会给个人中心登记一条 `weight_export` 产物（`apps/personal/services.persist_artifact`：
+`Artifact` 行 + `MEDIA_ROOT/jobs/<uid>/artifacts/` 下的文件，best-effort —— 落盘失败自动回退
+内存流、导出语义不变，个人中心 spec §4）。
+「不落库 / 不落盘」的口径因此收窄为**权重数据本身**：仍不碰 DataFile/ParseHistory，
+仍不把权重 text/解析结果写进 MEDIA_ROOT。任何人后续要写「零 SQL / 零写入 / MEDIA_ROOT
+前后相等」的断言都必须把这三笔排除在外（`test/backend/test_weight_export_api.py`
+的对应断言已按这条改口径，探测器保留、口径收窄）。
 
 错误形态（spec §3.3）：一律走 `apps/common/errors.py:14` 的 `error_response()`，HTTP 400，
 后端只给**稳定机器码 + 结构化 detail**，中文文案留在前端 `ERROR_CODE_MAP`（Task 7 进那四个新码）。
@@ -25,15 +28,15 @@ MEDIA_ROOT；导出分支 `render_export_filename` 的 UserSetting 写同理，�
 """
 from __future__ import annotations
 
-import io
-
-from django.http import FileResponse
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.common.errors import error_response
 from apps.common.export_naming import base_export_context, render_export_filename
+# 活动留痕与产物登记（个人中心 spec §3/§4）：两条都是 best-effort，绝不阻断本端点。
+from apps.personal import services as personal_services
+from apps.personal.services import artifact_file_response, persist_artifact
 
 from .parser import WeightError, doc_to_payload, parse_weight_text
 from .xlsx import build_weight_workbook
@@ -100,9 +103,8 @@ class WeightParseView(APIView):
         except WeightError as exc:
             return _weight_error_response(exc)
         # 活动留痕（spec 2026-12-08 §3）：解析成功即记 weight，不关联 DataFile。
-        # 这是本端点**唯一**新增的写 —— 数据行（DataFile/ParseHistory）与 MEDIA_ROOT
-        # 仍然一律不碰，见模块头的「零落库」口径。
-        from apps.personal import services as personal_services
+        # 这是本端点**唯一**新增的写 —— 数据行（DataFile/ParseHistory）与权重数据本身
+        # 仍然一律不碰，见模块头的「不落库/不落盘」收窄口径。
         personal_services.record_activity(
             request.user, 'weight', subject_type='weight',
             subject_key=f'weight:{shown}', subject_name=shown)
@@ -110,7 +112,10 @@ class WeightParseView(APIView):
 
 
 class WeightExportView(APIView):
-    """同一份文本 + 页面上的可见性/均值开关 → 原生图表 xlsx 字节流（零落库、零落盘）。
+    """同一份文本 + 页面上的可见性/均值开关 → 原生图表 xlsx 字节流。
+
+    权重数据零落库、零落盘；成功时给个人中心登记一条 `weight_export` 产物
+    （best-effort，失败回退内存流 —— 见模块头的三笔写入清单）。
 
     参数口径（spec §4 的请求体契约；错误形态见 §3.3/§3.4）：`visible_group_indexes` 缺席 = 全可见，
     元素级容错交给 builder（脏索引按不可见处理，绝不因为一个越界下标把导出打成 500）；
@@ -158,7 +163,11 @@ class WeightExportView(APIView):
         # `filename*=utf-8''…`（不是 RFC 里那个大写 `UTF-8`），且非 ASCII 名时 `filename="…"`
         # 回退段整个缺席 —— 真值由 `test_chinese_source_name_goes_through_rfc5987` 钉住。
         # 前端 `utils/download.ts:28` 的正则带 /i 且 charset 段可选 ⇒ 两种形态都吃。
-        return FileResponse(io.BytesIO(content), as_attachment=True, filename=fname,
-                            content_type=(
-                                'application/vnd.openxmlformats-officedocument'
-                                '.spreadsheetml.sheet'))
+        # 产物登记（个人中心 spec §4）：source_label = 源文本文件名（同 FILENAME_MAX 截断）。
+        artifact = persist_artifact(
+            request.user, 'weight_export', fname, content,
+            source_label=filename[:FILENAME_MAX])
+        return artifact_file_response(
+            artifact, fname,
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            content)
