@@ -28,6 +28,7 @@ from unittest import mock
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, TransactionTestCase
+from rest_framework.test import APIClient
 
 from apps.datafiles.models import DataFile
 from apps.jobs import executor
@@ -244,6 +245,63 @@ class WriteBackRegistersArtifactTests(MediaRootIsolationMixin, TransactionTestCa
         self.assertEqual('done', job.status)
         self.assertNotEqual('', job.result_path)
         self.assertEqual(0, Artifact.objects.count())
+
+
+class SyncFallbackRegistersArtifactTests(MediaRootIsolationMixin, TestCase):
+    """评审 Important 1：池不可用的同步降级成功分支也必须登记产物。
+
+    ``_sync_fallback`` 是**唯一**不经 ``executor._write_back`` 的完成通路（池建不起来
+    时 ``_dispatch`` 连 ``submit()`` 都绕过去了）。少了登记，降级导出的产物在产物页
+    缺失，直到人工回填 —— 降级不是「另一种导出实现」，不该有两套记账口径。
+
+    形态沿用 ``test/backend/test_admission_wiring.py::SyncFallbackAdmissionTests``：
+    假池状态（``executor_available`` → False）+ 假 entry（只写 ``task['out_path']``），
+    断言响应形状（200 + ``X-Job-Fallback``）与 ``Artifact`` 行。放本文件而不是
+    ``test/backend/``：断言对象是个人中心的产物契约（T4 的 kind/rel_path/source_label
+    口径），与 ``_write_back`` 接线用例同组，且复用本文件的 MEDIA_ROOT 隔离夹子。
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user(
+            username='sync-fallback-artifact', password='pw')
+        self.source = os.path.join(self.media_root, 'source.csv')
+        with open(self.source, 'w', encoding='utf-8') as handle:
+            handle.write('CTA8280F\n[Data]\nA,\n1,\n')
+        self.datafile = DataFile.objects.create(
+            owner=self.user, filename='source.csv', file_path=self.source,
+            file_size=os.path.getsize(self.source), format_type='CTA8280F',
+            status='ready', program_name='PROG')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_fallback_success_registers_artifact(self):
+        def fake_entry(task):
+            os.makedirs(os.path.dirname(task['out_path']), exist_ok=True)
+            with open(task['out_path'], 'wb') as handle:
+                handle.write(b'PK\x03\x04fallback')
+            return {'out_path': task['out_path'], 'downloadable': True}
+
+        with mock.patch.object(executor, 'executor_available', return_value=False), \
+                mock.patch.dict('apps.jobs.views.executor.KIND_RUNNERS',
+                                {'export_excel': {'entry': fake_entry}}, clear=True):
+            resp = self.client.post('/api/v1/jobs/export_excel/',
+                                    {'file_id': self.datafile.pk}, format='json')
+        resp.close()
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get('X-Job-Fallback'), '1')
+        job = Job.objects.get(owner=self.user)
+        self.assertEqual('done', job.status)
+        artifact = Artifact.objects.get(job_id=job.pk)
+        self.assertEqual('export_excel', artifact.kind)
+        self.assertEqual(self.user.pk, artifact.owner_id)
+        # 与作业行同口径：产物下载端与作业下载端重开的是同一个文件
+        self.assertEqual(job.result_path, artifact.rel_path)
+        self.assertTrue(
+            os.path.isfile(os.path.join(self.media_root, artifact.rel_path)))
+        # source_label 走 params.file_id 查 DataFile 文件名（与 _write_back 同一条）
+        self.assertEqual('source.csv', artifact.source_label)
 
 
 class BackfillCommandTests(JobArtifactCase):

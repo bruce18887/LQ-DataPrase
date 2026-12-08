@@ -115,7 +115,7 @@
 - Create: `apps/personal/views.py`、`urls.py`、`tests_api.py`
 - Modify: `config/urls.py`（`path('personal/', include('apps.personal.urls'))`）
 
-**Interfaces:** 六个读 + 一个写接口（见「共享接口契约」）；管理员接口 `permission_classes=[IsAuthenticated, FeaturePermission]`、`required_feature='user_management'`；下载本人或管理员，他人一律 404 `not_found`；路径必须落在 `artifacts_root(artifact.owner_id)` 前缀内（`os.path.normcase` 比较），否则 404 `result_missing`；`size_bytes` 文件丢失时返回 null + `downloadable=false`。
+**Interfaces:** 六个读 + 一个写接口（见「共享接口契约」）；管理员接口 `permission_classes=[IsAuthenticated, FeaturePermission]`、`required_feature='user_management'`；下载本人或管理员，他人一律 404 `not_found`；路径必须落在 `MEDIA_ROOT/jobs/<owner_id>/` 前缀内（规范化 + `os.path.normcase` 包含判定；该前缀覆盖同步产物的 `artifacts/` 子树与作业类产物目录 `jobs/<owner_id>/<job_pk>/`），否则 404 `result_missing`；`size_bytes` 文件丢失时返回 null + `downloadable=false`。
 
 - [ ] Step 1: 写失败测试：`test_my_artifacts_lists_own_only`、`test_download_own_200_other_404_admin_200`、`test_download_path_escape_404`（手工构造 rel_path 越界行）、`test_admin_endpoints_require_feature`（普通用户 403）、`test_quota_put_persists`、`test_summary_includes_usage_and_settings`。
 - [ ] Step 2: 跑红。

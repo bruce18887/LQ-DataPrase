@@ -422,6 +422,12 @@ class JobSubmitView(APIView):
         job.started_at = job.finished_at = timezone.now()
         job.save(update_fields=['status', 'progress', 'result_path',
                                 'result_name', 'started_at', 'finished_at'])
+        # 产物登记（spec §4，T4）：降级是唯一**不经** `executor._write_back` 的完成
+        # 通路（池建不起来时连 `submit()` 都绕过去了），少了这一句，降级导出的产物
+        # 要等人工回填才出现在产物页。登记自己吞异常（best-effort 契约），这条
+        # 200 文件流的语义不因它改变；函数内 import 保持服务层与本模块的解耦方向。
+        from apps.personal.services import register_job_artifact
+        register_job_artifact(job, result['out_path'])
         response = FileResponse(open(result['out_path'], 'rb'),
                                 filename=job.result_name, as_attachment=True)
         response['X-Job-Fallback'] = '1'

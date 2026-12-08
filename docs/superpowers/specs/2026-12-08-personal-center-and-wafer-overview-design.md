@@ -96,7 +96,7 @@ apps/personal/
 - 历史回填：`manage.py backfill_job_artifacts`（幂等：`job_id` 已存在则跳过；文件不在盘上跳过并计数）。
 - 下载 `GET /api/v1/personal/artifacts/<id>/download/`：
   - 本人：owner 匹配；他人：需 `FeaturePermission('user_management')`（管理员），否则 404（不是 403，与作业下载同口径）。
-  - 路径校验：`resolve_file_path(rel_path)` 后必须位于 `MEDIA_ROOT/jobs/<owner_id>/artifacts/` 前缀内，且文件存在，否则 404 `result_missing`。
+  - 路径校验：`resolve_file_path(rel_path)` 规范化后必须位于 `MEDIA_ROOT/jobs/<owner_id>/` 前缀内（规范化 + `os.path.normcase` 包含判定；该前缀同时覆盖同步产物的 `artifacts/` 子树与作业类产物的 `jobs/<owner_id>/<job_pk>/` 目录），且文件存在，否则 404 `result_missing`。
 - 列表 `GET /api/v1/personal/artifacts/?page=&page_size=`（本人）与 `/personal/admin/users/<id>/artifacts/`：
   返回 `{results: [{id, kind, kind_label由前端映射, display_name, size_bytes|null, source_label, created_at, downloadable}]}`，按 `created_at DESC` 分页（默认 50/页，上限 200）。`size_bytes` 为登记值；文件不存在时置 null（`downloadable=false`）。
 
