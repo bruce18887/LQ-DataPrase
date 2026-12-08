@@ -397,10 +397,11 @@ class UserSettingsView(APIView):
 
     def put(self, request):
         """写通路：缺行仍建行（走 helper 的 `create=True`），但 UPDATE 只写本次变更的列 ——
-        不带 `update_fields` 的全行写实测 SET 里 **26 列**（`user_id` + 25 个设置列，含 5 个
-        `sftp_last_*`；`UserSettingSerializer` 只暴露 20 个字段，那是字段数不是列数，
+        不带 `update_fields` 的全行写实测 SET 里 **28 列**（`user_id` + 27 个设置列，含 5 个
+        `sftp_last_*`；`UserSettingSerializer` 只暴露 22 个字段，那是字段数不是列数，
         两个数别混 —— 出处是现量：同文件 `SettingsPutWriteShapeTests
-        .test_head_full_row_update_sets_26_columns_not_the_20_serializer_fields`）。
+        .test_head_full_row_update_sets_28_columns_not_the_22_serializer_fields`；
+        2026-12-08 随 `artifact_retention_days` / `storage_quota_bytes` 两列同轮改记 28/22）。
         空变更集 ⇒ `update_fields=[]` ⇒ Django 6.0.9 在 `db/models/base.py:843` 直接早退，
         一条 UPDATE 都不发，因此这里**不需要**额外的 `if changed:` 守卫（守卫是死码，复评审
         Minor 1 已删）。别把 `test_put_empty_body_writes_nothing` 读成「视图里没有守卫」的判据 ——
