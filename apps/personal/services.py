@@ -169,9 +169,11 @@ ARTIFACT_NAME_BYTE_MAX = 250
 
 
 def artifacts_root(owner_id):
-    """该用户的产物根（绝对路径）：``MEDIA_ROOT/jobs/<owner_id>/artifacts``。
+    """该用户的产物**写入根**（绝对路径）：``MEDIA_ROOT/jobs/<owner_id>/artifacts``。
 
-    与作业产物同族（``jobs/<owner>/...``），下载端的路径围栏只认这一个前缀。
+    与作业产物同族（``jobs/<owner>/...``）；下载端的路径围栏是更外层的
+    ``jobs/<owner_id>/`` 前缀（覆盖本目录与作业类产物的 ``jobs/<owner_id>/<job_pk>/``
+    目录），本目录只是该前缀下的 ``artifacts/`` 子树。
     每次导出在其下新开一个 ``<stamp>-<uuid8>`` 子目录 —— 同名文件两次导出不会
     撞 ``rel_path`` 唯一键，重试也天然幂等（每次都是新路径）。
     """
