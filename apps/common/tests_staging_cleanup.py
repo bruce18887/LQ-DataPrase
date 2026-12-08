@@ -323,6 +323,70 @@ class FromSettingsTests(SimpleTestCase):
         self.assertEqual(EMPTY_SUMMARY, summary)
 
 
+class SkipEnvGuardTests(SweepTestBase):
+    """``LQDP_SKIP_STAGING_SWEEP``：测试探针不得真扫、更不得真删**宿主机**的 temp 目录。
+
+    ``test/backend/test_server_settings_profile.py`` 用子进程探针真调
+    ``standalone._bootstrap``，而 ``sweep_stale_staging_from_settings`` 的 ``temp_root``
+    是 ``tempfile.gettempdir()`` —— 那是本机的系统 temp，不是临时树。开关存在的唯一理由
+    就是让这类探针不打真盘；因此本类的判据是「零值摘要 + 盘上一个字节没动 + 连锁都没取」。
+    """
+
+    ENV_KEY = 'LQDP_SKIP_STAGING_SWEEP'
+
+    def setUp(self):
+        super().setUp()
+        # 本机若恰好留了这个变量，不该由它决定本类的红绿：先摘掉，用例各自 patch 后还原。
+        prior = os.environ.pop(self.ENV_KEY, None)
+        if prior is not None:
+            self.addCleanup(os.environ.__setitem__, self.ENV_KEY, prior)
+
+    def _sweep_from_settings(self):
+        """走 settings 包装层，但把 ``gettempdir`` 钉进临时树。
+
+        即便守卫失效（RED 态）也不能让用例去扫本机 temp —— 那正是本次要消灭的副作用。
+        """
+        with mock.patch.object(staging_cleanup.tempfile, 'gettempdir',
+                               return_value=os.fspath(self.temp)):
+            return staging_cleanup.sweep_stale_staging_from_settings()
+
+    def test_truthy_values_skip_without_touching_stale_part(self):
+        part = self.write('media/data/u1/one.csv.part')
+
+        for value in ('1', 'true', 'TRUE', 'Yes', 'on', 'ON'):
+            with self.subTest(value=value):
+                with mock.patch.dict(os.environ, {self.ENV_KEY: value}):
+                    summary = self._sweep_from_settings()
+                self.assertExists(part, f'{self.ENV_KEY}={value} 时清扫仍动了盘')
+                self.assertEqual(dict(EMPTY_SUMMARY), summary)
+
+        self.assertIsInstance(summary['removed_files'], int)
+        self.assertIsInstance(summary['backups'], list)
+        self.assertIsInstance(summary['errors'], list)
+        self.assertFalse((self.root / LOCK_FILENAME).exists(),
+                         '跳过时必须连 media 锁都不取')
+
+    def test_other_values_do_not_disable_the_sweep(self):
+        """守卫按**真值字面量**判，不是「变量出现过就算」：``0`` 必须照常清扫。"""
+        part = self.write('media/data/u1/one.csv.part')
+
+        with mock.patch.dict(os.environ, {self.ENV_KEY: '0'}):
+            summary = self._sweep_from_settings()
+
+        self.assertMissing(part)
+        self.assertEqual(1, summary['removed_files'])
+
+    def test_explicit_roots_api_is_not_gated(self):
+        """守卫只挂在 settings 包装层：显式传根的 API 仍按调用者的参数工作。"""
+        part = self.write('media/data/u1/one.csv.part')
+
+        with mock.patch.dict(os.environ, {self.ENV_KEY: '1'}):
+            summary = self.sweep()
+
+        self.assertMissing(part)
+        self.assertEqual(1, summary['removed_files'])
+
+
 # --- 接线面：启动入口 --------------------------------------------------------
 
 

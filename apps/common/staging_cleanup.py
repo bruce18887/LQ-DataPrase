@@ -35,6 +35,11 @@ tar 走，``mpl_*``（matplotlib 的 ``MPLCONFIGDIR``，见 ``apps/export/chart_
 进程同时持有（例如正在写的 ``.part``），龄限（默认 24h）是唯一的保护 —— 别把它调小
 到比一次长导出还短。不跟随目录符号链接，也不扫描 ``media_root`` / ``temp_root``
 之外的任何路径。
+
+测试隔离：``test/backend/test_server_settings_profile.py`` 的子进程探针会真调
+``standalone._bootstrap`` ⇒ ``sweep_stale_staging_from_settings()``，而它的 ``temp_root``
+是**宿主机的** ``tempfile.gettempdir()``。所以那个入口认 ``LQDP_SKIP_STAGING_SWEEP``
+（``1/true/yes/on``）：置位即零值摘要，不收集、不上锁、不删除 —— 测试不许真删本机 temp。
 """
 
 import logging
@@ -66,6 +71,17 @@ EXPORT_SUFFIX = '.xlsx'
 
 #: 默认龄限：比任何一次导出/上传都长得多，够挡住「正在写的那一个」。
 DEFAULT_MAX_AGE_HOURS = 24.0
+
+#: 跳过开关：置为 ``SKIP_ENV_TRUTHY`` 任一真值（不区分大小写）时，
+#: ``sweep_stale_staging_from_settings`` 只返回零值摘要 —— 不收集、不上锁、不删除。
+#:
+#: 为什么需要它：``standalone._bootstrap`` 的测试探针跑在子进程里（``test/backend/
+#: test_server_settings_profile.py``），读的是**宿主机**的 ``tempfile.gettempdir()``。
+#: 没有这个开关时，跑一次后端套件就会顺手把本机超龄的 ``mpl_*`` / ``lqdp_export_*.xlsx``
+#: 真删掉 —— 测试不许有这种真实副作用。它只挂在「从 settings 取根」这个入口上；
+#: ``sweep_stale_staging`` 仍按调用者的显式参数工作（要真扫的运维/单测不受它影响）。
+SKIP_ENV = 'LQDP_SKIP_STAGING_SWEEP'
+SKIP_ENV_TRUTHY = frozenset({'1', 'true', 'yes', 'on'})
 
 
 def _is_link(path):
@@ -251,9 +267,32 @@ def sweep_stale_staging(*, media_root, temp_root, max_age_hours=DEFAULT_MAX_AGE_
     return summary
 
 
+def staging_sweep_is_disabled():
+    """``LQDP_SKIP_STAGING_SWEEP`` 是否置为真值（``1/true/yes/on``，不区分大小写）。"""
+    return os.environ.get(SKIP_ENV, '').strip().lower() in SKIP_ENV_TRUTHY
+
+
+def empty_summary():
+    """零值摘要：键与 ``sweep_stale_staging`` 的返回值完全一致，且每次新建（调用方可改）。"""
+    return {
+        'removed_files': 0,
+        'removed_dirs': 0,
+        'reclaimed_bytes': 0,
+        'backups': [],
+        'errors': [],
+    }
+
+
 def sweep_stale_staging_from_settings(*, max_age_hours=DEFAULT_MAX_AGE_HOURS,
                                       dry_run=False):
-    """两个根取 ``settings.MEDIA_ROOT`` 与 ``tempfile.gettempdir()``，规则仍是同一份。"""
+    """两个根取 ``settings.MEDIA_ROOT`` 与 ``tempfile.gettempdir()``，规则仍是同一份。
+
+    ``LQDP_SKIP_STAGING_SWEEP`` 置为真值时直接返回零值摘要，**连候选都不收集**：子进程
+    探针会真的走到这里，而它们读的是宿主机的 temp 目录 —— 见 ``SKIP_ENV`` 的注释。
+    """
+    if staging_sweep_is_disabled():
+        logger.info('[staging-sweep] %s 已置位：本次不扫描、不上锁、不删除', SKIP_ENV)
+        return empty_summary()
     return sweep_stale_staging(
         media_root=settings.MEDIA_ROOT,
         temp_root=tempfile.gettempdir(),
