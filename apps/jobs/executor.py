@@ -36,6 +36,7 @@ from apps.jobs.runner import (
     run_export_batch_charts, run_export_excel,
     run_export_html_report, run_export_wafer_maps, warmup_imports)
 from apps.jobs.sftp_job import run_sftp_download
+from apps.personal.services import register_job_artifact
 # 别名导出给判据用：测试要证明 SFTP 作业**没有**走 per-user 常驻连接
 # （apps/jobs/tests_jobs_sftp.py 里 mock 的就是 executor.pool_module.get_connection）
 from apps.sftp import pool as pool_module
@@ -494,15 +495,36 @@ def _write_back(job_id: int, future: 'Future') -> None:
             return
         if result.get('downloadable') is False:
             return          # entry 自己已经把 result_path/name 写好了
-        pending.update(
+        abs_out_path = result.get('out_path', '')
+        updated = pending.update(
             status='done', progress=100,
-            result_path=_relativize(result.get('out_path', '')),
-            result_name=os.path.basename(result.get('out_path', '')),
+            result_path=_relativize(abs_out_path),
+            result_name=os.path.basename(abs_out_path),
             finished_at=timezone.now())
+        if updated and abs_out_path:
+            # 产物登记（spec §4，T4）：只对**刚刚翻成 done** 的行做 —— 守卫命中 0 行
+            # 说明同一窗口里已有发起方（取消/判死）落了别的终态，那条行不该多出产物。
+            _register_artifact(job_id, abs_out_path)
     except Exception:  # 回填本身炸了也不能带崩执行器线程
         logger.exception('jobs write-back failed for %s', job_id)
     finally:
         connections.close_all()
+
+
+def _register_artifact(job_id: int, abs_out_path: str) -> None:
+    """把刚落终态的作业补登成一条产物（best-effort，绝不改「已完成」这条终态）。
+
+    重新读一行而不是用调用方手里的对象：``result_name`` 与 ``result_path`` 是上面
+    那条 UPDATE 同时写的，内存里的对象可能是旧快照（登记只认库里的真相）。
+    ``register_job_artifact`` 自己吞异常；这里再包一层只兜「取行失败」这类意外，
+    warning 之外不向回调线程抛 —— 与 ``_write_back`` 的「回填炸了也不能带崩执行器
+    线程」同一条纪律。
+    """
+    try:
+        job = Job.objects.get(pk=job_id)
+        register_job_artifact(job, abs_out_path)
+    except Exception:
+        logger.warning('job %s artifact registration failed', job_id, exc_info=True)
 
 
 def _relativize(abs_path: str) -> str:

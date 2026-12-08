@@ -16,6 +16,11 @@
 ``media_guard(context='personal_artifact')`` 内的 ``os.replace``（先写 ``.part``
 再发布，同 OPS-6 的 ``runner._write_out``）；站点账本在
 ``test/backend/test_media_guard_sites.py``，删/挪本函数必须同步那里。
+
+第三项职责是异步作业面（spec §4，T4）：``register_job_artifact`` 把 ``_write_back``
+刚写下的作业产物补登成 ``Artifact`` 行（幂等按 ``job_id``，不可登记的 kind 返回
+``None``），历史存量由 ``manage.py backfill_job_artifacts`` 回填。它同样只记账：
+失败 warning，绝不改作业终态。
 """
 
 import io
@@ -29,6 +34,7 @@ from django.http import FileResponse
 from django.utils import timezone
 
 from apps.common.media_coordinator import media_guard
+from apps.datafiles.models import DataFile
 from apps.datafiles.utils import resolve_file_path
 
 from .models import Artifact, FileActivity
@@ -322,3 +328,116 @@ def artifact_payload(artifact):
         'created_at': artifact.created_at.isoformat() if artifact.created_at else None,
         'downloadable': exists,
     }
+
+
+# ─────────────────── 作业完成登记（spec §4，T4：异步作业面） ───────────────────
+
+# 可登记的 kind = 产物词表 **去掉 sftp_download**：下载的结果本身就是数据文件，
+# 再登记一份产物只会在列表里多一条不可读的重复项。词表只有 `Artifact.KINDS` 一处，
+# 未知 kind（遗留行 / 前端拼错）自然落在集合外 ⇒ 不写。
+JOB_ARTIFACT_KINDS = frozenset(kind for kind, _label in Artifact.KINDS) - {'sftp_download'}
+ARTIFACT_REL_MAX = Artifact._meta.get_field('rel_path').max_length    # 512
+LABEL_JOINER = '、'
+LABEL_MAX_ITEMS = 3
+
+
+def _media_relative(abs_path):
+    """产物绝对路径 → 相对 ``MEDIA_ROOT`` 的 ``rel_path``（口径对齐 ``executor._relativize``）。
+
+    ``Artifact.rel_path`` 与作业行 ``result_path`` 必须指同一个字符串（判据
+    ``test_successful_write_back_records_artifact`` 直接比对两者）：读侧一律经
+    ``resolve_file_path`` 还原，而它把**相对**路径拼回 ``MEDIA_ROOT`` —— 若这里给
+    ``../..`` 形态的相对路径，同一行在两个端点会指向两处。所以用与 executor 相同的
+    「MEDIA_ROOT 前缀切片」，不用 ``os.path.relpath``（后者在 MEDIA_ROOT 之外会给出
+    ``..``）。前缀不匹配（不该发生：作业产物都写在 ``MEDIA_ROOT/jobs`` 下）时原样
+    返回绝对路径，与 ``store_file_path`` 的容忍口径一致。
+    """
+    if not abs_path:
+        return ''
+    media = str(settings.MEDIA_ROOT).rstrip('\\/')
+    if media and abs_path.startswith(media):
+        rel = abs_path[len(media):].lstrip('\\/')
+        if rel:
+            return rel
+    return abs_path
+
+
+def _source_label_from_params(job):
+    """从作业参数快照拼 ``source_label``：最多 3 个文件名，超出追加「等」。
+
+    参数只认 ``file_id``（单文件导出）与 ``file_ids``（多片导出）—— 都是提交那一刻
+    的纯数据快照（``apps/jobs/views.py``）。按参数里的顺序查 ``DataFile``（一次
+    ``in_bulk``），文件已删 / id 不是正整数 / 参数缺失都只是查不到 ⇒ 留空，
+    绝不阻断登记。总长按列宽截断。
+    """
+    params = job.params if isinstance(job.params, dict) else {}
+    raw_ids = []
+    single = params.get('file_id')
+    if single is not None:
+        raw_ids.append(single)
+    many = params.get('file_ids')
+    if isinstance(many, (list, tuple)):
+        raw_ids.extend(many)
+    ids = []
+    for value in raw_ids:
+        try:
+            file_id = int(value)
+        except (TypeError, ValueError):
+            continue
+        if file_id > 0 and file_id not in ids:
+            ids.append(file_id)
+    if not ids:
+        return ''
+    rows = DataFile.objects.filter(pk__in=ids).in_bulk()
+    names = [rows[file_id].filename for file_id in ids if file_id in rows]
+    if not names:
+        return ''
+    label = LABEL_JOINER.join(names[:LABEL_MAX_ITEMS])
+    if len(names) > LABEL_MAX_ITEMS:
+        label += '等'
+    return label[:ARTIFACT_LABEL_MAX]
+
+
+def register_job_artifact(job, out_path):
+    """作业完成后登记一条产物行（``_write_back`` 与历史回填命令共用，best-effort）。
+
+    幂等按 ``job_id``（``Artifact.job`` 是一对一）：已有行**原样返回** —— 回填重跑
+    与 ``_write_back`` 重试都不会多出一条，也不靠 ``rel_path`` 唯一键撞库。
+    不可登记的 kind 直接返回 ``None`` 且不写行。任一步失败（文件不在盘上、取大小
+    失败、写库失败）一律 warning + ``None``：作业终态已由调用方落库，产物层失败
+    不该有第二条错误通路（与 ``persist_artifact`` 同一条降级承诺）。
+    """
+    if job is None or getattr(job, 'pk', None) is None:
+        return None
+    if job.kind not in JOB_ARTIFACT_KINDS:
+        return None
+    try:
+        existing = Artifact.objects.filter(job_id=job.pk).first()
+        if existing is not None:
+            return existing
+        rel_path = _media_relative(str(out_path or ''))
+        if not rel_path or len(rel_path) > ARTIFACT_REL_MAX:
+            logger.warning(
+                'register_job_artifact 跳过：产物路径无效（job=%s, out_path=%s）',
+                job.pk, out_path)
+            return None
+        # result_name 缺失（历史行）时回落盘上文件名：两者在正常路径下同值。
+        display_name = str(job.result_name or os.path.basename(rel_path))
+        artifact, _created = Artifact.objects.get_or_create(
+            job_id=job.pk,
+            defaults={
+                'owner_id': job.owner_id,
+                'kind': job.kind,
+                'display_name': display_name[:ARTIFACT_NAME_MAX],
+                'rel_path': rel_path,
+                'size_bytes': os.path.getsize(out_path),
+                'source_label': _source_label_from_params(job),
+            },
+        )
+        return artifact
+    except Exception:
+        logger.warning(
+            'register_job_artifact 失败（job=%s, kind=%s, out_path=%s）',
+            getattr(job, 'pk', None), getattr(job, 'kind', ''), out_path,
+            exc_info=True)
+        return None
