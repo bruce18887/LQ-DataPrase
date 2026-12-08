@@ -19,7 +19,44 @@
  * 唯一必要的改动是 `export` 与两个 import 的相对路径（目录从 `api/` 换到 `utils/`）。
  */
 import api from '../api/index'
+import { ERROR_CODE_MAP } from './error'
 import { safeGetItem } from './safeStorage'
+
+/**
+ * 只有机器码、没有 message/detail 时，哪些码**必须**保留原文。
+ *
+ * `not_connected` 是控制流哨兵而不是文案：`api/sftpSearch.ts::isNotConnectedMessage`
+ * 按这段文本判「请先连接」，`SftpSearchPage` 也按它把这条 fatal 从错误列表里摘出来。
+ * 翻译它会让那条引导整条失效（历史教训：换字段名 + 换中文，编译与单测全绿，
+ * 只有引导静默消失）。其余码没有这个用途，统一翻成 `ERROR_CODE_MAP` 的中文。
+ */
+const RAW_CODE_PASSTHROUGH = new Set(['not_connected'])
+
+/**
+ * 非 2xx 错误体 → 可读文案。
+ *
+ * 后端统一信封是 `{code, message, detail}`，但并非每个码都带 message：
+ * 共享存储配额拒绝走的是 `error_response(code, None, 413, used=…, quota=…)`
+ * （见 apps/personal/quota.py），message 为 null ⇒ 旧实现在这里把
+ * `storage_quota_exceeded` 原样抛给调用方，而 SftpBrowser 的两处 SSE `onError`
+ * 是直接 `ElMessage.error(msg)` 显示的，用户看到的就是一个英文机器码。
+ *
+ * 所以映射放在**这一个出口**：`utils/ssePost.ts` 是两条 SSE 下载链（单文件/目录）
+ * 与搜索流共用的唯一抛错点，调用方只需按人话提示，不再各抄一份映射表。
+ * `Object.hasOwn` 而不是 `??`：原型名（`toString`/`constructor`）不是已登记码，
+ * 不能从原型上取到 Function 当文案（同 utils/audit.ts 的口径）。
+ */
+function readableErrorText(err: Record<string, unknown>, status: number): string {
+  const candidates = [err.message, err.detail, err.code]
+  const picked = candidates.find(
+    (value): value is string => typeof value === 'string' && value !== '',
+  )
+  if (!picked) return `HTTP ${status}`
+  if (!RAW_CODE_PASSTHROUGH.has(picked) && Object.hasOwn(ERROR_CODE_MAP, picked)) {
+    return ERROR_CODE_MAP[picked]
+  }
+  return picked
+}
 
 /**
  * POST 一个 SSE 端点并逐事件回调。非 2xx：解析错误体后抛出（调用方负责
@@ -50,12 +87,10 @@ export async function postSse(
   })
   if (!response.ok) {
     // 后端错误体统一为 {code, message, detail}（评审 P1-5，此前是 {'error': 机器码}）。
-    // 保留「只有机器码时就把码当文案」的行为：调用方按文本分支，
-    // 如 stores/sftpSearch.ts → api/sftpSearch.ts::isNotConnectedMessage 认 'not_connected'，
-    // 只换成中文提示会让「请先连接」的引导整条失效。
+    // 文案优先级与翻译规则见 readableErrorText：message/detail 原样用，只有机器码时
+    // 查 ERROR_CODE_MAP；唯一例外是 not_connected 哨兵（保留原文供调用方分支）。
     const err = await response.json().catch(() => ({}) as Record<string, unknown>)
-    const text = err.message || err.detail || err.code
-    throw new Error(typeof text === 'string' && text ? text : `HTTP ${response.status}`)
+    throw new Error(readableErrorText(err, response.status))
   }
   const reader = response.body!.getReader()
   const decoder = new TextDecoder()
