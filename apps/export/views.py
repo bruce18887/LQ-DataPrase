@@ -17,6 +17,8 @@ from apps.common.export_naming import base_export_context, render_export_filenam
 # 产物落盘登记（个人中心 spec §4）：同步流回的导出分支统一走这里，失败自动回退
 # 内存流（artifact_file_response），导出语义不变。作业提交分支（to_excel 一族）不在此列。
 from apps.personal.services import artifact_file_response, persist_artifact
+# 共享存储配额（spec 2026-12-08 §5，T6）：两条同步导出在重计算前过闸，超限 413。
+from apps.personal.quota import quota_exceeded_response
 from apps.analysis.services.statistics import filter_bin1_rows
 from .filters import apply_export_filters
 from .excelize_helpers import save_excelize
@@ -158,6 +160,11 @@ class ExportViewSet(viewsets.GenericViewSet):
         except FileLoadError as e:
             return error_response(e.error_code)
 
+        # 共享存储配额（spec §5）：文件归属/加载校验之后、出表之前。
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
+
         # data_only_bin1: export only pass-bin rows (chart-config switch)
         if request.data.get('data_only_bin1', False):
             df = filter_bin1_rows(df, metadata)
@@ -190,6 +197,11 @@ class ExportViewSet(viewsets.GenericViewSet):
             df, datafile, metadata = load_user_file(request, file_id)
         except FileLoadError as e:
             return error_response(e.error_code)
+
+        # 共享存储配额（spec §5）：文件归属/加载校验之后、报表计算之前。
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
 
         # data_only_bin1：与 sigma_limit / batch_charts 分支同口径（缺陷 #8）。
         # 此前 HTML 报告不应用该开关，良率与 xlsx 图表对不上。

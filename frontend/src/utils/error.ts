@@ -61,6 +61,9 @@ export const ERROR_CODE_MAP: Record<string, string> = {
   // 作业队列准入（429）：文案与 apps/jobs/views.py::_active_job_limit_error 同义。
   // 后端原文带具体上限数字（`…已达上限（{per_user}）…`），映射表拿不到那个数，故省略括号。
   job_quota_exceeded: '当前账号排队/运行中的作业已达上限，请等待完成后再提交',
+  // 共享存储配额（413，apps/personal/quota.py）：上传数据与产物同一只池。具体
+  // used / quota 数字在后端信封里，映射表只给处置建议。
+  storage_quota_exceeded: '存储空间已用尽，请联系管理员调整配额或清理数据',
   // 组合类型（kind）与批次组合自动维护（apps/datafiles/views/combination_views.py 同源）
   combination_kind_mismatch: '组合类型与文件类型不匹配',
   batch_combination_automatic: '批次组合由批次自动维护，不能手动指定',

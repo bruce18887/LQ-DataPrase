@@ -18,6 +18,8 @@ from apps.common.export_naming import base_export_context, render_export_filenam
 # models/media_coordinator/datafiles.utils。
 from apps.personal import services as personal_services
 from apps.personal.services import artifact_file_response, persist_artifact
+# 共享存储配额（spec 2026-12-08 §5，T6）：同步导出在重计算前过闸，超限 413。
+from apps.personal.quota import quota_exceeded_response
 
 from apps.datafiles.lookup import owned_files_by_pk
 from apps.datafiles.models import DataFile
@@ -85,6 +87,11 @@ class BatchReportViewSet(HeavyActionMixin, viewsets.GenericViewSet):
         if not batch_name:
             return error_response('param_required', 'batch_name required')
 
+        # 共享存储配额（spec §5）：参数校验之后、批次聚合与出表之前。
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
+
         try:
             # HTML 是这四段分区（趋势 / Bin 分布 / Bin×Site 批级交叉表）唯一的读方，
             # 所以只有这条分支付它们的账 —— 付的是**那四把 key 的构造与体积**。
@@ -145,6 +152,11 @@ class BatchReportViewSet(HeavyActionMixin, viewsets.GenericViewSet):
             if fid not in found:
                 raise Http404(
                     f'No {DataFile._meta.object_name} matches the given query.')
+
+        # 共享存储配额（spec §5）：id 归属校验之后、逐文件解析/出表之前。
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
 
         phases = []
         # 按输入顺序回放**含重复**：``[a, a]`` 出两行，去重就是改产物。

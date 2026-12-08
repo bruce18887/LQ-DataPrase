@@ -37,6 +37,8 @@ from apps.common.export_naming import base_export_context, render_export_filenam
 # 活动留痕与产物登记（个人中心 spec §3/§4）：两条都是 best-effort，绝不阻断本端点。
 from apps.personal import services as personal_services
 from apps.personal.services import artifact_file_response, persist_artifact
+# 共享存储配额（spec 2026-12-08 §5，T6）：同步导出在解析/建表前过闸，超限 413。
+from apps.personal.quota import quota_exceeded_response
 
 from .parser import WeightError, doc_to_payload, parse_weight_text
 from .xlsx import build_weight_workbook
@@ -144,6 +146,11 @@ class WeightExportView(APIView):
             # 都是 truthy，`bool()` 会把「用户没要均值」静默渲染成一份画满均值的错工作簿，
             # 而且没有任何错误报出来。整个键缺席 = False（前端「没开均值」那条路径）。
             return _bad_input(field='show_mean')
+        # 共享存储配额（spec §5）：入站校验之后、解析/建表之前。占满空间时导出
+        # 落不了盘（产物走 jobs 树），必须先拒。
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
         try:
             doc = parse_weight_text(text, filename_hint=filename[:FILENAME_MAX])
         except WeightError as exc:

@@ -20,6 +20,9 @@ from apps.datafiles.models import DataFile
 from apps.datafiles.serializers import DataFileSerializer
 from apps.datafiles.services import evict_parse_cache_for_paths
 from apps.datafiles.utils import store_file_path
+# 共享存储配额（spec 2026-12-08 §5，T6）：合并只搬动既有字节，但它是「上传侧」的
+# 写入口（新建批次目录），超限时与上传同一道 413 闸。
+from apps.personal.quota import quota_exceeded_response
 
 from ._helpers import (
     _plan_file_moves,
@@ -65,6 +68,11 @@ class CombineFilesView(APIView):
                 '部分文件不存在、不属于当前用户或不是单文件（仅支持组合单文件）',
                 404,
             )
+
+        # 共享存储配额（spec §5）：参数与归属校验之后、目录/搬动之前。
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
 
         os.makedirs(batch_dir, exist_ok=True)
         plans = _plan_file_moves(queryset.order_by('id'), batch_dir, 'combine')

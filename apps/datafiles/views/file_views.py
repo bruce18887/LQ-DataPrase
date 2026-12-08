@@ -25,6 +25,8 @@ from apps.datafiles.serializers import (
 )
 from apps.datafiles.services import evict_parse_cache_for_paths, get_cached_parsed_file
 from apps.datafiles.visibility import apply_visibility
+# 共享存储配额（spec 2026-12-08 §5，T6）：上传与产物同一只池，超限 413。
+from apps.personal.quota import quota_exceeded_response
 
 from ._helpers import (
     _register_zip_batch,
@@ -442,6 +444,12 @@ class FileUploadView(APIView):
             request, allow_combination=not has_zip)
         if options_error is not None:
             return options_error
+
+        # 共享存储配额（spec §5）：参数校验之后、写盘之前。只看当前占用 ≥ 配额，
+        # 不按本次上传大小预测 —— 拒绝时磁盘与 DataFile 行都不得有任何变化。
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
 
         # Optional per-file last_modified (epoch ms), parallel to the files list.
         last_modified_list = request.data.getlist('last_modified')

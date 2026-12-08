@@ -25,6 +25,8 @@ from apps.common.params import get_param, get_param_float
 from apps.common.errors import error_response
 # 产物落盘登记（个人中心 spec §4）：失败降级由统一入口自己兜住（None ⇒ 内存流）。
 from apps.personal.services import artifact_file_response, persist_artifact
+# 共享存储配额（spec 2026-12-08 §5，T6）：同步导出在重计算前过闸，超限 413。
+from apps.personal.quota import quota_exceeded_response
 
 from ._helpers import clean_data
 
@@ -104,6 +106,11 @@ class FileCorrelationActions:
         payload, err = _load_file_correlation_pair(request)
         if err is not None:
             return err
+
+        # 共享存储配额（spec §5）：两个文件加载/对齐之后、比对与出表之前。
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
 
         try:
             result = compute_file_correlation(
