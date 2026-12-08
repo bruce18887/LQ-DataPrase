@@ -69,11 +69,18 @@
             :max="30"
             :marks="RETENTION_MARKS"
           />
-          <el-input-number v-model="retentionDays" :min="1" :max="30" size="small" />
+          <el-input-number
+            v-model="retentionDays"
+            :min="1"
+            :max="30"
+            :precision="0"
+            size="small"
+            data-testid="retention-days-input"
+          />
           <el-button
             type="primary"
             :loading="savingRetention"
-            data-testid="storage-retention-save"
+            data-testid="retention-save"
             @click="saveRetention"
           >
             保存保留期
@@ -90,18 +97,25 @@
         <el-input-number
           v-model="quotaValue"
           :min="0"
-          :precision="unit === 'GB' ? 2 : 0"
+          :precision="2"
           :disabled="unlimited"
           size="small"
+          data-testid="quota-input"
         />
-        <el-select v-model="unit" :disabled="unlimited" size="small" class="storage-panel__unit">
+        <el-select
+          v-model="unit"
+          :disabled="unlimited"
+          size="small"
+          class="storage-panel__unit"
+          @change="handleUnitChange"
+        >
           <el-option label="MB" value="MB" />
           <el-option label="GB" value="GB" />
         </el-select>
         <el-button
           type="primary"
           :loading="savingQuota"
-          data-testid="storage-quota-save"
+          data-testid="quota-save"
           @click="saveQuota"
         >
           保存配额
@@ -164,7 +178,17 @@ const progressStatus = computed<'exception' | 'warning' | undefined>(() => {
   if (p >= 80) return 'warning'
   return undefined
 })
-const overQuota = computed(() => percent.value !== null && percent.value >= 100)
+/**
+ * 超限判据用**原始字节**（`total >= quota`，与后端软上限同一比较），不走四舍五入后的
+ * percent —— 99.6% 会被 round 成 100，把「还没满」误报成「已超出配额」。
+ */
+const overQuota = computed(() => {
+  const quota = quotaBytes.value
+  const total = usage.value?.total_bytes
+  if (quota === null || quota === undefined || !Number.isFinite(quota)) return false
+  if (typeof total !== 'number' || !Number.isFinite(total)) return false
+  return total >= quota
+})
 
 let seq = 0
 
@@ -224,20 +248,48 @@ function syncQuotaEditor(bytes: number | null) {
   }
 }
 
+/** 保留期非法时的提示文案（范围与后端 `_valid_retention` 同口径：1–30 的整数）。 */
+const RETENTION_INVALID = '保留期需为 1–30 的整数'
+
+/**
+ * MB ↔ GB 切换时把已输入的数值换算过去（1 GB = 1024 MB，保留 2 位小数）。
+ *
+ * 不做这一步时「填 2、切到 MB」会让同一个 2 被当成 2 MB 保存 —— 单位选择器只改
+ * 标签不改数字，等于静默把配额缩小 1024 倍。只在用户**手动切换**（`@change`）时
+ * 换算；`syncQuotaEditor` 的回显是程序赋值，不经过这里，不会被乘除二次改写。
+ */
+function handleUnitChange(next: 'MB' | 'GB') {
+  const value = quotaValue.value
+  if (typeof value !== 'number' || !Number.isFinite(value)) return
+  quotaValue.value = next === 'MB'
+    ? Number((value * 1024).toFixed(2))
+    : Number((value / 1024).toFixed(2))
+}
+
 async function saveRetention() {
-  // el-input-number 清空时可能交回 undefined/null：先收成合法整数再 PUT，
-  // 别把 NaN 序列化成 null 让后端回一条字段校验错误。
-  const raw = Number(retentionDays.value)
-  const days = Number.isFinite(raw)
-    ? Math.min(30, Math.max(1, Math.trunc(raw)))
-    : DEFAULT_RETENTION
-  retentionDays.value = days
+  // el-input-number 清空可能交回 null/undefined，手输也可能留下非整数：
+  // 一律**拒绝**（不保存、不静默夹成 1），让用户看到自己没填对，而不是保存一个
+  // 他没选择过的值。只有合法整数落在 1–30 才 PUT。
+  const value = retentionDays.value as number | null | undefined
+  if (
+    typeof value !== 'number'
+    || !Number.isInteger(value)
+    || value < 1
+    || value > 30
+  ) {
+    ElMessage.warning(RETENTION_INVALID)
+    return
+  }
+  const days = value
   savingRetention.value = true
   try {
     // 只 PUT 这一个键（后端 partial=True，增量合法）。
     await store.save({ artifact_retention_days: days })
     retentionDays.value = store.raw?.artifact_retention_days ?? days
     ElMessage.success('保留期已保存')
+    // 保存后重取占用与配额：settings 首取失败（守卫 GET 挂了、raw=null）时面板此前
+    // 显示「未设上限」，而本次 PUT 的响应体是全量设置 ⇒ load() 让两者立刻自洽。
+    await load()
   } catch {
     // 失败 toast 由 axios 拦截器统一弹出（单声源，见 api/index.ts 的 toastError）。
   } finally {

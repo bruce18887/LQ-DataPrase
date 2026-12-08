@@ -1,22 +1,26 @@
 /**
  * utils/ssePost — 共享 SSE 消费器
  *
- * 从 `api/sftp.ts:210-249` **逐字提取**（计划 Task 12），本文件的函数体与原实现
- * 一字符一字符相同：baseURL 拼接（Electron `file://` 兼容）、`Authorization: Bearer`
- * 头、按 `'\n\n'` 切帧且 `pop()` 保留残段、JSON.parse 失败静默跳过、AbortError 由
- * postSse 自身**不**吞（吞在调用方 catch）、非 2xx 抛错。
+ * 最初从 `api/sftp.ts` 逐字提取（计划 Task 12），现在下载主链路（`sftpApi.downloadFileStream`
+ * / `downloadDirStream`）与搜索流（`api/sftpSearch.ts`）共用这一份解析器，同时也是两条 SSE
+ * 链**唯一**的非 2xx 抛错出口。
  *
- * ⚠ 唯一的例外（2026-10-16 评审 P1-5）：非 2xx 的取值口径跟着后端从
- * `{'error': 机器码}` 改成 `{code, message, detail}`——那是后端统一错误形态的必然连带，
- * 不是「顺手优化」。抛出的文案刻意保留「只有机器码时原样显示机器码」，因为下载/搜索两条
- * 路径都有调用方按 `'not_connected'` 这段**文本**做分支。
+ * 相对提取时的差异只有两处（均为评审驱动的显式变更，不是顺手优化）：
+ * - `export` 与 import 相对路径随文件从 `api/` 迁到 `utils/` 调整；
+ * - 非 2xx 的错误体口径从 `{'error': 机器码}` 改成后端统一信封 `{code, message, detail}`。
+ *   文案由 `readableErrorText` 产出：`message` / `detail` 原样优先；只有机器码时查
+ *   `ERROR_CODE_MAP` 翻成中文（`Object.hasOwn`，原型名不算登记码）；唯一例外是
+ *   `not_connected` 哨兵，保留原文 —— 调用方 `api/sftpSearch.ts::isNotConnectedMessage`
+ *   按这段**文本**分支，翻译它会让「请先连接」引导整条静默失效。
  *
- * 为什么单独成文件：下载主链路（`sftpApi.downloadFileStream` / `downloadDirStream`）
- * 与新的搜索流（`api/sftpSearch.ts`）要用**同一个** SSE 解析器。放在 `api/sftp.ts`
- * 里则搜索层得反向依赖下载层；而这条路径上有两个正被 e2e 钉住的下载功能，所以
- * 提取必须是纯搬运——任何「顺手优化」（改签名、改错误处理、改分帧）都在拿下载换搜索。
+ * 其余行为保持提取时的原样：baseURL 拼接（Electron `file://` 兼容）、`Authorization:
+ * Bearer` 头、按 `'\n\n'` 切帧且 `pop()` 保留残段、JSON.parse 失败静默跳过、AbortError
+ * 由 postSse 自身**不**吞（吞在调用方 catch）、流结束或抛错时 `reader.cancel()`。
  *
- * 唯一必要的改动是 `export` 与两个 import 的相对路径（目录从 `api/` 换到 `utils/`）。
+ * 为什么单独成文件：下载两条链与搜索流要用**同一个**解析器。放在 `api/sftp.ts` 里则
+ * 搜索层得反向依赖下载层；而这条路径上有两个正被 e2e 钉住的下载功能，所以解析与分帧
+ * 保持纯搬运，错误文案只许动 `readableErrorText` 这一个出口（判据在
+ * `test/unit/ssePost.spec.ts`）。
  */
 import api from '../api/index'
 import { ERROR_CODE_MAP } from './error'

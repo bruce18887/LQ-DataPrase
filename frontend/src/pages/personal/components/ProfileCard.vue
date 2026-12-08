@@ -1,6 +1,9 @@
 <template>
-  <!-- 资料卡：本人页与管理员抽屉共用。这里只读 auth store，不做任何请求；
-       头像/显示名/角色/有效期的口径与顶栏、AccountDialog 同源。 -->
+  <!-- 资料卡：仅本人页 /me 使用。管理员抽屉不复用（主控裁决）：那里展示的是
+       被查看用户的活动/产物/存储，本卡却只读当前登录者的 auth.user，
+       复用会把「当前管理员自己的身份」显示成被查看用户的资料。
+       这里只读 auth store，不做任何请求；头像/显示名/角色/有效期的口径
+       与顶栏、AccountDialog 同源。 -->
   <section class="profile-card" data-testid="profile-card">
     <div class="profile-card__identity">
       <UserAvatar
