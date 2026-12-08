@@ -6,7 +6,7 @@
     @pointerdown.stop="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
-    @pointercancel="onPointerUp"
+    @pointercancel="onPointerCancel"
   >
     <div ref="chartRef" class="wafer-overview-chart" />
   </div>
@@ -24,9 +24,11 @@
  * option 走与主图同一条 `buildWaferOption`，但刻意压成静态概览：
  * 无 dataZoom/toolbox/title/legend、die 固定 2px、坐标轴标签收起、grid 只留
  * 固定像素内边距（像素 rect 与 ECharts 由容器尺寸减 padding 后算出的坐标区
- * 完全一致，视窗框据此换算）。点数 >2 万时给 die 系列开 scatter large
- * （该模式不支持 label 与逐点样式；param 着色走 visualMap，故有 visualMap
- * 时不开 large，保住颜色语义）。
+ * 完全一致，视窗框据此换算）。缩略图**固定 Pass/Fail 回落色**，与主图的
+ * param/分区着色刻意不同：`paramScale: null` ⇒ `buildWaferOption` 不会产出
+ * visualMap（它只挂在 `colorBy === 'param' && paramScale`）。因此点数 >2 万时
+ * 只需按点数给 die 系列开 scatter large（该模式不支持 label 与逐点样式；缩略图
+ * 本来就不写 label，颜色也不依赖 visualMap）。
  */
 import { onUnmounted, ref, watch } from 'vue'
 
@@ -34,7 +36,8 @@ import { useChart } from '../../../composables/useChart'
 import { useEChartsTheme } from '../../../utils/echarts-theme'
 import { buildWaferOption, type WaferZoomWindow } from '../composables/wafer-option'
 import {
-  centerWindowOn, rectFromWindow, windowFromDrag, type MiniGrid,
+  centerWindowOn, dragDeltaPct, pixelToAxisPct, rectFromWindow, windowFromDrag,
+  type MiniGrid,
 } from '../composables/wafer-overview'
 
 const props = defineProps<{
@@ -51,6 +54,21 @@ const FULL_WINDOW: WaferZoomWindow = { xStart: 0, xEnd: 100, yStart: 0, yEnd: 10
 /** 缩略图 grid 的固定像素内边距（option 与 rect 换算共用同一个值） */
 const MINI_PAD = 6
 const HEAVY_POINTS = 20_000
+/**
+ * 视窗框填充透明度：token 里的 `brandColorSoft` 是 45%，满窗时相当于给整片 die
+ * 蒙一层品牌色、盖住 Pass/Fail 色相；缩略图以「读 die 颜色」为主，故降到 15%
+ * 只留方位提示（边框仍用 `brandColor` 原值，框线不受影响）。ECharts 不解析
+ * CSS `color-mix()`，所以在组件内把品牌色 hex 转成 rgba。
+ */
+const VIEW_FILL_ALPHA = 0.15
+
+function viewFill(): string {
+  const hex = colors.value.brandColor
+  const m = /^#([0-9a-f]{6})$/i.exec(hex)
+  if (!m) return colors.value.brandColorSoft
+  const n = parseInt(m[1], 16)
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${VIEW_FILL_ALPHA})`
+}
 
 function gridRect(): MiniGrid {
   const el = chartRef.value
@@ -73,7 +91,7 @@ function graphicElement() {
     z: 100,
     shape: { x: r.left, y: r.top, width: r.width, height: r.height },
     style: {
-      fill: colors.value.brandColorSoft,
+      fill: viewFill(),
       stroke: colors.value.brandColor,
       lineWidth: 1.5,
     },
@@ -108,8 +126,10 @@ function buildOption() {
   })
   option.xAxis = bareAxis(option.xAxis)
   option.yAxis = bareAxis(option.yAxis)
+  // 缩略图固定 Pass/Fail 回落色（paramScale 恒为 null ⇒ 不会产出 visualMap），
+  // 所以 heavy 只看点数：大点量走 scatter large，颜色语义不受影响。
   const heavy = (props.data?.points?.length ?? 0) > HEAVY_POINTS
-  if (heavy && !option.visualMap) {
+  if (heavy) {
     const ids = new Set(res.dieSeriesIds)
     option.series = option.series.map((s: any) => (
       ids.has(s.id) ? { ...s, large: true, largeThreshold: 2000 } : s
@@ -169,8 +189,11 @@ let dragRaf: number | null = null
 let pendingDelta: { dx: number; dy: number } | null = null
 const dragging = ref(false)
 
-function pctInBounds(v: number): number {
-  return Math.min(100, Math.max(0, v))
+/** 释放指针捕获（容器已卸载/指针已释放时静默跳过） */
+function releasePointer(e: PointerEvent) {
+  try {
+    (e.currentTarget as HTMLElement | null)?.releasePointerCapture?.(e.pointerId)
+  } catch { /* 指针已释放 */ }
 }
 
 /** 指针相对图表容器的本地像素坐标（与 gridRect 同一坐标系） */
@@ -199,21 +222,21 @@ function onPointerDown(e: PointerEvent) {
   try { el?.setPointerCapture?.(e.pointerId) } catch { /* 指针已释放 */ }
 }
 
+/** 把挂起的位移落地一次（rAF 合并的唯一出口；收尾时也直接调用） */
+function flushPendingDrag() {
+  const d = pendingDelta
+  pendingDelta = null
+  if (!drag || !d) return
+  const { dxPct, dyPct } = dragDeltaPct(d.dx, d.dy, gridRect())
+  emit('navigate', windowFromDrag(drag.base, dxPct, dyPct))
+}
+
 function scheduleDragNavigate(dx: number, dy: number) {
   pendingDelta = { dx, dy }
   if (dragRaf != null) return
   dragRaf = requestAnimationFrame(() => {
     dragRaf = null
-    const d = pendingDelta
-    pendingDelta = null
-    if (!drag || !d) return
-    const g = gridRect()
-    emit('navigate', windowFromDrag(
-      drag.base,
-      (d.dx / g.width) * 100,
-      // 屏幕向下 = 轴百分比减小（与 rectFromWindow 的 y 反相同一口径）
-      -(d.dy / g.height) * 100,
-    ))
+    flushPendingDrag()
   })
 }
 
@@ -228,20 +251,32 @@ function onPointerMove(e: PointerEvent) {
 function onPointerUp(e: PointerEvent) {
   if (!drag || e.pointerId !== drag.pointerId) return
   const current = drag
+  if (dragRaf != null) { cancelAnimationFrame(dragRaf); dragRaf = null }
+  // 收尾帧：最后一次 move 的位移可能还压在 pendingDelta 里（rAF 尚未执行），
+  // 先落地再结束——否则拖动会停在上一帧，松手瞬间视窗框「回退一点」
+  if (current.inside && current.moved) flushPendingDrag()
+  else pendingDelta = null
+  drag = null
+  dragging.value = false
+  releasePointer(e)
+  if (current.inside || current.moved) return
+  // 框外单击：以点击点为新中心（跨度不变）
+  const p = localPoint(e)
+  const { xPct, yPct } = pixelToAxisPct(p.x, p.y, gridRect())
+  emit('navigate', centerWindowOn(xPct, yPct, current.base))
+}
+
+/**
+ * pointercancel：系统接管指针（触控手势 / 窗口失焦）。与 pointerup 分成两条
+ * 路径——取消不是用户确认的落点，只结束拖动，不做「框外点击居中」判定。
+ */
+function onPointerCancel(e: PointerEvent) {
+  if (!drag || e.pointerId !== drag.pointerId) return
   drag = null
   dragging.value = false
   if (dragRaf != null) { cancelAnimationFrame(dragRaf); dragRaf = null }
   pendingDelta = null
-  try {
-    (e.currentTarget as HTMLElement | null)?.releasePointerCapture?.(e.pointerId)
-  } catch { /* 指针已释放 */ }
-  if (current.inside || current.moved) return
-  // 框外单击：以点击点为新中心（跨度不变）
-  const p = localPoint(e)
-  const g = gridRect()
-  const xPct = pctInBounds(((p.x - g.left) / g.width) * 100)
-  const yPct = pctInBounds(100 - ((p.y - g.top) / g.height) * 100)
-  emit('navigate', centerWindowOn(xPct, yPct, current.base))
+  releasePointer(e)
 }
 
 onUnmounted(() => {
@@ -254,7 +289,9 @@ onUnmounted(() => {
 
 <style scoped>
 /* 常驻缩略图：图表卡右下角；底色/边框只走 token（dark/light 双主题）。
-   卡片窄于 900px 时隐藏——父级图表容器声明了 container-type（见 WaferMapPanel）。 */
+   容器（.wafer-chart-wrap）窄于 600px 才隐藏——这是安全下限而非常规形态：
+   Electron 默认 1400 宽窗口下图表容器约 820px、Playwright 1280 视口下约 735px，
+   两档都必须常驻（旧阈值 899px 会把这两种默认形态都判成隐藏）。 */
 .wafer-overview-mini {
   position: absolute;
   right: 8px;
@@ -277,7 +314,7 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
 }
-@container (max-width: 899px) {
+@container (max-width: 600px) {
   .wafer-overview-mini {
     display: none;
   }

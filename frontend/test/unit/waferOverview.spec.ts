@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest'
 
+import type { WaferZoomWindow } from '../../src/pages/analysis/composables/wafer-option'
 import {
   centerWindowOn,
+  dragDeltaPct,
+  pixelToAxisPct,
   rectFromWindow,
   windowFromDrag,
-  type WaferWindow,
 } from '../../src/pages/analysis/composables/wafer-overview'
 
 const GRID = { left: 10, top: 20, width: 200, height: 100 }
 
-function win(xStart: number, xEnd: number, yStart: number, yEnd: number): WaferWindow {
+function win(xStart: number, xEnd: number, yStart: number, yEnd: number): WaferZoomWindow {
   return { xStart, xEnd, yStart, yEnd }
 }
 
@@ -128,5 +130,77 @@ describe('centerWindowOn：以点击点为中心，跨度不变，0–100 夹紧
   it('跨度 > 100 的退化输入钳到 100 后无需再动', () => {
     expect(centerWindowOn(50, 50, win(-20, 120, -30, 110)))
       .toEqual(win(0, 100, 0, 100))
+  })
+})
+
+describe('pixelToAxisPct：点击像素 → 轴百分比（y 轴反相，0–100 夹紧）', () => {
+  it('grid 左上角 → (0, 100)：屏幕最上 = 轴最高位', () => {
+    expect(pixelToAxisPct(GRID.left, GRID.top, GRID))
+      .toEqual({ xPct: 0, yPct: 100 })
+  })
+
+  it('grid 右上角 (left+width, top) → (100, 100)', () => {
+    expect(pixelToAxisPct(GRID.left + GRID.width, GRID.top, GRID))
+      .toEqual({ xPct: 100, yPct: 100 })
+  })
+
+  it('grid 左下角 (left, top+height) → yPct = 0', () => {
+    expect(pixelToAxisPct(GRID.left, GRID.top + GRID.height, GRID))
+      .toEqual({ xPct: 0, yPct: 0 })
+  })
+
+  it('grid 中心 → (50, 50)', () => {
+    expect(pixelToAxisPct(GRID.left + GRID.width / 2, GRID.top + GRID.height / 2, GRID))
+      .toEqual({ xPct: 50, yPct: 50 })
+  })
+
+  it('grid 外的点夹紧到 0–100（不会把窗口中心带出轴范围）', () => {
+    expect(pixelToAxisPct(-500, 9999, GRID)).toEqual({ xPct: 0, yPct: 0 })
+    expect(pixelToAxisPct(9999, -500, GRID)).toEqual({ xPct: 100, yPct: 100 })
+  })
+
+  it('与 centerWindowOn 串起来：点右上角 → 窗口贴右上角', () => {
+    const p = pixelToAxisPct(GRID.left + GRID.width, GRID.top, GRID)
+    expect(centerWindowOn(p.xPct, p.yPct, win(40, 60, 40, 60)))
+      .toEqual(win(80, 100, 80, 100))
+  })
+})
+
+describe('dragDeltaPct：屏幕位移 → 轴百分比位移（方向与 y 轴反相同口径）', () => {
+  it('水平位移按 grid 宽换算，纯水平拖动不动 y', () => {
+    const d = dragDeltaPct(20, 0, GRID)
+    expect(d.dxPct).toBe(10)
+    // dy = 0 取负会得到 IEEE 的 -0，语义上是「没有位移」；用 toBeCloseTo 而非 toEqual 钉
+    expect(d.dyPct).toBeCloseTo(0)
+  })
+
+  it('像素位移在更宽的 grid 上换算出的百分比更小', () => {
+    expect(dragDeltaPct(20, 0, { ...GRID, width: 400 }).dxPct).toBe(5)
+  })
+
+  it('向下拖动（dy>0）→ dyPct 为负，yStart/yEnd 随框一起减小', () => {
+    // 框跟随指针下移：rectFromWindow 的 top 随 (100-yEnd) 增大 ⇒ yEnd/yStart 必须减小。
+    // 若符号反过来（向下拖 yStart 增大），框会逆着指针往上跳——由 rectFromWindow 的反相钉死。
+    const d = dragDeltaPct(0, 25, GRID) // height 100 ⇒ dyPct = -25
+    expect(d.dyPct).toBe(-25)
+    const next = windowFromDrag(win(40, 60, 40, 60), d.dxPct, d.dyPct)
+    expect(next.yStart).toBe(15)
+    expect(next.yEnd).toBe(35)
+  })
+
+  it('向上拖动（dy<0）→ yStart 增大，与向下拖动符号相反', () => {
+    const d = dragDeltaPct(0, -25, GRID)
+    expect(d.dyPct).toBe(25)
+    expect(windowFromDrag(win(40, 60, 40, 60), d.dxPct, d.dyPct).yStart).toBe(65)
+  })
+
+  it('闭环：拖动 10px 后按新窗口重算的 rect 恰好整体下移 10px', () => {
+    const start = win(40, 60, 40, 60)
+    const before = rectFromWindow(start, GRID)
+    const d = dragDeltaPct(0, 10, GRID)
+    const after = rectFromWindow(windowFromDrag(start, d.dxPct, d.dyPct), GRID)
+    expect(after.top - before.top).toBe(10)
+    expect(after.left).toBe(before.left)
+    expect(after.height).toBe(before.height)
   })
 })
