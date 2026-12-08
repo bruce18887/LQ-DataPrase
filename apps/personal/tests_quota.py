@@ -20,19 +20,30 @@
 
 import os
 import shutil
+import stat
 import tempfile
+from types import SimpleNamespace
 from unittest import mock
 
+import pandas as pd
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import UserSetting
+from apps.analysis.views import file_correlation_views as fc_views
+from apps.batch_report import views as batch_views
+from apps.buyoff import views as buyoff_views
 from apps.datafiles.models import DataFile
+from apps.datafiles import storage_usage
 from apps.datafiles.storage_usage import clear_usage_cache, get_user_usage
+from apps.export import views as export_views
+from apps.jobs import executor, sftp_job
 from apps.jobs.models import Job
+from apps.personal.models import Artifact
 from apps.personal.quota import quota_exceeded_response
+from apps.sftp.views import SftpViewSet
 
 User = get_user_model()
 
@@ -42,6 +53,16 @@ COMBINE_URL = '/api/v1/files/combine/'
 BATCH_IMPORT_URL = '/api/v1/batch-dirs/import/'
 GAGE_URL = '/api/v1/gage/generate_summary/'
 WEIGHT_EXPORT_URL = '/api/v1/weight/export/'
+WAFER_URL = '/api/v1/jobs/export_wafer_maps/'
+SFTP_JOB_URL = '/api/v1/jobs/sftp_download/'
+SIGMA_URL = '/api/v1/export/sigma_limit/'
+HTML_REPORT_URL = '/api/v1/export/html_report/'
+CORRELATION_URL = '/api/v1/analysis/file_correlation_export/'
+BATCH_HTML_URL = '/api/v1/batch-report/batch_html_report/'
+BATCH_EXCEL_URL = '/api/v1/batch-report/generate_report/'
+BUYOFF_URL = '/api/v1/buyoff/generate_form/'
+SFTP_DOWNLOAD_URL = '/api/v1/sftp/download/'
+SFTP_DIR_URL = '/api/v1/sftp/download_dir/'
 
 # 与 apps/datafiles/tests.py / test/backend/test_combination_import.py 同源的最小 CSV。
 MIN_CSV = (
@@ -52,6 +73,24 @@ MIN_CSV = (
 # CI 夹具（与 apps/gage/tests.py 同源）：gage 同步导出的正向对照必须真跑一次解析。
 GAGE_S1_PATH = os.path.join(
     os.path.dirname(__file__), '..', '..', 'test', 'fixtures', 'gage', 'gage_m_S1.csv')
+
+
+class _FakeSftp:
+    """最小 SFTPClient 替身：列目录一只 CSV + close；落盘由用例自行补 ``get``。"""
+
+    def __init__(self):
+        self.closed = 0
+
+    def close(self):
+        self.closed += 1
+
+    def listdir_attr(self, _path):
+        attr = mock.Mock()
+        attr.filename = 'a.csv'
+        attr.st_mode = stat.S_IFREG | 0o644
+        attr.st_size = 5
+        attr.st_mtime = 0
+        return [attr]
 
 
 class _QuotaBase(APITestCase):
@@ -102,6 +141,31 @@ class _QuotaBase(APITestCase):
         # 请求读到的是改前的值（refresh_from_db 会一并清 cached relations）。
         self.user.refresh_from_db()
 
+    def _at_quota(self):
+        """把配额钉到当前占用（判定即 `used >= quota` ⇒ 下一次写入必被拒）。"""
+        total = self._total()
+        self._set_quota(total)
+        return total
+
+    def _under_quota(self):
+        total = self._total()
+        self._set_quota(total + 1)
+        return total
+
+    def _snapshot(self):
+        """MEDIA_ROOT 下全部文件的相对路径集合（用于钉「拒绝不写任何文件」）。"""
+        found = set()
+        for root, _dirs, names in os.walk(self.media_root):
+            for name in names:
+                found.add(os.path.relpath(os.path.join(root, name), self.media_root))
+        return found
+
+    def _patch(self, target, **kwargs):
+        patcher = mock.patch.object(target[0], target[1], **kwargs)
+        started = patcher.start()
+        self.addCleanup(patcher.stop)
+        return started
+
     # ── 请求 ──────────────────────────────────────────────────────
     def _post(self, url, data=None, fmt='json'):
         clear_usage_cache()
@@ -119,6 +183,11 @@ class _QuotaBase(APITestCase):
         self.assertEqual('storage_quota_exceeded', body['code'])
         self.assertEqual(used, body['used'])
         self.assertEqual(quota, body['quota'])
+        # 「无响应内容」：413 只带 JSON 信封，不得夹带文件流。
+        self.assertFalse(hasattr(resp, 'streaming_content'))
+
+    def assertNoWrites(self, before):
+        self.assertEqual(before, self._snapshot(), '413 请求不得新增任何文件')
 
 
 class QuotaGateUnitTests(_QuotaBase):
@@ -319,3 +388,200 @@ class SharedPoolQuotaTests(_QuotaBase):
         self._set_quota(total)
         resp = self._post(EXPORT_JOB_URL, {'file_id': datafile.id})
         self.assertQuotaBlocked(resp, total, total)
+
+
+class FreshUsageTests(_QuotaBase):
+    """``fresh=True`` 的判据（Task 6 评审 Important 2）：**缓存暖着也要看见新写入**。
+
+    实现若退回读 30s 桶缓存，本用例必红 —— 「暖一次 → 写爆 → 再判」是唯一能把
+    ``fresh`` 与陈旧缓存分开的形状。
+    """
+
+    def test_fresh_usage_sees_files_written_after_cache_warm(self):
+        self._set_quota(100)
+        # 冻结分桶时钟（只换 storage_usage 模块里的 time 引用）：不钉的话第二次
+        # 判定若恰好跨过 30s 桶边界会换 key 重扫，「缓存读」的坏实现也能靠换桶
+        # 蒙过本用例（假绿）。同一 (username, bucket) 窗口内完成，第二次拿到的
+        # 只能是缓存值或 fresh 重扫值。
+        frozen = SimpleNamespace(monotonic=lambda: 1000.0)
+        with mock.patch.object(storage_usage, 'time', frozen):
+            self.assertIsNone(quota_exceeded_response(self.user))
+            self._pad(('data', self.user.username, 'single', 'late.csv'), size=512)
+            resp = quota_exceeded_response(self.user)
+        self.assertIsNotNone(resp, '暖过缓存后新写入的占用必须被 fresh 重扫看见')
+        self.assertEqual(413, resp.status_code)
+
+    def test_other_value_errors_are_not_swallowed(self):
+        """只放行「用户名非安全路径段」这一支；扫描层的 ValueError 不许被吞。"""
+        self._set_quota(0)
+        with mock.patch('apps.personal.quota.get_user_usage',
+                        side_effect=ValueError('boom')):
+            with self.assertRaises(ValueError):
+                quota_exceeded_response(self.user)
+
+    def test_unsafe_username_is_allowed_best_effort(self):
+        self._set_quota(0)
+        self.user.username = '..'   # 仅实例态：真实账号在上传入口已按 400 拒绝
+        self.assertIsNone(quota_exceeded_response(self.user))
+
+
+class EndpointEnforcementTests(_QuotaBase):
+    """评审 Important 1：八个强制点各一条超限 413 + 一条放行对照（表驱动）。
+
+    表项 = ``(端点名, url, payload, 成功侧效应)``；成功侧效应 ``'job'`` 表示作业端点
+    （Job 行 +1），否则是产物 kind（同步导出 ⇒ Artifact 恰一行）。重活边界在本类
+    ``setUp`` 统一替换成最小替身：真实路由 + 真实闸 + 真实落盘照旧。
+    """
+
+    CASES = (
+        ('wafer_maps', WAFER_URL, lambda s: {'file_ids': [s.wafer.id]}, 'job'),
+        ('sftp_submit', SFTP_JOB_URL, lambda s: {'path': '/data/BAT01'}, 'job'),
+        ('sigma_limit', SIGMA_URL, lambda s: {'file_id': 1, 'sigma': 3},
+         'export_excel'),
+        ('html_report', HTML_REPORT_URL, lambda s: {'file_id': 1},
+         'export_html_report'),
+        ('correlation', CORRELATION_URL,
+         lambda s: {'file1_id': s.corr[0].id, 'file2_id': s.corr[1].id},
+         'correlation_export'),
+        ('batch_html', BATCH_HTML_URL, lambda s: {'batch_name': 'QB1'},
+         'batch_report_html'),
+        ('batch_excel', BATCH_EXCEL_URL,
+         lambda s: {'file_ids': [s.batch.id], 'batch_name': 'QB1'},
+         'batch_report_excel'),
+        ('buyoff', BUYOFF_URL, lambda s: {'file_ids': [f.id for f in s.buyoff]},
+         'buyoff_report'),
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.wafer = self._datafile()
+        self.corr = [self._datafile(f'FILE{i}.csv') for i in (1, 2)]
+        self.batch = DataFile.objects.create(
+            owner=self.user, filename='LOT_Q1.csv', file_path='data/x/LOT_Q1.csv',
+            file_size=10, format_type='CTA8290D', file_type='batch',
+            batch_name='QB1', status='ready')
+        self.buyoff = [DataFile.objects.create(
+            owner=self.user, filename=f'FT{i}.csv', file_path=f'data/x/FT{i}.csv',
+            file_size=10, format_type='CTA8290D', status='ready')
+            for i in (1, 2)]
+        self.submitted = []
+        self._patch((executor, 'executor_available'), return_value=True)
+        self._patch((executor, 'submit'),
+                    side_effect=lambda job, task: self.submitted.append(job.id))
+        self._patch((sftp_job, '_open_temp_sftp'), return_value=_FakeSftp())
+        self._patch((SftpViewSet, '_get_connection'), return_value=_FakeSftp())
+        export_df = pd.DataFrame(
+            {'SW_Bin': [1, 1, 1, 9], 'V1': [1.0, 2.0, 3.0, 4.0]})
+        side = SimpleNamespace(
+            id=1, filename='probe.csv', format_type='CTA8290D', program_name='PRG')
+        self._patch((export_views, 'load_user_file'), return_value=(
+            export_df, side,
+            {'units': {'V1': 'V'}, 'mins': {'V1': '0'},
+             'maxs': {'V1': '10'}, 'format': 'CTA8290D'}))
+        frames = {self.corr[0].id: pd.DataFrame(
+                      {'Serial_No': [1, 2, 3], 'V_R': [1.0, 2.0, 3.0]}),
+                  self.corr[1].id: pd.DataFrame(
+                      {'Serial_No': [1, 2, 3], 'V_R': [1.1, 2.1, 3.1]})}
+        corr_meta = {'format': 'CTA8290D', 'mins': {'V_R': '0.5'},
+                     'maxs': {'V_R': '2.0'}, 'units': {'V_R': 'V'}}
+        self._patch((fc_views, 'get_cached_parsed_file'),
+                    side_effect=lambda fid, owner_id, datafile=None: (
+                        frames[fid], corr_meta, 'CTA8290D'))
+        self._patch((fc_views, 'get_serial_column'), return_value='Serial_No')
+        self._patch(
+            (batch_views, 'compute_batch_yield_data'),
+            return_value={'batch_name': 'QB1', 'kpi': {'file_count': 1},
+                          'bin_site_columns': []})
+        self._patch((batch_views, 'get_cached_parsed_file'), return_value=(
+            pd.DataFrame({'SW_Bin': [1, 1, 9], 'Site': [1, 1, 1]}),
+            {'format': 'CTA8290D'}, 'CTA8290D'))
+        self._patch((buyoff_views, 'get_cached_parsed_file'), return_value=(
+            pd.DataFrame({'SW_Bin': [1, 1, 9], 'Site': [1, 1, 1],
+                          'V_R': [1.0, 1.1, 1.2]}),
+            {'format': 'CTA8290D', 'mins': {'V_R': '0.5'},
+             'maxs': {'V_R': '1.5'}, 'units': {'V_R': 'V'}}, 'CTA8290D'))
+
+    def test_blocked_endpoints_have_no_side_effects(self):
+        self._pad(('jobs', str(self.user.pk), 'old', 'r.xlsx'))
+        for label, url, payload, _effect in self.CASES:
+            with self.subTest(endpoint=label):
+                total = self._at_quota()
+                before = self._snapshot()
+                jobs_before = Job.objects.filter(owner=self.user).count()
+                artifacts_before = Artifact.objects.filter(owner=self.user).count()
+                submitted_before = len(self.submitted)
+                resp = self._post(url, payload(self))
+                self.assertQuotaBlocked(resp, total, total)
+                self.assertNoWrites(before)
+                # 计数按「本次请求前后不变」钉：跨用例共用一个类时，全局 0 断言会被
+                # 别的端点的合法建行污染，掩盖真正的失败点。
+                self.assertEqual(
+                    jobs_before, Job.objects.filter(owner=self.user).count())
+                self.assertEqual(
+                    artifacts_before,
+                    Artifact.objects.filter(owner=self.user).count())
+                self.assertEqual(submitted_before, len(self.submitted))
+
+    def test_allowed_endpoints_reach_business_path(self):
+        self._set_quota(None)
+        for label, url, payload, effect in self.CASES:
+            with self.subTest(endpoint=label):
+                jobs_before = Job.objects.filter(owner=self.user).count()
+                resp = self._post(url, payload(self))
+                self.assertIn(resp.status_code, (200, 202),
+                              getattr(resp, 'content', b''))
+                if effect == 'job':
+                    self.assertEqual(
+                        jobs_before + 1,
+                        Job.objects.filter(owner=self.user).count())
+                else:
+                    self.assertEqual(1, Artifact.objects.filter(
+                        owner=self.user, kind=effect).count())
+
+
+class SftpDirectWriteQuotaTests(_QuotaBase):
+    """SFTP 直写端点（评审主控裁决）：单文件下载与 SSE 目录下载同样落进
+    ``data/<username>/`` 并注册 DataFile ⇒ 入口即闸，连连接都不该先建。"""
+
+    def test_single_download_blocked_before_connection(self):
+        conn = self._patch((SftpViewSet, '_get_connection'),
+                           return_value=_FakeSftp())
+        self._set_quota(0)
+        before = self._snapshot()
+        resp = self._post(SFTP_DOWNLOAD_URL, {'path': '/r/a.csv'})
+        self.assertQuotaBlocked(resp, 0, 0)
+        self.assertNoWrites(before)
+        self.assertFalse(conn.called, '配额闸必须先于 SFTP 连接')
+        self.assertEqual(0, DataFile.objects.filter(owner=self.user).count())
+
+    def test_dir_download_blocked_before_connection(self):
+        conn = self._patch((SftpViewSet, '_get_connection'),
+                           return_value=_FakeSftp())
+        self._set_quota(0)
+        before = self._snapshot()
+        resp = self._post(SFTP_DIR_URL, {'path': '/r'})
+        self.assertQuotaBlocked(resp, 0, 0)
+        self.assertNoWrites(before)
+        self.assertFalse(conn.called, '配额闸必须先于 SFTP 连接')
+        self.assertEqual(0, DataFile.objects.filter(owner=self.user).count())
+
+    def test_single_download_allowed_below_quota(self):
+        def fake_get(_remote, local_path):
+            os.makedirs(os.path.dirname(local_path), exist_ok=True)
+            with open(local_path, 'w', encoding='utf-8') as fh:
+                fh.write('a,b\n1,2\n')
+
+        sftp = _FakeSftp()
+        sftp.get = fake_get
+        self._patch((SftpViewSet, '_get_connection'), return_value=sftp)
+        self._under_quota()
+        resp = self._post(SFTP_DOWNLOAD_URL, {'path': '/r/a.csv'})
+        self.assertEqual(200, resp.status_code, getattr(resp, 'content', b''))
+        self.assertEqual(1, DataFile.objects.filter(owner=self.user).count())
+
+    def test_dir_download_allowed_with_null_quota(self):
+        self._patch((SftpViewSet, '_get_connection'), return_value=_FakeSftp())
+        self._set_quota(None)
+        resp = self._post(SFTP_DIR_URL, {'path': '/r'})
+        self.assertEqual(200, resp.status_code, getattr(resp, 'content', b''))
+        self.assertIn('text/event-stream', resp['Content-Type'])

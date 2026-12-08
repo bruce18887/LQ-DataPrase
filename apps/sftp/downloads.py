@@ -39,6 +39,13 @@ from .local_paths import remove_partial as _remove_partial
 
 logger = logging.getLogger(__name__)
 
+CSV_EXTENSIONS = {'.csv'}
+
+
+def is_csv(filename):
+    """远端路径是不是 CSV。视图的下载入口与作业入口共用这一个判据。"""
+    return os.path.splitext(filename)[1].lower() in CSV_EXTENSIONS
+
 
 def batch_import_dir(user, raw_name):
     """Normalize a remote-derived batch name and resolve its local directory.

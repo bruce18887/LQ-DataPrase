@@ -15,10 +15,12 @@
   占用立刻进判定；不带 fresh 的话同桶内可能读到写前值（``storage_usage`` 模块头）。
 * 用户名不是安全路径段时 ``get_user_usage`` 会抛 ``ValueError``。这类账号的上传/合并
   入口本来就会以 400 拒绝（``_user_upload_dir`` 的 ``UnsafeUsernameError``），闸在这里
-  放行而不是把它变成一个新的 500 —— 判据不靠这次扫描兜底。
+  **先判** ``is_safe_username`` 再放行，而不是把扫描包进宽 ``except ValueError`` —— 后者
+  会把扫描层的其它 ValueError 也变成静默放行 —— 判据不靠这次扫描兜底。
 """
 
 from apps.common.errors import error_response
+from apps.common.usernames import is_safe_username
 from apps.datafiles.storage_usage import get_user_usage
 
 QUOTA_EXCEEDED_CODE = 'storage_quota_exceeded'
@@ -36,12 +38,13 @@ def quota_exceeded_response(user):
     quota = setting.storage_quota_bytes
     if quota is None:
         return None
-    try:
-        usage = get_user_usage(user, fresh=True)
-    except ValueError:
-        # 用户名不能安全拼进数据目录（'' / '.' / '..' / 分隔符）：这类账号在
-        # ``_user_upload_dir`` 那一层已被 400 拦住。这里放行，保住那条既有语义。
+    # best-effort 只覆盖**已知**分支：用户名不能安全拼进数据目录（'' / '.' / '..' /
+    # 分隔符）时 ``get_user_usage`` 必抛，而这类账号在 ``_user_upload_dir`` 那一层
+    # 已被 400 拦住 —— 这里放行，保住那条既有语义。先判再扫，扫描层其它 ValueError
+    # 不再被吞（宽 ``except ValueError`` 会把它变成静默放行）。
+    if not is_safe_username(user.username):
         return None
+    usage = get_user_usage(user, fresh=True)
     used = usage['total_bytes']
     if used >= quota:
         return error_response(QUOTA_EXCEEDED_CODE, None, 413, used=used, quota=quota)
