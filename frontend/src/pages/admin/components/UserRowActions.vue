@@ -1,5 +1,15 @@
 <template>
   <div class="user-row-actions">
+    <el-tooltip :content="labels.detail" placement="top">
+      <el-button
+        text
+        circle
+        size="small"
+        :aria-label="labels.detail"
+        data-testid="user-action-detail"
+        @click="emit('detail')"
+      ><el-icon><View /></el-icon></el-button>
+    </el-tooltip>
     <el-tooltip :content="labels.edit" placement="top">
       <el-button
         text
@@ -80,13 +90,13 @@
  * 用户管理「操作」列的纯图标按钮组（2026-11-29 Task 10）。
  *
  * 为什么要抽成组件：`UserManagement.vue` 改造前 421 行（600 行硬约束，机械 owner 是
- * `scripts/line-limit.mjs`），六颗按钮各带 tooltip 的模板塞回表格里会同时顶高行数
+ * `scripts/line-limit.mjs`），一排按钮各带 tooltip 的模板塞回表格里会同时顶高行数
  * 与单文件职责。本组件只负责图标、可读名、disabled 与发事件；确认弹窗、接口调用
  * 仍留在父页。
  *
- * 定位契约：`data-testid="user-action-{edit|toggle|reset|unlock|extend|delete}"`。
+ * 定位契约：`data-testid="user-action-{detail|edit|toggle|reset|unlock|extend|delete}"`。
  * 文字按钮改成图标后 `getByText('编辑')` 一类的旧选择器全部失效，`e2e/admin/*.spec.ts`
- * 钉住这六个属性；`aria-label` 与 tooltip 同词（同一份 `labels` 常量喂两处，不会漂），
+ * 钉住这七颗的定位属性；`aria-label` 与 tooltip 同词（同一份 `labels` 常量喂两处，不会漂），
  * 供读屏与 tooltip 用例共用。
  *
  * 颜色只用 EP 语义：`text` + `circle` 让按钮走 `--el-button-text-color`，删除那颗加
@@ -95,7 +105,7 @@
  */
 import { computed } from 'vue'
 import {
-  Calendar, CircleCheck, CircleClose, Delete, Edit, Key, Unlock,
+  Calendar, CircleCheck, CircleClose, Delete, Edit, Key, Unlock, View,
 } from '@element-plus/icons-vue'
 
 const props = defineProps<{
@@ -110,6 +120,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  detail: []
   edit: []
   extend: []
   reset: []
@@ -120,6 +131,7 @@ const emit = defineEmits<{
 
 /** tooltip 与 aria-label 的唯一来源：两处引用同一个常量，改文案不会只改一半。 */
 const labels = {
+  detail: '查看个人数据',
   edit: '编辑',
   extend: '延期',
   reset: '重置密码',
@@ -152,7 +164,7 @@ const locked = computed(() => {
   gap: 2px;
 }
 
-/* EP 给相邻按钮 12px 的左外边距：6 颗 24px 圆钮 + 5 份 12px = 204px，
+/* EP 给相邻按钮 12px 的左外边距：7 颗 24px 圆钮 + 6 份 12px = 240px，
    加上单元格左右内距 24px 就会把 220px 的列顶出折行 —— 间距统一交给上面的 gap。 */
 .user-row-actions :deep(.el-button + .el-button) {
   margin-left: 0;

@@ -34,6 +34,7 @@ export const EP_TEMPLATE_COMPONENTS = [
   'descriptions-item',
   'dialog',
   'divider',
+  'drawer',
   'dropdown',
   'dropdown-item',
   'dropdown-menu',
