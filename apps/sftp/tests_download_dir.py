@@ -257,6 +257,32 @@ class DownloadDirEventsTests(_DirEventsFixture):
         self.assertEqual(DataFile.objects.count(), 0)
         invalidate.assert_called_once_with(self.user.id)
 
+    def test_generator_exit_on_compensating_progress_cleans_part(self):
+        """断连落在补偿进度事件上：part 已完整但未发布，仍必须被清理。
+
+        远端列出的 size（2000）大于实际字节（1400）：第二块（也是最后一块）
+        因节流不发进度，循环结束后补偿发一次。客户端恰好在这个补偿事件处
+        断开时，旧实现已经把 ``current_partial`` 提前清空，于是完整的
+        ``.part`` 留在磁盘、也永远等不到 ``.part``→最终名的发布。
+        """
+        sftp = FakeSftp({'/r/a.csv': b'a' * 1400}, chunk_size=700)
+        fl = self._fl([('/r/a.csv', 'a.csv', 2000)])
+        # 固定时间让第二块被节流（now - last_event == 0 < 0.1）
+        with mock.patch('apps.sftp.downloads.time.time', return_value=1000.0), \
+                mock.patch.object(dl.pool, 'invalidate') as invalidate:
+            gen = dl.download_dir_events(
+                sftp, self.user, fl, self.local_dir, 'bat', 600)
+            next(gen)  # 第一块：循环内进度事件
+            next(gen)  # 第二块被节流 ⇒ 补偿进度事件（part 已写完并关闭）
+            with self.assertRaises(GeneratorExit):
+                gen.throw(GeneratorExit)
+
+        part = os.path.join(self.local_dir, 'a.csv' + dl.PART_SUFFIX)
+        self.assertFalse(os.path.exists(part), '完整的 part 不得留在磁盘上')
+        self.assertFalse(os.path.exists(os.path.join(self.local_dir, 'a.csv')))
+        self.assertEqual(DataFile.objects.count(), 0)
+        invalidate.assert_called_once_with(self.user.id)
+
 
 # 能被解析器认出 CTA8290D 的最小真料：行数不同的两份，用来验「重下同一
 # rel_path 是一行 + 计数刷新」而不是「两行」。
