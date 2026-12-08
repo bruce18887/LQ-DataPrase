@@ -27,7 +27,7 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.test import TestCase, TransactionTestCase
+from django.test import SimpleTestCase, TestCase, TransactionTestCase
 
 from apps.datafiles.models import DataFile
 from apps.jobs import executor
@@ -325,3 +325,16 @@ class BackfillCommandTests(JobArtifactCase):
         self.assertIn('新增 1', output)
         self.assertIn('dry-run', output)
         self.assertEqual(0, Artifact.objects.count())
+
+
+class BackfillCommandOfflineRegistrationTests(SimpleTestCase):
+    """回填命令是批处理/运维命令，必须登记进 ``OFFLINE_COMMANDS``。
+
+    ``apps/jobs/apps.py`` 的启动钩子把名单外的命令一律当作「服务启动」，
+    顺手把在飞的 running/pending 作业翻成 error —— 回填命令与 ``prune_jobs``
+    同族，在线运行它不该误杀作业。
+    """
+
+    def test_registered_in_offline_commands(self):
+        from apps.jobs.apps import OFFLINE_COMMANDS
+        self.assertIn('backfill_job_artifacts', OFFLINE_COMMANDS)

@@ -376,9 +376,9 @@ class OfflineCommandPredicateTests(unittest.TestCase):
 
     def test_offline_management_commands_are_skipped(self):
         from apps.jobs.apps import _is_offline_command
-        for argv in (['manage.py', 'test'], ['manage.py', 'migrate'],
-                     ['manage.py', 'makemigrations'], ['manage.py', 'check']):
-            self.assertTrue(_is_offline_command(argv), argv)
+        cmds = ('test', 'migrate', 'makemigrations', 'check', 'backfill_job_artifacts')
+        for cmd in cmds:
+            self.assertTrue(_is_offline_command(['manage.py', cmd]), cmd)
 
     def test_server_paths_still_sweep(self):
         """判据方向是 fail-safe：认不出来的命令一律照清。"""
