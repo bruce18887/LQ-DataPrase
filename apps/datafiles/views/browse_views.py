@@ -148,6 +148,15 @@ class DataBrowserView(APIView):
             DataFile, pk=datafile_id, owner=request.user
         )
 
+        # 活动留痕（spec 2026-12-08 §3）：`file_id` 有效即记 view_data。分析页的
+        # 表格 tab 也走这里 ⇒ 同一文件可能同时出现 view_data + analysis 两条，
+        # 那是两次真实动作，不视为重复。函数内 import 防循环导入。
+        from apps.personal import services as personal_services
+        personal_services.record_activity(
+            request.user, 'view_data', subject_type='file',
+            subject_key=str(datafile.pk), subject_name=datafile.filename,
+            datafile=datafile)
+
         if not os.path.exists(resolve_file_path(datafile.file_path)):
             return error_response('file_not_found', 'File not found on disk', 404)
 
