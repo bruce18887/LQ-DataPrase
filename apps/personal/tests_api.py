@@ -176,6 +176,11 @@ class MyArtifactsTests(_PersonalApiBase):
         self.assertEqual(1, resp.data['page'])
         self.assertEqual(1, resp.data['page_size'])
         self.assertEqual(1, len(resp.data['results']))
+        # page_size=999 钳到 200：不 400、不上报 999、行数照常返回。
+        resp = self.client.get(ARTIFACTS_URL, {'page_size': 999})
+        self.assertEqual(200, resp.status_code, resp.data)
+        self.assertEqual(200, resp.data['page_size'])
+        self.assertEqual(3, len(resp.data['results']))
 
         resp = self.client.get(ARTIFACTS_URL, {'kind': 'export_excel'})
         self.assertEqual(2, resp.data['count'])
@@ -343,3 +348,85 @@ class AdminApiTests(_PersonalApiBase):
         resp = self.client.get(url)
         self.assertEqual(30, resp.data['artifact_retention_days'])
         self.assertEqual(1024, resp.data['storage_quota_bytes'])
+
+    def test_admin_reads_target_user_activity_not_own(self):
+        """admin 活动必须读目标用户：误读 request.user 或空列表都应转红。"""
+        today = timezone.localdate()
+        target_recent = FileActivity.objects.create(
+            user=self.other, action='analysis', subject_type='file',
+            subject_key='target-1', subject_name='TARGET-A.csv', day=today)
+        target_older = FileActivity.objects.create(
+            user=self.other, action='wafer', subject_type='file',
+            subject_key='target-2', subject_name='TARGET-B.csv',
+            day=today - timedelta(days=2))
+        # 管理员自己的行：日期与 subject 都能和目标用户区分开，视图若误用
+        # request.user 就会拿到这两条。
+        admin_today = FileActivity.objects.create(
+            user=self.admin, action='spc', subject_type='file',
+            subject_key='admin-1', subject_name='ADMIN-A.csv', day=today)
+        admin_yesterday = FileActivity.objects.create(
+            user=self.admin, action='weight', subject_type='batch',
+            subject_key='admin-2', subject_name='ADMIN-B.batch',
+            day=today - timedelta(days=1))
+
+        self.client.force_authenticate(self.admin)
+        resp = self.client.get(admin_url(self.other.id, 'activity'))
+        self.assertEqual(200, resp.status_code, resp.data)
+        rows = resp.data['results']
+        ids = [row['id'] for row in rows]
+        # 目标用户两条（day DESC），且不含管理员自己的任何一行。
+        self.assertEqual([target_recent.id, target_older.id], ids)
+        self.assertEqual({'TARGET-A.csv', 'TARGET-B.csv'},
+                         {row['subject_name'] for row in rows})
+        self.assertNotIn(admin_today.id, ids)
+        self.assertNotIn(admin_yesterday.id, ids)
+
+        # 阳性对照：目标换成管理员自己时拿到的正是那两条（证明不是常量空表）。
+        resp = self.client.get(admin_url(self.admin.id, 'activity'))
+        self.assertEqual([admin_today.id, admin_yesterday.id],
+                         [row['id'] for row in resp.data['results']])
+
+    def test_admin_reads_target_user_artifacts_not_own(self):
+        """admin 产物列表的 count/结果均为目标用户，且文件在盘 ⇒ 可下载。"""
+        target_content = b'target-bytes'
+        target_rel = (f'jobs/{self.other.id}/artifacts/'
+                      '20260101_000000-aaaaaaaa/target.xlsx')
+        self._write_file(target_rel, target_content)
+        target = self._artifact(
+            self.other, target_rel, display_name='target.xlsx',
+            size_bytes=len(target_content))
+        own_rel = (f'jobs/{self.admin.id}/artifacts/'
+                   '20260101_000000-bbbbbbbb/admin.xlsx')
+        self._write_file(own_rel, b'admin-bytes')
+        own = self._artifact(self.admin, own_rel, display_name='admin.xlsx')
+
+        self.client.force_authenticate(self.admin)
+        resp = self.client.get(admin_url(self.other.id, 'artifacts'))
+        self.assertEqual(200, resp.status_code, resp.data)
+        body = resp.data
+        self.assertEqual(1, body['count'])
+        ids = [row['id'] for row in body['results']]
+        self.assertEqual([target.id], ids)
+        self.assertNotIn(own.id, ids)
+        row = body['results'][0]
+        self.assertEqual('target.xlsx', row['display_name'])
+        self.assertEqual(len(target_content), row['size_bytes'])
+        self.assertTrue(row['downloadable'])
+
+    def test_admin_download_target_user_artifact_200(self):
+        """下载矩阵目标侧：管理员下载他人产物 200 且字节一致。"""
+        content = b'admin-download-bytes'
+        rel_path = (f'jobs/{self.other.id}/artifacts/'
+                    '20260102_000000-cccccccc/target.csv')
+        self._write_file(rel_path, content)
+        artifact = self._artifact(
+            self.other, rel_path, display_name='target.csv',
+            size_bytes=len(content))
+
+        self.client.force_authenticate(self.admin)
+        resp = self.client.get(download_url(artifact.pk))
+        self.assertEqual(200, resp.status_code, getattr(resp, 'data', None))
+        self.assertEqual(content, b''.join(resp.streaming_content))
+        self.assertIn('attachment', resp['Content-Disposition'])
+        self.assertIn('target.csv', resp['Content-Disposition'])
+        resp.close()
