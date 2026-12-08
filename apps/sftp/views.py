@@ -14,7 +14,8 @@ logger = logging.getLogger(__name__)
 
 from apps.common.errors import error_response
 # 共享存储配额（spec 2026-12-08 §5，T6 评审）：SFTP 直写同属共享池写入面，入口即闸。
-from apps.personal.quota import quota_exceeded_response
+# 五个写盘端点统一用装饰器（@action 之下）：本文件贴 600 行红线，内联复制不划算。
+from apps.personal.quota import reject_over_quota
 from apps.datafiles.views import _user_upload_dir
 from apps.accounts.models import UserSetting
 from apps.accounts.services import provision_user_setting
@@ -297,6 +298,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
     # ------------------------------------------------------------------
 
     @action(detail=False, methods=['post'])
+    @reject_over_quota
     def download(self, request):
         remote_path = request.data.get('path')
         # ``request.data.get(k, default)`` 的 default 只在键**缺失**时生效；键存在
@@ -306,11 +308,6 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
             return error_response('缺少 path 参数')
         if not is_csv(remote_path):
             return error_response('仅支持 CSV 文件')
-
-        # 共享存储配额（spec §5）：先过闸再建连接，超限请求不付握手/传输成本。
-        resp = quota_exceeded_response(request.user)
-        if resp:
-            return resp
 
         sftp = self._get_connection(request)
         if not sftp:
@@ -342,6 +339,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
             return error_response('sftp_download_failed', str(e))
 
     @action(detail=False, methods=['post'])
+    @reject_over_quota
     def download_file_stream(self, request):
         """SSE 下载单个 CSV 文件（分块进度事件 + 可配置超时）。
 
@@ -385,6 +383,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
     # ------------------------------------------------------------------
 
     @action(detail=False, methods=['post'])
+    @reject_over_quota
     def download_dir(self, request):
         """SSE 下载目录（递归收集 CSV，逐文件下载即注册）。
 
@@ -397,11 +396,6 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
         # 批次导入自动建组合（同 BatchDirImportView），不接受 combination_id。
         if request.data.get('combination_id') not in (None, ''):
             return error_response('batch_combination_automatic', '批次导入不接受 combination_id')
-
-        # 共享存储配额（spec §5）：目录下载同样落盘并注册 DataFile，入口即闸。
-        resp = quota_exceeded_response(request.user)
-        if resp:
-            return resp
 
         timeout_sec = resolve_download_timeout(request.user, request.data)
 
@@ -437,6 +431,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
     # ------------------------------------------------------------------
 
     @action(detail=False, methods=['post'])
+    @reject_over_quota
     def download_batch(self, request):
         paths = request.data.get('paths', [])
         if not paths:
@@ -487,6 +482,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
     # ------------------------------------------------------------------
 
     @action(detail=False, methods=['post'])
+    @reject_over_quota
     def download_and_parse(self, request):
         """Download file(s) from SFTP, save to user's batch dir, create DataFile records."""
         remote_path = request.data.get('path')

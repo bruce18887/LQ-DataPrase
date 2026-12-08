@@ -19,6 +19,8 @@
   会把扫描层的其它 ValueError 也变成静默放行 —— 判据不靠这次扫描兜底。
 """
 
+import functools
+
 from apps.common.errors import error_response
 from apps.common.usernames import is_safe_username
 from apps.datafiles.storage_usage import get_user_usage
@@ -49,3 +51,27 @@ def quota_exceeded_response(user):
     if used >= quota:
         return error_response(QUOTA_EXCEEDED_CODE, None, 413, used=used, quota=quota)
     return None
+
+
+def reject_over_quota(view_method):
+    """视图入口闸（DRF ``@action`` 之下）：超配额先返 413，否则原样调用。
+
+    用在「落 ``data/<username>/`` 并注册 DataFile」的写盘视图上，替代每个视图里
+    重复的 ``resp = quota_exceeded_response(...); if resp: return resp``。
+
+    ``functools.wraps`` 是承重件：``@action`` 用 ``func.__name__`` 推导
+    ``url_path`` / ``url_name`` 与 ``mapping`` 的处理器名，包装器不自报原名就会
+    把多个端点挤到同一路径（``/sftp/wrapper/``）。
+
+    与内联闸的位置差异：装饰器只能看到请求入口，参数校验因此排在闸**之后** ——
+    超配额账号的坏参数请求拿到 413 而不是 400。这是五处统一形态的取舍（视图文件
+    贴 600 行红线，内联复制不划算）；未设配额/未超限的请求顺序不受影响。
+    """
+    @functools.wraps(view_method)
+    def wrapper(self, request, *args, **kwargs):
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
+        return view_method(self, request, *args, **kwargs)
+
+    return wrapper
