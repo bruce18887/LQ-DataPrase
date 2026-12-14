@@ -27,9 +27,11 @@ from django.test import override_settings
 
 from rest_framework.test import APITestCase
 
+from apps.common import active_temp
 from apps.common.media_coordinator import MediaLockPathError, MediaLockTimeout
 from apps.datafiles.models import DataFile
 from apps.sftp import downloads as dl
+from apps.sftp.staging import fetch_media_file
 from apps.sftp.tests_download_dir import FakeSftp as DirFakeSftp
 from apps.sftp.tests_download_stream import FakeSftp
 
@@ -214,6 +216,52 @@ class DirPublishFailureTests(_PublishFixture):
         self.assertEqual(events[-1]['file_count'], 0)
         self.assertEqual(self._parts_on_disk(), [])
         self.assertEqual(DataFile.objects.count(), 0)
+
+
+class FetchMediaFileRegistryTests(_PublishFixture):
+    """非 SSE 落盘（``staging.fetch_media_file``）：part 传输期间在册、收尾即出册。
+
+    这条生产者只在 ``fetch_media_file`` 里注册；注销交给发布/丢弃原语。没有它，
+    「进程在传输中被杀」的非 SSE 路径就没有人收那只 part。
+    """
+
+    def setUp(self):
+        super().setUp()
+        active_temp.discard_all()
+        self.addCleanup(active_temp.discard_all)
+
+    def test_part_is_registered_during_transfer_then_cleared(self):
+        seen = []
+
+        class RecordingSftp:
+            def get(self, remote, local):
+                seen.append(active_temp.snapshot())
+                with open(local, 'wb') as fh:
+                    fh.write(b'a,b\n1,2\n')
+
+        final = self._single_path()
+        os.makedirs(os.path.dirname(final))
+
+        fetch_media_file(RecordingSftp(), '/r/a.csv', final, 'unit fetch')
+
+        part_key = os.path.normcase(os.path.abspath(final + dl.PART_SUFFIX))
+        self.assertEqual(frozenset({part_key}), seen[0], '传输期间 part 必须在册')
+        self.assertEqual(frozenset(), active_temp.snapshot(), '发布成功后必须出册')
+        self.assertTrue(os.path.isfile(final))
+
+    def test_failed_transfer_clears_registry(self):
+        class BrokenSftp:
+            def get(self, remote, local):
+                raise OSError('connection reset by peer')
+
+        final = self._single_path()
+        os.makedirs(os.path.dirname(final))
+
+        with self.assertRaises(OSError):
+            fetch_media_file(BrokenSftp(), '/r/a.csv', final, 'unit fetch')
+
+        self.assertEqual(frozenset(), active_temp.snapshot(), '失败丢弃后必须出册')
+        self.assertFalse(os.path.exists(final + dl.PART_SUFFIX))
 
 
 class PublishPrimitiveContractTests(_PublishFixture):

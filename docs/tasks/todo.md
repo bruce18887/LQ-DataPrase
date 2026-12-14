@@ -3678,3 +3678,14 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - 后端全套：`manage.py test test.backend apps.<13>` → `Ran 3784 tests · OK (skipped=17) · 929.6s`。
 - 前端构建（含 `vue-tsc`）绿；定向 e2e `analysis/wafer-overview-mini.spec.ts` 3 passed。
 - 终审：子代理整支 42 commits 只读评审；A1/A3 阻断项与 B1 两项随 `e50979e0` 修复，C9 随 `cf0518de` 修复；B2/B4 延后项登记于 `.superpowers/sdd/2026-12-08-personal-center-and-wafer-overview/progress.md`。
+## 任务：临时文件残留 P0 整改（2026-12-08，fix/staging-residue-p0）
+
+来源：2026-12-08 审查「前端关闭 / 后端被杀」场景的上传、下载临时文件；实施计划见 `docs/superpowers/plans/2026-12-08-staging-residue-p0.md`。工作树 `.worktrees/staging-residue-p0`，不 push。
+
+- [x] Task 1 启动清扫 `*.part` / `.upload-*.tmp` / `.avatar-*.tmp` / `mpl_*` / `lqdp_export_*`，`.bak-*` 只报告不删
+- [x] Task 2 目录下载补偿进度事件断连窗口：`.part` 清理时序 + 回归用例
+- [x] Task 3 ZIP 成员 `*.part` + 原子发布，失败清 part；不留下截断 `.csv`
+- [x] Task 4 活动临时文件注册表 + `shutdown` 清理（SFTP 下载/落盘）
+- [x] Task 5 活动临时文件注册表（上传 staging / 头像临时文件）
+- [x] 收口：逐任务测试、`test_media_guard_sites`、600 行与相关后端套件
+- Review（2026-12-09）：逐任务 TDD + 审查通过（5 个任务各含 RED/GREEN 证据）；最终全分支审查 `With fixes`，唯一 Important（`apps/datafiles/tests.py` 行数豁免 1993→2024）已由 `986f1797` 修复并复核，无新增 Critical/Important。验证：`lineLimit.spec.ts` 15/15；相关后端跨面套件 `Ran 673 tests ... OK`（330.6s）；`test_media_guard_sites` 账本精确匹配；`git diff --check` 通过。全量后端套件曾跑 15min 超时（发现 3695 例、无汇总行）未计绿；Playwright 未跑（无前端/e2e 改动）。未 push、未合并 master。遗留 minor（`.bak-*` 重叠用例、junction 过滤、ZIP 临时名唯一化、avatar 删失败保留注册等）均为非阻塞项。

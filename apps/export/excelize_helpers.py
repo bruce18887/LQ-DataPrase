@@ -198,7 +198,10 @@ def plain_thin_border(color=COLOR_PLAIN_BORDER):
 
 def save_excelize(f):
     """Save excelize workbook to bytes via temp file."""
-    with tempfile.NamedTemporaryFile(suffix='.xlsx', delete=False) as tmp:
+    # prefix 是给启动清扫器认的（``apps/common/staging_cleanup.py`` 只删
+    # ``temp_root`` 下 ``lqdp_export_*.xlsx`` 这一种中转件）：进程被强杀时这里
+    # 的 ``delete=False`` 中转文件会留在系统 temp 目录，没有前缀就既认不出也不该删。
+    with tempfile.NamedTemporaryFile(prefix='lqdp_export_', suffix='.xlsx', delete=False) as tmp:
         tmp_path = tmp.name
     try:
         f.save_as(tmp_path)

@@ -32,6 +32,7 @@ from apps.datafiles.views.media_publish import (
     discard_media_part,
     publish_media_part,
 )
+from apps.common import active_temp
 from apps.common.media_coordinator import MediaLockPathError, MediaLockTimeout
 
 from . import pool
@@ -311,6 +312,7 @@ def download_file_events(sftp, user, remote_path, file_path, timeout_sec):
     """
     filename = os.path.basename(remote_path)
     part_path = file_path + PART_SUFFIX
+    active_temp.register(part_path)   # 强杀时由关停清理/启动清扫收它；注销在原语里
     start = time.time()
     deadline = start + timeout_sec
     bytes_done = 0
@@ -475,6 +477,7 @@ def download_dir_events(sftp, user, file_list, local_dir, dir_name, timeout_sec)
                 os.makedirs(os.path.dirname(local_file_path), exist_ok=True)
                 # OPS-6：写 part、锁内发布（同 download_file_events，见 PART_SUFFIX）
                 part_path = local_file_path + PART_SUFFIX
+                active_temp.register(part_path)  # 注销在发布/丢弃原语里
                 current_partial = part_path
                 pending = False
                 try:
@@ -500,10 +503,13 @@ def download_dir_events(sftp, user, file_list, local_dir, dir_name, timeout_sec)
                                 yield progress_event(index, rel_path)
                                 pending = False
                                 last_event = now
-                    # 文件已完整写入 part 并关闭：此后的 yield（补偿事件）若客户端
-                    # 断开，不应再清理该已完成文件（外层 handler 依赖
-                    # current_partial 判断待清理的半截文件）
-                    current_partial = None
+                    # 注意：这里**不能**提前清空 current_partial。part 虽已写完，
+                    # 但此刻尚未发布——下一行补偿事件就是一个 yield，客户端在这里
+                    # 断开时文件仍是「完整但未发布的 .part」；提前清空会让外层
+                    # GeneratorExit handler 跳过清理，把一个完整残片永久留在
+                    # 用户目录（远端列出的大小大于实际字节时最后一块会被节流，
+                    # 最常命中这条路径）。
+                    # 清空保留到本轮收尾（发布成功=part 已改名；发布失败=已丢弃）。
                     # 小文件整体读完可能不足 0.1s：补偿发最后一个事件，
                     # 保证「每文件至少一次」更新（文件计数/百分比的最终值）
                     if pending:

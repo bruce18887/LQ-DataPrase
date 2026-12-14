@@ -31,6 +31,7 @@ from apps.accounts.avatar import (
     process_avatar,
 )
 from apps.accounts.models import User
+from apps.common import active_temp
 
 AVATAR_URL = '/api/v1/auth/avatar/'
 PROFILE_URL = '/api/v1/auth/profile/'
@@ -177,6 +178,9 @@ class AvatarProcessingTests(_AvatarMediaMixin, TestCase):
 
     def setUp(self):
         super().setUp()
+        # 活动临时文件注册表是进程级全局的：先清空，避免前序用例的残留路径污染快照断言。
+        active_temp.discard_all()
+        self.addCleanup(active_temp.discard_all)
         self.user = User.objects.create_user(username='avatar-ok', password=PASSWORD)
         self.client_api = APIClient()
         self.client_api.credentials(
@@ -234,6 +238,33 @@ class AvatarProcessingTests(_AvatarMediaMixin, TestCase):
         with Image.open(self.avatar_path()) as image:
             pixel = image.getpixel((128, 128))
         self.assertGreater(pixel[1], 150, f'旧图没被覆盖：{pixel}')
+
+    def test_avatar_upload_registers_and_releases_temp_path(self):
+        """``.avatar-*.tmp`` 在 ``os.replace`` 时必须在活动注册表，成功后出册。
+
+        头像原子写不经过 ``media_publish`` 原语，注册/注销只能接在
+        ``views_avatar._atomic_write`` 自己身上；观察点放在 ``os.replace``——
+        改名之后暂存名已不存在，再看注册表就迟了。
+        """
+        real_replace = os.replace
+        observed = []
+
+        def observing_replace(source, destination):
+            names = [os.path.basename(p) for p in active_temp.snapshot()]
+            observed.append(names)
+            self.assertTrue(
+                any(n.startswith('.avatar-') and n.endswith('.tmp') for n in names),
+                f'改名时活动注册表里看不到头像暂存件：{names}')
+            return real_replace(source, destination)
+
+        with mock.patch('apps.accounts.views_avatar.os.replace',
+                        side_effect=observing_replace):
+            resp = self.post_png(_png_bytes(256, 256))
+
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertTrue(observed, 'os.replace 没被调用（观察点失效）')
+        self.assertEqual(
+            frozenset(), active_temp.snapshot(), '成功后头像暂存件仍在册')
 
     def test_delete_removes_file_and_clears_fields(self):
         self.assertEqual(self.post_png(_png_bytes(300, 300)).status_code, 200)

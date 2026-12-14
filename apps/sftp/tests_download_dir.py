@@ -21,11 +21,17 @@ from django.test import override_settings
 
 from rest_framework.test import APITestCase
 
+from apps.common import active_temp
 from apps.datafiles.models import DataCombination, DataFile
 from apps.sftp import downloads as dl
 from apps.sftp.views import SftpViewSet
 
 User = get_user_model()
+
+
+def _registry_key(path):
+    """注册表内部归一化口径（``normcase(abspath())``），与 ``active_temp`` 一致。"""
+    return os.path.normcase(os.path.abspath(str(path)))
 
 
 class FakeRemoteFile:
@@ -107,6 +113,9 @@ class _DirEventsFixture(APITestCase):
     """
 
     def setUp(self):
+        # 活动临时文件注册表是进程级全局的：先清空，避免前序用例的残留干扰断言。
+        active_temp.discard_all()
+        self.addCleanup(active_temp.discard_all)
         self.user = User.objects.create_user(username='dl_dir', password='pw')
         self._tmp = tempfile.mkdtemp(prefix='sftp_dir_test_')
         self.addCleanup(lambda: shutil.rmtree(self._tmp, ignore_errors=True))
@@ -257,6 +266,65 @@ class DownloadDirEventsTests(_DirEventsFixture):
         self.assertEqual(DataFile.objects.count(), 0)
         invalidate.assert_called_once_with(self.user.id)
 
+    def test_generator_exit_on_compensating_progress_cleans_part(self):
+        """断连落在补偿进度事件上：part 已完整但未发布，仍必须被清理。
+
+        远端列出的 size（2000）大于实际字节（1400）：第二块（也是最后一块）
+        因节流不发进度，循环结束后补偿发一次。客户端恰好在这个补偿事件处
+        断开时，旧实现已经把 ``current_partial`` 提前清空，于是完整的
+        ``.part`` 留在磁盘、也永远等不到 ``.part``→最终名的发布。
+        """
+        sftp = FakeSftp({'/r/a.csv': b'a' * 1400}, chunk_size=700)
+        fl = self._fl([('/r/a.csv', 'a.csv', 2000)])
+        # 固定时间让第二块被节流（now - last_event == 0 < 0.1）
+        with mock.patch('apps.sftp.downloads.time.time', return_value=1000.0), \
+                mock.patch.object(dl.pool, 'invalidate') as invalidate:
+            gen = dl.download_dir_events(
+                sftp, self.user, fl, self.local_dir, 'bat', 600)
+            next(gen)  # 第一块：循环内进度事件
+            next(gen)  # 第二块被节流 ⇒ 补偿进度事件（part 已写完并关闭）
+            with self.assertRaises(GeneratorExit):
+                gen.throw(GeneratorExit)
+
+        part = os.path.join(self.local_dir, 'a.csv' + dl.PART_SUFFIX)
+        self.assertFalse(os.path.exists(part), '完整的 part 不得留在磁盘上')
+        self.assertFalse(os.path.exists(os.path.join(self.local_dir, 'a.csv')))
+        self.assertEqual(DataFile.objects.count(), 0)
+        invalidate.assert_called_once_with(self.user.id)
+
+    def test_registry_tracks_each_part_then_clears_after_publish(self):
+        """每只文件传输中的 part 在册；发布成功后全部出册。"""
+        sftp = FakeSftp({'/r/a.csv': b'a' * 10, '/r/b.csv': b'b' * 10})
+        fl = self._fl([('/r/a.csv', 'a.csv', 10), ('/r/b.csv', 'b.csv', 10)])
+        part_a = os.path.join(self.local_dir, 'a.csv' + dl.PART_SUFFIX)
+        gen = dl.download_dir_events(sftp, self.user, fl, self.local_dir, 'bat', 600)
+        next(gen)  # 第一只文件传输中：a 的 part 在册
+        self.assertIn(_registry_key(part_a), active_temp.snapshot())
+
+        rest = list(gen)
+        self.assertEqual('done', rest[-1]['event'], rest[-1])
+        self.assertEqual(rest[-1]['file_count'], 2)
+        self.assertEqual(frozenset(), active_temp.snapshot(),
+                         '两只都发布成功后注册表必须清空：' + repr(active_temp.snapshot()))
+
+    def test_generator_exit_unregisters_part(self):
+        sftp = FakeSftp({'/r/a.csv': b'a' * 2000}, chunk_size=700)
+        fl = self._fl([('/r/a.csv', 'a.csv', 2000)])
+        part = os.path.join(self.local_dir, 'a.csv' + dl.PART_SUFFIX)
+        with mock.patch('apps.sftp.downloads.time.time',
+                        side_effect=advancing(0.2)), \
+                mock.patch.object(dl.pool, 'invalidate'):
+            gen = dl.download_dir_events(sftp, self.user, fl, self.local_dir, 'bat', 600)
+            next(gen)  # 第一个中间 progress 事件（文件尚未读完）
+            self.assertIn(_registry_key(part), active_temp.snapshot())
+
+            with self.assertRaises(GeneratorExit):
+                gen.throw(GeneratorExit)
+
+        self.assertFalse(os.path.exists(part))
+        self.assertEqual(frozenset(), active_temp.snapshot(),
+                         '断连清理删掉 part 后必须同步出册')
+
 
 # 能被解析器认出 CTA8290D 的最小真料：行数不同的两份，用来验「重下同一
 # rel_path 是一行 + 计数刷新」而不是「两行」。
@@ -402,6 +470,8 @@ class DownloadDirApiTests(APITestCase):
     """POST /api/v1/sftp/download_dir/ 契约。"""
 
     def setUp(self):
+        active_temp.discard_all()
+        self.addCleanup(active_temp.discard_all)
         self.user = User.objects.create_user(username='dl_dir_api', password='pw')
         self.client.force_authenticate(self.user)
         self._tmp = tempfile.mkdtemp(prefix='sftp_dir_api_')

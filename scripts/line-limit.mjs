@@ -34,13 +34,15 @@ export const SCOPE_PATHSPECS = ['*.py', '*.ts', '*.vue']
 export const EXEMPT = [
   {
     path: 'apps/datafiles/tests.py',
-    lines: 1993,
+    lines: 2024,
     reason:
       '2026-09-02 批次 3 已按主题拆过一轮（那条把同族 tests.py 从 2468 行拆开），' +
       '剩余部分要先量跨类 fixture 依赖（类之间互借道具、有 class 子(父) 继承），' +
       '验收口径 = 用例 ID 逐条 diff 为空且总数不变 —— 属独立工单，不由本闸拦当下改动。' +
       '2026-11-25 Task 5：+34 行（两条 combine/uncombine 批次组合契约用例），' +
-      '仍属上述独立拆分工单，不改变拆分结论。',
+      '仍属上述独立拆分工单，不改变拆分结论。' +
+      '2026-12-08 临时文件 P0 Task 3：+31 行（ZIP part 原子发布两条用例），' +
+      '仍属独立拆分工单，不改变拆分结论。',
   },
   {
     path: 'apps/jobs/tests_jobs.py',

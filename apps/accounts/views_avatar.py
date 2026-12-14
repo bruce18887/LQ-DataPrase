@@ -18,6 +18,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.common import active_temp
 from apps.common.errors import error_response
 
 from .avatar import (
@@ -44,6 +45,8 @@ def _atomic_write(media_root, relative, payload):
     directory = os.path.dirname(destination)
     os.makedirs(directory, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=directory, prefix='.avatar-', suffix='.tmp')
+    # 头像原子写不经过 media_publish 原语：注册与出册都只能接在本函数身上。
+    active_temp.register(temporary)
     try:
         with os.fdopen(handle, 'wb') as stream:
             stream.write(payload)
@@ -56,6 +59,8 @@ def _atomic_write(media_root, relative, payload):
         except OSError:
             pass
         raise
+    finally:
+        active_temp.unregister(temporary)
 
 
 def _remove_avatar_file(relative):

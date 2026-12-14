@@ -60,6 +60,10 @@ def base_env(**overrides):
         'SECRET_KEY': SECRET_KEY_MATERIAL,
         'SFTP_CONFIG_KEY': FERNET_TEST_KEY,
         'DJANGO_ALLOWED_HOSTS': '10.0.0.9,server01',
+        # 本文件的探针会真调 ``standalone._bootstrap`` → ``sweep_stale_staging_from_settings()``，
+        # 而后者读的是**宿主机**的 ``tempfile.gettempdir()``。没有这一行，跑本文件就会顺手
+        # 删掉本机超龄的 ``mpl_*`` / ``lqdp_export_*.xlsx`` —— 测试不许有这种真实副作用。
+        'LQDP_SKIP_STAGING_SWEEP': '1',
     })
     # 桌面档的 LQDP_BASE_DIR 与本档的 server 目录是两条语义，探针里必须互不干扰。
     env.pop('LQDP_BASE_DIR', None)

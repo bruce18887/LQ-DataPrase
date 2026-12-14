@@ -216,6 +216,9 @@ def scan_repo():
 GUARD_SITES = {
     'apps/common/management/commands/backup_all.py': 1,
     'apps/common/management/commands/backup_media.py': 1,
+    # 启动清扫（staging-residue-p0 Task 1）：删除段整块一个 guard，循环内两个原语
+    # （``os.remove`` / ``shutil.rmtree``）⇒ 计入 GUARDED_MUTATION_TOTAL 的 +2。
+    'apps/common/staging_cleanup.py': 1,
     # DATA-2 起上传发布整块挪进 ``upload_publish``（那里只调受锁原语、不自取 guard），
     # 本模块因此只剩 zip extract / zip cleanup 两处；上传那处的锁行为改由
     # ``test_upload_atomic_publish`` 现证。
@@ -228,7 +231,7 @@ GUARD_SITES = {
     'apps/personal/services.py': 1,              # 2026-12-08 同步导出产物发布（persist_artifact，.part→replace）
     'apps/personal/pruning.py': 1,               # T7 保留期清理：过期同步产物的 unlink（prune_personal/惰性清理）
 }
-GUARD_SITE_TOTAL = 15
+GUARD_SITE_TOTAL = 16
 
 #: ①' ``media_publish`` 自带锁原语的调用点：模块 → {原语: 次数}。
 #: ``apps/jobs/runner.py`` 那条是复审 C2 的 Django 侧发布通路（池子进程取不到锁时
@@ -262,6 +265,10 @@ UNGUARDED_WRITES = {
         (1, 'media/avatars 同目录 temp→replace 原子改名，无截断窗口；头像与数据行无跨文件一致性要求。'),
     ('apps/accounts/views_avatar.py', '_remove_avatar_file', 'os.remove'):
         (1, '只删单个头像最终名：tar 拍到「有/无头像」皆完整状态，无半截文件风险。'),
+    ('apps/common/active_temp.py', 'discard_all', 'os.remove'):
+        (1, '关停路径 best-effort 清理：进程即将退出，media 锁可能不可用（持锁进程已走/'
+            '锁文件已删）或本就不该再排队，清理不能被媒体锁阻塞；只删在册的暂存 part/tmp，'
+            '不碰最终名，删不掉只记 warning。'),
     ('apps/common/backup.py', 'vacuum_into', 'os.replace'):
         (1, 'backup_db 产物发布（BASE_DIR/backups，非 MEDIA_ROOT 树）；经 backup_all 调用时已在同线程外层锁内。'),
     ('apps/common/management/commands/backup_all.py', '_run', 'os.replace'):
@@ -275,6 +282,10 @@ UNGUARDED_WRITES = {
             '（OPS-6 C2 只收口 jobs 那两处，未含本条）。'),
     ('apps/datafiles/management/commands/migrate_user_paths.py', '_merge_tree', 'shutil.move'):
         (1, '已知未接锁：一次性路径迁移命令，约定停服维护窗口执行。'),
+    ('apps/datafiles/views/_helpers.py', '_safe_extract_zip', 'os.replace'):
+        (1, '词法在 helper 内，但整个 _safe_extract_zip 调用都在 '
+            '_register_zip_batch_locked 的 media_guard(context=\'zip extract\') 段内执行，'
+            '运行时在锁内；直接调用仅限测试/受控入口。'),
     ('apps/datafiles/views/media_publish.py', 'discard_media_part', 'os.remove'):
         (1, '只删 ``.part`` 残片（最终名从未出现），且失败清理绝不能被锁超时挡住。'),
     ('apps/jobs/runner.py', '_publish_part', 'os.replace'):
@@ -298,11 +309,13 @@ UNGUARDED_WRITES = {
 }
 #: ③ 落在 guard 节点词法内的最终名变更总数：media_publish 四原语 + zip cleanup rmtree
 #: + combine/uncombine 两移（复审 C1 报告的「11/13」按入口计，本账本按 with 节点计，
-#: 见 GUARD_SITES 注）+ 复审 C2 的 prune_jobs rmtree + 2026-12-08 个人中心产物发布
-#: replace + T7 保留期清理的产物 unlink。DATA-2 起没有「上传发布 replace」这一条：那次改名改调
+#: 见 GUARD_SITES 注）+ 复审 C2 的 prune_jobs rmtree + staging 清扫的一删一 rmtree
+#: （staging-residue-p0 Task 1：两个原语都在循环内、且**不许**藏进 helper，
+#: 否则这条词法判据看不见）+ 2026-12-08 个人中心产物发布 replace + T7 保留期清理的
+#: 产物 unlink。DATA-2 起没有「上传发布 replace」这一条：那次改名改调
 #: ``media_publish.publish_media_part``，已经算在四原语里，
 #: 上传侧因此少一个自持 guard、补偿侧多一次同原语调用（受锁写点总数不变）。
-GUARDED_MUTATION_TOTAL = 10
+GUARDED_MUTATION_TOTAL = 12
 
 
 class ScannerSelfTests(SimpleTestCase):
@@ -404,9 +417,10 @@ class GuardLedgerTests(SimpleTestCase):
 
     def test_guard_site_total(self):
         self.assertEqual(GUARD_SITE_TOTAL, sum(self._counts().values()),
-                         '本账本的总数必须等于逐模块点名之和（现为 14）：'
-                         '2026-12-08 个人中心同步导出产物发布（persist_artifact）接入后'
-                         '由 13 变 14。删掉一处旧包裹点要连账本一起改，新增站点同理')
+                         '本账本的总数必须等于逐模块点名之和（现为 16）：'
+                         '2026-12-08 个人中心同步导出产物发布（persist_artifact）与'
+                         'staging 清扫接入后逐次上调。删掉一处旧包裹点要连账本一起改，'
+                         '新增站点同理')
 
 
 class HelperLedgerTests(SimpleTestCase):
