@@ -67,3 +67,33 @@ export function usagePercent(
   if (!Number.isFinite(total) || total <= 0) return 0
   return Math.min(100, Math.round((total / quota) * 100))
 }
+
+/** 配额编辑器的两个单位（1 GB = 1024 MB，与后端字节口径同源）。 */
+export const QUOTA_UNIT_BYTES = { MB: 1024 * 1024, GB: 1024 * 1024 * 1024 } as const
+export type QuotaUnit = keyof typeof QUOTA_UNIT_BYTES
+
+/**
+ * 手动切换 MB ↔ GB 时的数值换算（保留 2 位小数）。
+ *
+ * 正数被舍成 0 时返回 `null`：5 MB → GB 会变成 `0.00`，照常落盘就是静默把配额
+ * 归零（后端 `used >= quota` 恒真 ⇒ 该用户全部写入 413）。调用方据此拒绝切换、
+ * 保留原单位，而不是让换算结果进输入框。
+ */
+export function convertQuotaUnit(value: number, next: QuotaUnit): number | null {
+  const ratio = next === 'MB' ? 1024 : 1 / 1024
+  const converted = Number((value * ratio).toFixed(2))
+  if (converted === 0 && value > 0) return null
+  return converted
+}
+
+/**
+ * 编辑器输入 → 字节。留空/非数/非有限值给 `null`（= 不设上限）；数字（含 0）
+ * 按单位换算 —— 0 的拒绝权在保存入口，这里只做换算。
+ */
+export function quotaBytesFromInput(
+  value: number | null | undefined,
+  unit: QuotaUnit,
+): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return Math.round(value * QUOTA_UNIT_BYTES[unit])
+}

@@ -138,7 +138,12 @@ import {
 } from '../../../api/personal'
 import { useUserSettingsStore } from '../../../stores/userSettings'
 import { usageBytesText } from '../../../utils/diskUsage'
-import { usagePercent } from '../personal-utils'
+import {
+  QUOTA_UNIT_BYTES,
+  convertQuotaUnit,
+  quotaBytesFromInput,
+  usagePercent,
+} from '../personal-utils'
 
 const props = withDefaults(
   defineProps<{ userId?: number | null; isAdmin?: boolean }>(),
@@ -149,8 +154,8 @@ const store = useUserSettingsStore()
 
 /** 后端 `effective_retention_days` 的默认值（settings 取不到时的回退，同其他消费方口径）。 */
 const DEFAULT_RETENTION = 7
-const MiB = 1024 * 1024
-const GiB = 1024 * MiB
+const MiB = QUOTA_UNIT_BYTES.MB
+const GiB = QUOTA_UNIT_BYTES.GB
 const RETENTION_MARKS: Record<number, string> = { 7: '7', 30: '30' }
 
 /** 只有「管理员 + 指定用户」才走跨用户摘要；个人页即便管理员本人也读自己的 usage。 */
@@ -250,6 +255,10 @@ function syncQuotaEditor(bytes: number | null) {
 
 /** 保留期非法时的提示文案（范围与后端 `_valid_retention` 同口径：1–30 的整数）。 */
 const RETENTION_INVALID = '保留期需为 1–30 的整数'
+/** 切换单位会把正数舍成 0.00 时拒绝换算（否则保存即静默写入 0 配额）。 */
+const UNIT_ZERO_INVALID = '换算后为 0，已保留原单位；请改用更小单位输入'
+/** 0 字节配额会让后端 `used >= quota` 恒真、该用户全部写入 413 —— 拒保存。 */
+const QUOTA_ZERO_INVALID = '配额不能为 0（会拒绝该用户全部写入）；不设上限请打开「不限」'
 
 /**
  * MB ↔ GB 切换时把已输入的数值换算过去（1 GB = 1024 MB，保留 2 位小数）。
@@ -257,13 +266,19 @@ const RETENTION_INVALID = '保留期需为 1–30 的整数'
  * 不做这一步时「填 2、切到 MB」会让同一个 2 被当成 2 MB 保存 —— 单位选择器只改
  * 标签不改数字，等于静默把配额缩小 1024 倍。只在用户**手动切换**（`@change`）时
  * 换算；`syncQuotaEditor` 的回显是程序赋值，不经过这里，不会被乘除二次改写。
+ * 换算会把正数舍成 0（如 5 MB → 0.00 GB）时撤销这次切换：保留原数值与原单位，
+ * 让用户换更小的单位输入，而不是带着一个已归零的数去保存。
  */
 function handleUnitChange(next: 'MB' | 'GB') {
   const value = quotaValue.value
   if (typeof value !== 'number' || !Number.isFinite(value)) return
-  quotaValue.value = next === 'MB'
-    ? Number((value * 1024).toFixed(2))
-    : Number((value / 1024).toFixed(2))
+  const converted = convertQuotaUnit(value, next)
+  if (converted === null) {
+    unit.value = next === 'MB' ? 'GB' : 'MB' // v-model 已先写入 next，换回原单位
+    ElMessage.warning(UNIT_ZERO_INVALID)
+    return
+  }
+  quotaValue.value = converted
 }
 
 async function saveRetention() {
@@ -299,14 +314,17 @@ async function saveRetention() {
 
 async function saveQuota() {
   if (props.userId === null) return
+  const value = quotaValue.value
+  // 「不限」= null；数字（含 0）按当前单位换算回字节；留空/非数 = null。
+  const bytes = unlimited.value ? null : quotaBytesFromInput(value, unit.value)
+  // 0 字节配额会让后端 `used >= quota` 恒真、该用户全部写入立即 413 —— 视作
+  // 输入错误，不落库；要放开写入请选「不限」。
+  if (!unlimited.value && bytes === 0) {
+    ElMessage.warning(QUOTA_ZERO_INVALID)
+    return
+  }
   savingQuota.value = true
   try {
-    const value = quotaValue.value
-    const usable = typeof value === 'number' && Number.isFinite(value)
-    // 「不限」或留空 = null；数字（含 0）按当前单位换算回字节。
-    const bytes = unlimited.value || !usable
-      ? null
-      : Math.round(value * (unit.value === 'GB' ? GiB : MiB))
     await putAdminUserQuota(props.userId, bytes)
     ElMessage.success('配额已保存')
     await load() // 保存后回读摘要：界面显示服务端实际值，而不是本地的换算结果
