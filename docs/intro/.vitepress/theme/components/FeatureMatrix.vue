@@ -12,6 +12,7 @@ const chapterTitles: Record<string, string> = {
   'guide/07-weight': '07 权重画图',
   'guide/08-settings': '08 系统设置与双主题',
   'guide/09-admin': '09 用户、文件与操作审计',
+  'guide/14-personal': '14 个人中心',
 }
 
 const sections = Object.entries(COVERAGE).map(([path, keys]) => ({

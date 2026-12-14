@@ -2,6 +2,7 @@ import type { Feat } from './types'
 import { dashBatch, dashSingle } from './dashboard'
 import { batchData, buyoff, compare, exportTool, fileList, gage, viewData } from './data'
 import { analysisSingle, corr, multifile, site3d, spc, wafer } from './analysis'
+import { personal } from './personal'
 import { sftpBrowse, sftpSearch, weight } from './sftp-weight'
 import { about, account, admin, adminFiles, connect, login, settings, topbar } from './settings-admin'
 
@@ -32,6 +33,7 @@ export const FEATURE_GROUP_LABELS: Record<string, string> = {
   login: '登录',
   topbar: '顶栏全局入口',
   about: '关于对话框',
+  personal: '个人中心',
 }
 
 export const FEATURES: Record<string, Feat[]> = {
@@ -61,4 +63,5 @@ export const FEATURES: Record<string, Feat[]> = {
   login,
   topbar,
   about,
+  personal,
 }

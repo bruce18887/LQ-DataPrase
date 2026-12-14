@@ -50,6 +50,7 @@ export default defineConfig({
           { text: '07 权重画图', link: '/guide/07-weight' },
           { text: '08 系统设置与双主题', link: '/guide/08-settings' },
           { text: '09 用户、文件与操作审计', link: '/guide/09-admin' },
+          { text: '14 个人中心', link: '/guide/14-personal' },
         ],
       },
       {
