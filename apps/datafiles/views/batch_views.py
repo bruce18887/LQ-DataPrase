@@ -19,6 +19,9 @@ from apps.datafiles.models import DataCombination, DataFile
 from apps.datafiles.serializers import DataFileSerializer
 from apps.datafiles.services import evict_parse_cache_for_paths
 from apps.datafiles.utils import extract_data_date, extract_stage, resolve_file_path
+# 共享存储配额（spec 2026-12-08 §5，T6）：批次导入不新拷字节（目录已在盘上），
+# 但它是「上传数据」的注册入口，与上传共用同一道 413 闸。
+from apps.personal.quota import quota_exceeded_response
 
 from ._helpers import (
     _is_data_csv,
@@ -203,6 +206,11 @@ class BatchDirImportView(APIView):
         if not os.path.isdir(dir_path):
             return error_response(
                 'batch_dir_not_found', f'目录 "{dir_name}" 不存在', 404)
+
+        # 共享存储配额（spec §5）：目录/参数校验之后、注册循环之前。
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
 
         created = []
         failed_paths = []

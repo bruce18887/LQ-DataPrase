@@ -23,6 +23,8 @@ OFFLINE_COMMANDS = frozenset({
     'check', 'test', 'migrate', 'makemigrations', 'showmigrations', 'shell',
     'dbshell', 'collectstatic', 'createadmin', 'dumpdata', 'loaddata',
     'backup_db', 'backup_media', 'backup_all', 'prune_jobs',
+    'prune_personal',
+    'backfill_job_artifacts',
     'seed_test_data', 'seed_users',
     'backfill_product_code', 'consolidate_uploads',
     'migrate_user_paths', 'fix_moved_project_paths',

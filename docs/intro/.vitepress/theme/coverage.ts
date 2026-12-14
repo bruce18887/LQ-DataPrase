@@ -10,6 +10,7 @@ export const COVERAGE: Record<string, string[]> = {
   'guide/07-weight': ['weight'],
   'guide/08-settings': ['settings'],
   'guide/09-admin': ['account', 'admin', 'adminFiles'],
+  'guide/14-personal': ['personal'],
 }
 
 export function releasedFeatureIds(path: string): string[] {

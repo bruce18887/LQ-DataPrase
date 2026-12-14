@@ -30,6 +30,9 @@ from apps.datafiles.models import DataFile
 from apps.datafiles.utils import resolve_file_path
 from apps.jobs import executor
 from apps.jobs.models import TERMINAL_STATUSES, Job
+# 共享存储配额（spec 2026-12-08 §5，T6）：提交前的最后一道闸，在参数/文件校验之后、
+# 建 Job 行之前 —— 超限请求不落一个永远产不出文件的 pending 行。
+from apps.personal.quota import quota_exceeded_response
 from apps.sftp.downloads import batch_download_dir, clamp_timeout as sftp_clamp_timeout
 
 LIST_LIMIT = 50
@@ -243,6 +246,9 @@ class JobSubmitView(APIView):
                                'created_at': df.created_at.isoformat()
                                if df.created_at else ''})
 
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
         limit_error = _active_job_limit_error(request.user)
         if limit_error is not None:
             return limit_error
@@ -292,6 +298,9 @@ class JobSubmitView(APIView):
             else:
                 params.pop('groups', None)
                 params.pop('max_items_per_sheet', None)
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
         limit_error = _active_job_limit_error(request.user)
         if limit_error is not None:
             return limit_error
@@ -343,6 +352,9 @@ class JobSubmitView(APIView):
             dir_name, _ = batch_download_dir(request.user, remote_path)
         except ValueError as exc:
             return error_response('validation_error', str(exc))
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
         job = Job.objects.create(
             owner=request.user, kind='sftp_download', status='pending',
             params={'path': remote_path, 'dir_name': dir_name,
@@ -422,6 +434,12 @@ class JobSubmitView(APIView):
         job.started_at = job.finished_at = timezone.now()
         job.save(update_fields=['status', 'progress', 'result_path',
                                 'result_name', 'started_at', 'finished_at'])
+        # 产物登记（spec §4，T4）：降级是唯一**不经** `executor._write_back` 的完成
+        # 通路（池建不起来时连 `submit()` 都绕过去了），少了这一句，降级导出的产物
+        # 要等人工回填才出现在产物页。登记自己吞异常（best-effort 契约），这条
+        # 200 文件流的语义不因它改变；函数内 import 保持服务层与本模块的解耦方向。
+        from apps.personal.services import register_job_artifact
+        register_job_artifact(job, result['out_path'])
         response = FileResponse(open(result['out_path'], 'rb'),
                                 filename=job.result_name, as_attachment=True)
         response['X-Job-Fallback'] = '1'

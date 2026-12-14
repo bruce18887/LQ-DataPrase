@@ -30,6 +30,7 @@ urlpatterns = [
     path('api/v1/', include('apps.sftp.urls')),
     path('api/v1/', include('apps.weight.urls')),
     path('api/v1/jobs/', include('apps.jobs.urls')),
+    path('api/v1/', include('apps.personal.urls')),
     path('api/v1/', include('apps.common.urls')),
 ]
 

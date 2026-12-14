@@ -5,6 +5,9 @@
 一处是本模块的 PUT 段（SET 列数），另一处（`get`→`first` 省不掉语句）在登录模块。
 本批 20 条在**两台解释器**上各跑一遍同形同绿（`.venv` = Django 6.0.9，
 PATH 上那套系统 Python = Django 6.0.5）⇒ 上面那些语句表不是某个 Django 小版本的偶然形状。
+**2026-12-08 重记的两处漂移**（个人中心给 `UserSetting` 加了 `artifact_retention_days` /
+`storage_quota_bytes` 两列）：全行 UPDATE 的 SET 列数 **26 → 28**、序列化器字段数
+**20 → 22**；本文件其余数字（语句条数、动词表、响应键值）随这次加列未变。
 本文件与 `test_login_path_statements.py` **合计 20 条用例**（这里 15 + 那边 5），
 2026-10-30 把 `LoginPathTests` 拆出去是为了让「设置页写形状」和「登录计数写形状」各自一份账。
 
@@ -21,10 +24,10 @@ GET 交出去的 JSON 与 HEAD「先建行再序列化」逐字节等价（`test
 `export_filename_templates` 的默认合并表与 `default_hidden_columns` 的空表回退）。
 
 **PUT**：HEAD 的 `serializer.save()` 对任何部分载荷都发**全行** UPDATE —— SET 子句实测
-**26 列** = `user_id` + 25 个设置列（含 5 个 `sftp_last_*`），`chart_dpi` 改一个值也要重写这 26 列。
-**26 是列数、20 是序列化器字段数，不是同一个量**（原先两处注释写的「21 列」就是把 20 个字段
-当成了列数）；这个数现量在同文件
-`SettingsPutWriteShapeTests.test_head_full_row_update_sets_26_columns_not_the_20_serializer_fields`，
+**28 列** = `user_id` + 27 个设置列（含 5 个 `sftp_last_*`），`chart_dpi` 改一个值也要重写这 28 列。
+**28 是列数、22 是序列化器字段数，不是同一个量**（原先两处注释写的「21 列」就是把当时的 20 个
+字段当成了列数）；这个数现量在同文件
+`SettingsPutWriteShapeTests.test_head_full_row_update_sets_28_columns_not_the_22_serializer_fields`，
 加一列就会把那条和注释一起拽红。改后 SET 只含变更列
 （`SettingsPutWriteShapeTests.test_put_partial_writes_only_the_changed_column`，正反都钉：
 变更列在、未变更列与 `user_id` 不在）。缺行时这里仍建行（写通路，建行合法）：走 D1 的
@@ -72,11 +75,13 @@ CACHE_KEY = services._SETTINGS_REL.cache_name
 # 从 serializer.Meta.fields 现取会让「加/删/改名一个键」这条判据恒真。
 SETTINGS_KEYS = [
     'aggrid_header_font_size', 'analysis_chart_memory', 'analysis_chart_state',
+    'artifact_retention_days',
     'chart_dpi', 'chart_engine', 'chart_height', 'chart_renderer',
     'cpk_a_threshold', 'cpk_b_threshold', 'cpk_c_threshold',
     'default_hidden_columns', 'export_filename_templates', 'export_timeout',
     'filename_wrap', 'histogram_label_offset', 'max_recent_files',
-    'page_size', 'recent_files', 'sftp_download_timeout', 'table_height',
+    'page_size', 'recent_files', 'sftp_download_timeout', 'storage_quota_bytes',
+    'table_height',
 ]
 
 
@@ -343,17 +348,17 @@ class SettingsPutWriteShapeTests(TestCase):
         self.assertEqual(_body(resp)['chart_dpi'], 150)
         self.assertEqual(UserSetting.objects.get(user_id=user.pk).chart_dpi, 150)
 
-    def test_head_full_row_update_sets_26_columns_not_the_20_serializer_fields(
+    def test_head_full_row_update_sets_28_columns_not_the_22_serializer_fields(
             self):
         """视图 docstring 里那个列数的唯一出处（复评审 Important：原来写的 21 是错的）。
 
         两个量别混，原来就是把序列化器字段数当成了 SET 列数：
-        * 全行 UPDATE 的 SET 列数 = model 的非 pk concrete 列 = **26**
-          （`user_id` + 25 个设置列，含 5 个 `sftp_last_*`），实测自下面这条 SQL；
-        * `UserSettingSerializer.Meta.fields` = **20**（5 个 `sftp_last_*` 不在白名单，
+        * 全行 UPDATE 的 SET 列数 = model 的非 pk concrete 列 = **28**
+          （`user_id` + 27 个设置列，含 5 个 `sftp_last_*`），实测自下面这条 SQL；
+        * `UserSettingSerializer.Meta.fields` = **22**（5 个 `sftp_last_*` 不在白名单，
           由 `apps.sftp` 直接 ORM 读写）。
-        HEAD 那句 `serializer.save()` 写的是前者 ⇒ 「改一个值重写 26 列」才是 PUT 收窄的依据；
-        按 20 记账会把收益说小一半，而这个数一旦有人加列就会变 ⇒ 这里从 SQL 现量，
+        HEAD 那句 `serializer.save()` 写的是前者 ⇒ 「改一个值重写 28 列」才是 PUT 收窄的依据；
+        按 22 记账会把收益说小一半，而这个数一旦有人加列就会变 ⇒ 这里从 SQL 现量，
         并和 `_meta` 交叉核对（加一列 ⇒ 本条红 ⇒ 逼着改注释，而不是让注释漂着）。
         """
         UserSetting.objects.create(user=self.user, chart_dpi=150)
@@ -363,7 +368,7 @@ class SettingsPutWriteShapeTests(TestCase):
             row.save()                   # HEAD 的形状：不带 update_fields 的全行写
         cols = _set_columns(_update_sqls(cap)[0])
         self.assertEqual(
-            len(cols), 26,
+            len(cols), 28,
             f'全行 UPDATE 的 SET 列数实测 {len(cols)}：注释里的数字必须跟这个走，{cols}')
         self.assertEqual(len(cols), len(UserSetting._meta.concrete_fields) - 1,
                          'SET 列数应等于 model 非 pk concrete 列数（pk 只进 WHERE）')
@@ -371,11 +376,11 @@ class SettingsPutWriteShapeTests(TestCase):
         self.assertEqual([c for c in cols if c.startswith('sftp_last_')],
                          ['sftp_last_path', 'sftp_last_config', 'sftp_last_host',
                           'sftp_last_port', 'sftp_last_username'],
-                         '26 列里含 5 个序列化器不暴露的 sftp_last_*')
-        self.assertEqual(len(UserSettingSerializer.Meta.fields), 20)
+                         '28 列里含 5 个序列化器不暴露的 sftp_last_*')
+        self.assertEqual(len(UserSettingSerializer.Meta.fields), 22)
         self.assertFalse(set(UserSettingSerializer.Meta.fields) & set(
             c for c in cols if c.startswith('sftp_last_')))
-        # 同一实例收窄后：SET 只剩变更列 —— 26 → 1 就是这条通路省下的写。
+        # 同一实例收窄后：SET 只剩变更列 —— 28 → 1 就是这条通路省下的写。
         with CaptureQueriesContext(connection) as narrow:
             row.chart_dpi = 210
             row.save(update_fields=['chart_dpi'])

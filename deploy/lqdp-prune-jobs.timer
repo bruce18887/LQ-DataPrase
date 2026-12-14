@@ -1,5 +1,5 @@
 [Unit]
-Description=每天 04:10 清理 LQ-DataPrase 作业产物
+Description=每天 04:10 清理 LQ-DataPrase 作业产物与同步产物/活动历史
 
 [Timer]
 OnCalendar=*-*-* 04:10:00

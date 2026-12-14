@@ -13,6 +13,9 @@ from apps.datafiles.views.import_coordinator import register_import_row
 logger = logging.getLogger(__name__)
 
 from apps.common.errors import error_response
+# 共享存储配额（spec 2026-12-08 §5，T6 评审）：SFTP 直写同属共享池写入面，入口即闸。
+# 五个写盘端点统一用装饰器（@action 之下）：本文件贴 600 行红线，内联复制不划算。
+from apps.personal.quota import reject_over_quota
 from apps.datafiles.views import _user_upload_dir
 from apps.accounts.models import UserSetting
 from apps.accounts.services import provision_user_setting
@@ -25,22 +28,9 @@ from . import pool
 from .local_paths import remove_partial, resolve_local_path
 from .staging import fetch_media_file  # 写 *.part + 锁内改名（OPS-6 C2）
 from .listing import page_entries, parse_pagination
-from .downloads import (
-    batch_download_dir,
-    batch_import_dir,
-    collect_files,
-    download_dir_events,
-    download_events_to_sse,
-    download_file_events,
-    resolve_download_timeout,
-)
-
-CSV_EXTENSIONS = {'.csv'}
-
-
-def _is_csv(filename):
-    return os.path.splitext(filename)[1].lower() in CSV_EXTENSIONS
-
+from .downloads import (batch_download_dir, batch_import_dir, collect_files,
+                        download_dir_events, download_events_to_sse,
+                        download_file_events, is_csv, resolve_download_timeout)
 
 
 class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
@@ -308,6 +298,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
     # ------------------------------------------------------------------
 
     @action(detail=False, methods=['post'])
+    @reject_over_quota
     def download(self, request):
         remote_path = request.data.get('path')
         # ``request.data.get(k, default)`` 的 default 只在键**缺失**时生效；键存在
@@ -315,7 +306,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
         # 与 download_and_parse 的 ``elif remote_path:`` 守卫对齐。
         if not remote_path:
             return error_response('缺少 path 参数')
-        if not _is_csv(remote_path):
+        if not is_csv(remote_path):
             return error_response('仅支持 CSV 文件')
 
         sftp = self._get_connection(request)
@@ -348,6 +339,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
             return error_response('sftp_download_failed', str(e))
 
     @action(detail=False, methods=['post'])
+    @reject_over_quota
     def download_file_stream(self, request):
         """SSE 下载单个 CSV 文件（分块进度事件 + 可配置超时）。
 
@@ -359,7 +351,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
         remote_path = request.data.get('path')
         if not remote_path:
             return error_response('缺少 path 参数')
-        if not _is_csv(remote_path):
+        if not is_csv(remote_path):
             return error_response('仅支持 CSV 文件')
 
         sftp = self._get_connection(request)
@@ -391,6 +383,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
     # ------------------------------------------------------------------
 
     @action(detail=False, methods=['post'])
+    @reject_over_quota
     def download_dir(self, request):
         """SSE 下载目录（递归收集 CSV，逐文件下载即注册）。
 
@@ -403,6 +396,7 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
         # 批次导入自动建组合（同 BatchDirImportView），不接受 combination_id。
         if request.data.get('combination_id') not in (None, ''):
             return error_response('batch_combination_automatic', '批次导入不接受 combination_id')
+
         timeout_sec = resolve_download_timeout(request.user, request.data)
 
         sftp = self._get_connection(request)
@@ -437,13 +431,14 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
     # ------------------------------------------------------------------
 
     @action(detail=False, methods=['post'])
+    @reject_over_quota
     def download_batch(self, request):
         paths = request.data.get('paths', [])
         if not paths:
             return error_response('未选择文件')
 
         # Filter to CSV only
-        paths = [p for p in paths if _is_csv(p)]
+        paths = [p for p in paths if is_csv(p)]
         if not paths:
             return error_response('未选择文件')
 
@@ -487,18 +482,19 @@ class SftpViewSet(SftpConfigMixin, SftpSearchMixin, viewsets.GenericViewSet):
     # ------------------------------------------------------------------
 
     @action(detail=False, methods=['post'])
+    @reject_over_quota
     def download_and_parse(self, request):
         """Download file(s) from SFTP, save to user's batch dir, create DataFile records."""
         remote_path = request.data.get('path')
         paths = request.data.get('paths', [])
 
         if paths:
-            paths = [p for p in paths if _is_csv(p)]
+            paths = [p for p in paths if is_csv(p)]
             if not paths:
                 return error_response('无 CSV 文件')
             return self._batch_download_parse(request, paths)
         elif remote_path:
-            if not _is_csv(remote_path):
+            if not is_csv(remote_path):
                 return error_response('仅支持 CSV 文件')
             return self._single_download_parse(request, remote_path)
         else:

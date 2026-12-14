@@ -1,4 +1,3 @@
-import io
 import logging
 import os
 import tempfile
@@ -15,6 +14,11 @@ from apps.common.file_loading import load_user_file, FileLoadError
 from apps.datafiles.models import DataFile
 from apps.datafiles.utils import resolve_file_path
 from apps.common.export_naming import base_export_context, render_export_filename
+# 产物落盘登记（个人中心 spec §4）：同步流回的导出分支统一走这里，失败自动回退
+# 内存流（artifact_file_response），导出语义不变。作业提交分支（to_excel 一族）不在此列。
+from apps.personal.services import artifact_file_response, persist_artifact
+# 共享存储配额（spec 2026-12-08 §5，T6）：两条同步导出在重计算前过闸，超限 413。
+from apps.personal.quota import quota_exceeded_response
 from apps.analysis.services.statistics import filter_bin1_rows
 from .filters import apply_export_filters
 from .excelize_helpers import save_excelize
@@ -156,6 +160,11 @@ class ExportViewSet(viewsets.GenericViewSet):
         except FileLoadError as e:
             return error_response(e.error_code)
 
+        # 共享存储配额（spec §5）：文件归属/加载校验之后、出表之前。
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
+
         # data_only_bin1: export only pass-bin rows (chart-config switch)
         if request.data.get('data_only_bin1', False):
             df = filter_bin1_rows(df, metadata)
@@ -170,9 +179,14 @@ class ExportViewSet(viewsets.GenericViewSet):
              'filename': datafile.filename.rsplit('.', 1)[0],
              'sigma': sigma_level},
         )
-        return FileResponse(io.BytesIO(buffer), as_attachment=True,
-                            filename=fname,
-                            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        # 个人中心产物登记（spec §4）：kind 复用作业 Excel 词条，source_label = 源文件名。
+        artifact = persist_artifact(
+            request.user, 'export_excel', fname, buffer,
+            source_label=datafile.filename)
+        return artifact_file_response(
+            artifact, fname,
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            buffer)
 
     # ── html_report ─────────────────────────────────────────────────
 
@@ -183,6 +197,11 @@ class ExportViewSet(viewsets.GenericViewSet):
             df, datafile, metadata = load_user_file(request, file_id)
         except FileLoadError as e:
             return error_response(e.error_code)
+
+        # 共享存储配额（spec §5）：文件归属/加载校验之后、报表计算之前。
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
 
         # data_only_bin1：与 sigma_limit / batch_charts 分支同口径（缺陷 #8）。
         # 此前 HTML 报告不应用该开关，良率与 xlsx 图表对不上。
@@ -209,5 +228,10 @@ class ExportViewSet(viewsets.GenericViewSet):
             {**base_export_context(request.user),
              'filename': datafile.filename.rsplit('.', 1)[0]},
         )
-        return FileResponse(io.BytesIO(html.encode('utf-8')), as_attachment=True,
-                            filename=fname, content_type='text/html; charset=utf-8')
+        html_bytes = html.encode('utf-8')
+        # 个人中心产物登记（spec §4）：source_label = 源文件名。
+        artifact = persist_artifact(
+            request.user, 'export_html_report', fname, html_bytes,
+            source_label=datafile.filename)
+        return artifact_file_response(
+            artifact, fname, 'text/html; charset=utf-8', html_bytes)

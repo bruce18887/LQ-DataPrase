@@ -1,25 +1,66 @@
 /**
  * utils/ssePost — 共享 SSE 消费器
  *
- * 从 `api/sftp.ts:210-249` **逐字提取**（计划 Task 12），本文件的函数体与原实现
- * 一字符一字符相同：baseURL 拼接（Electron `file://` 兼容）、`Authorization: Bearer`
- * 头、按 `'\n\n'` 切帧且 `pop()` 保留残段、JSON.parse 失败静默跳过、AbortError 由
- * postSse 自身**不**吞（吞在调用方 catch）、非 2xx 抛错。
+ * 最初从 `api/sftp.ts` 逐字提取（计划 Task 12），现在下载主链路（`sftpApi.downloadFileStream`
+ * / `downloadDirStream`）与搜索流（`api/sftpSearch.ts`）共用这一份解析器，同时也是两条 SSE
+ * 链**唯一**的非 2xx 抛错出口。
  *
- * ⚠ 唯一的例外（2026-10-16 评审 P1-5）：非 2xx 的取值口径跟着后端从
- * `{'error': 机器码}` 改成 `{code, message, detail}`——那是后端统一错误形态的必然连带，
- * 不是「顺手优化」。抛出的文案刻意保留「只有机器码时原样显示机器码」，因为下载/搜索两条
- * 路径都有调用方按 `'not_connected'` 这段**文本**做分支。
+ * 相对提取时的差异只有两处（均为评审驱动的显式变更，不是顺手优化）：
+ * - `export` 与 import 相对路径随文件从 `api/` 迁到 `utils/` 调整；
+ * - 非 2xx 的错误体口径从 `{'error': 机器码}` 改成后端统一信封 `{code, message, detail}`。
+ *   文案由 `readableErrorText` 产出：`message` / `detail` 原样优先；只有机器码时查
+ *   `ERROR_CODE_MAP` 翻成中文（`Object.hasOwn`，原型名不算登记码）；唯一例外是
+ *   `not_connected` 哨兵，保留原文 —— 调用方 `api/sftpSearch.ts::isNotConnectedMessage`
+ *   按这段**文本**分支，翻译它会让「请先连接」引导整条静默失效。
  *
- * 为什么单独成文件：下载主链路（`sftpApi.downloadFileStream` / `downloadDirStream`）
- * 与新的搜索流（`api/sftpSearch.ts`）要用**同一个** SSE 解析器。放在 `api/sftp.ts`
- * 里则搜索层得反向依赖下载层；而这条路径上有两个正被 e2e 钉住的下载功能，所以
- * 提取必须是纯搬运——任何「顺手优化」（改签名、改错误处理、改分帧）都在拿下载换搜索。
+ * 其余行为保持提取时的原样：baseURL 拼接（Electron `file://` 兼容）、`Authorization:
+ * Bearer` 头、按 `'\n\n'` 切帧且 `pop()` 保留残段、JSON.parse 失败静默跳过、AbortError
+ * 由 postSse 自身**不**吞（吞在调用方 catch）、流结束或抛错时 `reader.cancel()`。
  *
- * 唯一必要的改动是 `export` 与两个 import 的相对路径（目录从 `api/` 换到 `utils/`）。
+ * 为什么单独成文件：下载两条链与搜索流要用**同一个**解析器。放在 `api/sftp.ts` 里则
+ * 搜索层得反向依赖下载层；而这条路径上有两个正被 e2e 钉住的下载功能，所以解析与分帧
+ * 保持纯搬运，错误文案只许动 `readableErrorText` 这一个出口（判据在
+ * `test/unit/ssePost.spec.ts`）。
  */
 import api from '../api/index'
+import { ERROR_CODE_MAP } from './error'
 import { safeGetItem } from './safeStorage'
+
+/**
+ * 只有机器码、没有 message/detail 时，哪些码**必须**保留原文。
+ *
+ * `not_connected` 是控制流哨兵而不是文案：`api/sftpSearch.ts::isNotConnectedMessage`
+ * 按这段文本判「请先连接」，`SftpSearchPage` 也按它把这条 fatal 从错误列表里摘出来。
+ * 翻译它会让那条引导整条失效（历史教训：换字段名 + 换中文，编译与单测全绿，
+ * 只有引导静默消失）。其余码没有这个用途，统一翻成 `ERROR_CODE_MAP` 的中文。
+ */
+const RAW_CODE_PASSTHROUGH = new Set(['not_connected'])
+
+/**
+ * 非 2xx 错误体 → 可读文案。
+ *
+ * 后端统一信封是 `{code, message, detail}`，但并非每个码都带 message：
+ * 共享存储配额拒绝走的是 `error_response(code, None, 413, used=…, quota=…)`
+ * （见 apps/personal/quota.py），message 为 null ⇒ 旧实现在这里把
+ * `storage_quota_exceeded` 原样抛给调用方，而 SftpBrowser 的两处 SSE `onError`
+ * 是直接 `ElMessage.error(msg)` 显示的，用户看到的就是一个英文机器码。
+ *
+ * 所以映射放在**这一个出口**：`utils/ssePost.ts` 是两条 SSE 下载链（单文件/目录）
+ * 与搜索流共用的唯一抛错点，调用方只需按人话提示，不再各抄一份映射表。
+ * `Object.hasOwn` 而不是 `??`：原型名（`toString`/`constructor`）不是已登记码，
+ * 不能从原型上取到 Function 当文案（同 utils/audit.ts 的口径）。
+ */
+function readableErrorText(err: Record<string, unknown>, status: number): string {
+  const candidates = [err.message, err.detail, err.code]
+  const picked = candidates.find(
+    (value): value is string => typeof value === 'string' && value !== '',
+  )
+  if (!picked) return `HTTP ${status}`
+  if (!RAW_CODE_PASSTHROUGH.has(picked) && Object.hasOwn(ERROR_CODE_MAP, picked)) {
+    return ERROR_CODE_MAP[picked]
+  }
+  return picked
+}
 
 /**
  * POST 一个 SSE 端点并逐事件回调。非 2xx：解析错误体后抛出（调用方负责
@@ -50,12 +91,10 @@ export async function postSse(
   })
   if (!response.ok) {
     // 后端错误体统一为 {code, message, detail}（评审 P1-5，此前是 {'error': 机器码}）。
-    // 保留「只有机器码时就把码当文案」的行为：调用方按文本分支，
-    // 如 stores/sftpSearch.ts → api/sftpSearch.ts::isNotConnectedMessage 认 'not_connected'，
-    // 只换成中文提示会让「请先连接」的引导整条失效。
+    // 文案优先级与翻译规则见 readableErrorText：message/detail 原样用，只有机器码时
+    // 查 ERROR_CODE_MAP；唯一例外是 not_connected 哨兵（保留原文供调用方分支）。
     const err = await response.json().catch(() => ({}) as Record<string, unknown>)
-    const text = err.message || err.detail || err.code
-    throw new Error(typeof text === 'string' && text ? text : `HTTP ${response.status}`)
+    throw new Error(readableErrorText(err, response.status))
   }
   const reader = response.body!.getReader()
   const decoder = new TextDecoder()

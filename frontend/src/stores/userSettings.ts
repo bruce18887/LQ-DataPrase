@@ -10,6 +10,13 @@ export interface UserSettings {
   filename_wrap?: boolean
   analysis_chart_memory?: boolean
   default_hidden_columns?: string[]
+  /**
+   * 产物保留天数 / 共享存储配额（GET /auth/settings/ 恒返回两键，后者只读）。
+   * 本接口整体是可选的：raw **可能只含部分键**（patch 出来的部分态，见下方 store 注释），
+   * 完整响应的必选声明在 `types/index.ts::UserSettings`。
+   */
+  artifact_retention_days?: number
+  storage_quota_bytes?: number | null
   [k: string]: unknown
 }
 

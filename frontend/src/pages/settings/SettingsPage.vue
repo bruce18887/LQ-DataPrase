@@ -105,6 +105,12 @@ const defaults: SettingsData = {
   default_hidden_columns: [...DEFAULT_HIDDEN_COLUMNS],
   filename_wrap: true,
   analysis_chart_memory: true,
+  // 个人中心负责的两键（GET /auth/settings/ 恒返回）：本页不渲染，但 SettingsData 已声明
+  // 为必选。值取后端同款默认（UserSetting.artifact_retention_days default=7 / 配额 null＝不限）。
+  // 它们会进 dirtyKeys 的 Object.keys(defaults) 扫描，但只有「恢复默认设置」才会改变；
+  // storage_quota_bytes 在后端是 read_only，PUT 带了也被忽略。
+  artifact_retention_days: 7,
+  storage_quota_bytes: null,
 }
 
 const activeTab = ref('display')

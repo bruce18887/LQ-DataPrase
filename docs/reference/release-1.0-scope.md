@@ -17,6 +17,7 @@
 | 权重 | `/weight` | `/api/v1/weight/` | `test/backend/test_weight_api.py`、`frontend/e2e/weight/` | 纳入 |
 | 设置 | `/settings` | `/api/v1/auth/settings/`、`/system/` | `apps/accounts/tests*`、`apps/common/tests*`、`frontend/e2e/settings/` | 纳入 |
 | 管理 | `/admin/*` | `/api/v1/auth/users/`、`/admin/files/`、`/api/v1/auth/audit-events/` | `apps/accounts/tests*`、`frontend/e2e/admin/` | 纳入 |
+| 个人中心 | `/me` | `/api/v1/personal/` | `apps/personal/tests*`、`frontend/e2e/personal/` | 纳入（活动留痕 / 产物下载 / 共享配额 / 保留期） |
 | 后台作业 / 导出 | 无独立路由（页面内 chip/dialog） | `/api/v1/jobs/` | `apps/jobs/tests*`、`frontend/e2e/exports/` | 纳入（队列上限与超时语义见运维批次） |
 | 产品介绍书 | `/intro/` | Django intro 挂载 | `scripts/intro/check.mjs`、`frontend/e2e/theme/intro-*.spec.ts` | 纳入 |
 
@@ -35,6 +36,7 @@
 - `guide/07-weight`
 - `guide/08-settings`
 - `guide/09-admin`
+- `guide/14-personal`
 
 ## 3. 明确纳入的“原开发中”能力
 

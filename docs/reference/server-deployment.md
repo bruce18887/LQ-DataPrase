@@ -297,10 +297,22 @@ journalctl -u lqdp-backup.service --no-pager         # 看到 [backup_all] 同�
 `systemctl daemon-reload`（只回滚其中一条 = 两份 media 归档或零份 media 归档）。unit 文件与
 旧平铺归档按 1.0 修复总计划 §6 的共存约定保留至少一个保留周期，恢复演练确认无误后再清理。
 
-作业产物清理用同一形态的 oneshot timer：`deploy/lqdp-prune-jobs.service` + `.timer`（见 §4.4-6）。
-OPS-6 C2 起它的 `rmtree` 也在同一把 media 锁里排队：撞上还在跑的备份会以
+保留期清理用同一形态的 oneshot timer：`deploy/lqdp-prune-jobs.service` + `.timer`（见 §4.4-6），
+一个 timer 里跑两条命令：`prune_jobs`（作业产物行 + 目录）与 `prune_personal`（同步导出产物与
+活动历史）。**保留期自 T7（2026-12-08）起按用户生效**：每用户有效保留期 =
+`min(UserSetting.artifact_retention_days（默认 7 天，可设 1–30）, --days)`；模板里的
+`--days=30` 是**全局上限**（运维旋钮），不是所有人的保留期 —— 没设的用户仍按默认 7 天清，
+设了 30 天的用户在 30 天上限下留 30 天。一个用户设不了超过 30 天（序列化层与清理端都钳）。
+OPS-6 C2 起 `prune_jobs` 的 `rmtree` 也在同一把 media 锁里排队：撞上还在跑的备份会以
 `media 协调锁等待超时…` **非零退出**，行与目录都原样留给下一轮（不是丢数据，但那一晚没清盘，
-`journalctl -u lqdp-prune-jobs.service` 里要看得见这一句）。
+`journalctl -u lqdp-prune-jobs.service` 里要看得见这一句）。`prune_personal` 的删除同样在
+`media_guard(context='prune_personal')` 内；它由本人页面 GET 触发的惰性清理只等 2 秒锁
+（备份持锁时请求不被挂住，超时只 warning、当天不再试），命令层仍等默认 30 秒。
+两条命令是两条平级 `ExecStart=`（不是 `ExecStartPost=`），且 `prune_jobs` 那行带 `-` 前缀：
+它撞锁或其它失败只记 journal、**不阻断**紧随其后的 `prune_personal`；`prune_personal` 不带
+`-`，它的失败仍会把 unit 置 failed。反过来，「unit 绿」**不**代表 `prune_jobs` 跑成功——
+要在 journal 里核对 `prune_jobs: 保留期上限 …` 那行与 ExecStart 的退出码，别把 unit 的成败
+读成两条命令都清干净了。
 
 - **没做过恢复演练的备份等于没有备份**。
 
@@ -358,11 +370,17 @@ tar -xzf /srv/lqdp-backup/media-<时间戳>.tar.gz -C /srv/lqdp
    `FEATURE_PERMISSIONS['system_config'] = ['administrator']`（`apps/common/views.py`
    的 `SystemPathsView.required_feature`），与角色名无关，所以这条对照现在照旧成立，
    只是探针账号换成 `user`。）
-6. **`media/` 的作业产物已有自动回收，SFTP 取回文件没有**。清理命令是
-   `apps/jobs/management/commands/prune_jobs.py`，它只删 `--days` 前处于 done/error/cancelled
-   的**作业产物**，不动 SFTP 取回的数据文件；调度是 `deploy/lqdp-prune-jobs.service` +
-   `.timer`（每天 04:10，模板用 `--days=7`；保留期已定 7 天（2026-11-22 拍板），改口径只改 `ExecStart`），
-   安装步骤见 `deploy/README.md`。所以磁盘的**取回文件那一半**仍按**取回量 × 保留期**线性增长
+6. **`media/` 的作业产物与同步产物已有自动回收，SFTP 取回文件没有**。清理命令有两条，
+   同一个 `deploy/lqdp-prune-jobs.service` + `.timer`（每天 04:10）调度：
+   * `apps/jobs/management/commands/prune_jobs.py`：删已结束（done/error/cancelled）的
+     **作业产物**行与其 `jobs/<owner>/<id>/` 目录；
+   * `apps/personal/management/commands/prune_personal.py`：删**同步导出**产物
+     （`jobs/<owner>/artifacts/`）与个人中心活动历史。
+   两条命令的保留期口径同一份（`apps/personal/pruning.py::effective_retention_days`）：
+   **每用户有效保留期 = `min(用户设置（默认 7 天，可设 1–30）, --days)`**；模板用
+   `--days=30`，它是**全局上限/运维旋钮**，不是所有人的保留期（没设的用户仍按默认 7 天清，
+   2026-11-22 的「保留期 7 天」因此理解为「默认值」）。改口径只改 `ExecStart` 的 `--days`，
+   不要改命令本体；安装步骤见 `deploy/README.md`。两条命令都**不动** SFTP 取回的数据文件。所以磁盘的**取回文件那一半**仍按**取回量 × 保留期**线性增长
    （按每天几十 GB 估，30 天就是 TB 级），不是按「缓存窗口」自动收敛；
    1.0 的保留期策略是 **30 天人工清理**：不自动删除（`DataFile` 尚无来源字段），
    管理员每月按批次清理，磁盘水位 ≥80% 时优先清理最旧批次；告警口径见

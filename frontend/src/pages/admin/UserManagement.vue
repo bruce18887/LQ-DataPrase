@@ -48,24 +48,26 @@
             {{ formatDate(row.last_login) }}
           </template>
         </el-table-column>
-        <!-- 操作列下限 220 的来源（2026-11-29 Task 10 图标化后重算；上一版 400 是六颗
-             small 文字按钮的量法，那笔算术随文字按钮一起作废，别再把它当依据）。
+        <!-- 操作列下限 220 的来源（2026-12-09 Task 11 加「详情」后重算；上一版 178 是
+             六颗图标按钮的量法，再上一版 400 是六颗 small 文字按钮的量法，都已作废，
+             别再把它当依据）。
              单枚 = small 圆形按钮的固定尺寸 24px（element-plus 2.14.0 dist CSS：.el-button--small
              把 --el-button-size 定成 24px，.el-button--small.is-circle 直接拿它当宽度），
-             六枚合计 144px；相邻间距由组件内的 flex gap 2px 给（EP 默认的 12px 外边距已在
-             组件内清零），5 份合计 10px；单元格左右内距 12px × 2 = 24px ⇒ 总计 178px。
-             220 是盖过 178 的整十值，余下的 42px 吸收缩放与图标基线的取整误差 —— 折行是
+             七枚合计 168px；相邻间距由组件内的 flex gap 2px 给（EP 默认的 12px 外边距已在
+             组件内清零），6 份合计 12px；单元格左右内距 12px × 2 = 24px ⇒ 总计 204px。
+             220 是盖过 204 的整十值，余下的 16px 吸收缩放与图标基线的取整误差 —— 折行是
              这里唯一要防的坏形态（.cell 允许折行，按钮自身不折）。升级 EP 后这段要重量一次，
              别当定律。数值一律写成散文而不是声明形状 —— 源码级字号守门
              （e2e/global/fonts.spec.ts:155）只放过行首是注释的写法，模板注释的续行照样会被它
              扫到，写成 CSS 声明就是在给自己造红。 -->
         <el-table-column label="操作" min-width="220" fixed="right">
           <template #default="{ row }">
-            <!-- 六颗图标按钮与它们的 disabled/tooltip 都在 UserRowActions 里；
+            <!-- 七颗图标按钮与它们的 disabled/tooltip 都在 UserRowActions 里；
                  确认弹窗、接口调用与「不能操作自己」的判定仍留在本页。 -->
             <UserRowActions
               :user="row"
               :is-self="isSelf(row)"
+              @detail="openDetail(row)"
               @edit="openEdit(row)"
               @extend="openExtend(row)"
               @reset="resetPassword(row)"
@@ -87,6 +89,12 @@
     />
 
     <ExtendValidityDialog v-model="extendVisible" :user="extending" @saved="loadUsers" />
+
+    <UserPersonalDrawer
+      v-model:visible="detailVisible"
+      :user-id="detailUser?.id ?? null"
+      :username="detailUser?.username ?? ''"
+    />
   </div>
 </template>
 
@@ -107,6 +115,7 @@ import UserFormDialog from './components/UserFormDialog.vue'
 import ValidityCell from './components/ValidityCell.vue'
 import ExtendValidityDialog from './components/ExtendValidityDialog.vue'
 import UserRowActions from './components/UserRowActions.vue'
+import UserPersonalDrawer from './components/UserPersonalDrawer.vue'
 import type { UserFormPayload } from './components/userFormTypes'
 
 interface User {
@@ -132,6 +141,8 @@ const editing = ref<User | null>(null)
 const saving = ref(false)
 const extendVisible = ref(false)
 const extending = ref<User | null>(null)
+const detailVisible = ref(false)
+const detailUser = ref<User | null>(null)
 const auth = useAuthStore()
 
 /**
@@ -222,6 +233,16 @@ function openEdit(user: User) {
 function openExtend(user: User) {
   extending.value = user
   extendVisible.value = true
+}
+
+/**
+ * 打开「详情」抽屉：先钉目标用户、再开抽屉 —— 抽屉内的面板在打开瞬间挂载，
+ * userId 必须已经是新行（晚一拍的赋值会让三块面板按上一行的 id 取数）。
+ * 点击不写库、不改本页状态，关闭后列表无需重取。
+ */
+function openDetail(user: User) {
+  detailUser.value = user
+  detailVisible.value = true
 }
 
 async function onFormSubmit(payload: UserFormPayload) {

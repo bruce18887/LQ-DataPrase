@@ -23,9 +23,11 @@
    （`apps/common/export_naming.py::render_export_filename`）内部是
    `apps/accounts/services.py::get_user_setting(user, create=True)`（「缺失即建」，落到
    `UserSetting.objects.get_or_create`），会给「从没存过设置的账号」**INSERT 一行 UserSetting**
-   —— 那是本仓每条既有导出通路共有的形态。所以这里从不写 `assertNumQueries(0)`，只断
-   「不碰 DataFile/ParseHistory、不写 MEDIA_ROOT」，而这条落盘探测器有对照组
-   （`media_probe.MediaProbeControlMixin`，本模块自己带一份，不靠 `test_weight_api` 那条）；
+   —— 那是本仓每条既有导出通路共有的形态；2026-12-08 个人中心 spec §4 起，同步导出还会
+   登记一条 `weight_export` 产物（`Artifact` 行 + `jobs/<uid>/artifacts/` 下的文件，
+   best-effort）。所以这里从不写 `assertNumQueries(0)`；「不写 MEDIA_ROOT」的旧口径收窄为
+   **新增恰为该产物一条**（判据 `test_export_registers_one_artifact_and_keeps_tables_clean`
+   + `media_probe.MediaProbeControlMixin` 的对照组保证探测器不恒真）；
 ⑤ 后端两张表的**值**没有任何测试与 `frontend/src/constants/export-templates.ts` 比对 ——
    TS2741 只钉**键的存在**，不钉 default 串 / 变量元组 / 扩展名。跨语言的值校验是本仓没有的
    新形态，已交给整枝评审裁定，`test_weight_plot_backend_tables_hold_the_registered_values`
@@ -38,11 +40,13 @@ import re
 import sys
 import urllib.parse
 import zipfile
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings.unit')
 import django  # noqa: E402
 django.setup()
+from django.conf import settings  # noqa: E402
 from django.test import TestCase  # noqa: E402
 from openpyxl import load_workbook  # noqa: E402
 from openpyxl.utils import get_column_letter  # noqa: E402
@@ -53,6 +57,7 @@ from apps.common.export_naming import (  # noqa: E402
     EXPORT_TEMPLATE_DEFAULTS, EXPORT_TEMPLATE_VARIABLES, render_export_filename,
 )
 from apps.datafiles.models import DataFile, ParseHistory  # noqa: E402
+from apps.personal.models import Artifact  # noqa: E402
 from apps.weight.xlsx import (  # noqa: E402
     DEFAULT_PALETTE, DETAIL_COL_NAME, DETAIL_COL_VALUE0, DETAIL_FIRST_DATA_ROW, SUMMARY_SHEET,
 )
@@ -333,22 +338,35 @@ class ExportEndpointTests(EndpointFixtureMixin, MediaProbeControlMixin, TestCase
         self.assertEqual(wb.sheetnames[0], SUMMARY_SHEET)
         self.assertLessEqual(len(_download_name(r)), 160)   # FILENAME_MAX(120) + 前后缀 + 扩展名
 
-    # ── 端点承诺：不写盘、不碰数据表 ────────────────────────────
+    # ── 端点承诺：不碰数据表；落盘只有个人中心那一条产物 ────────────
 
-    def test_export_writes_nothing_to_media_root_or_data_tables(self):
-        # 承诺同 parse（spec §4）。这里**不能**用 assertNumQueries(0)：
+    def test_export_registers_one_artifact_and_keeps_tables_clean(self):
+        # 2026-12-08 个人中心 spec §4 起，同步导出会登记一条 `weight_export` 产物
+        # （`Artifact` 行 + `MEDIA_ROOT/jobs/<uid>/artifacts/` 下的文件）；「不写 MEDIA_ROOT」
+        # 的旧口径收窄为**权重数据本身**不落盘，见 `apps/weight/views.py` 模块头的三笔
+        # 写入清单。这里**不能**用 assertNumQueries(0)：
         # `render_export_filename`（`apps/common/export_naming.py::render_export_filename`）内部是
         # `apps/accounts/services.py::get_user_setting(user, create=True)`（「缺失即建」，落到
         # `UserSetting.objects.get_or_create`）⇒ 它会**发 SQL**，并且对「从没存过设置的账号」
         # **INSERT 一行 UserSetting**。那是本仓每条既有导出通路共有的形态、写的是账号设置而不是
-        # 权重数据 ⇒ 承诺只能写成下面这样（不碰 DataFile/ParseHistory、不写 MEDIA_ROOT），
-        # **任何人别在它上面搭「零写入 / 零 SQL」**。落盘探测器的对照组见 `media_probe`。
+        # 权重数据 ⇒ **任何人别在它上面搭「零写入 / 零 SQL」**。落盘探测器的对照组见 `media_probe`。
         before_media = media_paths()
         r = self._post()
         self.assertEqual(r.status_code, 200)
-        self.assertGreater(len(_book(r)[0]), 4096)          # 流读完再谈「没落盘」，否则探测在半成品上
+        self.assertGreater(len(_book(r)[0]), 4096)          # 流读完再谈落盘，否则探测在半成品上
         self.assertEqual((DataFile.objects.count(), ParseHistory.objects.count()), (0, 0))
-        self.assertEqual(media_paths(), before_media)
+        artifact = Artifact.objects.get(owner=self.user, kind='weight_export')
+        self.assertTrue(
+            artifact.rel_path.startswith(f'jobs/{self.user.pk}/artifacts/'),
+            artifact.rel_path)
+        expected = str(Path(settings.MEDIA_ROOT, artifact.rel_path))
+        self.assertTrue(
+            before_media <= media_paths(),
+            '导出前后既有 MEDIA 文件少了：'
+            f'{sorted(before_media - media_paths())}'
+            '（只断「新增 == 产物一条」会把删除/挪走旧文件一起掩盖掉）')
+        self.assertEqual({expected}, media_paths() - before_media,
+                         '导出落盘只许新增这一条产物文件（权重数据本身仍不落盘）')
 
 
 class ExportDownloadNameTests(EndpointFixtureMixin, TestCase):

@@ -1,10 +1,8 @@
-import io
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from django.http import FileResponse
 import excelize
 
 from apps.analysis.services.statistics import filter_bin1_rows
@@ -16,6 +14,10 @@ from apps.buyoff.services import compute_buyoff_stats
 from apps.buyoff.excelize_layout import build_buyoff_form
 from apps.export.excelize_helpers import save_excelize
 from apps.common.export_naming import base_export_context, render_export_filename
+# 产物落盘登记（个人中心 spec §4）：失败降级由统一入口自己兜住（返回 None ⇒ 内存流）。
+from apps.personal.services import artifact_file_response, persist_artifact
+# 共享存储配额（spec 2026-12-08 §5，T6）：同步导出在重计算前过闸，超限 413。
+from apps.personal.quota import quota_exceeded_response
 
 
 class BuyoffViewSet(HeavyActionMixin, viewsets.GenericViewSet):
@@ -68,6 +70,11 @@ class BuyoffViewSet(HeavyActionMixin, viewsets.GenericViewSet):
 
         if len(file_ids) < 2:
             return error_response('need_at_least_2_files')
+
+        # 共享存储配额（spec §5）：参数校验之后、多文件解析/出表之前。
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
 
         # Load and parse files
         datasets = {}
@@ -140,5 +147,11 @@ class BuyoffViewSet(HeavyActionMixin, viewsets.GenericViewSet):
             request.user, 'buyoff', 'xlsx',
             {**base_export_context(request.user), 'file_count': len(file_ids)},
         )
-        return FileResponse(io.BytesIO(buffer), as_attachment=True, filename=fname,
-                            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        # 个人中心产物登记（spec §4）：source_label = 参与对比的源文件名快照。
+        artifact = persist_artifact(
+            request.user, 'buyoff_report', fname, buffer,
+            source_label='、'.join(datasets.keys()))
+        return artifact_file_response(
+            artifact, fname,
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            buffer)

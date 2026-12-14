@@ -280,6 +280,10 @@ def _load_df_from_request(request):
     # the analysis views never mutate the returned frame in place.
     if df.columns.duplicated().any():
         df = df.loc[:, ~df.columns.duplicated()]
+    # 活动留痕（spec 2026-12-08 §3）：函数内 import 防 apps.personal ↔ analysis
+    # 的循环导入；record_request_activity 自己吞异常，取不到 view.action 时不写。
+    from apps.personal import services as personal_services
+    personal_services.record_request_activity(request, datafile)
     return df, datafile, metadata, None
 
 
@@ -320,6 +324,10 @@ def _load_files_from_request(request, file_ids):
                 # 与 ``timestamp`` 两套口径，别合并：那个是给人看的展示串、丢了时区。
                 'created_at': datafile.created_at.isoformat() if datafile.created_at else '',
             })
+            # 活动留痕（spec 2026-12-08 §3）：每个成功加载的文件各记一条 ——
+            # 多图合并/趋势对比的 subject 是「N 只文件」，不是那一次请求。
+            from apps.personal import services as personal_services
+            personal_services.record_request_activity(request, datafile)
         except Exception:
             continue
     return file_data_list

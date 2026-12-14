@@ -343,7 +343,7 @@ class PruneDaysArgumentTests(PruneDirCaseMixin, TestCase):
         summary = self._run(days=0)
         self.assertFalse(os.path.exists(job_dir), '--days=0 没把刚结束的产物清掉')
         self.assertFalse(Job.objects.filter(pk=job.pk).exists())
-        self.assertIn('0 天前的已结束作业 → 删行 1、删目录 1', summary)
+        self.assertIn('保留期上限 0 天 → 删行 1、删目录 1', summary)
 
     def test_days_zero_still_spares_a_running_row(self):
         """0 只是把保留期压到零，不是把状态判据一起关掉。"""

@@ -2,7 +2,9 @@
 
 零落库/零落盘是本端点的**结构性承诺**（spec §4：无 model、无 migration、无 multipart、
 不写 MEDIA_ROOT），所以除了「解析对不对」，本模块还钉三件事：
-① 请求路径上一条 SQL 都不许发（`assertNumQueries(0)`，比数行数强：读也算违规）；
+① 成功路径只允许一笔「记账写」——个人中心的活动行（2026-12-08 起，spec 个人中心 §3）；
+   `assertNumQueries(0)` 已不可能，改用 `CaptureQueriesContext` 把写面锁死在一张表上，
+   守卫/错误分支仍是 0 条 SQL（读也算违规）；
 ② 成功后 `DataFile`/`ParseHistory` 行数仍是 0（①的兜底，防止有人改用别的库连接）；
 ③ 请求前后 `MEDIA_ROOT` 下的文件集合不变，且这条探测器有对照组
    （`media_probe.MediaProbeControlMixin` 报得出新增文件）—— 没有对照组的
@@ -18,11 +20,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings.unit')
 import django  # noqa: E402
 django.setup()
+from django.db import connection  # noqa: E402
 from django.test import TestCase  # noqa: E402
+from django.test.utils import CaptureQueriesContext  # noqa: E402
 from rest_framework.test import APIClient  # noqa: E402
 
 from apps.accounts.models import User  # noqa: E402
 from apps.datafiles.models import DataFile, ParseHistory  # noqa: E402
+from apps.personal.models import FileActivity  # noqa: E402
 from apps.weight.parser import DECLARATION_LIMIT, LENGTH_LIMIT, TEXT_LIMIT  # noqa: E402
 from test.backend.media_probe import (  # noqa: E402
     MediaProbeControlMixin, media_paths,
@@ -173,13 +178,33 @@ class NoSideEffectsTests(MediaProbeControlMixin, TestCase):
         self.assertFalse((pkg / 'models.py').exists(), 'weight 端点不得有 model')
         self.assertFalse((pkg / 'migrations').exists(), 'weight 端点不得有 migration')
 
-    def test_successful_parse_issues_zero_sql(self):
+    def test_successful_parse_writes_only_activity_bookkeeping(self):
+        """成功路径的**唯一**写是个人中心的活动记账（spec 2026-12-08 §3）。
+
+        旧判据是 ``assertNumQueries(0)``：2026-12-08 起 parse 成功会给个人中心记
+        一条 ``FileActivity``，零 SQL 已不可能。收窄后的判据不是「放宽成 ≤N 条」，
+        而是**把写面锁死在一张表**：本次请求碰过的表只能是 ``personal_fileactivity``
+        —— 权重数据行（DataFile/ParseHistory）一条不写，落盘由下面那条
+        ``test_parse_writes_nothing_under_media_root`` 另证。
+        """
         before = (DataFile.objects.count(), ParseHistory.objects.count())
         self.assertEqual(before, (0, 0))
-        with self.assertNumQueries(0):            # 读也算违规：承诺是「不碰库」
+        with CaptureQueriesContext(connection) as captured:
             r = self._post(_SINGLE)
         self.assertEqual(r.status_code, 200)
         self.assertEqual((DataFile.objects.count(), ParseHistory.objects.count()), (0, 0))
+
+        # SAVEPOINT/RELEASE 同样是「语句」，但它们不带表名：只认 DML 的 FROM/INTO。
+        touched = set()
+        for query in captured.captured_queries:
+            verb = query['sql'].lstrip().split(' ', 1)[0].upper()
+            if verb in ('SELECT', 'INSERT', 'UPDATE', 'DELETE'):
+                touched.add(query['sql'].split('"')[1])
+        self.assertEqual(touched, {'personal_fileactivity'},
+                         f'只有活动记账允许碰库，实际 {sorted(touched)}')
+        activity = FileActivity.objects.get()
+        self.assertEqual((activity.action, activity.subject_type), ('weight', 'weight'))
+        self.assertEqual(activity.subject_key, 'weight:a.csv')
 
     def test_error_paths_also_issue_zero_sql(self):
         # 守卫分支同样不许碰库（否则错误路径成了「顺带写一行历史」的入口）

@@ -34,6 +34,13 @@ describe('ERROR_CODE_MAP', () => {
       '当前账号排队/运行中的作业已达上限，请等待完成后再提交',
     )
   })
+
+  it('存储配额码有中文映射（与 apps/personal/quota.py 同源）', () => {
+    // 413 信封的 used / quota 两个具体数字在响应体里，映射表只给出处置建议。
+    expect(ERROR_CODE_MAP.storage_quota_exceeded).toBe(
+      '存储空间已用尽，请联系管理员调整配额或清理数据',
+    )
+  })
 })
 
 describe('formatError', () => {

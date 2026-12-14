@@ -1,11 +1,9 @@
-import io
 import os
 
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
-from django.http import FileResponse
 
 from apps.common.admission import HeavyActionMixin
 from apps.common.errors import error_response
@@ -13,6 +11,11 @@ from apps.datafiles.models import DataFile
 from apps.datafiles.services import get_cached_parsed_file
 from apps.common.export_naming import base_export_context, render_export_filename
 from apps.gage.site_selection import select_site
+# 产物落盘登记（个人中心 spec §4）：失败时 services 侧返回 None，响应回退内存流，
+# 导出语义不变 —— 这里不 try/except，降级由统一入口自己兜住。
+from apps.personal.services import artifact_file_response, persist_artifact
+# 共享存储配额（spec 2026-12-08 §5，T6）：同步导出在重计算前过闸，超限 413。
+from apps.personal.quota import quota_exceeded_response
 
 
 def _unique_sheet_name(stem: str, site, used: set) -> str:
@@ -58,6 +61,11 @@ class GageViewSet(HeavyActionMixin, viewsets.GenericViewSet):
         # 同一文件+工位重复分配会产生同名工作表，直接拒绝。
         if len(set(parsed)) != len(parsed):
             return error_response('duplicate_assignment')
+
+        # 共享存储配额（spec §5）：参数校验之后、解析/建表的整段重活之前。
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
 
         failures = []
         file_datasets = []
@@ -115,8 +123,14 @@ class GageViewSet(HeavyActionMixin, viewsets.GenericViewSet):
             request.user, 'gage', 'xlsx',
             {**base_export_context(request.user), 'file_count': len(file_datasets)},
         )
-        return FileResponse(io.BytesIO(save_buffer), as_attachment=True, filename=fname,
-                            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        # 个人中心产物登记（spec §4）：source_label = 参与导出的源文件（工位槽位）快照。
+        artifact = persist_artifact(
+            request.user, 'gage_report', fname, save_buffer,
+            source_label='、'.join(ds['filename'] for ds in file_datasets))
+        return artifact_file_response(
+            artifact, fname,
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            save_buffer)
 
 
 def _failure_message(failures) -> str:

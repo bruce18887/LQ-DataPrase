@@ -37,6 +37,7 @@ import {
   ElDescriptionsItem,
   ElDialog,
   ElDivider,
+  ElDrawer,
   ElDropdown,
   ElDropdownItem,
   ElDropdownMenu,
@@ -89,6 +90,7 @@ import 'element-plus/es/components/descriptions/style/css'
 import 'element-plus/es/components/descriptions-item/style/css'
 import 'element-plus/es/components/dialog/style/css'
 import 'element-plus/es/components/divider/style/css'
+import 'element-plus/es/components/drawer/style/css'
 import 'element-plus/es/components/dropdown/style/css'
 import 'element-plus/es/components/dropdown-item/style/css'
 import 'element-plus/es/components/dropdown-menu/style/css'
@@ -126,7 +128,7 @@ import 'element-plus/es/components/tag/style/css'
 import 'element-plus/es/components/tooltip/style/css'
 import 'element-plus/es/components/upload/style/css'
 
-/** 带 install 的件：模板里的 48 个标签 + 提供 v-loading 指令的 ElLoading。 */
+/** 带 install 的件：模板里的 49 个标签 + 提供 v-loading 指令的 ElLoading。 */
 const installables = [
   ElAlert,
   ElBreadcrumb,
@@ -145,6 +147,7 @@ const installables = [
   ElDescriptionsItem,
   ElDialog,
   ElDivider,
+  ElDrawer,
   ElDropdown,
   ElDropdownItem,
   ElDropdownMenu,

@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory, createWebHashHistory } from 'vue-router'
 import {
-  Connection, DataAnalysis, DataLine, Folder, Odometer, Search, Setting, TrendCharts, User,
+  Avatar, Connection, DataAnalysis, DataLine, Folder, Odometer, Search, Setting, TrendCharts, User,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 import { ensureChartRenderer } from '../utils/echarts-theme'
@@ -132,6 +132,19 @@ const routes = [
           desc: '跨用户的只读文件清单与占用（不含下载/删除）',
           // 同 admin/users 与 admin/audit：「系统管理」是侧栏分组名而不是路由
           parent: { label: '系统管理' },
+        },
+      },
+      {
+        // 个人中心（spec 2026-12-08 §7）：所有登录用户可见，面板组件与管理员抽屉复用。
+        // 放在「系统设置」之前 —— 侧栏按本文件 meta 的顺序出项，两边必须同序。
+        path: 'me',
+        name: 'PersonalCenter',
+        component: () => import('../pages/personal/PersonalCenterPage.vue'),
+        meta: {
+          title: '个人中心',
+          requiresAuth: true,
+          icon: Avatar,
+          desc: '资料、活动历史、产物下载与存储配额',
         },
       },
       {

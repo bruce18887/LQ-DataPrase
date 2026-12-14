@@ -71,6 +71,7 @@ import { useRoute } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { safeGetItem, safeSetItem } from '../../utils/safeStorage'
 import {
+  Avatar,
   Odometer,
   Folder,
   TrendCharts,
@@ -108,6 +109,9 @@ const menuItems = [
   // 不带 groupStart/groupLabel：分组线由上面那条画，这里只是同一组里的第二项
   { path: '/admin/audit', label: '操作审计', icon: Search, requiresAdmin: true },
   { path: '/admin/files', label: '全部文件', icon: Folder, requiresAdmin: true },
+  // 个人中心置于「系统设置」之前（spec 2026-12-08 §7）：普通用户也能到，所以不带
+  // requiresAdmin；与 router/index.ts 的同名路由一一对应。
+  { path: '/me', label: '个人中心', icon: Avatar, requiresAdmin: false },
   { path: '/settings', label: '系统设置', icon: Setting, requiresAdmin: false },
 ]
 

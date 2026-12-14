@@ -225,8 +225,10 @@ GUARD_SITES = {
     'apps/datafiles/views/media_publish.py': 4,  # delete/orphan/rmtree/publish 四原语
     'apps/jobs/management/commands/prune_jobs.py': 1,  # 复审 C2：rmtree 接锁（13 → 14）
     'apps/jobs/sftp_job.py': 1,                  # sftp job dir
+    'apps/personal/services.py': 1,              # 2026-12-08 同步导出产物发布（persist_artifact，.part→replace）
+    'apps/personal/pruning.py': 1,               # T7 保留期清理：过期同步产物的 unlink（prune_personal/惰性清理）
 }
-GUARD_SITE_TOTAL = 13
+GUARD_SITE_TOTAL = 15
 
 #: ①' ``media_publish`` 自带锁原语的调用点：模块 → {原语: 次数}。
 #: ``apps/jobs/runner.py`` 那条是复审 C2 的 Django 侧发布通路（池子进程取不到锁时
@@ -243,10 +245,12 @@ HELPER_SITES = {
         'publish_media_part': 2, 'remove_media_files': 1,
     },
     'apps/jobs/runner.py': {'publish_media_part': 1},
+    # 2026-12-08：登记失败时回收「已发布」的最终名（与上传回滚同口径、受锁）。
+    'apps/personal/services.py': {'remove_media_files': 1},
     'apps/sftp/downloads.py': {'publish_media_part': 1},
     'apps/sftp/staging.py': {'publish_media_part': 1},
 }
-HELPER_CALL_TOTAL = 10
+HELPER_CALL_TOTAL = 11
 
 #: ③ 不在 guard 节点词法内的最终名变更账本：``(模块, 所在函数, op) -> (次数, 一句理由)``。
 #: 键集合必须与实测**精确相等**：新增裸写不登记、把裸写包进 guard 却不缩账本，都红。
@@ -283,6 +287,10 @@ UNGUARDED_WRITES = {
         (1, '只删 ``*.part`` 残片（最终名从未出现），且失败清理绝不能被锁超时挡住'
             '（与 media_publish.discard_media_part 同一条理由；不复用它是因为 pool '
             '子进程 import 不了那个包，见 runner._app_registry_ready 的 docstring）。'),
+    ('apps/personal/services.py', '_cleanup_failed_artifact', 'os.remove'):
+        (1, '只删产物 staging 的 ``*.part`` 残片（最终名从未出现），且失败清理绝不能被'
+            '锁超时挡住（同 runner._discard_part）；同函数里「已发布最终名」的回收走'
+            ' media_publish.remove_media_files（见 HELPER_SITES），不在本条账上。'),
     ('apps/sftp/host_keys.py', '_save', 'os.replace'):
         (1, 'known_hosts 写在 BASE_DIR 下（非 media 树），同目录 temp→replace 原子改名。'),
     ('apps/sftp/local_paths.py', 'remove_partial', 'os.remove'):
@@ -290,10 +298,11 @@ UNGUARDED_WRITES = {
 }
 #: ③ 落在 guard 节点词法内的最终名变更总数：media_publish 四原语 + zip cleanup rmtree
 #: + combine/uncombine 两移（复审 C1 报告的「11/13」按入口计，本账本按 with 节点计，
-#: 见 GUARD_SITES 注）+ 复审 C2 的 prune_jobs rmtree。DATA-2 起没有「上传发布 replace」
-#: 这一条：那次改名改调 ``media_publish.publish_media_part``，已经算在四原语里，
+#: 见 GUARD_SITES 注）+ 复审 C2 的 prune_jobs rmtree + 2026-12-08 个人中心产物发布
+#: replace + T7 保留期清理的产物 unlink。DATA-2 起没有「上传发布 replace」这一条：那次改名改调
+#: ``media_publish.publish_media_part``，已经算在四原语里，
 #: 上传侧因此少一个自持 guard、补偿侧多一次同原语调用（受锁写点总数不变）。
-GUARDED_MUTATION_TOTAL = 8
+GUARDED_MUTATION_TOTAL = 10
 
 
 class ScannerSelfTests(SimpleTestCase):
@@ -395,8 +404,9 @@ class GuardLedgerTests(SimpleTestCase):
 
     def test_guard_site_total(self):
         self.assertEqual(GUARD_SITE_TOTAL, sum(self._counts().values()),
-                         '「13 个包裹点」是复审 C1 报告的说法；C2 给 prune_jobs 接锁后是 14，'
-                         '账本与总数必须一起改')
+                         '本账本的总数必须等于逐模块点名之和（现为 14）：'
+                         '2026-12-08 个人中心同步导出产物发布（persist_artifact）接入后'
+                         '由 13 变 14。删掉一处旧包裹点要连账本一起改，新增站点同理')
 
 
 class HelperLedgerTests(SimpleTestCase):

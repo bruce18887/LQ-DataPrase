@@ -228,7 +228,12 @@ class UserSettingSerializer(serializers.ModelSerializer):
             'filename_wrap',
             'analysis_chart_memory',
             'analysis_chart_state',
+            'artifact_retention_days',
+            'storage_quota_bytes',
         ]
+        # 共享配额只走管理员配额接口（spec §5）；普通设置 PUT 带着该键也被忽略，
+        # 而不是报校验错——旧客户端整对象回写时不该因多一个只读键而失败。
+        read_only_fields = ['storage_quota_bytes']
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -285,6 +290,12 @@ class UserSettingSerializer(serializers.ModelSerializer):
         if len(value) > 100:
             raise serializers.ValidationError('默认隐藏列数量不能超过 100')
         return [v.strip() for v in value]
+
+    def validate_artifact_retention_days(self, value):
+        # 与清理端的 clamp(1, 30) 同一区间（spec §6 effective_retention_days）。
+        if not isinstance(value, int) or not 1 <= value <= 30:
+            raise serializers.ValidationError('产物保留天数必须在 1-30 天之间')
+        return value
 
     def validate_chart_renderer(self, value):
         if value not in ('svg', 'canvas'):

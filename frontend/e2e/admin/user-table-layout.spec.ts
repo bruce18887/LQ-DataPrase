@@ -45,13 +45,14 @@ for (const theme of ['light', 'night'] as const) {
       await expect(bar).toHaveCSS('display', 'block')
       expect((await bar.boundingBox())?.width ?? 0).toBeGreaterThan(0)
 
-      // 第一行是种子 admin（未锁定 ⇒ 没有「解锁」），五颗图标必须同一条水平线，
-      // 且最右一颗不越过表格右边界 —— 折行或溢出容器都在这里红。
+      // 第一行是种子 admin（未锁定 ⇒ 没有「解锁」），六颗图标必须同一条水平线
+      // （含 2026-12-09 新增的「查看个人数据」），且最右一颗不越过表格右边界 ——
+      // 折行或溢出容器都在这里红。
       const firstRow = page.locator('.el-table__body tr').first()
       const tableBox = await page.locator('.el-table').boundingBox()
       expect(tableBox).not.toBeNull()
       let baselineY: number | null = null
-      for (const id of ['edit', 'toggle', 'reset', 'extend', 'delete']) {
+      for (const id of ['detail', 'edit', 'toggle', 'reset', 'extend', 'delete']) {
         const box = await firstRow.getByTestId(`user-action-${id}`).boundingBox()
         expect(box, `user-action-${id} 没有渲染出盒子`).not.toBeNull()
         if (baselineY === null) baselineY = box!.y

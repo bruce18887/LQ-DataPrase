@@ -3643,3 +3643,38 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - 验收：服务器本地 `/` 200（1707B）、`/pages/analysis` 200、nginx 8124 200；公网 `https://125.69.67.169:18124/` 200 且引用新 index；Playwright（`tasks/verify-rc2-deploy.cjs`）：徽标 `v1.0.0-rc.2`、/analysis /data /dashboard 均渲染、dashboard 总览 100 行且含 Range 列、console 0 error；截图 `tasks/verify-rc2-*.png`。
 - 回滚：代码 `git checkout server-rollback-20261207-6b005688` + `tar xzf ~/dist-backup-6b005688.tar.gz -C frontend` + 重启；本批含 0012 数据规范化，代码回滚需配停服后覆盖升级前 `db.sqlite3` 快照。
 - 备注：解包时曾把 tar 内 `dist/` 误解到仓库根（根下另有一份 git-ignored 构建产物目录），随后已正确解到 `frontend/dist`；根 `dist/` 未被服务引用，仅多出本次构建产物，未清理。
+
+# 任务：个人中心（活动/产物/共享配额）与晶圆图全局缩略图（2026-12-08，feat/personal-center-wafer-mini）
+
+规格：`docs/superpowers/specs/2026-12-08-personal-center-and-wafer-overview-design.md`
+计划：`docs/superpowers/plans/2026-12-08-personal-center-and-wafer-overview.md`（13 任务，子代理驱动）
+
+## 计划
+- [x] T1 personal app 骨架 + FileActivity/Artifact 模型 + UserSetting 保留期/配额字段
+- [x] T2 活动留痕服务与五处挂钩（分析加载器×2 / browse / batch_yield_data / 权重解析；/files?batch_name 为备用面）
+- [x] T3 产物落盘服务 + 8 处同步导出接入（gage/buyoff/批次报告×2/权重/相关性/export 同步分支×2）
+- [x] T4 作业完成登记 + backfill_job_artifacts 回填命令
+- [x] T5 个人与管理员活动/产物 API + 下载（管理员查看+下载）
+- [x] T6 共享配额（上传+产物合计）与十九个强制点（14 内联 + 5 SFTP 装饰器）
+- [x] T7 按用户保留期清理（prune_jobs 改造 + prune_personal 命令 + 部署 timer 文档）
+- [x] T8 晶圆图角落常驻可拖动缩略图（纯函数 T2 + 组件 + 面板集成）
+- [x] T9 前端 API 客户端 + 标签表与后端 choices 双向钉死
+- [x] T10 个人中心页 /me（资料/活动/产物/存储与保留期）
+- [x] T11 用户管理详情抽屉（复用面板 + 管理员配额编辑）
+- [x] T12 T3 e2e：缩略图拖动 / 个人中心 / 管理抽屉
+- [x] T13 介绍书章节 + 门禁收口（affected 五档 + e2e 全量池 + 后端全套 + 终审修复）
+
+## 完成
+
+- 后端：`apps/personal`（FileActivity/Artifact 模型、活动留痕服务、产物落盘与下载围栏、共享配额 19 个强制点、保留期清理与惰性回收、`backfill_job_artifacts`/`prune_personal` 命令）；作业产物登记（`_write_back` + `_sync_fallback` 降级通路）。
+- 前端：`/me` 个人中心（资料/活动时间线/产物表/存储与保留期）、用户管理「详情」抽屉（复用三面板 + 管理员配额编辑）、侧栏入口、`api/personal.ts` 与标签表双向钉死；晶圆图右下常驻可拖动缩略图（容器 ≤600px 隐藏，底边 52px 让出图例与 x 轴刻度）。
+- 文档：介绍书 `guide/14-personal`、功能矩阵与首页计数、发布范围台账补登、部署文档与 systemd unit（`prune_jobs` 前缀 `-` 故障隔离）。
+- 终审修复：`e50979e0`（台账漏登 `guide/14-personal` + 配额换算归零防线）、`cf0518de`（缩略图避让图例行）。
+
+## 验证
+
+- affected 门禁（文档批，`tasks/t13-affected.log`）：五档全执行——lint:e2e / intro-check / backend（apps.personal 129 例）/ e2e 全量池（682 例 · 真红 0 · 负载抖动 1 复跑转绿）绿；vitest 唯一红为 `releaseScope.spec`（随 `e50979e0` 修复），修后全量 vitest 149 文件 · 2501 例绿。
+- analysis 模块 affected（`tasks/t13-affected-minimap.log`）：`RESULT: PASS` · 四档全执行（analysis 212 例 · 真红 0 · 负载抖动 2 复跑转绿 · 附带 P0 14 例绿）。
+- 后端全套：`manage.py test test.backend apps.<13>` → `Ran 3784 tests · OK (skipped=17) · 929.6s`。
+- 前端构建（含 `vue-tsc`）绿；定向 e2e `analysis/wafer-overview-mini.spec.ts` 3 passed。
+- 终审：子代理整支 42 commits 只读评审；A1/A3 阻断项与 B1 两项随 `e50979e0` 修复，C9 随 `cf0518de` 修复；B2/B4 延后项登记于 `.superpowers/sdd/2026-12-08-personal-center-and-wafer-overview/progress.md`。
