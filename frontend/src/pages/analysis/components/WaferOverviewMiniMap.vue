@@ -288,14 +288,17 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-/* 常驻缩略图：图表卡右下角；底色/边框只走 token（dark/light 双主题）。
+/* 常驻缩略图：图表卡右下角，但让出主图底部的图例行（legend bottom:10、scroll
+   型单行 ~25px，右端带滚动箭头）与 x 轴刻度：52px 使底边落在 grid 下界
+   （option.grid.bottom=50）之上，图例的右端与箭头不再被盖住。
+   底色/边框只走 token（dark/light 双主题）。
    容器（.wafer-chart-wrap）窄于 600px 才隐藏——这是安全下限而非常规形态：
    Electron 默认 1400 宽窗口下图表容器约 820px、Playwright 1280 视口下约 735px，
    两档都必须常驻（旧阈值 899px 会把这两种默认形态都判成隐藏）。 */
 .wafer-overview-mini {
   position: absolute;
   right: 8px;
-  bottom: 8px;
+  bottom: 52px;
   width: 180px;
   height: clamp(120px, 30%, 180px);
   z-index: 5;
