@@ -1,10 +1,25 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { buildWorkspaceForm } from '../../src/api/weight'
+import { buildWorkspaceForm, weightApi } from '../../src/api/weight'
+import { downloadBlob } from '../../src/utils/download'
 import { assignSourceId, toggleOverlay } from '../../src/pages/weight/weightWorkspaceTypes'
 import { useWeightStore } from '../../src/stores/weight'
-import { describeSourceError } from '../../src/pages/weight/composables/weightErrorText'
+import { MAX_TEXT_BYTES, describeSourceError } from '../../src/pages/weight/composables/weightErrorText'
+import { useWeightWorkspace } from '../../src/pages/weight/composables/useWeightWorkspace'
 import type { WeightWorkspaceDocDto } from '../../src/pages/weight/weightWorkspaceTypes'
+
+// T2 是 node 环境：主题 store 建店即 touch document/localStorage，下载器要 DOM，
+// 两者都在这里换成薄桩，判据只盯编排层交给 api/用户的东西。
+vi.mock('../../src/utils/echarts-theme', () => ({
+  useEChartsTheme: () => ({
+    isDark: { value: false },
+    colors: { value: { seriesColors: ['#111111'], textColor: '#222222' } },
+  }),
+}))
+vi.mock('../../src/utils/download', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/utils/download')>()
+  return { ...actual, downloadBlob: vi.fn() }
+})
 
 function mkFile(name = 'a.txt') {
   return new File(['double A[1] = {1.0};'], name, { type: 'text/plain' })
@@ -106,5 +121,69 @@ describe('weight store v2', () => {
     expect(store.showMean).toBe(true)
     expect(store.visibleBatches).toEqual([1, 2])
     expect(store.sources).toHaveLength(1)
+  })
+})
+
+function payloadOf(form: FormData): Record<string, any> {
+  return JSON.parse(String(form.get('payload')))
+}
+
+/** File.size 是只读 getter：这里按值覆写，避免为制造超限真的分配 20MB 内存。 */
+function oversize(name: string): File {
+  const f = mkFile(name)
+  Object.defineProperty(f, 'size', { value: MAX_TEXT_BYTES + 1 })
+  return f
+}
+
+describe('useWeightWorkspace', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+  afterEach(() => vi.restoreAllMocks())
+
+  it('export payloads carry custom group names for xlsx / trimtable / csv', async () => {
+    const store = useWeightStore()
+    store.addSources([mkFile('a.txt')])
+    store.setDoc(mkDoc())
+    store.groupNames = { 1: '旧版', 2: '新版' }
+
+    const reply = { data: new Blob(['x']), headers: {} } as any
+    const xlsx = vi.spyOn(weightApi, 'exportXlsx').mockResolvedValue(reply)
+    const trim = vi.spyOn(weightApi, 'exportTrimTable').mockResolvedValue(reply)
+    const csv = vi.spyOn(weightApi, 'exportCsv').mockResolvedValue(reply)
+
+    const ws = useWeightWorkspace()
+    await ws.exportXlsx()
+    await ws.exportTrimTable()
+    await ws.exportCsv('compare')
+
+    expect(payloadOf(xlsx.mock.calls[0][0]).group_names).toEqual({ 1: '旧版', 2: '新版' })
+    expect(payloadOf(trim.mock.calls[0][0]).group_names).toEqual({ 1: '旧版', 2: '新版' })
+    expect(payloadOf(csv.mock.calls[0][0]).group_names).toEqual({ 1: '旧版', 2: '新版' })
+    expect(vi.mocked(downloadBlob)).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps the oversize notice after a mixed drop parses successfully', async () => {
+    const parse = vi.spyOn(weightApi, 'workspaceParse').mockResolvedValue({ data: mkDoc() } as any)
+    const ws = useWeightWorkspace()
+    await ws.addFiles([oversize('big.txt'), mkFile('ok.txt')])
+    expect(parse).toHaveBeenCalledTimes(1)
+    expect(ws.store.sources.map((s) => s.name)).toEqual(['ok.txt'])
+    expect(ws.store.doc).not.toBeNull()
+    expect(ws.store.errorText).toContain('big.txt 超出大小上限（20MB）')
+  })
+
+  it('writes the notice when every dropped file is oversize and skips parsing', async () => {
+    const parse = vi.spyOn(weightApi, 'workspaceParse')
+    const ws = useWeightWorkspace()
+    await ws.addFiles([oversize('big.txt')])
+    expect(parse).not.toHaveBeenCalled()
+    expect(ws.store.sources).toEqual([])
+    expect(ws.store.errorText).toContain('big.txt 超出大小上限（20MB）')
+  })
+
+  it('keeps the parse error instead of the oversize notice when parsing fails', async () => {
+    vi.spyOn(weightApi, 'workspaceParse').mockRejectedValue(new Error('boom'))
+    const ws = useWeightWorkspace()
+    await ws.addFiles([oversize('big.txt'), mkFile('ok.txt')])
+    expect(ws.store.errorText).toBe('boom')
   })
 })
