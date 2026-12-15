@@ -3510,7 +3510,8 @@ Pcs #,Item,Bit_0,Bit_1,Bit_2
 ```ts
 /**
  * 权重工作台的 T3 接线证明（testing-gates §2 冲突裁决：组合判据在 T1/T2 不在浏览器里点）。
- * 覆盖：三格式混选导入、组别默认分配、对比模式出现、图表渲染、图例/槽位开关、下钻、明细页签、xlsx 导出、坏源隔离。
+ * 覆盖：三格式混选导入、组别默认分配、对比模式出现、图表渲染、图例/槽位开关、测试项全选/清空、下钻、明细页签、清空工作区、坏源隔离。
+ * （导出下载断言在各导出端点与导出菜单落地后由 Task 16 统一补：本任务时 xlsx 端点尚未存在。）
  * 定向单跑必须带 `--project=P1`（项目按标签收例）。
  */
 import path from 'node:path'
@@ -3526,7 +3527,7 @@ const TABLE = path.join(FIXTURES, 'trim_weight_table_ci.csv')
 const BAD = path.join(__dirname, 'fixtures', 'bad-length.csv')
 
 test.describe('@p1 权重工作台', { tag: ['@p1'] }, () => {
-  test('三格式混选、组别、图表三态、下钻、明细、xlsx 导出', async ({ page }) => {
+  test('三格式混选、组别、图表三态、下钻、明细与清空', async ({ page }) => {
     const consoleErrors: string[] = []
     page.on('console', (m) => {
       if (m.type() === 'error') consoleErrors.push(m.text())
@@ -3561,10 +3562,19 @@ test.describe('@p1 权重工作台', { tag: ['@p1'] }, () => {
     await page.locator('.weight-chip--slot').filter({ hasText: '2' }).click()
     await expect(page.locator('[data-testid="weight-chart"][data-series="4/4"]')).toHaveCount(14)
 
-    await expect(tableTab).toContainText('70')
+    // 测试项筛选的「清空 / 全选」（只影响可见项，不动工作区源文件；selectorIconGate 的按名锚点）
+    await page.getByRole('button', { name: '清空' }).click()
+    await expect(page.getByTestId('weight-chart')).toHaveCount(0)
+    await expect(page.getByText('未选择测试项')).toBeVisible()
+    await expect(page.getByTestId('weight-source-list')).toBeVisible()
+    await page.getByRole('button', { name: '全选' }).click()
+    await expect(page.getByTestId('weight-chart')).toHaveCount(14)
+
+    // 数值明细页签：v2 一次只显示一个测试项（默认第 1 项 WT0001：4 系列 + 均值行 = 5 行）
+    await expect(tableTab).toContainText('5')
     await tableTab.click()
     await expect(page.getByTestId('weight-table-view')).toBeVisible()
-    await expect(rows).toHaveCount(70)
+    await expect(rows).toHaveCount(5)
     await expect(rows.getByText('WT0001_1', { exact: true })).toBeVisible()
     await expect(rows.getByText('WT0001_Avg', { exact: true })).toBeVisible()
     await expect(page.locator('[data-testid="weight-rows"] .mean-tag').first()).toBeVisible()
@@ -3573,7 +3583,8 @@ test.describe('@p1 权重工作台', { tag: ['@p1'] }, () => {
     const meanSwitch = page.getByTestId('weight-mean-switch')
     await meanSwitch.click()
     await tableTab.click()
-    await expect(rows).toHaveCount(56)
+    await expect(rows).toHaveCount(4)
+    await expect(rows.getByText('WT0001_Avg', { exact: true })).toHaveCount(0)
     await chartTab.click()
     await meanSwitch.click()
 
@@ -3601,15 +3612,12 @@ test.describe('@p1 权重工作台', { tag: ['@p1'] }, () => {
     await expect(bgChart).toHaveAttribute('data-series', '1/6')
     await expect(bgChart.locator('canvas, svg').first()).toBeVisible()
 
-    // 清空工作区 → 只剩单 TrimTable → 导出 Excel 文件名可读回
+    // 清空工作区 → 只剩单 TrimTable（导出下载由 Task 16 在菜单与端点就位后覆盖）
     await page.getByTestId('weight-clear-all').click()
     await expect(page.getByTestId('weight-chart')).toHaveCount(0)
     await expect(page.getByTestId('weight-empty-hint')).toBeVisible()
     await page.locator('input[type="file"]').first().setInputFiles(TRIM)
     await expect(page.getByTestId('weight-chart')).toHaveCount(14)
-    const dl = page.waitForEvent('download', { timeout: 30_000 })
-    await page.getByTestId('weight-export-xlsx').click()
-    expect((await dl).suggestedFilename()).toMatch(/^Weight_Plot_trim_weight_ci_\d{8}\.xlsx$/)
 
     expect(consoleErrors, consoleErrors.join('\n')).toEqual([])
   })
@@ -4950,7 +4958,6 @@ git commit -m "feat(weight): workspace export endpoints, templates and legacy re
 - Modify: `frontend/src/pages/weight/weightWorkspaceTypes.ts`（追加 `CompareMetrics` / `compareMetrics` / `COMPARE_DIFF_THRESHOLD_PCT`）
 - Create: `frontend/src/pages/weight/components/WeightCompareOverview.vue`、`WeightStatsTable.vue`、`WeightQualityPanel.vue`
 - Modify: `frontend/src/pages/weight/components/WeightWorkspaceCard.vue`、`frontend/src/pages/weight/WeightPlotPage.vue`
-- Modify: `frontend/e2e/weight/weight-plot.spec.ts`（导出按钮改走下拉菜单；本任务只改这一处保持 e2e 绿）
 - Test: `frontend/test/unit/weightWorkspace.spec.ts`（追加 compareMetrics 用例）
 
 **Interfaces:**
@@ -5323,13 +5330,7 @@ const patterns = computed(() => props.doc.quality.missing_patterns)
   卡上 `@export-command="onExportCommand"`（删旧的 `@export-xlsx` 接线）。
 - `<style scoped>` 补 `.weight-stats-view { display: flex; flex-direction: column; gap: 14px; }`。
 
-e2e 小改（`weight-plot.spec.ts` 导出段）：
-```ts
-    const dl = page.waitForEvent('download', { timeout: 30_000 })
-    await page.getByTestId('weight-export-menu').click()
-    await page.getByTestId('weight-export-xlsx').click()
-    expect((await dl).suggestedFilename()).toMatch(/^Weight_Plot_trim_weight_ci_\d{8}\.xlsx$/)
-```
+（Task 11 的 e2e 不含导出段，本任务不改 e2e；xlsx/TrimTable/对比 CSV 的菜单下载断言统一在 Task 16 增补。）
 
 - [ ] **Step 6: 验证**
 
@@ -5349,7 +5350,7 @@ git commit -m "feat(weight): add compare overview, stats/quality panels and expo
 
 ---
 
-### Task 16: e2e 扩展（对比总览、统计与质量、TrimTable / 对比 CSV 下载）
+### Task 16: e2e 扩展（对比总览、统计与质量、Excel / TrimTable / 对比 CSV 下载）
 
 **Files:**
 - Modify: `frontend/e2e/weight/weight-plot.spec.ts`（第一条用例在「清空工作区」之前插入下段）
@@ -5385,7 +5386,13 @@ git commit -m "feat(weight): add compare overview, stats/quality panels and expo
     await expect(outlierSwitch).toHaveAttribute('aria-checked', 'true')
     await expect(page.locator('[data-testid="weight-stats-table"] .el-table__row')).toHaveCount(64)
 
-    // 导出 Trim Table 与对比 CSV（菜单项；waitForEvent 必须先注册）
+    // 导出 Excel / Trim Table / 对比 CSV（菜单项；waitForEvent 必须先注册）
+    const dlXlsx = page.waitForEvent('download', { timeout: 30_000 })
+    await page.getByTestId('weight-export-menu').click()
+    await page.getByTestId('weight-export-xlsx').click()
+    expect((await dlXlsx).suggestedFilename())
+      .toMatch(/^Weight_Plot_trim_weight_ci_\d{8}\.xlsx$/)
+
     const dlTrim = page.waitForEvent('download', { timeout: 30_000 })
     await page.getByTestId('weight-export-menu').click()
     await page.getByTestId('weight-export-trimtable').click()
