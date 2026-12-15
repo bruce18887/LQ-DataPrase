@@ -29,4 +29,4 @@
 | fnmatch | shell 风格通配符匹配（* / ?），SFTP 搜索的名称模式语法 |
 | SFTP | SSH File Transfer Protocol；平台经它浏览与取回远端测试数据 |
 | datalog | 测试机产出的逐颗记录文件（本平台以 CSV 承载） |
-| trim / code | 校准权重逐点声明：每个 Code 一个权重值；权重画图页逐点画曲线并叠加同名均值 |
+| trim / code | 校准权重逐点数据：每个 Code 一个权重值；权重工作台支持 Trim Table / ATE datalog / 权重表输入，画曲线、双组对比，并导出含 flip@N 注释的 Trim Table 等格式 |

@@ -82,14 +82,14 @@ CPK 阈值统一控制全平台 A / B / C / D 分级、低 CPK 告警与导出�
 
 ## 导出模板
 
-导出模板为十类导出定义文件名规则，并用适用变量、预览、非法字符清洗和扩展名补齐减少手工改名。
+导出模板为十四类导出定义文件名规则，并用适用变量、预览、非法字符清洗和扩展名补齐减少手工改名。
 
 <ShotFigure k="settingsTemplates" />
 
 ### 操作要点
 
 1. 「同步导出超时」默认 600 秒，范围 30–3600、步长 10；只限制 CSV、Sigma Limit、批次报告 HTML 等同步请求。
-2. 十类模板为 Excel 数据、CSV 数据、Sigma Limit、HTML 报告、批量图表、批次报表、Buyoff 表单、Gage 汇总、文件相关性对比、权重画图，分别使用 xlsx / csv / html。
+2. 十四类模板为 Excel 数据、CSV 数据、Sigma Limit、HTML 报告、批量图表、批次报表、Buyoff 表单、Gage 汇总、文件相关性对比、权重画图、Trim Table、权重图示报告、权重对比 CSV、datalog 权重 CSV，分别使用 xlsx / csv / html / txt 扩展名。
 3. 可用变量为 `filename`、`date`、`time`、`datetime`、`user`、`sigma`、`batch_name`、`file_count`、`file1`、`file2`；每类只显示自己适用的变量，插入时追加到模板末尾。
 4. 每行「恢复默认」只重置当前导出类型；公共「恢复默认」才重置全部公共设置。
 5. 保存前逐行看预览，确认没有残留未知占位符、非法字符或重复扩展名。

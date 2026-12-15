@@ -57,7 +57,7 @@ function demoCsv() {
     series.forEach(s => s.values.forEach((v, code) => rows.push([g.name, s.name, s.sourceIndex || '', code, v ?? ''].map(quote).join(','))))
   })
   download('weight-demo.csv', '\uFEFF' + rows.join('\r\n'), 'text/csv;charset=utf-8')
-  toast('演示 CSV 已下载；应用正式导出为 xlsx')
+  toast('演示 CSV 已下载；应用正式导出以工作台导出菜单为准')
 }
 function exportPlan() { exportOpen.value = true }
 function range(g: WeightDoc['groups'][number]) {
@@ -77,7 +77,7 @@ function range(g: WeightDoc['groups'][number]) {
     </section>
 
     <div class="wd-demo">
-      <label for="weight-demo-source">粘贴声明演示（与本地文件使用同一解析规则）</label>
+      <label for="weight-demo-source">粘贴声明演示（合成数据；仅演示 Trim Table 声明解析）</label>
       <textarea id="weight-demo-source" v-model="src" class="m-input" spellcheck="false" aria-label="权重声明输入"></textarea>
       <p>完整数值，无省略号；实际最多 2,000,000 字符 / 2,000 条声明 / 每条 1,024 点。改错会提示并保留旧图。</p>
     </div>

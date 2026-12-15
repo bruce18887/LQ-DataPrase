@@ -168,19 +168,19 @@ export const SHOTS: Record<string, Shot> = {
     ],
   },
   weight: {
-    src: '/assets/18-weight.png', w: 2000, h: 1127, cap: '图 6-1 · 权重画图 · 合成 weight_demo.txt 曲线',
+    src: '/assets/18-weight.png', w: 2000, h: 1127, cap: '图 6-1 · 权重工作台 · 曲线与均值（合成数据）',
     hs: [
-      { x: 19.73, y: 8.78, t: '权重文件', d: '本地 C 风格声明文件，数据只在本页使用。', featureIds: ['weight.chart.local-file'] },
-      { x: 16.27, y: 17.21, t: '测试项 chips', d: '每个测试项生成一张独立缩放曲线。', featureIds: ['weight.chart.param-line-style'] },
-      { x: 27.23, y: 43.61, t: '逐点曲线', d: '展示 4 条同名系列及均值线。', featureIds: ['weight.chart.gallery'] },
-      { x: 85.39, y: 9.65, t: '显示均值', d: '均值开关只影响图表，不改明细与导出口径。', featureIds: ['weight.chart.mean-legend'] },
+      { x: 19.73, y: 8.78, t: '权重文件', d: '本地载入 Trim Table / ATE datalog / 权重表，数据只在本页使用。', featureIds: ['weight.input.local-file'] },
+      { x: 16.27, y: 17.21, t: '测试项 chips', d: '每个测试项生成一张独立缩放曲线卡。', featureIds: ['weight.chart.filters'] },
+      { x: 27.23, y: 43.61, t: '逐点曲线', d: '同组系列与逐点均值线；双组时改画两组均值。', featureIds: ['weight.chart.three-states'] },
+      { x: 85.39, y: 9.65, t: '显示均值', d: '均值开关只影响图表与明细显示，不改统计与导出口径。', featureIds: ['weight.chart.mean-legend'] },
     ],
   },
   weightDetails: {
-    src: '/assets/19-weight-details.png', w: 2000, h: 1127, cap: '图 6-2 · 权重画图 · 数值明细 tab',
+    src: '/assets/19-weight-details.png', w: 2000, h: 1127, cap: '图 6-2 · 权重工作台 · 数值明细',
     hs: [
-      { x: 56, y: 55.99, t: '数值明细', d: '逐 Code 展示系列数值与均值行。', featureIds: ['weight.chart.gallery'] },
-      { x: 56, y: 82.54, t: '精度与口径', d: '数值最多显示 5 位小数，隐藏系列不删除明细。', featureIds: ['weight.chart.gallery'] },
+      { x: 56, y: 55.99, t: '数值明细', d: '一次显示一个测试项的系列数值与均值行。', featureIds: ['weight.table.detail'] },
+      { x: 56, y: 82.54, t: '精度与口径', d: '缺测留空不补 0，隐藏系列不删除明细。', featureIds: ['weight.table.detail', 'weight.chart.filters'] },
     ],
   },
   settingsDisplay: {

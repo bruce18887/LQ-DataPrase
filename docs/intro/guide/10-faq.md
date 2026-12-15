@@ -68,7 +68,7 @@
 
 <details class="faq"><summary>管理员在跨用户文件页能看到全部用户的占用和格式吗？</summary><div class="faq-a">可以。页面顶部汇总所有启用用户的数据占用、作业占用、总占用、文件数与格式分布；选择用户后可继续分页浏览文件元数据。本页没有查看、下载、删除或编辑入口；需要处理文件时，由文件所有者登录后到「数据管理」操作。</div></details>
 
-<details class="faq"><summary>权重文件会进数据库吗？应用能导出 CSV 吗？</summary><div class="faq-a">不会。权重画图页只在当前页面读取本地声明（.csv / .txt / .h / .c，≤200 万字符），不写 DataFile、不影响数据管理清单，刷新即丢。应用正式导出是 xlsx；介绍书交互演示中的演示 CSV 不属于应用功能。</div></details>
+<details class="faq"><summary>权重文件会进数据库吗？支持哪些输入和导出？</summary><div class="faq-a">不会。权重画图（Trim Weight 工作台）只在本页读取本地文件——Trim Table（.txt / .csv）、ATE datalog（.csv）与权重表（.csv / .xlsx），不写 DataFile、不写入数据库、不进入数据管理清单，刷新即丢。应用内导出含 Excel、Trim Table（缺失写 NAN 并带 flip@N 注释）、对比 CSV、datalog 权重 CSV 与 HTML 图示报告；HTML 报告内嵌原始数据，外发前请确认保密要求。</div></details>
 
 <style>
 details.faq { border: 1px solid var(--vp-c-border); border-radius: 11px; background: var(--vp-c-bg); margin: 10px 0; overflow: hidden; }

@@ -3689,3 +3689,31 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - [x] Task 5 活动临时文件注册表（上传 staging / 头像临时文件）
 - [x] 收口：逐任务测试、`test_media_guard_sites`、600 行与相关后端套件
 - Review（2026-12-09）：逐任务 TDD + 审查通过（5 个任务各含 RED/GREEN 证据）；最终全分支审查 `With fixes`，唯一 Important（`apps/datafiles/tests.py` 行数豁免 1993→2024）已由 `986f1797` 修复并复核，无新增 Critical/Important。验证：`lineLimit.spec.ts` 15/15；相关后端跨面套件 `Ran 673 tests ... OK`（330.6s）；`test_media_guard_sites` 账本精确匹配；`git diff --check` 通过。全量后端套件曾跑 15min 超时（发现 3695 例、无汇总行）未计绿；Playwright 未跑（无前端/e2e 改动）。未 push、未合并 master。遗留 minor（`.bak-*` 重叠用例、junction 过滤、ZIP 临时名唯一化、avatar 删失败保留注册等）均为非阻塞项。
+
+# 任务：Trim Weight 工作台 v2（2026-12-15，feat/trimweight-workbench）
+
+规格：`docs/superpowers/specs/2026-12-14-trimweight-workbench-design.md`
+计划：`docs/superpowers/plans/2026-12-15-trimweight-workbench.md`（19 任务 / 四批，子代理驱动；工作树 `.worktrees/trimweight-workbench`，不 push、不合并 master）
+
+## 计划
+- [x] 批次 1 后端解析层：T1 `units.py` + `stats.py` / T2 `signflip.py` / T3 `source_model.py` + `parser.py` / T4 `datalog.py` / T5 `weight_table.py` / T6 `workspace.py` / T7 workspace parse 端点
+- [x] 批次 2 前端数据层与工作台：T8 `weightWorkspaceTypes.ts` + `weightChartOption.ts` / T9 API + store + `useWeightWorkspace` / T10 工作台 UI 主体 / T11 夹具 + e2e 重写
+- [x] 批次 3 对比总览、统计质量与导出：T12 `export_trimtable.py` + `export_csv.py` / T13 `xlsx_workspace.py` / T14 导出端点 + 旧契约迁移 + 模板同步 + hiddenimports / T15 对比总览与统计质量面板 + 导出菜单 / T16 e2e 扩展
+- [x] 批次 4 HTML 报告与收口：T17 `reportBuilder.ts` + `reportSsr.ts` / T18 报告导出端点 + 页面接线 + e2e / T19 收口（打包注册守卫、双主题、介绍书、全量门禁、任务记录）
+
+## 验证
+
+- 后端全量：`python manage.py test test.backend` → `Ran 2622 tests in 511.992s` · `OK (skipped=17)`。
+- 前端：`npm run build` exit 0；`npm run test:unit` → 151 文件 / 2498 例 passed；`npm run lint:e2e` exit 0。
+- 打包注册守卫：`python manage.py test test.backend.test_weight_packaging` → `Ran 2 tests ... OK`（变异红证：临时删 `_hiddenimports` 一行并插回 `'apps.weight.views'` → `FAILED (failures=2)`；cp 备份还原后复绿）。
+- 双主题：`night-visibility.spec.ts` 权重条目 `/weight` 选择器 `[data-testid="weight-empty-hint"]` 有效，文件用例全为 `@p2` 标签 → `--project=P2 --workers=1` 9 passed（49.3s）；硬编码色审计仅命中 `reportBuilder.ts`（独立静态 HTML 打印样式，非应用 DOM 主题），weight UI 颜色全为 `var(--…)` / `color-mix`。
+- 介绍书：`node scripts/intro/check.mjs` → `INTRO-CHECK PASS · 截图 30 · 热点 111 · 导航 19 · 组件 35 · 源文件 66 · 版本 v1.0.0-rc.2 同源`。
+- e2e weight 定向（Task 18，`--project=P1 --workers=1`，空闲端口 8177/3177）：4 passed（2 setup + 2 目标）。
+- e2e 全量池第一轮：682 例 · 10.0min · unexpected 1 · flaky 1 · skipped 22 · 结论 MEASURED；真红 = `e2e/global/fonts.spec.ts`「禁止新增硬编码字号」命中 `frontend/src/pages/weight/reportBuilder.ts` 6 行 px 字号 → `c3ec9309` 加 `@type-scale-one-off` 标记（`fonts.spec.ts --project=P2` 复跑 9/9 passed）。
+- e2e 全量池第二轮：`用例 682（list 计划 682） · 墙钟 10.1min · 单价 2.62s/例 · 效率 2.87（目标 ≥2.8） · unexpected 0 · flaky 0 · skipped 22`，`结论 MEASURED`，`POOL_EXIT=0`（日志 `.superpowers/sdd/2026-12-15-trimweight-workbench/task-19-pool2.log`）。
+- 卫生核对：`Data/` 无新增；`git log --diff-filter=A --name-only origin/master..HEAD | grep -Ei '^Data/|Trim_Weight'` 仅命中两枚合成夹具 `test/fixtures/weight/trim_weight_{datalog,table}_ci.csv`（325B/98B，文件名小写 `trim_weight` 被不区分大小写正则命中，非真实样例）；真实标识符 grep 在任务新增路径（`test/fixtures/weight`、`test/backend/test_weight*.py`、`apps/weight`）零命中，`scripts/` 命中的 `BPD*` 为 `origin/master` 存量、本支未改。
+- 跳过项：无（后端全量 / unit / build / lint / e2e 全量池 / 介绍书 / 打包守卫全跑）；端口 :8000 被外部进程占用时改用空闲端口，未杀外部进程。
+
+## Review（2026-12-15）
+
+逐任务子代理实现 + 任务评审（spec 合规与质量双判定），19 任务按四批推进。执行期裁决（详见 git-ignored 账本 `.superpowers/sdd/2026-12-15-trimweight-workbench/progress.md`）：计划示例真实标识符脱敏为合成名 `Ibias_10uA` / `1234BG_1P23`；超限错误码统一 `weight_workspace_too_large`（spec §3.4/§3.5 矛盾）；导出补带 `group_names` 且混合超限提示不被重解析清掉；明细表行数按 v2「一次一 Item」口径（5/4 行）并把 xlsx 下载断言移到 Task 16；trimtable `scope` 拒绝 bool/float（400 field=scope）；`tool_version` 保留常量回退并补 Diff 列断言；e2e 统计页签行数按默认项宽 16；静态报告 px 字号按仓库先例加 `@type-scale-one-off` 标记（不改成应用 token）。各任务延后 minor 项记于账本，未阻塞收口；未 push、未合并 master。

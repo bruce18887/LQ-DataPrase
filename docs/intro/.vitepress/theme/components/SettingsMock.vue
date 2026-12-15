@@ -16,6 +16,10 @@ const templateMeta = [
   { key: 'gage', label: 'Gage 汇总', def: 'Gage_Summary_{datetime}', ext: 'xlsx', vars: ['file_count', 'date', 'time', 'datetime', 'user'] },
   { key: 'file_correlation', label: '文件相关性对比', def: '{file1}_vs_{file2}_correlation', ext: 'xlsx', vars: ['file1', 'file2', 'date', 'time', 'datetime', 'user'] },
   { key: 'weight_plot', label: '权重画图导出', def: 'Weight_Plot_{filename}_{date}', ext: 'xlsx', vars: ['filename', 'date', 'time', 'datetime', 'user'] },
+  { key: 'weight_trimtable', label: 'Trim Table 导出', def: 'Weight_TrimTable_{filename}_{date}', ext: 'txt', vars: ['filename', 'date', 'time', 'datetime', 'user'] },
+  { key: 'weight_report', label: '权重图示报告', def: 'Weight_Report_{filename}_{date}', ext: 'html', vars: ['filename', 'date', 'time', 'datetime', 'user'] },
+  { key: 'weight_compare_csv', label: '权重对比 CSV', def: 'Weight_Compare_{filename}_{date}', ext: 'csv', vars: ['filename', 'date', 'time', 'datetime', 'user'] },
+  { key: 'weight_datalog_csv', label: 'datalog 权重 CSV', def: 'Weight_Datalog_{filename}_{date}', ext: 'csv', vars: ['filename', 'date', 'time', 'datetime', 'user'] },
 ]
 const variableLabels: Record<string, string> = { filename: '源文件名', date: '日期', time: '时间', datetime: '时间戳', user: '用户名', sigma: 'Sigma 级别', batch_name: '批次名', file_count: '文件数量', file1: '文件1名', file2: '文件2名' }
 const samples: Record<string, string> = { filename: 'DEMO_FT_LOTA', date: '20261123', time: '101530', datetime: '20261123_101530', user: 'demo_user', sigma: '3', batch_name: 'DEMO_BATCH_A', file_count: '5', file1: 'DEMO_FT_LOTA', file2: 'DEMO_FT_LOTB' }

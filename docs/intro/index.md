@@ -32,7 +32,7 @@ features:
     link: /guide/06-sftp
   - icon: 🎚️
     title: 权重画图
-    details: trim / code 逐点曲线与均值，本地解析不入库
+    details: Trim Table / datalog / 权重表输入，双组对比、统计质量与多格式导出
     link: /guide/07-weight
   - icon: ⚙️
     title: 系统设置
@@ -50,7 +50,7 @@ features:
 
 <div class="home-metrics">
   <div class="home-metric"><b>9</b><span>主功能页</span><small>仪表板到系统设置</small></div>
-  <div class="home-metric"><b>545</b><span>可检索能力</span><small>逐页逐 tab 覆盖</small></div>
+  <div class="home-metric"><b>556</b><span>可检索能力</span><small>逐页逐 tab 覆盖</small></div>
   <div class="home-metric"><b>0</b><span>外部依赖服务</span><small>内置后端与本地数据库</small></div>
 </div>
 
