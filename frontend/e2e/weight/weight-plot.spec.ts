@@ -151,6 +151,12 @@ test.describe('@p1 权重工作台', { tag: ['@p1'] }, () => {
     expect((await dlCmp).suggestedFilename())
       .toMatch(/^Weight_Compare_trim_weight_ci_\d{8}\.csv$/)
 
+    const dlReport = page.waitForEvent('download', { timeout: 30_000 })
+    await page.getByTestId('weight-export-menu').click()
+    await page.getByTestId('weight-export-report').click()
+    expect((await dlReport).suggestedFilename())
+      .toMatch(/^Weight_Report_trim_weight_ci_\d{8}\.html$/)
+
     // 清空工作区 → 只剩单 TrimTable（导出下载由 Task 16 在菜单与端点就位后覆盖）
     await page.getByTestId('weight-clear-all').click()
     await expect(page.getByTestId('weight-chart')).toHaveCount(0)

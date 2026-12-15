@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import zipfile
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings.unit')
@@ -344,3 +345,40 @@ class ExportEndpointTests(TestCase):
             self.assertEqual(EXPORT_TEMPLATE_VARIABLES[key],
                              ('filename', 'date', 'time', 'datetime', 'user'))
         self.assertIn('weight_plot', EXPORT_TEMPLATE_DEFAULTS)
+
+
+REPORT_URL = '/api/v1/weight/workspace/export/report/'
+HTML = '<!doctype html><html><body><h1>R</h1></body></html>'
+
+
+class ReportEndpointTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='w-report', password='x-pass-12345678')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def _post(self, html, extra=None):
+        payload = {
+            'sources': [{'id': 's1', 'filename': 'f1.csv', 'group': 1}],
+            'options': {}, 'report_html': html, 'title': '报告', **(extra or {}),
+        }
+        data = {'payload': json.dumps(payload),
+                'files': [SimpleUploadedFile('f1.csv', OLD, content_type='text/plain')]}
+        return self.client.post(REPORT_URL, data=data, format='multipart')
+
+    def test_report_happy_passes_html_and_registers_artifact(self):
+        r = self._post(HTML)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('text/html', r['Content-Type'])
+        self.assertEqual(_body(r).decode('utf-8'), HTML)
+        self.assertIn('.html', r['Content-Disposition'])
+        self.assertEqual(Artifact.objects.count(), 1)
+
+    def test_report_guards(self):
+        for bad in ('', '<div>no html tag</div>', 123, None):
+            r = self._post(bad)
+            self.assertEqual(r.status_code, 400, bad)
+        with mock.patch('apps.weight.views_workspace.MAX_REPORT_HTML', 10):
+            r = self._post(HTML)
+            self.assertEqual(r.status_code, 400)
+            self.assertEqual(r.json()['code'], 'weight_workspace_too_large')

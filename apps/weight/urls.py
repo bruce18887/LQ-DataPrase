@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views_workspace import (
     WeightWorkspaceExportCsvView,
+    WeightWorkspaceExportReportView,
     WeightWorkspaceExportTrimTableView,
     WeightWorkspaceExportXlsxView,
     WeightWorkspaceParseView,
@@ -16,4 +17,6 @@ urlpatterns = [
          name='weight-workspace-export-trimtable'),
     path('weight/workspace/export/csv/', WeightWorkspaceExportCsvView.as_view(),
          name='weight-workspace-export-csv'),
+    path('weight/workspace/export/report/', WeightWorkspaceExportReportView.as_view(),
+         name='weight-workspace-export-report'),
 ]

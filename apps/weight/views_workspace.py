@@ -255,3 +255,40 @@ class WeightWorkspaceExportCsvView(APIView):
         artifact = persist_artifact(request.user, 'weight_export', fname, data,
                                     source_label=workspace_label(ctx['requests']))
         return artifact_file_response(artifact, fname, 'text/csv; charset=utf-8', data)
+
+
+MAX_REPORT_HTML = 30 * 1024 * 1024
+
+
+class WeightWorkspaceExportReportView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        err, ctx = parse_envelope(request)
+        if err is not None:
+            return err
+        payload = ctx['payload']
+        html = payload.get('report_html')
+        if not isinstance(html, str) or not html or '<html' not in html.lower():
+            return bad_input(field='report_html')
+        if len(html) > MAX_REPORT_HTML:
+            return error_response('weight_workspace_too_large', None, which='report_html',
+                                  limit=MAX_REPORT_HTML, actual=len(html))
+        title = payload.get('title', '')
+        if not isinstance(title, str):
+            return bad_input(field='title')
+        resp = quota_exceeded_response(request.user)
+        if resp:
+            return resp
+        try:
+            parse_workspace(ctx['requests'], ctx['blobs'],
+                            exclude_outliers=ctx['exclude_outliers'])
+        except WeightError as exc:
+            return weight_error_response(exc)
+        data = html.encode('utf-8')
+        fname = render_export_filename(
+            request.user, 'weight_report', 'html',
+            {**base_export_context(request.user), 'filename': _first_stem(ctx['requests'])})
+        artifact = persist_artifact(request.user, 'weight_export', fname, data,
+                                    source_label=workspace_label(ctx['requests']))
+        return artifact_file_response(artifact, fname, 'text/html; charset=utf-8', data)

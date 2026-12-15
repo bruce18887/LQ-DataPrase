@@ -6,6 +6,8 @@ import {
   MAX_TEXT_BYTES, MAX_XLSX_BYTES, describeExportError, describeWeightError,
   extractErrorPayload,
 } from './weightErrorText'
+import { buildReportHtml, REPORT_TOOL_VERSION } from '../reportBuilder'
+import { renderReportSvgs } from '../reportSsr'
 
 export function useWeightWorkspace() {
   const store = useWeightStore()
@@ -133,8 +135,42 @@ export function useWeightWorkspace() {
     }
   }
 
+  async function exportReport(title: string): Promise<boolean> {
+    if (!store.doc) return false
+    store.busy = true
+    try {
+      const svgs = renderReportSvgs(store.doc, store.visible, store.groupNames, {
+        colors: colors.value.seriesColors,
+        meanColor: colors.value.textColor,
+        textColor: colors.value.textColor,
+        axisLineColor: colors.value.axisLineColor,
+        splitLineColor: colors.value.splitLineColor,
+        labelColor: colors.value.titleColor,
+      })
+      const html = buildReportHtml({
+        title,
+        doc: store.doc,
+        groupNames: store.groupNames,
+        visibleItems: store.visible,
+        svgs,
+        generatedAt: new Date().toISOString(),
+        toolVersion: REPORT_TOOL_VERSION,
+      })
+      const form = buildWorkspaceForm(store.sources, {
+        ...baseExtras(), report_html: html, title,
+      })
+      await saveBlob(await weightApi.exportReport(form), 'weight-report.html')
+      return true
+    } catch (e) {
+      store.errorText = await describeExportError(e)
+      return false
+    } finally {
+      store.busy = false
+    }
+  }
+
   return {
     store, reparseNow, scheduleReparse, addFiles, removeSource, setSourceGroup,
-    toggleOutliers, exportXlsx, exportTrimTable, exportCsv,
+    toggleOutliers, exportXlsx, exportTrimTable, exportCsv, exportReport,
   }
 }

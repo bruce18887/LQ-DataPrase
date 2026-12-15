@@ -25,6 +25,7 @@ const { colors } = useEChartsTheme()
 
 const view = ref<'chart' | 'table' | 'stats' | 'compare'>('chart')
 const fileInput = ref<HTMLInputElement | null>(null)
+const reportTitle = ref('')
 
 /** 双组对比模式：任两项都带两组系列才成立（spec §3.3）——图恒画两组均值。 */
 const mode = computed(() => (doc.value && isCompareMode(doc.value) ? 'compare' : 'single'))
@@ -79,6 +80,7 @@ async function onExportCommand(cmd: string) {
   if (cmd === 'xlsx') return ws.exportXlsx()
   if (cmd === 'compare-csv') return ws.exportCsv('compare')
   if (cmd === 'datalog-csv') return ws.exportCsv('datalog_weight')
+  if (cmd === 'report') return void ws.exportReport(reportTitle.value.trim() || 'Trim Weight 报告')
   const scope = cmd === 'trimtable-1' ? 1 : cmd === 'trimtable-2' ? 2 : 'all'
   if (cmd.startsWith('trimtable')) {
     const r = await ws.exportTrimTable(false, scope)
@@ -125,10 +127,12 @@ async function onExportCommand(cmd: string) {
         :show-mean="showMean"
         :show-legend="showLegend"
         :busy="busy"
+        :report-title="reportTitle"
         @pick="pickFile"
         @remove="ws.removeSource"
         @set-group="ws.setSourceGroup"
         @update:group-names="(value) => (store.groupNames = value)"
+        @update:report-title="(v) => (reportTitle = v)"
         @toggle-legend="store.showLegend = !store.showLegend"
         @toggle-mean="store.showMean = !store.showMean"
         @clear-all="store.clear()"

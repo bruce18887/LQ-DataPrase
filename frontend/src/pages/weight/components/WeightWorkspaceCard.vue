@@ -15,12 +15,14 @@ const props = defineProps<{
   showMean: boolean
   showLegend: boolean
   busy: boolean
+  reportTitle: string
 }>()
 const emit = defineEmits<{
   (e: 'pick'): void
   (e: 'remove', id: string): void
   (e: 'set-group', id: string, group: 1 | 2): void
   (e: 'update:group-names', value: GroupNames): void
+  (e: 'update:report-title', value: string): void
   (e: 'toggle-mean'): void
   (e: 'toggle-legend'): void
   (e: 'clear-all'): void
@@ -116,6 +118,14 @@ function onName(group: 1 | 2, value: string | number) {
           清空文件
         </WeightActionButton>
 
+        <el-input
+          class="report-title-input"
+          :model-value="reportTitle"
+          data-testid="weight-report-title"
+          placeholder="报告标题（默认 Trim Weight 报告）"
+          @update:model-value="(v: string) => $emit('update:report-title', v)"
+        />
+
         <el-dropdown trigger="click" :disabled="busy" @command="(cmd: string) => emit('export-command', cmd)">
           <WeightActionButton variant="primary" data-testid="weight-export-menu" :disabled="busy">
             导出<el-icon aria-hidden="true"><ArrowDown /></el-icon>
@@ -138,6 +148,7 @@ function onName(group: 1 | 2, value: string | number) {
               <el-dropdown-item command="datalog-csv" :disabled="!hasDatalog" data-testid="weight-export-datalog-csv">
                 导出 datalog 权重 CSV
               </el-dropdown-item>
+              <el-dropdown-item command="report" data-testid="weight-export-report">导出 HTML 报告</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -373,6 +384,10 @@ function onName(group: 1 | 2, value: string | number) {
 
 .group-name-input {
   width: 150px;
+}
+
+.report-title-input {
+  width: 200px;
 }
 
 .groups-hint {
