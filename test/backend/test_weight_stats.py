@@ -16,10 +16,10 @@ from apps.weight.units import suggest_unit  # noqa: E402
 
 class SuggestUnitTests(SimpleTestCase):
     def test_rules(self):
-        self.assertEqual(suggest_unit('IREF_10uA'), 'µA')
+        self.assertEqual(suggest_unit('Ibias_10uA'), 'µA')
         self.assertEqual(suggest_unit('VCOMP_320mV'), 'mV')
         self.assertEqual(suggest_unit('OSC_156P25KHZ'), 'kHz')
-        self.assertEqual(suggest_unit('2573BG_1P23'), 'V')
+        self.assertEqual(suggest_unit('1234BG_1P23'), 'V')
         self.assertEqual(suggest_unit('foobar'), '')
         self.assertEqual(suggest_unit(''), '')
 
