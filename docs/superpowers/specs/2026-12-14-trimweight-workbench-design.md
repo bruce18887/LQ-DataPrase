@@ -122,7 +122,7 @@
 
 | 边界 | 值 | 超限错误码 |
 |---|---|---|
-| 源文件数 | ≤ 10 | `param_required`（field=sources） |
+| 源文件数 | ≤ 10 | `weight_workspace_too_large`（which=sources） |
 | 单文件字节 | text ≤ 20MB；xlsx ≤ 50MB；请求总量 ≤ 64MB | `weight_workspace_too_large` |
 | Item 数 | ≤ 500 | `weight_workspace_too_large` |
 | 总系列数 | ≤ 20000 | `weight_workspace_too_large` |
