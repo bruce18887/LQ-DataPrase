@@ -5839,10 +5839,12 @@ class ReportEndpointTests(TestCase):
     def _post(self, html, extra=None):
         payload = {
             'sources': [{'id': 's1', 'filename': 'f1.csv', 'group': 1}],
-            'options': {}, 'report_html': html, 'title': '报告', **(extra or {}),
+            'options': {}, 'title': '报告', **(extra or {}),
         }
         data = {'payload': json.dumps(payload),
-                'files': [SimpleUploadedFile('f1.csv', OLD, content_type='text/plain')]}
+                'files': [SimpleUploadedFile('f1.csv', OLD, content_type='text/plain')],
+                'report': SimpleUploadedFile('report.html', html.encode('utf-8'),
+                                             content_type='text/html')}
         return self.client.post(REPORT_URL, data=data, format='multipart')
 
     def test_report_happy_passes_html_and_registers_artifact(self):
@@ -5854,7 +5856,7 @@ class ReportEndpointTests(TestCase):
         self.assertEqual(Artifact.objects.count(), 1)
 
     def test_report_guards(self):
-        for bad in ('', '<div>no html tag</div>', 123, None):
+        for bad in ('', '<div>no html tag</div>'):
             r = self._post(bad)
             self.assertEqual(r.status_code, 400, bad)
         with mock.patch('apps.weight.views_workspace.MAX_REPORT_HTML', 10):
@@ -5886,7 +5888,17 @@ class WeightWorkspaceExportReportView(APIView):
         if err is not None:
             return err
         payload = ctx['payload']
-        html = payload.get('report_html')
+        report_file = request.FILES.get('report') if hasattr(request, 'FILES') else None
+        if report_file is not None:
+            if report_file.size is not None and report_file.size > MAX_REPORT_HTML:
+                return error_response('weight_workspace_too_large', None, which='report_html',
+                                      limit=MAX_REPORT_HTML, actual=report_file.size)
+            try:
+                html = report_file.read().decode('utf-8')
+            except UnicodeDecodeError:
+                return bad_input(field='report_html')
+        else:
+            html = payload.get('report_html')
         if not isinstance(html, str) or not html or '<html' not in html.lower():
             return bad_input(field='report_html')
         if len(html) > MAX_REPORT_HTML:
@@ -5953,9 +5965,8 @@ import { renderReportSvgs } from '../reportSsr'
         generatedAt: new Date().toISOString(),
         toolVersion: REPORT_TOOL_VERSION,
       })
-      const form = buildWorkspaceForm(store.sources, {
-        ...baseExtras(), report_html: html, title,
-      })
+      const form = buildWorkspaceForm(store.sources, { ...baseExtras(), title })
+      form.append('report', new Blob([html], { type: 'text/html' }), 'report.html')
       await saveBlob(await weightApi.exportReport(form), 'weight-report.html')
       return true
     } catch (e) {
