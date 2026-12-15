@@ -58,17 +58,17 @@ function meanTableHtml(item: WeightItemDto, compare: boolean, groupNames: GroupN
 
 const STYLE = `
 *{box-sizing:border-box}body{margin:0;padding:24px;font-family:system-ui,"Segoe UI",sans-serif;color:#1f2937;background:#fff}
-h1{font-size:20px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 10px}h3{font-size:13px;margin:0 0 6px}
+h1{font-size:20px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 10px}h3{font-size:13px;margin:0 0 6px}/* @type-scale-one-off 静态报告打印样式（独立 HTML，不随应用主题） */
 .report-head{border-bottom:1px solid #d1d5db;padding-bottom:12px;margin-bottom:8px}
-.confidential{color:#b45309;font-size:12px;margin:4px 0}
-.provenance{display:flex;flex-wrap:wrap;gap:4px 18px;padding:0;margin:8px 0;list-style:none;font-size:12px;color:#4b5563}
-.sources{font-size:12px;color:#4b5563}
-.toolbar{display:flex;gap:14px;align-items:center;margin-top:10px;font-size:12px}
+.confidential{color:#b45309;font-size:12px;margin:4px 0}/* @type-scale-one-off 静态报告打印样式（独立 HTML，不随应用主题） */
+.provenance{display:flex;flex-wrap:wrap;gap:4px 18px;padding:0;margin:8px 0;list-style:none;font-size:12px;color:#4b5563}/* @type-scale-one-off 静态报告打印样式（独立 HTML，不随应用主题） */
+.sources{font-size:12px;color:#4b5563}/* @type-scale-one-off 静态报告打印样式（独立 HTML，不随应用主题） */
+.toolbar{display:flex;gap:14px;align-items:center;margin-top:10px;font-size:12px}/* @type-scale-one-off 静态报告打印样式（独立 HTML，不随应用主题） */
 .overview-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
 .overview-card{display:block;border:1px solid #d1d5db;border-radius:6px;padding:8px;text-decoration:none;color:inherit;break-inside:avoid}
 .overview-card svg,.item-detail svg{width:100%;height:auto;display:block}
 .item-detail{border:1px solid #d1d5db;border-radius:6px;padding:12px;margin:12px 0;break-inside:avoid}
-.mean-table{border-collapse:collapse;margin-top:10px;font-size:11px;width:100%}
+.mean-table{border-collapse:collapse;margin-top:10px;font-size:11px;width:100%}/* @type-scale-one-off 静态报告打印样式（独立 HTML，不随应用主题） */
 .mean-table th,.mean-table td{border:1px solid #e5e7eb;padding:2px 5px;text-align:right;white-space:nowrap}
 .mean-table th:first-child{text-align:left}
 @media print{@page{size:A4 landscape;margin:10mm}body{padding:0}.toolbar{display:none}.overview-grid{grid-template-columns:repeat(3,1fr)}a{color:inherit}}
