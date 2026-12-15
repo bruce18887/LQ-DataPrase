@@ -14,6 +14,8 @@ export const useWeightStore = defineStore('weight', () => {
   const visibleBatches = ref<number[]>([1, 2])
   const visibleSlots = ref<number[]>([])
   const overlays = ref<Record<number, string[]>>({})
+  /** 明细表当前查看的测试项下标：换文档时必须归 0（`resetView`），否则旧下标会越界。 */
+  const tableItemIndex = ref(0)
   const showMean = ref(true)
   const showLegend = ref(true)
   const errorText = ref('')
@@ -25,6 +27,7 @@ export const useWeightStore = defineStore('weight', () => {
     visibleBatches.value = [1, 2]
     visibleSlots.value = d ? Array.from({ length: maxSeriesCount(d) }, (_, i) => i) : []
     overlays.value = {}
+    tableItemIndex.value = 0
     showMean.value = true
     showLegend.value = true
   }
@@ -69,7 +72,7 @@ export const useWeightStore = defineStore('weight', () => {
 
   return {
     sources, doc, groupNames, excludeOutliers, visible, visibleBatches, visibleSlots,
-    overlays, showMean, showLegend, errorText, busy,
+    overlays, tableItemIndex, showMean, showLegend, errorText, busy,
     setDoc, addSources, removeSource, setSourceGroup, clear, resetView,
   }
 })

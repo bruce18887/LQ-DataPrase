@@ -1,18 +1,16 @@
 /** 权重画图的 option 构建：每个测试项一张图、纯函数、零 DOM，才能落 T2（testing-gates §2）。
  *
- *  「14 组叠一张图」的旧版会被 WT0004 那种大值把 y 轴压扁、其余组全成平线（用户实测反馈）。
- *  改版后调用方**按组分别调用**：每张图只含本组 4 条（+均值），x 轴取本组最长系列 - 1，
- *  y 轴各自 auto。页面用 `visible` 决定渲染哪几张图（多图列表），本模块不处理可见性。
+ *  v2 工作台（2026-12-15）起，图按**测试项**成图：`buildItemOption` 出两种模式 ——
+ *  单组（≤4 条原始线 + 均值，或 >4 条时只画均值 + 下钻叠加）与双组（两组均值 + Δ tooltip）。
+ *  `overlayFromKeys` 只负责把「下钻叠加」的 `source_id:seriesIndex` 键还原成系列。
  *
- *  「系列名不是唯一键」是 spec §3.2 的已接受行为（Task 2 评审实测）：后缀按名称出现次数生成，
- *  所以 `A`×2 加字面 `A_1` 会得到 `['A_1','A_2','A_1']`，字面 `A_Avg` 还会与该组均值线撞名，
- *  而解析器**不去重也不报错**。⇒ 本模块只按 `(group.index, 组内下标)` 取色/取线型，
- *  绝不按 `series.name` 查表；`name` 只用于显示（tooltip、图例与 Task 8 的表格）。
+ *  「系列名不是唯一键」是 spec §3.2 的已接受行为：后缀按名称出现次数生成，
+ *  所以 `A`×2 加字面 `A_1` 会得到 `['A_1','A_2','A_1']`，字面 `A_Avg` 还会与均值线撞名，
+ *  而解析器**不去重也不报错**。⇒ 本模块只按组内下标取色/取线型，绝不按 `series.name` 查表；
+ *  `name` 只用于显示（tooltip、图例与明细表）。叠加键用 `source_id:seriesIndex` 而不是名字。
  *
- *  颜色一律由调用方给（Task 8 传 `useEChartsTheme().colors.value.seriesColors`）：ECharts 不解析
- *  `var(--x)`（lessons R7②），色板真源也只有前端那一份（spec §6 第 1 条，Python 侧不存色板）。
- *  组色 = `colors[group.index % 8]` ⇒ 9..14 组复用 1..6 色，这是现行 8 色 CVD 色板的能力上限
- *  （spec §6 第 4 条：想要 14 色得先过 `tasks/cvd_verify.mjs` 的成环相邻 ΔE≥15）。
+ *  颜色一律由调用方给（传 `useEChartsTheme().colors.value.seriesColors`）：ECharts 不解析
+ *  `var(--x)`（lessons R7②），色板真源只有前端那一份（spec §6 第 1 条，Python 侧不存色板）。
  *
  *  线型/宽度与导出侧 `apps/weight/xlsx.py` 逐位对位（那边是 Excel 的
  *  `solid/dash/dot/dashDot`，这边是 ECharts 的 `solid/dashed/dotted/[6,3,1,3]`），
@@ -25,59 +23,9 @@ import type {
   GroupNames, WeightFlipDto, WeightItemDto,
 } from './weightWorkspaceTypes'
 
-export interface WeightSeriesDto {
-  name: string
-  source_index: number
-  declared_length: number
-  decimals: number
-  /** 缺失点是 null（后端把空位原样交出来），不许在这里填 0 或删点。 */
-  values: (number | null)[]
-}
-
-export interface WeightGroupDto {
-  index: number
-  name: string
-  first_row: number
-  series: WeightSeriesDto[]
-  /** 后端一次算完的逐点均值；前端只决定显不显示（spec §5.2 末条）。 */
-  mean: WeightSeriesDto
-}
-
-export interface WeightDocDto {
-  filename: string
-  code_max: number
-  group_count: number
-  series_count: number
-  groups: WeightGroupDto[]
-}
-
-export interface BuildOptions {
-  showMean: boolean
-  /** 图例总开关（页面级）：只决定底部那行 `1/2/3/4/均值` 画不画，不影响任何曲线。
-   *  可选且缺省为显示 —— 关掉时把图例占的底部留白一并让给画布，所以缺省值不能翻成隐藏。 */
-  showLegend?: boolean
-  /** 组内槽位（图例项 1/2/3/4）的可见集合，**按原始组内下标**判定。
-   *  缺省 = 全显（旧调用方零改动）；传 `[]` = 全关（只剩轴，均值另说）。
-   *  线型与组色都跟着原下标走 ⇒ 隐藏槽 0 后 `_2/_3/_4` 仍是虚线/点线/点划，不顶位换型。 */
-  visibleSlots?: number[]
-  /** 当前主题的 8 色板，即 `echarts-theme.ts` 的 `colors.seriesColors`。 */
-  colors: string[]
-  /** 均值线色，由调用方给（Task 8 传 `colors.textColor`）。 */
-  meanColor: string
-  textColor: string
-  axisLineColor: string
-  /** 横向网格线色；缺省回退 axisLineColor（T2 的既有调用方不必补字段）。 */
-  splitLineColor?: string
-  /** 均值数值标签色；缺省回退 textColor。页面传 titleColor 以拉开与轴标签的层级。 */
-  labelColor?: string
-  /** 图标题：页面与导出都用测试项名（不是文件名）。 */
-  titleText: string
-}
-
 /** 组内 4 个槽位用线型区分、同组同基色（spec §6 第 2 条）。按**组内序**取、每组边界重置。 */
 export const DASH_BY_WITHIN_GROUP: (string | number[])[] = ['solid', 'dashed', 'dotted', [6, 3, 1, 3]]
-/** 均值只能是实线：4 个成员槽已用掉 dashed/dotted/点划，虚线均值会与组内某条撞型（spec §6 第 3 条）。 */
-/** 均值线用细虚线：它画在最上层，若是粗实线会把贴得很近的 4 条原始线整条盖住（用户实测）。 */
+/** 均值线用细虚线：它画在最上层，若是粗实线会把贴得很近的原始线整条盖住（用户实测）。 */
 export const MEAN_DASH = 'dashed'
 export const MEAN_WIDTH = 1.5
 export const LINE_WIDTH = 1.25
@@ -98,7 +46,7 @@ export function formatWeightCell(value: number | null | undefined, decimals: num
   return /^-0(\.0+)?$/.test(fixed) ? fixed.slice(1) : fixed
 }
 
-/** 图例只显示组内序号：组名已在卡头，5 条长名会把图例挤成两页。 */
+/** 图例只显示组内序号：5 条长名会把图例挤成两页。 */
 export function legendLabel(name: string, groupName: string): string {
   if (name === `${groupName}_Avg`) return '均值'
   if (name === groupName) return '原始'
@@ -106,20 +54,9 @@ export function legendLabel(name: string, groupName: string): string {
   return name.length > 16 ? `${name.slice(0, 15)}…` : name
 }
 
+/** 组色 = 色板按 0 基下标取；图与表共用同一口径（组 1 → `colors[0]`）。 */
 export function groupColor(colors: string[], groupIndex: number): string {
   return colors[groupIndex % colors.length]
-}
-
-/** 该组 x 轴上界：最长系列长度 - 1（组内独立缩放）。空组钳到 0，轴不出现负上界。 */
-export function groupCodeMax(group: WeightGroupDto): number {
-  const longest = Math.max(0, ...group.series.map((s) => s.values.length))
-  return Math.max(longest - 1, 0)
-}
-
-/** 整份文档的组内槽位数 = 各组成员数的最大值（解析器不封顶：同名出现 6 次就有第 6 槽）。
- *  「组内曲线」那排 chip 的个数由它决定，别按「一组四条」写死。 */
-export function slotCount(doc: WeightDocDto): number {
-  return doc.groups.reduce((m, g) => Math.max(m, g.series.length), 0)
 }
 
 /** `[code, value]`：code 就是点上标，长度只到该系列自己的长度（绝不补到组最长）。 */
@@ -176,68 +113,7 @@ function lineSeries(
   }
 }
 
-export function buildWeightOption(group: WeightGroupDto, o: BuildOptions): EChartsOption {
-  const color = groupColor(o.colors, group.index)
-  // 先带上原始组内下标再过滤：线型/颜色按下标取，隐藏任一槽都不会让剩下的顶位换型。
-  const series = group.series
-    .map((s, within) => ({ s, within }))
-    .filter(({ within }) => o.visibleSlots === undefined || o.visibleSlots.includes(within))
-    .map(({ s, within }) => lineSeries(s.name, s.values, {
-      type: DASH_BY_WITHIN_GROUP[within % DASH_BY_WITHIN_GROUP.length],
-      width: LINE_WIDTH,
-      color,
-    }))
-  // 关掉均值就是不加这一条（不是「加了再藏」）：spec §5.2「按可见组重建 series」。
-  if (o.showMean) {
-    series.push(lineSeries(group.mean.name, group.mean.values, {
-      type: MEAN_DASH, width: MEAN_WIDTH, color: o.meanColor,
-    }, { symbolSize: 0, labels: true, labelColor: o.labelColor ?? o.textColor }))
-  }
-
-  // 轴名不画：卡头已有测试项名与 Code 数，画布里的 Weight/Code 名在 609px 卡宽下会被
-  // 卡头或右缘裁掉（2026-10-20 实机截图实证），也让图更干净。
-  const axis = () => ({
-    type: 'value' as const,
-    axisLine: { lineStyle: { color: o.axisLineColor } },
-    axisTick: { show: false },
-    splitLine: { lineStyle: { color: o.splitLineColor ?? o.axisLineColor } },
-    axisLabel: { color: o.textColor, fontSize: chartFontSize.micro },
-  })
-
-  const showLegend = o.showLegend !== false
-
-  return {
-    backgroundColor: 'transparent',
-    animation: false,
-    // 可见标题由图表卡头承载；保留 text 供 T2/导出语义对照，但不再在画布内重复渲染。
-    title: { show: false, text: o.titleText, textStyle: { color: o.textColor, fontSize: chartFontSize.dense } },
-    // 分组后图例只剩本组 4/5 条：它成了「组内线型」的对照载体（导出侧同口径）。
-    legend: {
-      show: showLegend,
-      bottom: 0,
-      type: 'scroll',
-      textStyle: { color: o.textColor, fontSize: chartFontSize.micro },
-      formatter: (name: string) => legendLabel(name, group.name),
-      itemWidth: 24,
-      itemHeight: 10,
-    },
-    tooltip: {
-      trigger: 'item',
-      // 点到哪条报哪条：系列名 + code + 值（只显示组名会丢「是组内哪一条」）。
-      formatter: (p: { seriesName?: string; value?: (number | null)[] }) =>
-        `${p.seriesName ?? ''}<br/>code ${p.value?.[0] ?? '-'} · ${formatWeightLabel(p.value?.[1])}`,
-    },
-    // 右侧 34 给最右点的均值标签留位（14 在 609px 卡宽下会把末位标签裁掉）。
-    // bottom 40 是给底部图例行留的（containLabel 已把轴标签算进网格），图例隐藏就收回到 16。
-    grid: { left: 8, right: 34, top: 20, bottom: showLegend ? 40 : 16, containLabel: true },
-    // x 只到**全组**最长系列（不看槽位可见性）：每个测试项独立缩放，短组不会被最长组拖成一根竖线；
-    // 隐藏最长那条时轴也不收缩，14 张图在勾选过程中保持可横向对齐。
-    xAxis: [{ ...axis(), min: 0, max: groupCodeMax(group), splitLine: { show: false } }],
-    yAxis: [{ ...axis(), scale: true, axisLine: { show: false } }],
-    series,
-  } as EChartsOption
-}
-
+/** 下钻叠加的系列描述：`key` 就是它在下钻器里的 `source_id:seriesIndex`。 */
 export interface OverlaySeries {
   key: string
   name: string
@@ -391,4 +267,19 @@ export function buildItemOption(item: WeightItemDto, o: ItemBuildOptions): EChar
     yAxis: [{ ...axis(), scale: true, axisLine: { show: false } }],
     series,
   } as EChartsOption
+}
+
+/** 下钻器的键 → 叠加系列：键形如 `${source_id}:${seriesIndex}`（`seriesKey` 生成）。
+ *  按 `source_id` **和**下标双重校验 —— 只按下标取会把别的源的同号系列错配进来，
+ *  找不到（下标越界或 source_id 不符）就跳过，不猜。 */
+export function overlayFromKeys(item: WeightItemDto, keys: string[]): OverlaySeries[] {
+  const out: OverlaySeries[] = []
+  for (const key of keys) {
+    const [sourceId, rawIndex] = key.split(':')
+    const idx = Number(rawIndex)
+    const s = item.series[idx]
+    if (!s || s.source_id !== sourceId) continue
+    out.push({ key, name: s.display, group: s.group, values: s.values })
+  }
+  return out
 }

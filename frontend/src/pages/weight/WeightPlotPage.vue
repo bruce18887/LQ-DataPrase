@@ -2,30 +2,50 @@
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { List, TrendCharts } from '@element-plus/icons-vue'
-import { useWeightPlot } from './composables/useWeightPlot'
+import { useWeightWorkspace } from './composables/useWeightWorkspace'
 import { useEChartsTheme } from '../../utils/echarts-theme'
-import { slotCount } from './weightChartOption'
+import { isCompareMode, maxSeriesCount } from './weightWorkspaceTypes'
 import WeightChartPanel from './components/WeightChartPanel.vue'
 import WeightEmptyState from './components/WeightEmptyState.vue'
+import WeightFilterChips from './components/WeightFilterChips.vue'
 import WeightTableView from './components/WeightTableView.vue'
 import WeightWorkspaceCard from './components/WeightWorkspaceCard.vue'
 
-const { store, loadFile, exportXlsx, toggleMean, toggleLegend } = useWeightPlot()
-const { doc, visible, visibleSlots, showMean, showLegend, errorText, busy, filename } = storeToRefs(store)
+const ws = useWeightWorkspace()
+const { store } = ws
+const {
+  doc, visible, visibleBatches, visibleSlots, overlays, showMean, showLegend,
+  errorText, busy, sources, groupNames, tableItemIndex,
+} = storeToRefs(store)
 const { colors } = useEChartsTheme()
 
-const fileInput = ref<HTMLInputElement | null>(null)
 const view = ref<'chart' | 'table'>('chart')
+const fileInput = ref<HTMLInputElement | null>(null)
 
-/** 每个可见测试项一张图（顺序跟文件里的组序，不跟勾选顺序）。 */
-const visibleGroups = computed(() =>
-  doc.value ? doc.value.groups.filter((g) => visible.value.includes(g.index)) : [])
+/** 双组对比模式：任两项都带两组系列才成立（spec §3.3）——图恒画两组均值。 */
+const mode = computed(() => (doc.value && isCompareMode(doc.value) ? 'compare' : 'single'))
 
-/** 「组内曲线」那排的个数：该文件最长组有几条就几个 chip。 */
-const slotTotal = computed(() => (doc.value ? slotCount(doc.value) : 0))
+/** 每个可见测试项一张图（顺序跟文件里的项序，不跟勾选顺序）。 */
+const visibleItems = computed(() => doc.value
+  ? doc.value.items
+    .map((item, itemIndex) => ({ item, itemIndex }))
+    .filter(({ itemIndex }) => visible.value.includes(itemIndex))
+  : [])
 
-const rowCount = computed(() =>
-  doc.value ? doc.value.series_count + (showMean.value ? doc.value.group_count : 0) : 0)
+/** 「组内曲线」那排只在单组且所有测试项都 ≤4 条时出现；否则图上只画均值。 */
+const showSlots = computed(() => mode.value === 'single'
+  && !!doc.value && doc.value.items.every((it) => it.series.length <= 4))
+
+/** 明细页签徽标：当前选中测试项的可见行数（与 WeightTableView 的 rowCount 同口径）。 */
+const rowCount = computed(() => {
+  const d = doc.value
+  if (!d) return 0
+  const it = d.items[tableItemIndex.value] ?? d.items[0]
+  if (!it) return 0
+  const series = it.series.filter((s) => visibleBatches.value.includes(s.group)).length
+  if (mode.value === 'single') return series + (showMean.value ? 1 : 0)
+  return series + visibleBatches.value.filter((g) => g === 1 || g === 2).length
+})
 
 function pickFile() {
   fileInput.value?.click()
@@ -33,9 +53,9 @@ function pickFile() {
 
 async function onFileChange(e: Event) {
   const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (file) await loadFile(file)
-  input.value = ''            // 允许再次选择同一个文件
+  const files = Array.from(input.files ?? [])
+  if (files.length) await ws.addFiles(files)
+  input.value = ''            // 允许再次选择同一批文件
 }
 </script>
 
@@ -45,7 +65,8 @@ async function onFileChange(e: Event) {
       id="weight-file-input"
       ref="fileInput"
       type="file"
-      accept=".csv,.txt,.h,.c"
+      accept=".csv,.txt,.h,.c,.xlsx"
+      multiple
       class="sr-only"
       @change="onFileChange"
     >
@@ -62,36 +83,46 @@ async function onFileChange(e: Event) {
 
     <template v-if="doc">
       <WeightWorkspaceCard
-        :filename="filename"
-        :group-count="doc.group_count"
-        :series-count="doc.series_count"
-        :code-max="doc.code_max"
+        :sources="sources"
+        :doc-sources="doc.sources"
+        :doc="doc"
+        :group-names="groupNames"
         :show-mean="showMean"
         :show-legend="showLegend"
         :busy="busy"
-        :groups="doc.groups"
-        :visible="visible"
-        :slot-total="slotTotal"
-        :visible-slots="visibleSlots"
-        :colors="colors.seriesColors"
         @pick="pickFile"
-        @toggle-mean="toggleMean"
-        @toggle-legend="toggleLegend"
-        @export="exportXlsx"
+        @remove="ws.removeSource"
+        @set-group="ws.setSourceGroup"
+        @update:group-names="(value) => (store.groupNames = value)"
+        @toggle-legend="store.showLegend = !store.showLegend"
+        @toggle-mean="store.showMean = !store.showMean"
+        @export-xlsx="ws.exportXlsx"
+      />
+
+      <WeightFilterChips
+        :items="doc.items"
+        :visible="visible"
+        :visible-batches="visibleBatches"
+        :compare="mode === 'compare'"
+        :show-slots="showSlots"
+        :slot-total="maxSeriesCount(doc)"
+        :visible-slots="visibleSlots"
+        :group-names="groupNames"
         @update:visible="(value) => (store.visible = value)"
+        @update:visible-batches="(value) => (store.visibleBatches = value)"
         @update:visible-slots="(value) => (store.visibleSlots = value)"
       />
 
       <!-- 页签只做导航，内容由下面两块按 view 自己渲染（同 BinSiteCrossTable 的写法）：
-           画廊用 v-show 保住 14 个 ECharts 实例（切回来只 resize，不重新 init），
-           明细表用 v-if，70 行 × 全 Code 列只在进入该页签时才构建。 -->
+           画廊用 v-show 保住多个 ECharts 实例（切回来只 resize，不重新 init），
+           明细表用 v-if，全 Code 列只在进入该页签时才构建。 -->
       <el-tabs v-model="view" class="weight-tabs">
         <!-- 页签名只由 #label 插槽给（原先 label="…" 与插槽并存 = 同一份名字写两处）；
              图标位 aria-hidden，可访问名仍是「正文 + .tab-badge 计数」（与 DataManagement 同口径，
              故不补 aria-label）。字形：图表 → TrendCharts（同屏图种义已有 QQPlot 自制件，不复用）；
              数值明细 → List（行式明细；`Tickets` 读作票券，不取）。 -->
         <el-tab-pane name="chart">
-          <template #label><el-icon aria-hidden="true"><TrendCharts /></el-icon>图表<span class="tab-badge">{{ visibleGroups.length }}</span></template>
+          <template #label><el-icon aria-hidden="true"><TrendCharts /></el-icon>图表<span class="tab-badge">{{ visibleItems.length }}</span></template>
         </el-tab-pane>
         <el-tab-pane name="table">
           <template #label><el-icon aria-hidden="true"><List /></el-icon>数值明细<span class="tab-badge">{{ rowCount }}</span></template>
@@ -100,15 +131,20 @@ async function onFileChange(e: Event) {
 
       <main v-show="view === 'chart'" class="weight-gallery" aria-label="每个测试项一张图">
         <WeightChartPanel
-          v-for="g in visibleGroups"
-          :key="g.index"
-          :group="g"
+          v-for="{ item, itemIndex } in visibleItems"
+          :key="itemIndex"
+          :item="item"
+          :item-index="itemIndex"
+          :mode="mode"
           :show-mean="showMean"
           :show-legend="showLegend"
           :visible-slots="visibleSlots"
+          :overlay-keys="overlays[itemIndex] ?? []"
+          :group-names="groupNames"
+          @update:overlay-keys="(keys) => (store.overlays = { ...store.overlays, [itemIndex]: keys })"
         />
 
-        <div v-if="!visibleGroups.length" class="weight-gallery-empty">
+        <div v-if="!visibleItems.length" class="weight-gallery-empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M3 3v18h18" />
             <path d="m7 15 4-5 3 3 5-7" />
@@ -123,6 +159,9 @@ async function onFileChange(e: Event) {
         :doc="doc"
         :show-mean="showMean"
         :colors="colors.seriesColors"
+        :mode="mode"
+        :group-names="groupNames"
+        :visible-batches="visibleBatches"
       />
     </template>
 

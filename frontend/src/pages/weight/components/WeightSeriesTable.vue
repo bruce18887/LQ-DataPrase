@@ -1,70 +1,102 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import {
-  formatWeightCell, groupColor,
-  type WeightDocDto,
-} from '../weightChartOption'
+import { formatWeightCell, groupColor } from '../weightChartOption'
+import { groupLabel, itemCodeMax } from '../weightWorkspaceTypes'
+import type { GroupNames, WeightItemDto } from '../weightWorkspaceTypes'
 
-const props = defineProps<{ doc: WeightDocDto; showMean: boolean; colors: string[] }>()
+const props = defineProps<{
+  item?: WeightItemDto
+  showMean: boolean
+  colors: string[]
+  mode: 'single' | 'compare'
+  groupNames: GroupNames
+  visibleBatches: number[]
+}>()
 
 interface Row {
   key: string
-  groupIndex: number
-  color: string
-  sourceIndex: number | null
+  index: string
   name: string
+  group: string
+  values: (number | null)[]
   isMean: boolean
-  decimals: number
-  cells: (number | null)[]
 }
 
-/** `row-key` 必须用 `组序号:系列下标`：系列名不唯一（解析器不去重），拿名字当键会串行。 */
+/** 行构建（spec §3.3 / v2 工作台）：
+ *  单组 = 可见系列 +（`showMean` 时 1 条 combined 均值行）；
+ *  双组 = 可见系列 + 每可见组 1 条组均值行。系列名不唯一，`key` 用组内下标而不是名字。 */
 const rows = computed<Row[]>(() => {
+  const it = props.item
+  if (!it) return []
   const out: Row[] = []
-  for (const g of props.doc.groups) {
-    const color = groupColor(props.colors, g.index)
-    g.series.forEach((s, i) => out.push({
-      key: `${g.index}:${i}`,
-      groupIndex: g.index,
-      color,
-      sourceIndex: s.source_index,
+  it.series.forEach((s, i) => {
+    if (!props.visibleBatches.includes(s.group)) return
+    out.push({
+      key: `s-${i}`,
+      index: String(i + 1),
       name: s.name,
+      group: props.mode === 'compare' ? groupLabel(props.groupNames, s.group) : '',
+      values: s.values,
       isMean: false,
-      decimals: s.decimals,
-      cells: s.values,
-    }))
-    if (props.showMean) out.push({
-      key: `${g.index}:mean`,
-      groupIndex: g.index,
-      color,
-      sourceIndex: null,
-      name: g.mean.name,
-      isMean: true,
-      decimals: g.mean.decimals,
-      cells: g.mean.values,
     })
+  })
+  if (props.mode === 'single') {
+    if (props.showMean) {
+      out.push({
+        key: 'mean', index: '', name: `${it.name}_Avg`, group: '',
+        values: it.combined.mean, isMean: true,
+      })
+    }
+  } else {
+    for (const g of ([1, 2] as const)) {
+      if (!props.visibleBatches.includes(g)) continue
+      out.push({
+        key: `mean-${g}`,
+        index: '',
+        name: `${groupLabel(props.groupNames, g)} 均值`,
+        group: groupLabel(props.groupNames, g),
+        values: it.groups[String(g) as '1' | '2'].mean,
+        isMean: true,
+      })
+    }
   }
   return out
 })
 
-const codeColumns = computed(() => Array.from({ length: props.doc.code_max + 1 }, (_, i) => i))
+const codeColumns = computed(() =>
+  Array.from({ length: props.item ? itemCodeMax(props.item) + 1 : 0 }, (_, i) => i))
+
+/** 组色：对比模式按 1/2 组取色板前两色，单组统一 item 色（colors[0]）。 */
+function rowColor(row: Row): string {
+  if (row.key === 'mean') return props.colors[0]
+  if (row.key.startsWith('mean-')) return groupColor(props.colors, Number(row.key.slice(5)) - 1)
+  const series = props.item?.series[Number(row.key.slice(2))]
+  return groupColor(props.colors, (series?.group ?? 1) - 1)
+}
 
 function cellText(row: Row, code: number): string {
-  return formatWeightCell(row.cells[code], row.decimals)
+  return formatWeightCell(row.values[code], 5)
 }
 
 function rowClassName({ row }: { row: Row }): string {
   return row.isMean ? 'is-mean-row' : ''
 }
 
-/** 组底色交替只染系列名单格（与 xlsx 导出同口径，不整行铺底）。 */
+/** 组底色只在对比模式给第 2 组系列的行染名单格（与 xlsx 导出同口径，不整行铺底）。 */
+function isGroup2Row(row: Row): boolean {
+  if (props.mode !== 'compare' || row.isMean) return false
+  return props.item?.series[Number(row.key.slice(2))]?.group === 2
+}
+
 function cellClassName({ row, column }: { row: Row; column: { property?: string } }): string {
-  if (column.property !== 'name') return ''
-  return [
-    'weight-name-cell',
-    row.isMean ? 'weight-mean-cell' : '',
-    row.groupIndex % 2 === 1 ? 'weight-name-tint' : '',
-  ].filter(Boolean).join(' ')
+  // 固定列必须不透明：组别列与系列名列都要带上 .weight-name-cell 的表体底色。
+  if (column.property !== 'name' && column.property !== 'group') return ''
+  const cls = ['weight-name-cell']
+  if (column.property === 'name') {
+    if (row.isMean) cls.push('weight-mean-cell')
+    if (isGroup2Row(row)) cls.push('weight-name-tint')
+  }
+  return cls.join(' ')
 }
 </script>
 
@@ -81,13 +113,20 @@ function cellClassName({ row, column }: { row: Row; column: { property?: string 
     >
       <el-table-column label="原序号" width="74" align="right" fixed="left">
         <template #default="{ row }">
-          <span class="index-text">{{ row.sourceIndex ?? '' }}</span>
+          <span class="index-text">{{ row.index }}</span>
         </template>
       </el-table-column>
+      <el-table-column
+        v-if="mode === 'compare'"
+        prop="group"
+        label="组别"
+        min-width="96"
+        fixed="left"
+      />
       <el-table-column prop="name" label="系列名" min-width="218" fixed="left">
         <template #default="{ row }">
           <span class="series-cell">
-            <span class="series-dot" :style="{ backgroundColor: row.color }" aria-hidden="true" />
+            <span class="series-dot" :style="{ backgroundColor: rowColor(row) }" aria-hidden="true" />
             <span class="series-name" :title="row.name">{{ row.name }}</span>
             <span v-if="row.isMean" class="mean-tag">均值</span>
           </span>

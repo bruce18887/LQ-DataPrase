@@ -19,10 +19,10 @@ const emit = defineEmits<{ (e: 'pick'): void }>()
       </div>
 
       <h2>载入权重文件开始画图</h2>
-      <p>选择本地 C 风格权重声明文件，每个测试项会生成一张独立缩放的曲线图；同名多次声明自动编号，并给出逐点均值。</p>
+      <p>支持 Trim Table (.txt/.csv)、ATE datalog (.csv)、权重表 (.csv/.xlsx)；可多选混选并按组对比。</p>
 
       <div class="weight-empty-snippet">
-        double&nbsp;&nbsp;WT0001[16] = {-0.00002, -0.00428, -0.00784, …};
+        Serial_No,Dut_No,Trim1_Weight,Trim2_Weight,…
       </div>
 
       <WeightActionButton variant="primary" @click="emit('pick')">
@@ -33,7 +33,7 @@ const emit = defineEmits<{ (e: 'pick'): void }>()
       </WeightActionButton>
 
       <div class="weight-empty-foot">
-        支持 .csv / .txt / .h / .c · 单文件 ≤ 2,000,000 字符 · 数据只在本页使用，刷新即丢
+        可一次选多个文件 · 文本 ≤ 20MB / 权重表 ≤ 50MB · 数据只在本页使用，刷新即丢
       </div>
     </section>
   </div>

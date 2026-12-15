@@ -1,31 +1,40 @@
 <script setup lang="ts">
-import type { WeightGroupDto } from '../weightChartOption'
+import { computed } from 'vue'
+import type { WorkspaceSourceInput } from '../../../api/weight'
+import type { GroupNames, WeightSourceDto, WeightWorkspaceDocDto } from '../weightWorkspaceTypes'
 import WeightActionButton from './WeightActionButton.vue'
-import WeightFilterChips from './WeightFilterChips.vue'
+import WeightSourceList from './WeightSourceList.vue'
 
-defineProps<{
-  filename: string
-  groupCount: number
-  seriesCount: number
-  codeMax: number
+const props = defineProps<{
+  sources: WorkspaceSourceInput[]
+  docSources: WeightSourceDto[]
+  doc: WeightWorkspaceDocDto
+  groupNames: GroupNames
   showMean: boolean
   showLegend: boolean
   busy: boolean
-  groups: WeightGroupDto[]
-  visible: number[]
-  slotTotal: number
-  visibleSlots: number[]
-  colors: string[]
 }>()
-
 const emit = defineEmits<{
   (e: 'pick'): void
+  (e: 'remove', id: string): void
+  (e: 'set-group', id: string, group: 1 | 2): void
+  (e: 'update:group-names', value: GroupNames): void
   (e: 'toggle-mean'): void
   (e: 'toggle-legend'): void
-  (e: 'export'): void
-  (e: 'update:visible', value: number[]): void
-  (e: 'update:visibleSlots', value: number[]): void
+  (e: 'export-xlsx'): void
 }>()
+
+/** 概要行：v2 的计数都在 `doc.counters` 上，DUT 只有 datalog 才有。 */
+const summary = computed(() => {
+  const d = props.doc
+  const dut = d.counters.dut ? ` · ${d.counters.dut} DUT` : ''
+  return `${d.counters.items} 项 · ${d.counters.series} 系列 · ${d.code_max + 1} Code${dut}`
+})
+
+/** 组名是受控输入：逐字 emit 新对象，父级写入 store（导出与图例共用）。 */
+function onName(group: 1 | 2, value: string | number) {
+  emit('update:group-names', { ...props.groupNames, [group]: String(value) })
+}
 </script>
 
 <template>
@@ -41,11 +50,11 @@ const emit = defineEmits<{
 
       <div class="file-info">
         <div class="file-title">
-          <span class="file-name" :title="filename">{{ filename }}</span>
+          <span class="file-name" :title="sources.map((s) => s.name).join('、')">{{ sources.length }} 个文件</span>
           <span class="file-tag">已载入</span>
         </div>
         <div class="file-meta">
-          <span class="num">{{ groupCount }} 测试项 · {{ seriesCount }} 系列 · Code 0–{{ codeMax }}</span>
+          <span class="num">{{ summary }}</span>
           <span class="sep">·</span>
           <span class="privacy">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -59,11 +68,11 @@ const emit = defineEmits<{
 
       <div class="weight-workspace-actions">
         <span v-if="busy" class="busy-hint">处理中…</span>
-        <WeightActionButton @click="emit('pick')">
+        <WeightActionButton data-testid="weight-pick" @click="emit('pick')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M3 7h6l2 2h10v10H3z" />
           </svg>
-          重新选择
+          添加文件…
         </WeightActionButton>
 
         <button
@@ -92,7 +101,12 @@ const emit = defineEmits<{
           <i aria-hidden="true" />
         </button>
 
-        <WeightActionButton variant="primary" :disabled="busy" @click="emit('export')">
+        <WeightActionButton
+          variant="primary"
+          data-testid="weight-export-xlsx"
+          :disabled="busy"
+          @click="emit('export-xlsx')"
+        >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3v12" />
             <path d="m7 10 5 5 5-5" />
@@ -103,15 +117,34 @@ const emit = defineEmits<{
       </div>
     </div>
 
-    <WeightFilterChips
-      :groups="groups"
-      :visible="visible"
-      :slot-total="slotTotal"
-      :visible-slots="visibleSlots"
-      :colors="colors"
-      @update:visible="(value) => emit('update:visible', value)"
-      @update:visible-slots="(value) => emit('update:visibleSlots', value)"
+    <WeightSourceList
+      :sources="sources"
+      :doc-sources="docSources"
+      :busy="busy"
+      @remove="(id) => emit('remove', id)"
+      @set-group="(id, group) => emit('set-group', id, group)"
     />
+
+    <div class="weight-groups-row">
+      <span class="groups-title">组名</span>
+      <el-input
+        class="group-name-input"
+        size="small"
+        :model-value="groupNames[1]"
+        data-testid="weight-group1-name"
+        placeholder="组1"
+        @update:model-value="onName(1, $event)"
+      />
+      <el-input
+        class="group-name-input"
+        size="small"
+        :model-value="groupNames[2]"
+        data-testid="weight-group2-name"
+        placeholder="组2"
+        @update:model-value="onName(2, $event)"
+      />
+      <span class="groups-hint">用于对比图例与导出</span>
+    </div>
   </section>
 </template>
 
@@ -293,6 +326,31 @@ const emit = defineEmits<{
 .ws-switch:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
+}
+
+.weight-groups-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.groups-title {
+  font-size: var(--p-fs-small);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.group-name-input {
+  width: 150px;
+}
+
+.groups-hint {
+  font-size: var(--p-fs-micro);
+  color: var(--text-2);
 }
 
 @media (max-width: 900px) {
