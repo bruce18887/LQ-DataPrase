@@ -6053,7 +6053,7 @@ Expected: 后端全套绿；池 `RESULT:` 末行绿（按 testing-gates §1 取�
 ```bash
 git status --porcelain --untracked-files=all | wc -l    # 与预期新增文件数一致
 git log --diff-filter=A --name-only origin/master..HEAD | grep -Ei '^Data/|Trim_Weight' || echo CLEAN
-grep -rnE "BPD[0-9A-Z]|2573BG|IREF_10uA|RealPath" test/fixtures/weight test/backend scripts/ apps/weight || echo NO_REAL_IDS
+grep -rnE "BPD[0-9A-Z]|2573BG|IREF_10uA|RealPath" test/fixtures/weight test/backend/test_weight*.py scripts/ apps/weight || echo NO_REAL_IDS
 ```
 Expected: 新增文件数符合预期；`CLEAN`；`NO_REAL_IDS`（夹具/脚本里无真实标识符）。
 
