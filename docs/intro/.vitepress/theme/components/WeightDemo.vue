@@ -68,7 +68,7 @@ function range(g: WeightDoc['groups'][number]) {
 
 <template>
   <div class="wd">
-    <input ref="fileInput" type="file" accept=".csv,.txt,.h,.c" class="sr-only" @change="onFile">
+    <input ref="fileInput" type="file" accept=".csv,.txt" class="sr-only" @change="onFile">
     <div v-if="error" class="intro-note err" role="alert"><b>处理失败</b><div>{{ error }}</div><span>已成功载入的旧图与明细仍保留。</span></div>
     <section class="wd-file">
       <div><b :title="doc.filename">{{ doc.filename }}</b><span class="tag ok">已载入</span><div class="wd-meta">{{ doc.groups.length }} 测试项 · {{ doc.seriesCount }} 系列 · Code 0–{{ doc.codeMax }} · 仅本页使用，不写入数据库，刷新即丢</div></div>

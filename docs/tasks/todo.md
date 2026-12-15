@@ -3717,3 +3717,5 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 ## Review（2026-12-15）
 
 逐任务子代理实现 + 任务评审（spec 合规与质量双判定），19 任务按四批推进。执行期裁决（详见 git-ignored 账本 `.superpowers/sdd/2026-12-15-trimweight-workbench/progress.md`）：计划示例真实标识符脱敏为合成名 `Ibias_10uA` / `1234BG_1P23`；超限错误码统一 `weight_workspace_too_large`（spec §3.4/§3.5 矛盾）；导出补带 `group_names` 且混合超限提示不被重解析清掉；明细表行数按 v2「一次一 Item」口径（5/4 行）并把 xlsx 下载断言移到 Task 16；trimtable `scope` 拒绝 bool/float（400 field=scope）；`tool_version` 保留常量回退并补 Diff 列断言；e2e 统计页签行数按默认项宽 16；静态报告 px 字号按仓库先例加 `@type-scale-one-off` 标记（不改成应用 token）。各任务延后 minor 项记于账本，未阻塞收口；未 push、未合并 master。
+
+Task 19 终审两处 Important 已修正：① `docs/intro` 导出可见性文案与实现对齐（测试项可见性影响 Excel 与 HTML 报告，组别显隐与显示均值影响 Excel，图例/槽位/下钻不影响导出，Trim Table / 对比 CSV / datalog 权重 CSV 恒为完整工作区）；② `18-weight.png` / `19-weight-details.png` 仍为 v1 界面实拍，标注文案改为如实描述 v1 并注明 v2 差异，热点用 `since: 未发布` 标 NEW 并加「截图为 v1 界面实拍」提示；`WeightDemo.vue` 文件选择 `accept` 收窄为 `.csv,.txt`。修正后 `node scripts/intro/check.mjs` 仍 PASS，`introCheck` + `introCoverage` 18 例绿。
