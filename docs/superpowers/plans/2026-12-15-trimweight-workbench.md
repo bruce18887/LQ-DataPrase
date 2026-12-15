@@ -5375,18 +5375,18 @@ git commit -m "feat(weight): add compare overview, stats/quality panels and expo
     await expect(page.getByRole('tab', { name: /^图表/ })).toHaveClass(/is-active/)
     await expect(bgChart).toBeVisible()
 
-    // 统计与质量页签：默认选中第 1 项（WT0001，64 code → 64 行）；离群开关触发重新解析
+    // 统计与质量页签：默认选中第 1 项（WT0001，宽 16 → 16 行）；离群开关触发重新解析
     const statsTab = page.getByRole('tab', { name: /^统计与质量/ })
     await statsTab.click()
     await expect(page.getByTestId('weight-stats-table')).toBeVisible()
     await expect(page.getByTestId('weight-quality-panel')).toBeVisible()
-    await expect(page.locator('[data-testid="weight-stats-table"] .el-table__row')).toHaveCount(64)
+    await expect(page.locator('[data-testid="weight-stats-table"] .el-table__row')).toHaveCount(16)
     await expect(page.getByTestId('weight-quality-filtered')).toBeVisible()
     const outlierSwitch = page.getByTestId('weight-outlier-switch')
     await expect(outlierSwitch).toHaveAttribute('aria-checked', 'false')
     await outlierSwitch.click()
     await expect(outlierSwitch).toHaveAttribute('aria-checked', 'true')
-    await expect(page.locator('[data-testid="weight-stats-table"] .el-table__row')).toHaveCount(64)
+    await expect(page.locator('[data-testid="weight-stats-table"] .el-table__row')).toHaveCount(16)
 
     // 导出 Excel / Trim Table / 对比 CSV（菜单项；waitForEvent 必须先注册）
     const dlXlsx = page.waitForEvent('download', { timeout: 30_000 })
