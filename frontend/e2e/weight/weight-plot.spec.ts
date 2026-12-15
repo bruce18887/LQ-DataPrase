@@ -104,6 +104,53 @@ test.describe('@p1 权重工作台', { tag: ['@p1'] }, () => {
     await expect(bgChart).toHaveAttribute('data-series', '1/6')
     await expect(bgChart.locator('canvas, svg').first()).toBeVisible()
 
+    // 对比总览页签（仅双组非空时出现）：BG 同时含两组数据 → 1 张对比卡
+    const compareTab = page.getByRole('tab', { name: /^对比总览/ })
+    await expect(compareTab).toBeVisible()
+    await compareTab.click()
+    await expect(page.getByTestId('weight-compare-overview')).toBeVisible()
+    const compareCard = page.getByTestId('weight-compare-card')
+    await expect(compareCard).toHaveCount(1)
+    await expect(compareCard).toHaveAttribute('data-item', 'BG')
+    await expect(compareCard).toContainText('max|Δ|')
+    await page.getByTestId('weight-compare-only-diff').check()
+    await expect(compareCard).toHaveCount(1)
+    await compareCard.click()
+    await expect(page.getByRole('tab', { name: /^图表/ })).toHaveClass(/is-active/)
+    await expect(bgChart).toBeVisible()
+
+    // 统计与质量页签：默认选中第 1 项（WT0001，宽 16 → 16 行）；离群开关触发重新解析
+    const statsTab = page.getByRole('tab', { name: /^统计与质量/ })
+    await statsTab.click()
+    await expect(page.getByTestId('weight-stats-table')).toBeVisible()
+    await expect(page.getByTestId('weight-quality-panel')).toBeVisible()
+    await expect(page.locator('[data-testid="weight-stats-table"] .el-table__row')).toHaveCount(16)
+    await expect(page.getByTestId('weight-quality-filtered')).toBeVisible()
+    const outlierSwitch = page.getByTestId('weight-outlier-switch')
+    await expect(outlierSwitch).toHaveAttribute('aria-checked', 'false')
+    await outlierSwitch.click()
+    await expect(outlierSwitch).toHaveAttribute('aria-checked', 'true')
+    await expect(page.locator('[data-testid="weight-stats-table"] .el-table__row')).toHaveCount(16)
+
+    // 导出 Excel / Trim Table / 对比 CSV（菜单项；waitForEvent 必须先注册）
+    const dlXlsx = page.waitForEvent('download', { timeout: 30_000 })
+    await page.getByTestId('weight-export-menu').click()
+    await page.getByTestId('weight-export-xlsx').click()
+    expect((await dlXlsx).suggestedFilename())
+      .toMatch(/^Weight_Plot_trim_weight_ci_\d{8}\.xlsx$/)
+
+    const dlTrim = page.waitForEvent('download', { timeout: 30_000 })
+    await page.getByTestId('weight-export-menu').click()
+    await page.getByTestId('weight-export-trimtable').click()
+    expect((await dlTrim).suggestedFilename())
+      .toMatch(/^Weight_TrimTable_trim_weight_ci_\d{8}\.txt$/)
+
+    const dlCmp = page.waitForEvent('download', { timeout: 30_000 })
+    await page.getByTestId('weight-export-menu').click()
+    await page.getByTestId('weight-export-compare-csv').click()
+    expect((await dlCmp).suggestedFilename())
+      .toMatch(/^Weight_Compare_trim_weight_ci_\d{8}\.csv$/)
+
     // 清空工作区 → 只剩单 TrimTable（导出下载由 Task 16 在菜单与端点就位后覆盖）
     await page.getByTestId('weight-clear-all').click()
     await expect(page.getByTestId('weight-chart')).toHaveCount(0)
