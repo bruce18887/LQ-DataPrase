@@ -31,17 +31,17 @@ QUOTA_EXCEEDED_CODE = 'storage_quota_exceeded'
 def quota_exceeded_response(user):
     """超配额 ⇒ 413 响应；未超/未设 ⇒ ``None``（调用方原样继续）。
 
-    调用位置分两种形态，共 **21 处**强制点：
+    调用位置分两种形态，共 **22 处**强制点：
 
-    * **内联闸 16 处**，统一形状 ``resp = quota_exceeded_response(request.user);
+    * **内联闸 17 处**，统一形状 ``resp = quota_exceeded_response(request.user);
       if resp: return resp``，放在参数校验之后、重活/落库之前：单文件上传
       （``file_views.FileUploadView``）、合并（``combine_views.CombineFilesView``）、
       批次目录导入（``batch_views.BatchDirImportView``）、三个作业提交分支
       （``jobs.JobSubmitView`` 的 ``_submit_wafer_maps`` / ``_submit_export`` /
-      ``_submit_sftp``），以及 10 处同步导出（``export.ExportViewSet`` 的
+      ``_submit_sftp``），以及 11 处同步导出（``export.ExportViewSet`` 的
       ``sigma_limit`` 与 ``html_report``、``batch_report.BatchReportViewSet`` 的
       ``batch_html_report`` 与 ``generate_report``、``gage``、``buyoff``、
-      ``weight.views_workspace`` 的三个导出视图、``file_correlation`` 的
+      ``weight.views_workspace`` 的四个导出视图、``file_correlation`` 的
       ``file_correlation_export``）。
     * **``@reject_over_quota`` 装饰器 5 处**，全部是 SFTP 的写盘端点（``download`` /
       ``download_file_stream`` / ``download_dir`` / ``download_batch`` /

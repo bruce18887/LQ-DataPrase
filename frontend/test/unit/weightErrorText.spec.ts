@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MAX_TEXT_BYTES,
   describeExportError,
+  describeSourceError,
   describeWeightError,
 } from '../../src/pages/weight/composables/weightErrorText'
 
@@ -52,5 +53,14 @@ describe('describeExportError', () => {
 
   it('非 Blob 的错误体走原路径（行为一致）', async () => {
     await expect(describeExportError(withData({ code: 'no_declaration' }))).resolves.toContain('double')
+  })
+
+  it('非权重专用码（配额/未溯源）回退 ERROR_CODE_MAP 中文而不是裸码', async () => {
+    const quota = describeSourceError('storage_quota_exceeded')
+    expect(quota).toContain('存储空间')
+    expect(quota).not.toBe('storage_quota_exceeded')
+    await expect(describeExportError(withData({ code: 'storage_quota_exceeded' })))
+      .resolves.toBe(quota)
+    expect(describeSourceError('weight_untraceable')).toContain('溯源')
   })
 })

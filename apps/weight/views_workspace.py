@@ -268,7 +268,17 @@ class WeightWorkspaceExportReportView(APIView):
         if err is not None:
             return err
         payload = ctx['payload']
-        html = payload.get('report_html')
+        report_file = request.FILES.get('report') if hasattr(request, 'FILES') else None
+        if report_file is not None:
+            if report_file.size is not None and report_file.size > MAX_REPORT_HTML:
+                return error_response('weight_workspace_too_large', None, which='report_html',
+                                      limit=MAX_REPORT_HTML, actual=report_file.size)
+            try:
+                html = report_file.read().decode('utf-8')
+            except UnicodeDecodeError:
+                return bad_input(field='report_html')
+        else:
+            html = payload.get('report_html')
         if not isinstance(html, str) or not html or '<html' not in html.lower():
             return bad_input(field='report_html')
         if len(html) > MAX_REPORT_HTML:

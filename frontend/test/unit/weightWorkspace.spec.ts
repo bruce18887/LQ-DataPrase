@@ -20,6 +20,9 @@ vi.mock('../../src/utils/download', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/utils/download')>()
   return { ...actual, downloadBlob: vi.fn() }
 })
+vi.mock('../../src/pages/weight/reportSsr', () => ({
+  renderReportSvgs: vi.fn(() => []),
+}))
 
 function mkFile(name = 'a.txt') {
   return new File(['double A[1] = {1.0};'], name, { type: 'text/plain' })
@@ -185,6 +188,24 @@ describe('useWeightWorkspace', () => {
     const ws = useWeightWorkspace()
     await ws.addFiles([oversize('big.txt'), mkFile('ok.txt')])
     expect(ws.store.errorText).toBe('boom')
+  })
+
+  it('sends report HTML as a file part instead of a payload field', async () => {
+    const store = useWeightStore()
+    store.addSources([mkFile('a.txt')])
+    store.setDoc(mkDoc())
+    const reply = { data: new Blob(['<html>']), headers: {} } as any
+    const report = vi.spyOn(weightApi, 'exportReport').mockResolvedValue(reply)
+    const ws = useWeightWorkspace()
+    expect(await ws.exportReport('T')).toBe(true)
+    const form = report.mock.calls[0][0]
+    const payload = payloadOf(form)
+    expect(payload.title).toBe('T')
+    expect(payload.report_html).toBeUndefined()
+    const part = form.get('report') as File
+    expect(part).toBeTruthy()
+    expect(part.name).toBe('report.html')
+    expect(await part.text()).toContain('<html')
   })
 })
 

@@ -155,13 +155,13 @@ function flipMarkLine(flip: WeightFlipDto, color: string) {
   }
 }
 
-function overlaySeries(name: string, values: (number | null)[], color: string) {
+function overlaySeries(name: string, values: (number | null)[], color: string, dash: string | number[]) {
   return {
     name,
     type: 'line',
     showSymbol: false,
     connectNulls: false,
-    lineStyle: { type: 'solid', width: 1, color },
+    lineStyle: { type: dash, width: 1, color },
     itemStyle: { color },
     data: toPairs(values),
   }
@@ -192,7 +192,8 @@ export function buildItemOption(item: WeightItemDto, o: ItemBuildOptions): EChar
         ...(item.combined.flip ? { markLine: flipMarkLine(item.combined.flip, o.meanColor) } : {}),
       })
     }
-    o.overlays.forEach((ov) => series.push(overlaySeries(ov.name, ov.values, baseColor)))
+    o.overlays.forEach((ov, i) => series.push(overlaySeries(
+      ov.name, ov.values, baseColor, DASH_BY_WITHIN_GROUP[i % DASH_BY_WITHIN_GROUP.length])))
   } else {
     const g1 = groupLabel(o.groupNames, 1)
     const g2 = groupLabel(o.groupNames, 2)
@@ -207,8 +208,10 @@ export function buildItemOption(item: WeightItemDto, o: ItemBuildOptions): EChar
         ...(scope.flip ? { markLine: flipMarkLine(scope.flip, color) } : {}),
       })
     })
-    o.overlays.forEach((ov) => {
-      series.push(overlaySeries(ov.name, ov.values, o.colors[(ov.group - 1) % o.colors.length]))
+    o.overlays.forEach((ov, i) => {
+      series.push(overlaySeries(
+        ov.name, ov.values, o.colors[(ov.group - 1) % o.colors.length],
+        DASH_BY_WITHIN_GROUP[i % DASH_BY_WITHIN_GROUP.length]))
     })
   }
 

@@ -22,7 +22,7 @@ from apps.common.export_naming import (  # noqa: E402
 from apps.personal.models import Artifact  # noqa: E402
 from apps.weight.export_csv import build_compare_csv, build_datalog_weight_csv  # noqa: E402
 from apps.weight.export_trimtable import build_trim_table, trim_table_ident  # noqa: E402
-from apps.weight.parser import WeightError  # noqa: E402
+from apps.weight.parser import WeightError, parse_weight_text  # noqa: E402
 from apps.weight.workspace import SourceRequest, parse_workspace  # noqa: E402
 from apps.weight.xlsx_workspace import build_workspace_workbook  # noqa: E402
 
@@ -63,6 +63,19 @@ class TrimTableExportTests(SimpleTestCase):
         self.assertIn('// 单位=V  原名=1234BG_1P23（非合法 C 标识符，已改写）', out)
         self.assertIn('double TW_1234BG_1P23_TrimWeight[2] = { 0.1,0.2 ', out)
         self.assertIn('};', out)
+
+    def test_roundtrip_preserves_original_item_names(self):
+        names = ['Vout 1P2', 'A-B', '1234BG_1P23', 'TW_FOO', 'A, B (x)']
+        lines = ['Pcs #,Item,Bit_0,Bit_1']
+        for i, name in enumerate(names, 1):
+            quoted = '"' + name.replace('"', '""') + '"' if any(ch in name for ch in ',"') else name
+            lines.append(f'{i},{quoted},0.1,0.2')
+        doc = ws(['\n'.join(lines).encode('utf-8')])
+        out = build_trim_table(doc, meta=META)
+        self.assertIn('原名=Vout 1P2（非合法 C 标识符，已改写）', out)
+        self.assertIn('原名=TW_FOO（保留 TW_ 前缀）', out)
+        back = parse_weight_text(out)
+        self.assertEqual([g.name for g in back.groups], names)
 
     def test_missing_is_blocked_then_allowed_with_warning(self):
         doc = ws([NAN_OLD])
@@ -380,5 +393,32 @@ class ReportEndpointTests(TestCase):
             self.assertEqual(r.status_code, 400, bad)
         with mock.patch('apps.weight.views_workspace.MAX_REPORT_HTML', 10):
             r = self._post(HTML)
+            self.assertEqual(r.status_code, 400)
+            self.assertEqual(r.json()['code'], 'weight_workspace_too_large')
+
+    def _post_file(self, html):
+        payload = {
+            'sources': [{'id': 's1', 'filename': 'f1.csv', 'group': 1}],
+            'options': {}, 'title': '报告',
+        }
+        data = {
+            'payload': json.dumps(payload),
+            'files': [SimpleUploadedFile('f1.csv', OLD, content_type='text/plain')],
+            'report': SimpleUploadedFile('report.html', html.encode('utf-8'),
+                                         content_type='text/html'),
+        }
+        return self.client.post(REPORT_URL, data=data, format='multipart')
+
+    def test_report_accepts_file_part_beyond_post_field_cap(self):
+        big = '<html><body>' + ('x' * (3 * 1024 * 1024)) + '</body></html>'
+        r = self._post_file(big)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(_body(r).decode('utf-8')), len(big))
+
+    def test_report_file_part_guards(self):
+        r = self._post_file('<div>no html tag</div>')
+        self.assertEqual(r.status_code, 400)
+        with mock.patch('apps.weight.views_workspace.MAX_REPORT_HTML', 10):
+            r = self._post_file(HTML)
             self.assertEqual(r.status_code, 400)
             self.assertEqual(r.json()['code'], 'weight_workspace_too_large')

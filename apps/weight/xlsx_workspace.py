@@ -12,7 +12,7 @@
 - 缺失一律空/None，绝不填 0。
 
 色板必填关键字参数（漏传 TypeError，不静默回退默认板）；`DEFAULT_PALETTE` 只是「调用方给了
-畸形色」时的逐项回退（与 `apps/weight/xlsx.py` 同口径），不是第二处色板真源。
+畸形色」时的逐项回退（与旧版 xlsx 导出同口径），不是第二处色板真源。
 """
 from __future__ import annotations
 

@@ -107,6 +107,8 @@ def build_trim_table(doc: dict, *, scope: str = 'all', allow_missing: bool = Fal
             notes.append(f"flip@{flip['index']}（翻转后第一个点；前一 code {flip['index'] - 1} 与其方向相反）")
         if re.match(r'^[0-9]', raw) or re.search(r'[^A-Za-z0-9_]', raw):
             notes.append(f'原名={raw}（非合法 C 标识符，已改写）')
+        elif re.match(r'^TW_', raw, flags=re.I):
+            notes.append(f'原名={raw}（保留 TW_ 前缀）')
         if notes:
             L.append('// ' + '  '.join(notes))
         row = ','.join(fmt_num(v) for v in mean)

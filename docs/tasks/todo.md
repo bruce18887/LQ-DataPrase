@@ -3704,7 +3704,7 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 ## 验证
 
 - 后端全量：`python manage.py test test.backend` → `Ran 2622 tests in 511.992s` · `OK (skipped=17)`。
-- 前端：`npm run build` exit 0；`npm run test:unit` → 151 文件 / 2498 例 passed；`npm run lint:e2e` exit 0。
+- 前端：`npm run build` exit 0；`npm run test:unit` → 151 文件 / 2498 例 passed（终审修正后复跑 151 文件 / 2500 例 passed）；`npm run lint:e2e` exit 0。
 - 打包注册守卫：`python manage.py test test.backend.test_weight_packaging` → `Ran 2 tests ... OK`（变异红证：临时删 `_hiddenimports` 一行并插回 `'apps.weight.views'` → `FAILED (failures=2)`；cp 备份还原后复绿）。
 - 双主题：`night-visibility.spec.ts` 权重条目 `/weight` 选择器 `[data-testid="weight-empty-hint"]` 有效，文件用例全为 `@p2` 标签 → `--project=P2 --workers=1` 9 passed（49.3s）；硬编码色审计仅命中 `reportBuilder.ts`（独立静态 HTML 打印样式，非应用 DOM 主题），weight UI 颜色全为 `var(--…)` / `color-mix`。
 - 介绍书：`node scripts/intro/check.mjs` → `INTRO-CHECK PASS · 截图 30 · 热点 111 · 导航 19 · 组件 35 · 源文件 66 · 版本 v1.0.0-rc.2 同源`。
@@ -3719,3 +3719,11 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 逐任务子代理实现 + 任务评审（spec 合规与质量双判定），19 任务按四批推进。执行期裁决（详见 git-ignored 账本 `.superpowers/sdd/2026-12-15-trimweight-workbench/progress.md`）：计划示例真实标识符脱敏为合成名 `Ibias_10uA` / `1234BG_1P23`；超限错误码统一 `weight_workspace_too_large`（spec §3.4/§3.5 矛盾）；导出补带 `group_names` 且混合超限提示不被重解析清掉；明细表行数按 v2「一次一 Item」口径（5/4 行）并把 xlsx 下载断言移到 Task 16；trimtable `scope` 拒绝 bool/float（400 field=scope）；`tool_version` 保留常量回退并补 Diff 列断言；e2e 统计页签行数按默认项宽 16；静态报告 px 字号按仓库先例加 `@type-scale-one-off` 标记（不改成应用 token）。各任务延后 minor 项记于账本，未阻塞收口；未 push、未合并 master。
 
 Task 19 终审两处 Important 已修正：① `docs/intro` 导出可见性文案与实现对齐（测试项可见性影响 Excel 与 HTML 报告，组别显隐与显示均值影响 Excel，图例/槽位/下钻不影响导出，Trim Table / 对比 CSV / datalog 权重 CSV 恒为完整工作区）；② `18-weight.png` / `19-weight-details.png` 仍为 v1 界面实拍，标注文案改为如实描述 v1 并注明 v2 差异，热点用 `since: 未发布` 标 NEW 并加「截图为 v1 界面实拍」提示；`WeightDemo.vue` 文件选择 `accept` 收窄为 `.csv,.txt`。修正后 `node scripts/intro/check.mjs` 仍 PASS，`introCheck` + `introCoverage` 18 例绿。
+
+### 终审修正（2026-12-15，全分支评审 Ready to merge: With fixes → 1 Critical + 2 Important）
+
+- **Critical（报告 HTML 大字段 500）**：`POST /weight/workspace/export/report/` 原把 `report_html` 放 multipart 的 `payload` JSON 字段，Django 对非文件字段默认 2.5MB 上限会先抛 `RequestDataTooBig` → 500，30MB 守卫成死代码。修正：前端 `useWeightWorkspace.exportReport` 把 HTML 作为文件分片 `report`（`report.html`）上传，后端报告视图从 `request.FILES['report']` 读取并保留 payload 小字段回退；spec §3.2/§12、计划 Interfaces 同步。新增 3MB 文件分片 + 文件分片守卫测试。
+- **Important（导出错误文案裸码）**：`weightErrorText.describeSourceError` 的默认分支改为回退 `utils/error.ts::ERROR_CODE_MAP`，删除与映射表重复的固定文案分支（保留 4 个带 `fields` 插值的本地分支）；`storage_quota_exceeded` 与 `weight_untraceable` 现显示中文，补单测。
+- **Important（TrimTable 往返丢 Item 名）**：`export_trimtable.py` 保留 `原名=` 注释并在 `TW_` 前缀合法标识符时也写 `原名={raw}（保留 TW_ 前缀）`；`parser.py::_item_name` 先解析 `原名=` 至已知后缀/下一条注释边界（支持空格、括号、逗号、中文标点），再退回去 `_TrimWeight` 与 `TW_`。新增 `Vout 1P2` / `A-B` / `1234BG_1P23` / `TW_FOO` / `A, B (x)` 往返测试。
+- 顺修 Minor：下钻叠加线型按选中顺序取 `DASH_BY_WITHIN_GROUP`（对齐 spec §6.2 与介绍书，补 T2 断言）；`quota.py` 文档计数 22 处/内联 17 处/四个权重导出视图；`xlsx_workspace.py` 删对已删除 `xlsx.py` 的引用；`docs/intro/guide/07-weight.md:82` 改为整卡最多 4 条细线。
+- 验证：weight 后端套件 + `apps.personal.tests_quota` → 157 tests OK；前端全量 `test:unit` → 151 文件 / 2500 例 passed；`npm run lint:e2e` / `npm run build` exit 0；`node scripts/intro/check.mjs` PASS；weight e2e 定向（`E2E_PORT=8177 E2E_FRONTEND_PORT=3177 --project=P1 --workers=1`）4 passed（含 report 下载 200），端口已释放。

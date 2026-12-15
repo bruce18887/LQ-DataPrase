@@ -59,10 +59,31 @@ def _leading_comment(text: str, index: int) -> str:
     return ' '.join(hit)
 
 
+_ORIG_SUFFIXES = ('（非合法 C 标识符，已改写）', '（保留 TW_ 前缀）')
+
+
+def _original_name(comment: str) -> str | None:
+    m = re.search(r'原名\s*=\s*', comment)
+    if not m:
+        return None
+    rest = comment[m.end():]
+    cut = len(rest)
+    for suffix in _ORIG_SUFFIXES:
+        idx = rest.find(suffix)
+        if idx != -1:
+            cut = min(cut, idx)
+    if cut == len(rest):
+        next_note = re.search(r'\s+(?:单位\s*=|flip\s*@)', rest)
+        if next_note:
+            cut = next_note.start()
+    value = rest[:cut].strip()
+    return value or None
+
+
 def _item_name(ident: str, comment: str) -> str:
-    m = re.search(r'原名\s*=\s*([^\s（(,，]+)', comment)
-    if m:
-        return m.group(1)
+    original = _original_name(comment)
+    if original is not None:
+        return original
     s = re.sub(r'_TrimWeight$', '', ident, flags=re.I)
     if re.match(r'^TW_', s, flags=re.I):
         s = s[3:]

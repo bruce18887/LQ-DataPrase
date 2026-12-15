@@ -156,9 +156,8 @@ export function useWeightWorkspace() {
         generatedAt: new Date().toISOString(),
         toolVersion: REPORT_TOOL_VERSION,
       })
-      const form = buildWorkspaceForm(store.sources, {
-        ...baseExtras(), report_html: html, title,
-      })
+      const form = buildWorkspaceForm(store.sources, { ...baseExtras(), title })
+      form.append('report', new Blob([html], { type: 'text/html' }), 'report.html')
       await saveBlob(await weightApi.exportReport(form), 'weight-report.html')
       return true
     } catch (e) {

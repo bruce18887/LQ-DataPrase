@@ -78,7 +78,7 @@
 | `POST /weight/workspace/export/xlsx/` | 同 parse + `visible_items[]`、`show_mean`、`palette[8]`、`mean_color` | xlsx FileResponse（导出类型 `weight_plot`） |
 | `POST /weight/workspace/export/trimtable/` | 同 parse + `scope: all|1|2`、`allow_missing` | `.txt` FileResponse（`weight_trimtable`） |
 | `POST /weight/workspace/export/csv/` | 同 parse + `kind: compare|datalog_weight` | `.csv` FileResponse（`weight_compare_csv` / `weight_datalog_csv`） |
-| `POST /weight/workspace/export/report/` | 同 parse + `report_html`（前端 SSR 组装产物）+ `title` | `.html` FileResponse（`weight_report`），登记产物 |
+| `POST /weight/workspace/export/report/` | 同 parse + multipart 文件分片 `report`（前端 SSR 组装 HTML，UTF-8，≤30MB）+ `title` | `.html` FileResponse（`weight_report`），登记产物 |
 
 - 四个导出共用入站守卫与 `parse_workspace()`；成功即登记 `weight_export` 产物
   （`source_label` = 工作区文件摘要）并过共享配额闸，行为与现 xlsx 导出同口径。
@@ -426,6 +426,7 @@ xlsx 走 `openpyxl.load_workbook(BytesIO, read_only=True, data_only=True)`，取
 5. **大 payload**：20000 系列 / 2M 数值上限下测量一次 parse 响应体积与前端首绘耗时；
    超标先收可见项渲染，不静默截断数据。
 6. **报告 XSS**：转义函数必须有注入用例；报告登记端点只收 HTML 文本并限长（≤30MB）。
+   大字段必须走 multipart 文件分片 `report`（Django 对非文件 POST 字段默认 2.5MB 上限，放 payload 会 500）。
 7. **GBK 回退**：中文 Windows 生产的 ATE 文本可能是 GBK；解码失败路径要有测试。
 
 ## 13. 验收判据

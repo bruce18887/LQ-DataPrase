@@ -5814,8 +5814,9 @@ git commit -m "feat(weight): add static printable HTML report builder and SSR re
 - Test: `test/backend/test_weight_exports.py`（追加 ReportEndpointTests）
 
 **Interfaces:**
-- `POST /api/v1/weight/workspace/export/report/`：payload 需 `report_html`（非空 str、必须含 `<html`、长度 ≤ `MAX_REPORT_HTML = 30*1024*1024`）
-  与可选 `title`；校验 envelope/quota/parse_workspace 后按 `weight_report` 模板命名、`persist_artifact` 登记并返回
+- `POST /api/v1/weight/workspace/export/report/`：HTML 走 multipart 文件分片 `report`（UTF-8，非空、必须含 `<html`、
+  字节数 ≤ `MAX_REPORT_HTML = 30*1024*1024`；payload 仅带可选 `title`；大 HTML 放 payload 会触发 Django 2.5MB 字段上限 500）；
+  校验 envelope/quota/parse_workspace 后按 `weight_report` 模板命名、`persist_artifact` 登记并返回
   `text/html; charset=utf-8` 字节流
 - `useWeightWorkspace().exportReport(title: string) -> Promise<boolean>`
   （`renderReportSvgs(doc, store.visible, store.groupNames, theme)` → `buildReportHtml` → `weightApi.exportReport`；失败设 `store.errorText` 返回 false）

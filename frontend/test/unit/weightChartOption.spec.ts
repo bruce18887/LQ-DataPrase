@@ -80,13 +80,16 @@ describe('buildItemOption v2', () => {
   it('single >4 (showRawLines=false) draws only mean + overlays', () => {
     const overlays: OverlaySeries[] = [
       { key: 's1:0', name: 'S2-D1', group: 1, values: [0.1, 0.2, null] },
+      { key: 's1:1', name: 'S2-D2', group: 1, values: [0.2, 0.1] },
     ]
     const opt = flat(buildItemOption(mkItem(), {
       ...ITEM_OPTS, showRawLines: false, overlays,
     }))
     const names = opt.series.map((s: any) => s.name)
-    expect(names).toEqual(['A_Avg', 'S2-D1'])
+    expect(names).toEqual(['A_Avg', 'S2-D1', 'S2-D2'])
     expect(opt.series[1].showSymbol).toBe(false)
+    expect(opt.series[1].lineStyle.type).toBe('solid')
+    expect(opt.series[2].lineStyle.type).toBe('dashed')
   })
 
   it('compare mode draws two group means, Δ tooltip and per-group flip markLine', () => {
