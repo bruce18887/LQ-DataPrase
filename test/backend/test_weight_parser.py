@@ -21,7 +21,7 @@ from django.test import TestCase  # noqa: E402
 from apps.weight.parser import (  # noqa: E402
     DECLARATION_LIMIT, LENGTH_LIMIT, MEAN_DECIMALS, TEXT_LIMIT,
     WeightDoc, WeightError, WeightGroup, WeightSeries,
-    compute_mean, doc_to_payload, parse_weight_text,
+    compute_mean, doc_to_payload, parse_weight_text, trimtable_to_source,
 )
 
 FIXTURE = os.path.join(ROOT, 'test', 'fixtures', 'weight', 'trim_weight_ci.csv')
@@ -194,6 +194,38 @@ class NamingAndMeanTests(TestCase):
         self.assertEqual(m.decimals, MEAN_DECIMALS)
 
 
+class TrimTableCompatTests(TestCase):
+    def test_null_tokens_become_none(self):
+        text = 'double A[6] = {1.0, NAN, NaN(0x1), null, NA, -inf};\n'
+        doc = parse_weight_text(text)
+        self.assertEqual(doc.groups[0].series[0].values,
+                         (1.0, None, None, None, None, None))
+
+    def test_comments_unit_original_name_flip_and_naming(self):
+        text = (
+            '// 单位=V  flip@8\n'
+            'double VREF_2P56V_TrimWeight[4] = { 0.001,0.002,NAN,0.004 };\n'
+            '// 单位=µA\n'
+            'double TW_1234BG_1P23_TrimWeight[2] = { 0.01,0.02 };\n'
+            '// 原名=Ibias_10uA（非合法 C 标识符，已改写）\n'
+            'double Ibias_10uA_TrimWeight[2] = { -1.5,-2.5 };\n'
+        )
+        doc = parse_weight_text(text)
+        self.assertEqual([g.name for g in doc.groups],
+                         ['VREF_2P56V', '1234BG_1P23', 'Ibias_10uA'])
+        g0, g1 = doc.groups[0], doc.groups[1]
+        self.assertEqual((g0.unit, g0.flip_hint), ('V', 8))
+        self.assertIsNone(g0.series[0].values[2])
+        self.assertEqual((g1.unit, g1.flip_hint), ('µA', None))
+
+    def test_trimtable_to_source_adapter(self):
+        doc = parse_weight_text('double A_TrimWeight[2] = {1.0,2.0};\n')
+        src = trimtable_to_source(doc, 'old.txt')
+        self.assertEqual((src.kind, src.series_count), ('trimtable', 1))
+        self.assertEqual([it.name for it in src.items], ['A'])
+        self.assertEqual(src.items[0].series[0].values, [1.0, 2.0])
+
+
 class ErrorAndLimitTests(TestCase):
     def assert_code(self, text, code, **fields):
         with self.assertRaises(WeightError) as cm:
@@ -214,10 +246,6 @@ class ErrorAndLimitTests(TestCase):
 
     def test_bad_number_carries_line_and_token(self):
         self.assert_code('double A[2] = {1.0, x};\n', 'weight_bad_number', line=1, token='x')
-
-    def test_nan_and_inf_literals_are_rejected(self):
-        for tok in ('nan', 'inf', '-inf', 'NaN'):
-            self.assert_code(f'double A[1] = {{{tok}}};\n', 'weight_bad_number', token=tok)
 
     def test_underscore_digit_separators_are_rejected(self):
         # 唯一的拦阻者现在是 NUMBER_RE 的形状本身（`_` 不在字符类里 ⇒ `float('1_000')` 合法但过不了
@@ -400,7 +428,10 @@ class ParserPurityTests(TestCase):
         sandbox = _NoDependencySandbox()
         path = os.path.join(ROOT, 'apps', 'weight', 'parser.py')
         self.assertTrue(os.path.isfile(path))                            # 前置：文件确实在那儿
-        alias = '_weight_parser_purity'
+        # 别名必须带包前缀：parser.py 有 `from .source_model import …` 相对导入，顶层别名的
+        # __package__ 为 ''（没有父包），exec_module 会直接 ImportError 而不是测到真实行为。
+        # 带包前缀后相对导入解析到真实的 apps.weight.source_model / units（两者只依赖 stdlib）。
+        alias = 'apps.weight._weight_parser_purity'
         spec = importlib.util.spec_from_file_location(alias, path)
         module = importlib.util.module_from_spec(spec)
         module.__dict__['__builtins__'] = sandbox.builtins               # exec 只在缺失时才注入

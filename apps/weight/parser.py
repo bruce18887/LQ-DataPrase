@@ -17,6 +17,10 @@
 新码都必须同时进前端 `ERROR_CODE_MAP`，那是改 spec，不在本模块口径内）。**消费方不得拿
 `series.name` 当键**：用 `(group.index, series 下标)` 或 `source_index`（前端 Task 6 的
 `v-for :key`、Task 8 表格 `row-key` 都按此口径；ECharts 的 `series.name` 只用于显示）。
+
+兼容升级（2026-12 Trim Weight 工作台 spec §4.1）：数组体里的 `NAN`/`NAN(ind)`/`null`/`NA`/`inf`
+一律解析为 None（缺失，绝不填 0）；紧邻声明上方的 `//` 注释解析 `单位=`、`原名=`、`flip@N`
+元数据；数组名去 `_TrimWeight` 后缀与 `TW_` 前缀得到 Item 名（`原名=` 优先），同 Item 名合并为一组。
 """
 from __future__ import annotations
 
@@ -24,6 +28,9 @@ import math
 import re
 from dataclasses import dataclass
 from typing import Sequence
+
+from .source_model import ParsedSource, SourceItem, SourceSeries
+from .units import suggest_unit
 
 TEXT_LIMIT = 2_000_000
 DECLARATION_LIMIT = 2000
@@ -34,6 +41,32 @@ DECL_RE = re.compile(
     r'double\s+(?P<name>[A-Za-z_]\w*)\s*\[\s*(?P<length>\d+)\s*\]\s*=\s*\{(?P<body>[^}]*)\}\s*;'
 )
 NUMBER_RE = re.compile(r'[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?')
+NULL_TOKEN_RE = re.compile(r'^(?:nan(?:\([^)]*\))?|null|na|[+-]?inf(?:inity)?)$', re.I)
+
+
+def _leading_comment(text: str, index: int) -> str:
+    lines = text[:index].splitlines()
+    hit: list[str] = []
+    for line in reversed(lines):
+        s = line.strip()
+        if not s:
+            if hit:
+                break
+            continue
+        if not s.startswith('//'):
+            break
+        hit.insert(0, re.sub(r'^//\s?', '', s))
+    return ' '.join(hit)
+
+
+def _item_name(ident: str, comment: str) -> str:
+    m = re.search(r'原名\s*=\s*([^\s（(,，]+)', comment)
+    if m:
+        return m.group(1)
+    s = re.sub(r'_TrimWeight$', '', ident, flags=re.I)
+    if re.match(r'^TW_', s, flags=re.I):
+        s = s[3:]
+    return s or ident
 
 
 class WeightError(Exception):
@@ -61,6 +94,8 @@ class WeightGroup:
     first_row: int
     series: tuple[WeightSeries, ...]
     mean: WeightSeries
+    unit: str = ''
+    flip_hint: int | None = None
 
 
 @dataclass(frozen=True)
@@ -77,19 +112,22 @@ def _decimals_of(token: str) -> int:
     return len(mantissa.split('.')[1]) if '.' in mantissa else 0
 
 
-def _parse_values(body: str, *, line: int) -> tuple[list[float], int]:
-    values: list[float] = []
+def _parse_values(body: str, *, line: int) -> tuple[list[float | None], int]:
+    values: list[float | None] = []
     decimals = 0
     for raw in body.split(','):
         token = raw.strip()
         if not token:
             continue                      # 容忍尾随逗号
+        if NULL_TOKEN_RE.fullmatch(token):
+            values.append(None)           # NAN/null/NA/inf → 缺失，绝不填 0
+            continue
         # 拦 `1_000` 这类下划线分隔写法的是 NUMBER_RE 的形状（它没有 `_` 分支，`fullmatch` 必失败），
         # 不要再加 `'_' in token` 子句：变异反证证明它永不生效（存活变异），留着只会误导下一个读的人
         if not NUMBER_RE.fullmatch(token):
             raise WeightError('weight_bad_number', line=line, token=token)
         v = float(token)
-        if not math.isfinite(v):          # float() 认 nan/inf，必须显式拒（lessons R4①）
+        if not math.isfinite(v):          # 1e999 这类溢出指数仍拒（lessons R4①）
             raise WeightError('weight_bad_number', line=line, token=token)
         values.append(v)
         decimals = max(decimals, _decimals_of(token))
@@ -121,6 +159,7 @@ def parse_weight_text(text: str, *, filename_hint: str = '') -> WeightDoc:
 
     order: list[str] = []
     buckets: dict[str, list[WeightSeries]] = {}
+    meta: dict[str, tuple[str, int | None]] = {}
     for n, m in enumerate(matches, start=1):
         line = text.count('\n', 0, m.start()) + 1
         declared = int(m.group('length'))
@@ -131,10 +170,18 @@ def parse_weight_text(text: str, *, filename_hint: str = '') -> WeightDoc:
         if len(values) != declared:
             raise WeightError('weight_length_mismatch', line=line, name=m.group('name'),
                               declared=declared, actual=len(values))
-        name = m.group('name')
+        comment = _leading_comment(text, m.start())
+        name = _item_name(m.group('name'), comment)
+        flip_m = re.search(r'flip\s*@\s*(\d+)', comment, re.I)
+        unit_m = re.search(r'单位\s*=\s*([^\s　]+)', comment)
+        unit = unit_m.group(1) if unit_m else suggest_unit(name)
+        flip_hint = int(flip_m.group(1)) if flip_m else None
         if name not in buckets:
             buckets[name] = []
             order.append(name)
+            meta[name] = (unit, flip_hint)            # 桶元数据取第一个声明
+        elif meta[name][1] is None and flip_hint is not None:
+            meta[name] = (meta[name][0], flip_hint)   # flip_hint 取第一个非 None
         buckets[name].append(WeightSeries(name, n, declared, decimals, tuple(values)))
 
     groups = []
@@ -143,9 +190,11 @@ def parse_weight_text(text: str, *, filename_hint: str = '') -> WeightDoc:
         if len(members) > 1:
             members = [WeightSeries(f'{name}_{i + 1}', s.source_index, s.declared_length,
                                     s.decimals, s.values) for i, s in enumerate(members)]
+        unit, flip_hint = meta[name]
         groups.append(WeightGroup(index=gi, name=name, first_row=members[0].source_index,
                                   series=tuple(members),
-                                  mean=compute_mean(members, f'{name}_Avg')))
+                                  mean=compute_mean(members, f'{name}_Avg'),
+                                  unit=unit, flip_hint=flip_hint))
 
     # `double A[0] = {};` 是合法的（声明 0 == 实际 0，LENGTH_LIMIT 只卡上界），
     # 但轴上界不能是 -1 —— 钳到 0，Task 3/4/6 拿到的是非负上界，不加新错误码
@@ -170,3 +219,16 @@ def doc_to_payload(doc: WeightDoc) -> dict:
                     'series': [_series_to_dict(s) for s in g.series],
                     'mean': _series_to_dict(g.mean)} for g in doc.groups],
     }
+
+
+def trimtable_to_source(doc: WeightDoc, source_name: str = '') -> ParsedSource:
+    items = []
+    for g in doc.groups:
+        width = max((len(s.values) for s in g.series), default=0)
+        items.append(SourceItem(
+            name=g.name, width=width, unit=g.unit, flip_hint=g.flip_hint,
+            series=[SourceSeries(name=s.name, display=s.name, values=list(s.values),
+                                 decimals=s.decimals)
+                    for s in g.series]))
+    return ParsedSource(kind='trimtable', items=items,
+                        series_count=sum(len(i.series) for i in items), dut_count=None)
