@@ -344,8 +344,8 @@ export function useChart<T = echarts.EChartsOption>(
     setupResizeObserver()
   })
 
-  onUnmounted(() => {
-    disposed = true
+  // 宿主因异常被 v-if 移除时也要取消待绘制帧；新宿主由 chartRef 监听重新初始化。
+  function releaseChart() {
     clearPollTimers()
     clearResizeRaf()
     if (renderRaf != null) {
@@ -354,10 +354,17 @@ export function useChart<T = echarts.EChartsOption>(
     }
     resizeObserver?.disconnect()
     resizeObserver = null
-    handle?.dispose()
+    const previous = handle
     handle = null
     chartInstance.value = null
+    lastW = lastH = 0
+    previous?.dispose()
+  }
+
+  onUnmounted(() => {
+    disposed = true
+    releaseChart()
   })
 
-  return { chartRef, chartInstance }
+  return { chartRef, chartInstance, releaseChart }
 }

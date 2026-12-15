@@ -33,7 +33,7 @@ import { chartFontSize } from '../../../theme/typography'
 // Site 概念的实际分形：站点统计/良率标题用 `Position`（本卡 + analysis 的「Site统计」），
 // 晶圆图 / 各 Site 良率矩阵用自制 `Wafer`，3D 出口用自制 `Site3D`。一站一形，不是「一个 Site 一个形」。
 import { Position } from '@element-plus/icons-vue'
-import { ref, computed, watch, nextTick, onMounted, onActivated, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onActivated, onDeactivated, onBeforeUnmount } from 'vue'
 import { initEchartsWhenReady, observeContainerResize, type EchartsHandle } from '../../../utils/echarts-init'
 import { useThemeStore } from '../../../stores/theme'
 import { useEChartsTheme } from '../../../utils/echarts-theme'
@@ -180,7 +180,12 @@ function renderAll() {
 }
 
 function handleResize() {
-  siteYieldBarHandle?.chart?.resize()
+  const chart = siteYieldBarHandle?.chart
+  const host = siteYieldBarChart.value
+  if (!chart || !host?.isConnected || !host.clientWidth || !host.clientHeight) return
+  // ResizeObserver 首次通知时图表往往已经按当前尺寸初始化。
+  if (chart.getWidth() === host.clientWidth && chart.getHeight() === host.clientHeight) return
+  chart.resize()
 }
 
 watch(() => [props.siteYieldData, props.overallYield], () => {
@@ -189,18 +194,17 @@ watch(() => [props.siteYieldData, props.overallYield], () => {
 
 // 主题切换时重新渲染图表，更新文字颜色
 watch(() => themeStore.currentTheme, () => {
-  nextTick(() => renderAll())
-})
-
-onMounted(() => {
-  // 容器级 RO：隐藏 Tab 切回/缩放均可靠 resize（window resize 覆盖不到 display:none 场景）
-  stopObserve = observeContainerResize(siteYieldBarChart.value, handleResize)
   renderAll()
 })
 
+// 首次挂载只走 immediate watcher；从缓存返回时重新应用账号渲染器设置。
+let wasDeactivated = false
+onDeactivated(() => { wasDeactivated = true })
 onActivated(() => {
+  if (!wasDeactivated) return
+  wasDeactivated = false
   if (siteYieldBarHandle) { siteYieldBarHandle.dispose(); siteYieldBarHandle = null }
-  nextTick(() => renderAll())
+  renderAll()
 })
 
 onBeforeUnmount(() => {
