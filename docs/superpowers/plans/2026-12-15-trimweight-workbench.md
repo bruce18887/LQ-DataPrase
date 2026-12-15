@@ -5343,8 +5343,7 @@ Expected: 全绿；构建无类型错误。
 - [ ] **Step 7: 提交**
 
 ```bash
-git add -A frontend/src/pages/weight frontend/src/utils/error.ts frontend/test/unit/weightWorkspace.spec.ts \
-  frontend/e2e/weight/weight-plot.spec.ts
+git add -A frontend/src/pages/weight frontend/src/utils/error.ts frontend/test/unit/weightWorkspace.spec.ts
 git commit -m "feat(weight): add compare overview, stats/quality panels and export menu"
 ```
 
