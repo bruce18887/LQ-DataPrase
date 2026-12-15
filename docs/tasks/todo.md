@@ -3689,3 +3689,18 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - [x] Task 5 活动临时文件注册表（上传 staging / 头像临时文件）
 - [x] 收口：逐任务测试、`test_media_guard_sites`、600 行与相关后端套件
 - Review（2026-12-09）：逐任务 TDD + 审查通过（5 个任务各含 RED/GREEN 证据）；最终全分支审查 `With fixes`，唯一 Important（`apps/datafiles/tests.py` 行数豁免 1993→2024）已由 `986f1797` 修复并复核，无新增 Critical/Important。验证：`lineLimit.spec.ts` 15/15；相关后端跨面套件 `Ran 673 tests ... OK`（330.6s）；`test_media_guard_sites` 账本精确匹配；`git diff --check` 通过。全量后端套件曾跑 15min 超时（发现 3695 例、无汇总行）未计绿；Playwright 未跑（无前端/e2e 改动）。未 push、未合并 master。遗留 minor（`.bak-*` 重叠用例、junction 过滤、ZIP 临时名唯一化、avatar 删失败保留注册等）均为非阻塞项。
+
+## WebGL 与仪表板稳定性（feat/webgl-rendering-stability）
+- [x] 从 ee46670a 隔离工作树，不覆盖现有服务
+- [x] 六组视口核查与仪表板重复绘制修正
+- [x] 线上 3D 脚本与故障截图匹配
+- [ ] 在故障机复核首次失效条件
+- [x] 测试并处理 3D 上下文丢失、重建和视角保留
+- [x] 构建、单测、定向和全量门禁
+- [ ] Intel 7d45 / HDMI 1920×1080 / Edge 159 实机验收，站点 100% 缩放，核对构建、登录前后及分析页的 GPU 计数与 WebGL，并复查扩展模式和仅内屏
+
+### Review
+- 基线 094210-28008 的真实 WEBGL_lose_context 测试未出现重试按钮，独占复跑仍失败。修复后 094647-29376 通过 10/10，加入渲染器切换和视角检查后通过 12/12。
+- Nathan Edge 158 / RTX 5070 Ti / ANGLE D3D11。测试账号首页为 SVG，未观测到请求 WebGL。固定高度 900，宽度/DPR 为 1920/1、1280/1.5、1280/1、1920/1.5、1600/1、1440/1，Site 首绘配置从两次变一次，同尺寸 resize 从一次变零。未复现 Intel GPU 进程退出，不能将重复刷新认定为根因。
+- 首次单测暴露行数和探测位置问题，已拆分测试并保留模块级探测。最终 npm run test:e2e:affected PASS，lint、2503 项单测、构建、四槽 100753-12252 全量 684 项，662 通过、22 跳过、0 unexpected/0 flaky。新增两例首跑 passed，八个端口已释放。后端 3824 项 OK（跳过 17）。
+- 证据留在此工作树 tasks/，包括 matrix.jsonl、affected.log、backend2.log。构建文件 Site3DChart-BPuxl_Tj.js。代码已提交 eaf70867，未部署、未合并。线上对照和剩余验收见 [WebGL 真机验收规格](../superpowers/specs/2026-12-15-webgl-stability-validation-design.md)。
