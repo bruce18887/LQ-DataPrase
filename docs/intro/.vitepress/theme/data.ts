@@ -173,13 +173,13 @@ export const SHOTS: Record<string, Shot> = {
       { x: 19.73, y: 8.78, t: '权重文件', d: '截图为 v1 单文件载入（数据只在本页使用，不写入数据库）；v2 工作台改为源列表，可混选 Trim Table / ATE datalog / 权重表并按组管理。', featureIds: ['weight.input.local-file', 'weight.input.mixed-groups'], since: '未发布' },
       { x: 16.27, y: 17.21, t: '测试项 chips', d: '每个测试项生成一张独立缩放曲线卡；v2 增加组别显隐 chips、双组均值与卡内下钻。', featureIds: ['weight.chart.filters', 'weight.chart.three-states', 'weight.chart.drilldown'], since: '未发布' },
       { x: 27.23, y: 43.61, t: '逐点曲线', d: '截图为 v1 单组 4 系列 + 均值线；v2 单组超过 4 系列或双组对比时默认只画均值线，可下钻叠加最多 4 条细线。', featureIds: ['weight.chart.three-states', 'weight.chart.drilldown'], since: '未发布' },
-      { x: 85.39, y: 9.65, t: '显示均值', d: '截图中的均值开关在 v2 仍控制画面与明细的均值显示，并影响 Excel 导出是否带均值行与均值线（单组 >4 系列恒带）；不改变统计口径。', featureIds: ['weight.chart.mean-legend'], since: '未发布' },
+      { x: 85.39, y: 9.65, t: '显示均值', d: '截图中的均值开关在 v2 仍控制单组画面与明细的均值显示，并影响 Excel 导出是否带均值行与均值线（单组 >4 系列或双组对比时恒带）；不改变统计口径。', featureIds: ['weight.chart.mean-legend'], since: '未发布' },
     ],
   },
   weightDetails: {
     src: '/assets/19-weight-details.png', w: 2000, h: 1127, cap: '图 6-2 · 权重画图 · 数值明细（v1 界面实拍；v2 改为单测试项明细）',
     hs: [
-      { x: 56, y: 55.99, t: '数值明细', d: '截图为 v1 界面：一次列出全部测试项的全部曲线；v2 改为一次显示一个测试项（可搜索切换），行 = 系列 + 均值行，双组时带组列与组筛选。', featureIds: ['weight.table.detail'], since: '未发布' },
+      { x: 56, y: 55.99, t: '数值明细', d: '截图为 v1 界面：一次列出全部测试项的全部曲线；v2 改为一次显示一个测试项（从下拉切换），行 = 系列 + 均值行，双组时带组列与组筛选。', featureIds: ['weight.table.detail'], since: '未发布' },
       { x: 56, y: 82.54, t: '口径说明', d: '缺测留空不补 0，隐藏系列不删除明细；v1 明细表不随 chips 删行，v2 明细行由当前测试项与「显示均值」共同决定。', featureIds: ['weight.table.detail'] },
     ],
   },
