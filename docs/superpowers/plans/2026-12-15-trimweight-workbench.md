@@ -131,10 +131,10 @@ from apps.weight.units import suggest_unit  # noqa: E402
 
 class SuggestUnitTests(SimpleTestCase):
     def test_rules(self):
-        self.assertEqual(suggest_unit('IREF_10uA'), 'µA')
+        self.assertEqual(suggest_unit('Ibias_10uA'), 'µA')
         self.assertEqual(suggest_unit('VCOMP_320mV'), 'mV')
         self.assertEqual(suggest_unit('OSC_156P25KHZ'), 'kHz')
-        self.assertEqual(suggest_unit('2573BG_1P23'), 'V')
+        self.assertEqual(suggest_unit('1234BG_1P23'), 'V')
         self.assertEqual(suggest_unit('foobar'), '')
         self.assertEqual(suggest_unit(''), '')
 
@@ -619,13 +619,13 @@ from apps.weight.parser import parse_weight_text, trimtable_to_source  # 文件�
             '// 单位=V  flip@8\n'
             'double VREF_2P56V_TrimWeight[4] = { 0.001,0.002,NAN,0.004 };\n'
             '// 单位=µA\n'
-            'double TW_2573BG_1P23_TrimWeight[2] = { 0.01,0.02 };\n'
-            '// 原名=IREF_10uA（非合法 C 标识符，已改写）\n'
-            'double IREF_10uA_TrimWeight[2] = { -1.5,-2.5 };\n'
+            'double TW_1234BG_1P23_TrimWeight[2] = { 0.01,0.02 };\n'
+            '// 原名=Ibias_10uA（非合法 C 标识符，已改写）\n'
+            'double Ibias_10uA_TrimWeight[2] = { -1.5,-2.5 };\n'
         )
         doc = parse_weight_text(text)
         self.assertEqual([g.name for g in doc.groups],
-                         ['VREF_2P56V', '2573BG_1P23', 'IREF_10uA'])
+                         ['VREF_2P56V', '1234BG_1P23', 'Ibias_10uA'])
         g0, g1 = doc.groups[0], doc.groups[1]
         self.assertEqual((g0.unit, g0.flip_hint), ('V', 8))
         self.assertIsNone(g0.series[0].values[2])
@@ -3690,12 +3690,12 @@ def ws(files, groups=None):
 class TrimTableExportTests(SimpleTestCase):
     def test_ident_rules(self):
         self.assertEqual(trim_table_ident('BG'), 'BG_TrimWeight')
-        self.assertEqual(trim_table_ident('2573BG_1P23'), 'TW_2573BG_1P23_TrimWeight')
+        self.assertEqual(trim_table_ident('1234BG_1P23'), 'TW_1234BG_1P23_TrimWeight')
         self.assertEqual(trim_table_ident('A-B'), 'A_B_TrimWeight')
 
     def test_trace_block_and_array_with_original_name_comment(self):
-        text = ('// 原名=2573BG_1P23 单位=V\n'
-                'double TW_2573BG_1P23_TrimWeight[2] = {0.1,0.2};\n').encode('utf-8')
+        text = ('// 原名=1234BG_1P23 单位=V\n'
+                'double TW_1234BG_1P23_TrimWeight[2] = {0.1,0.2};\n').encode('utf-8')
         doc = ws([text])
         out = build_trim_table(doc, meta=META)
         self.assertIn('// 生成时间 : 2026-12-15T00:00:00Z', out)
@@ -3703,8 +3703,8 @@ class TrimTableExportTests(SimpleTestCase):
         self.assertIn('// 样本数   : 1 条曲线', out)
         self.assertIn('// 参与均值 : 全部曲线', out)
         self.assertIn('//   - f1.txt  hash=' + doc['sources'][0]['hash'], out)
-        self.assertIn('// 单位=V  原名=2573BG_1P23（非合法 C 标识符，已改写）', out)
-        self.assertIn('double TW_2573BG_1P23_TrimWeight[2] = { 0.1,0.2 ', out)
+        self.assertIn('// 单位=V  原名=1234BG_1P23（非合法 C 标识符，已改写）', out)
+        self.assertIn('double TW_1234BG_1P23_TrimWeight[2] = { 0.1,0.2 ', out)
         self.assertIn('};', out)
 
     def test_missing_is_blocked_then_allowed_with_warning(self):
@@ -6053,7 +6053,7 @@ Expected: 后端全套绿；池 `RESULT:` 末行绿（按 testing-gates §1 取�
 ```bash
 git status --porcelain --untracked-files=all | wc -l    # 与预期新增文件数一致
 git log --diff-filter=A --name-only origin/master..HEAD | grep -Ei '^Data/|Trim_Weight' || echo CLEAN
-grep -rnE "BPD[0-9A-Z]|2573BG|IREF_10uA|RealPath" test/fixtures/weight scripts/ apps/weight || echo NO_REAL_IDS
+grep -rnE "BPD[0-9A-Z]|2573BG|IREF_10uA|RealPath" test/fixtures/weight test/backend scripts/ apps/weight || echo NO_REAL_IDS
 ```
 Expected: 新增文件数符合预期；`CLEAN`；`NO_REAL_IDS`（夹具/脚本里无真实标识符）。
 
