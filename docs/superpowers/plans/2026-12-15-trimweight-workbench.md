@@ -3666,7 +3666,7 @@ git commit -m "test(weight): rewrite e2e wiring proof for multi-source workspace
 **Interfaces:**
 - `trim_table_ident(name: str) -> str`
 - `build_trim_table(doc: dict, *, scope: str = 'all', allow_missing: bool = False, meta: dict | None = None) -> str`
-  - `meta = {'generated_at': str, 'tool_version': str, 'basis': str}`；缺 `generated_at`/`tool_version` 或样本数为 0 → `WeightError('weight_untraceable', missing=[...])`
+  - `meta = {'generated_at': str, 'tool_version': str, 'basis': str}`；缺 `generated_at` / 无 ok 源 / 样本数为 0 → `WeightError('weight_untraceable', missing=[...])`；`tool_version` 缺省回退 `TOOL_VERSION` 常量（spec §7.1 只把「无源 / 样本 0」列为拒绝条件）
   - 存在全缺失 code 且 `allow_missing=False` → `WeightError('weight_missing_values', items=[{'name', 'codes'}])`
 - `build_compare_csv(doc: dict, *, group_names: dict, meta: dict) -> str`
 - `build_datalog_weight_csv(doc: dict, *, meta: dict) -> str`（无 datalog 源 → `WeightError('param_required', field='kind')`）
@@ -3785,7 +3785,8 @@ class CompareCsvTests(SimpleTestCase):
         self.assertIn('N_组1', out)
         row = rows[1]
         self.assertEqual(row[5], '0.2')
-        self.assertEqual(row[11], '')   # Bit_1_Diff：旧组缺失 → 留空不写 0
+        self.assertEqual(row[11], '')   # Bit_1_组1：旧组该 code 缺失
+        self.assertEqual(row[13], '')   # Bit_1_Diff：任一侧缺失 → 留空不写 0
 
 
 class DatalogCsvTests(SimpleTestCase):
