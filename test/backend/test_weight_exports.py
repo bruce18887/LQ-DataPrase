@@ -109,7 +109,8 @@ class CompareCsvTests(SimpleTestCase):
         self.assertIn('N_组1', out)
         row = rows[1]
         self.assertEqual(row[5], '0.2')
-        self.assertEqual(row[11], '')   # Bit_1_Diff：旧组缺失 → 留空不写 0
+        self.assertEqual(row[11], '')   # Bit_1_组1：旧组该 code 缺失
+        self.assertEqual(row[13], '')   # Bit_1_Diff：任一侧缺失 → 留空不写 0
 
 
 class DatalogCsvTests(SimpleTestCase):
