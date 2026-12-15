@@ -19,8 +19,8 @@ import { extractFilenameFromContentDisposition } from '../../src/utils/download'
  * 里）便于识别，并由账号保留期（默认 7 天）的定时清理兜底。
  *
  * 产物来源的取舍（任务书允许的替代路径）：UI 作业导出（wafer/批量图表）要等作业池
- * 排队与写回，单条用例动辄 1–2 分钟；这里改走**同步导出产品端点** `POST /weight/export/`
- * ——它和 UI 上的「权重画图 → 导出 Excel」同一条服务端通路（`apps/weight/views.py`
+ * 排队与写回，单条用例动辄 1–2 分钟；这里改走**同步导出产品端点** `POST /weight/workspace/export/xlsx/`
+ * ——它和 UI 上的「权重画图 → 导出 Excel」同一条服务端通路（`apps/weight/views_workspace.py`
  * 内 `persist_artifact` 登记产物行），秒级返回且不跨作业状态。下载仍从个人中心
  * 产物表的「下载」按钮触发，覆盖的正是本任务要钉的读取/下载链路。
  */
@@ -83,15 +83,25 @@ async function activityNames(page: Page): Promise<string[]> {
  */
 async function createWeightArtifact(page: Page, stem: string): Promise<string> {
   const token = await apiToken(page)
-  const resp = await page.request.post('/api/v1/weight/export/', {
+  const resp = await page.request.post('/api/v1/weight/workspace/export/xlsx/', {
     headers: { Authorization: `Bearer ${token}` },
     // palette 必须是恰 8 项（后端 _str_list 的契约，缺键 = 400 param_required/palette）；
     // 值交给 builder 逐项回退，与「用户没配色」同一条降级通路
-    data: {
-      text: fs.readFileSync(WEIGHT_FIXTURE, 'utf-8'),
-      filename: `${stem}.csv`,
-      palette: Array(8).fill(''),
-      show_mean: false,
+    multipart: {
+      payload: JSON.stringify({
+        sources: [{ id: 's1', filename: `${stem}.csv`, group: 1 }],
+        options: { exclude_outliers: false },
+        visible_items: null,
+        visible_batches: null,
+        show_mean: false,
+        palette: Array(8).fill(''),
+        mean_color: '',
+      }),
+      files: {
+        name: `${stem}.csv`,
+        mimeType: 'text/csv',
+        buffer: fs.readFileSync(WEIGHT_FIXTURE),
+      },
     },
   })
   if (resp.status() !== 200) {

@@ -93,6 +93,30 @@ export const EXPORT_TEMPLATE_META: Record<ExportTypeKey, ExportTemplateMeta> = {
     extension: 'xlsx',
     variables: ['filename', 'date', 'time', 'datetime', 'user'],
   },
+  weight_trimtable: {
+    label: 'Trim Table 导出',
+    default: 'Weight_TrimTable_{filename}_{date}',
+    extension: 'txt',
+    variables: ['filename', 'date', 'time', 'datetime', 'user'],
+  },
+  weight_report: {
+    label: '权重图示报告',
+    default: 'Weight_Report_{filename}_{date}',
+    extension: 'html',
+    variables: ['filename', 'date', 'time', 'datetime', 'user'],
+  },
+  weight_compare_csv: {
+    label: '权重对比 CSV',
+    default: 'Weight_Compare_{filename}_{date}',
+    extension: 'csv',
+    variables: ['filename', 'date', 'time', 'datetime', 'user'],
+  },
+  weight_datalog_csv: {
+    label: 'datalog 权重 CSV',
+    default: 'Weight_Datalog_{filename}_{date}',
+    extension: 'csv',
+    variables: ['filename', 'date', 'time', 'datetime', 'user'],
+  },
 }
 
 export const EXPORT_TEMPLATE_KEYS = Object.keys(EXPORT_TEMPLATE_META) as ExportTypeKey[]

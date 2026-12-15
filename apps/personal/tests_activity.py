@@ -27,6 +27,7 @@ import types
 from unittest import mock
 
 import pandas as pd
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -352,7 +353,7 @@ class BatchYieldDataActivityTests(TestCase):
 class WeightParseActivityTests(TestCase):
     """权重解析成功记 weight（不落 DataFile）；失败分支一条都不写。"""
 
-    url = '/api/v1/weight/parse/'
+    url = '/api/v1/weight/workspace/parse/'
 
     def setUp(self):
         self.user = User.objects.create_user(
@@ -361,12 +362,17 @@ class WeightParseActivityTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
-    def _post(self, payload):
-        return self.client.post(
-            self.url, data=json.dumps(payload), content_type='application/json')
+    def _post(self, content, filename='trim_weight.csv'):
+        payload = json.dumps({
+            'sources': [{'id': 's1', 'filename': filename, 'group': 1}],
+            'options': {}})
+        return self.client.post(self.url, data={
+            'payload': payload,
+            'files': [SimpleUploadedFile(filename, content)],
+        }, format='multipart')
 
     def test_weight_parse_records_weight(self):
-        response = self._post({'filename': 'trim_weight.csv', 'text': WEIGHT_SINGLE})
+        response = self._post(WEIGHT_SINGLE.encode())
         self.assertEqual(response.status_code, 200, response.content)
 
         row = FileActivity.objects.get()
@@ -377,6 +383,6 @@ class WeightParseActivityTests(TestCase):
         self.assertIsNone(row.datafile_id)
 
     def test_weight_parse_error_records_nothing(self):
-        response = self._post({'filename': 'x.csv', 'text': 'no declaration\n'})
+        response = self._post(b'no declaration\n', 'x.csv')
         self.assertEqual(response.status_code, 400, response.content)
         self.assertEqual(FileActivity.objects.count(), 0)

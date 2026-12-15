@@ -18,6 +18,7 @@
 避免同桶里的旧扫描串味。跑法：``python manage.py test apps.personal.tests_quota``
 """
 
+import json
 import os
 import shutil
 import stat
@@ -52,7 +53,7 @@ EXPORT_JOB_URL = '/api/v1/jobs/export_excel/'
 COMBINE_URL = '/api/v1/files/combine/'
 BATCH_IMPORT_URL = '/api/v1/batch-dirs/import/'
 GAGE_URL = '/api/v1/gage/generate_summary/'
-WEIGHT_EXPORT_URL = '/api/v1/weight/export/'
+WEIGHT_EXPORT_URL = '/api/v1/weight/workspace/export/xlsx/'
 WAFER_URL = '/api/v1/jobs/export_wafer_maps/'
 SFTP_JOB_URL = '/api/v1/jobs/sftp_download/'
 SIGMA_URL = '/api/v1/export/sigma_limit/'
@@ -364,8 +365,14 @@ class WeightExportQuotaTests(_QuotaBase):
         self._set_quota(0)
         # palette 恒 8 项是入站硬校验（少一项 400 param_required），所以必须先凑齐
         # 才轮到配额闸 —— 否则这条用例钉的是参数校验而不是闸的位置。
+        payload = {
+            'sources': [{'id': 's1', 'filename': 'w.csv', 'group': 1}],
+            'options': {}, 'palette': [''] * 8, 'mean_color': '',
+            'show_mean': False}
         resp = self._post(WEIGHT_EXPORT_URL, {
-            'text': 'x', 'filename': 'w.csv', 'palette': ['#000000'] * 8})
+            'payload': json.dumps(payload),
+            'files': [SimpleUploadedFile('w.csv', b'double BG[2] = {0.1,0.2};\n')],
+        }, 'multipart')
         self.assertQuotaBlocked(resp, 0, 0)
 
 

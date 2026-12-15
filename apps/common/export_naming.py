@@ -27,6 +27,10 @@ EXPORT_TEMPLATE_DEFAULTS: dict[str, str] = {
     'gage': 'Gage_Summary_{datetime}',
     'file_correlation': '{file1}_vs_{file2}_correlation',
     'weight_plot': 'Weight_Plot_{filename}_{date}',
+    'weight_trimtable': 'Weight_TrimTable_{filename}_{date}',
+    'weight_report': 'Weight_Report_{filename}_{date}',
+    'weight_compare_csv': 'Weight_Compare_{filename}_{date}',
+    'weight_datalog_csv': 'Weight_Datalog_{filename}_{date}',
 }
 
 # Variables available per export type (mirrored in frontend/src/constants/export-templates.ts)
@@ -41,6 +45,10 @@ EXPORT_TEMPLATE_VARIABLES: dict[str, tuple[str, ...]] = {
     'gage': ('file_count', 'date', 'time', 'datetime', 'user'),
     'file_correlation': ('file1', 'file2', 'date', 'time', 'datetime', 'user'),
     'weight_plot': ('filename', 'date', 'time', 'datetime', 'user'),
+    'weight_trimtable': ('filename', 'date', 'time', 'datetime', 'user'),
+    'weight_report': ('filename', 'date', 'time', 'datetime', 'user'),
+    'weight_compare_csv': ('filename', 'date', 'time', 'datetime', 'user'),
+    'weight_datalog_csv': ('filename', 'date', 'time', 'datetime', 'user'),
 }
 
 MAX_TEMPLATE_LENGTH = 200
@@ -96,7 +104,7 @@ def render_export_filename(user, export_type: str, extension: str,
 
     # `create=True` 是这里刻意保留的既有契约：本函数的「没行就建一行」被
     # apps/common/tests.py 直接调用（改成只读会让它拿不到行），也被
-    # test/backend/test_weight_export_api.py 当成「导出通路不是零写入」的依据钉着。
+    # test/backend/test_weight_exports.py 的导出端点用例走到（导出通路不是零写入）。
     # 其它只读通路走同一个 helper 但不许带这个开关，见 apps/accounts/services.py 的文首。
     setting = get_user_setting(user, create=True)
     templates = (setting.export_filename_templates if setting else None) or {}

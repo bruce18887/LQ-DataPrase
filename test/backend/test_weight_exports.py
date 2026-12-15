@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import os
 import sys
 import zipfile
@@ -8,9 +9,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings.unit')
 import django  # noqa: E402
 django.setup()
-from django.test import SimpleTestCase  # noqa: E402
+from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: E402
+from django.test import SimpleTestCase, TestCase  # noqa: E402
 from openpyxl import load_workbook  # noqa: E402
+from rest_framework.test import APIClient  # noqa: E402
 
+from apps.accounts.models import User  # noqa: E402
+from apps.common.export_naming import (  # noqa: E402
+    EXPORT_TEMPLATE_DEFAULTS, EXPORT_TEMPLATE_VARIABLES,
+)
+from apps.personal.models import Artifact  # noqa: E402
 from apps.weight.export_csv import build_compare_csv, build_datalog_weight_csv  # noqa: E402
 from apps.weight.export_trimtable import build_trim_table, trim_table_ident  # noqa: E402
 from apps.weight.parser import WeightError  # noqa: E402
@@ -224,3 +232,108 @@ class XlsxWorkspaceTests(SimpleTestCase):
         doc = ws([b'double BG[1] = {0.1};\n'])
         with self.assertRaises(TypeError):
             build_workspace_workbook(doc)  # type: ignore[call-arg]
+
+
+XLSX_URL = '/api/v1/weight/workspace/export/xlsx/'
+TRIM_URL = '/api/v1/weight/workspace/export/trimtable/'
+CSV_URL = '/api/v1/weight/workspace/export/csv/'
+PAL8 = [''] * 8
+
+
+def _body(resp):
+    """FileResponse 是流式响应（Django 6 没有 ``.content``）；消费流读取响应体。"""
+    return b''.join(resp.streaming_content)
+
+
+class ExportEndpointTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='w-export', password='x-pass-12345678')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def _post(self, url, files, extra=None, groups=None):
+        sources = [{'id': f's{i + 1}', 'filename': f'f{i + 1}.csv',
+                    'group': (groups or [1] * len(files))[i]}
+                   for i in range(len(files))]
+        payload = {'sources': sources, 'options': {}, **(extra or {})}
+        data = {'payload': json.dumps(payload),
+                'files': [SimpleUploadedFile(f'f{i + 1}.csv', b,
+                                             content_type='application/octet-stream')
+                          for i, b in enumerate(files)]}
+        return self.client.post(url, data=data, format='multipart')
+
+    def test_xlsx_export_happy_and_artifact(self):
+        r = self._post(XLSX_URL, [OLD], {
+            'palette': PAL8, 'mean_color': '', 'show_mean': False,
+            'visible_items': None, 'visible_batches': None,
+        })
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('spreadsheetml', r['Content-Type'])
+        wb = load_workbook(io.BytesIO(_body(r)))
+        self.assertEqual(wb.sheetnames, ['总览', 'BG'])
+        self.assertIn('.xlsx', r['Content-Disposition'])
+        self.assertEqual(Artifact.objects.count(), 1)
+
+    def test_xlsx_guards(self):
+        cases = [
+            {'palette': ['', ''], 'mean_color': ''},
+            {'palette': PAL8, 'mean_color': '', 'show_mean': 'false'},
+            {'palette': PAL8, 'mean_color': '', 'visible_items': 'all'},
+        ]
+        for extra in cases:
+            r = self._post(XLSX_URL, [OLD], extra)
+            self.assertEqual(r.status_code, 400, extra)
+            self.assertEqual(r.json()['code'], 'param_required', extra)
+
+    def test_trimtable_happy(self):
+        r = self._post(TRIM_URL, [OLD], {'scope': 'all', 'allow_missing': False})
+        self.assertEqual(r.status_code, 200)
+        text = _body(r).decode('utf-8')
+        self.assertIn('double BG_TrimWeight[2] = { 0.1,0.2 ', text)
+        self.assertIn('// 工具版本 : 2.0.0', text)
+        self.assertIn('.txt', r['Content-Disposition'])
+        self.assertEqual(Artifact.objects.count(), 1)
+
+    def test_trimtable_missing_then_allow(self):
+        r = self._post(TRIM_URL, [NAN_OLD], {'scope': 'all', 'allow_missing': False})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()['code'], 'weight_missing_values')
+        r2 = self._post(TRIM_URL, [NAN_OLD], {'scope': 'all', 'allow_missing': True})
+        self.assertEqual(r2.status_code, 200)
+        self.assertIn('NAN', _body(r2).decode('utf-8'))
+
+    def test_compare_csv_happy_and_group_names(self):
+        r = self._post(CSV_URL, [OLD, NEW], {
+            'kind': 'compare', 'group_names': {'1': '旧版', '2': '新版'},
+        }, groups=[1, 2])
+        self.assertEqual(r.status_code, 200)
+        text = _body(r).decode('utf-8')
+        self.assertIn('# Diff = 新版 − 旧版', text)
+        self.assertIn('Bit_0_Diff', text)
+        self.assertIn('.csv', r['Content-Disposition'])
+
+    def test_datalog_csv_requires_datalog_source(self):
+        r = self._post(CSV_URL, [OLD], {'kind': 'datalog_weight'})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()['code'], 'param_required')
+        r2 = self._post(CSV_URL, [DATALOG], {'kind': 'datalog_weight'})
+        self.assertEqual(r2.status_code, 200)
+        self.assertTrue(_body(r2).decode('utf-8').startswith('BG,0,0.1'))
+
+    def test_requires_auth(self):
+        anon = APIClient()
+        r = anon.post(XLSX_URL, data={}, format='multipart')
+        self.assertIn(r.status_code, (401, 403))
+
+    def test_export_templates_registered_backend(self):
+        expected = {
+            'weight_trimtable': ('Weight_TrimTable_{filename}_{date}', 'txt'),
+            'weight_report': ('Weight_Report_{filename}_{date}', 'html'),
+            'weight_compare_csv': ('Weight_Compare_{filename}_{date}', 'csv'),
+            'weight_datalog_csv': ('Weight_Datalog_{filename}_{date}', 'csv'),
+        }
+        for key, (default, _ext) in expected.items():
+            self.assertEqual(EXPORT_TEMPLATE_DEFAULTS[key], default)
+            self.assertEqual(EXPORT_TEMPLATE_VARIABLES[key],
+                             ('filename', 'date', 'time', 'datetime', 'user'))
+        self.assertIn('weight_plot', EXPORT_TEMPLATE_DEFAULTS)

@@ -367,7 +367,9 @@ class UserSettingsApiTests(APITestCase):
             set(templates.keys()),
             {'to_excel', 'to_csv', 'sigma_limit', 'html_report',
              'batch_charts', 'batch_report', 'buyoff', 'gage',
-             'file_correlation', 'weight_plot'},
+             'file_correlation', 'weight_plot',
+             'weight_trimtable', 'weight_report', 'weight_compare_csv',
+             'weight_datalog_csv'},
         )
         # Defaults match the built-in templates
         self.assertEqual(templates['to_excel'], '{filename}_analysis')
