@@ -4750,8 +4750,10 @@ class WeightWorkspaceExportTrimTableView(APIView):
             return err
         payload = ctx['payload']
         scope = payload.get('scope', 'all')
-        if scope not in ('all', 1, 2, '1', '2'):
+        if (isinstance(scope, bool) or not isinstance(scope, (int, str))
+                or scope not in ('all', 1, 2, '1', '2')):
             return bad_input(field='scope')
+        scope = str(scope)
         allow_missing = payload.get('allow_missing', False)
         if not isinstance(allow_missing, bool):
             return bad_input(field='allow_missing')
