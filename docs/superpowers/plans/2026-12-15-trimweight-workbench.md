@@ -2990,24 +2990,27 @@ export function useWeightWorkspace() {
     timer = setTimeout(() => { timer = null; void reparseNow() }, 300)
   }
 
-  function filterOversize(files: File[]): File[] {
+  function filterOversize(files: File[]): { ok: File[]; note: string } {
     const ok: File[] = []
+    const notes: string[] = []
     for (const f of files) {
       const limit = f.name.toLowerCase().endsWith('.xlsx') ? MAX_XLSX_BYTES : MAX_TEXT_BYTES
       if (f.size > limit) {
-        store.errorText = `${f.name} 超出大小上限（${Math.round(limit / 1024 / 1024)}MB）`
+        notes.push(`${f.name} 超出大小上限（${Math.round(limit / 1024 / 1024)}MB）`)
         continue
       }
       ok.push(f)
     }
-    return ok
+    return { ok, note: notes.join('；') }
   }
 
   async function addFiles(files: File[]) {
-    const accepted = filterOversize(files)
-    if (!accepted.length) return
+    const { ok: accepted, note } = filterOversize(files)
+    if (!accepted.length) { if (note) store.errorText = note; return }
     store.addSources(accepted)
     await reparseNow()
+    // 混合拖入时 reparseNow 会清 errorText：解析没有新错误则保留超限提示（评审补丁）
+    if (note && !store.errorText) store.errorText = note
   }
 
   async function removeSource(id: string) {
@@ -3036,6 +3039,7 @@ export function useWeightWorkspace() {
     try {
       const form = buildWorkspaceForm(store.sources, {
         ...baseExtras(),
+        group_names: store.groupNames,
         visible_items: store.visible,
         visible_batches: store.visibleBatches,
         show_mean: store.showMean,
@@ -3056,7 +3060,7 @@ export function useWeightWorkspace() {
     store.busy = true
     try {
       const form = buildWorkspaceForm(store.sources, {
-        ...baseExtras(), scope, allow_missing: allowMissing,
+        ...baseExtras(), group_names: store.groupNames, scope, allow_missing: allowMissing,
       })
       await saveBlob(await weightApi.exportTrimTable(form), 'trim-table.txt')
       return 'ok'
@@ -3074,7 +3078,7 @@ export function useWeightWorkspace() {
     if (!store.doc) return
     store.busy = true
     try {
-      const form = buildWorkspaceForm(store.sources, { ...baseExtras(), kind })
+      const form = buildWorkspaceForm(store.sources, { ...baseExtras(), group_names: store.groupNames, kind })
       await saveBlob(await weightApi.exportCsv(form), `${kind}.csv`)
     } catch (e) {
       store.errorText = await describeExportError(e)
