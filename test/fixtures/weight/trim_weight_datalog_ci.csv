@@ -1,0 +1,11 @@
+[GENERAL],
+Tester_Type,CTA8290DPlus,
+[PARAMINFO],
+BG0,0,0%,0,0%
+[Data],,,,,,,
+Serial_No,Part_No,Dut_No,Site_No,BG0,BG1,BG10,BG11,OSC0,OSC1,R_Kelvin_VIN1
+Unit,Unit,Unit,Unit,V,V,V,V,V,V,V
+Min,Min,Min,Min,0,0,0,0,0,0,0
+1,1,1,2,1.0,1.1,1.2,1.3,5.0,5.2,0.5
+2,2,2,2,2.0,2.2,2.4,2.6,6.0,6.3,0.6
+3,3,3,2,3.0,3.3,3.6,3.9,7.0,7.4,0.7

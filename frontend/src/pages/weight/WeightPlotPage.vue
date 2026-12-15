@@ -96,6 +96,7 @@ async function onFileChange(e: Event) {
         @update:group-names="(value) => (store.groupNames = value)"
         @toggle-legend="store.showLegend = !store.showLegend"
         @toggle-mean="store.showMean = !store.showMean"
+        @clear-all="store.clear()"
         @export-xlsx="ws.exportXlsx"
       />
 

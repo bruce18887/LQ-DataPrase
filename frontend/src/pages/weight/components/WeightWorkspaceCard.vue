@@ -21,6 +21,7 @@ const emit = defineEmits<{
   (e: 'update:group-names', value: GroupNames): void
   (e: 'toggle-mean'): void
   (e: 'toggle-legend'): void
+  (e: 'clear-all'): void
   (e: 'export-xlsx'): void
 }>()
 
@@ -100,6 +101,14 @@ function onName(group: 1 | 2, value: string | number) {
           <span>显示图例</span>
           <i aria-hidden="true" />
         </button>
+
+        <!-- 清空整个工作区（与筛选区「清空」只清测试项可见性不同，文案刻意不合并）。 -->
+        <WeightActionButton
+          data-testid="weight-clear-all"
+          @click="emit('clear-all')"
+        >
+          清空文件
+        </WeightActionButton>
 
         <WeightActionButton
           variant="primary"
