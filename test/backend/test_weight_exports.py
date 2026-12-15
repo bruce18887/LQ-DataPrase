@@ -2,17 +2,20 @@ import csv
 import io
 import os
 import sys
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings.unit')
 import django  # noqa: E402
 django.setup()
 from django.test import SimpleTestCase  # noqa: E402
+from openpyxl import load_workbook  # noqa: E402
 
 from apps.weight.export_csv import build_compare_csv, build_datalog_weight_csv  # noqa: E402
 from apps.weight.export_trimtable import build_trim_table, trim_table_ident  # noqa: E402
 from apps.weight.parser import WeightError  # noqa: E402
 from apps.weight.workspace import SourceRequest, parse_workspace  # noqa: E402
+from apps.weight.xlsx_workspace import build_workspace_workbook  # noqa: E402
 
 META = {'generated_at': '2026-12-15T00:00:00Z', 'tool_version': '2.0.0', 'basis': '全部曲线'}
 OLD = b'double BG[2] = {0.1,0.2};\n'
@@ -127,3 +130,97 @@ class DatalogCsvTests(SimpleTestCase):
         with self.assertRaises(WeightError) as ctx:
             build_datalog_weight_csv(ws([OLD]), meta=META)
         self.assertEqual(ctx.exception.code, 'param_required')
+
+
+PAL = ('2563EB', '047857', 'D97706', 'B91C1C', '0284C7', '86198F', '475569', '0D9488')
+
+
+def _wb(doc, **kw):
+    data = build_workspace_workbook(doc, palette=PAL, **kw)
+    return load_workbook(io.BytesIO(data))
+
+
+def _chart_xml(doc, **kw):
+    data = build_workspace_workbook(doc, palette=PAL, **kw)
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        return zf.read('xl/charts/chart1.xml').decode('utf-8')
+
+
+class XlsxWorkspaceTests(SimpleTestCase):
+    def test_single_mode_sheets_summary_and_detail(self):
+        text = b'double BG[3] = {0.123,0.234,0.345};\ndouble OSC[2] = {0.5,0.6};\n'
+        doc = ws([text])
+        wb = _wb(doc, show_mean=True)
+        self.assertEqual(wb.sheetnames, ['总览', 'BG', 'OSC'])
+        summary = wb['总览']
+        self.assertEqual([summary.cell(1, c).value for c in range(1, 8)],
+                         ['序号', '测试项', '系列数', '数据点数', '最长 Code', '最小权重', '最大权重'])
+        self.assertEqual(summary.cell(2, 2).value, 'BG')
+        self.assertTrue(summary.cell(2, 2).hyperlink.target.endswith("'!A1"))
+        detail = wb['BG']
+        self.assertEqual(detail.cell(24, 1).value, '原序号')
+        self.assertEqual(detail.cell(24, 2).value, '系列名')
+        self.assertEqual([detail.cell(24, c).value for c in (3, 4, 5)], [0, 1, 2])
+        # 1 条原始行 + 均值行
+        self.assertEqual(detail.cell(25, 2).value, 'BG')
+        self.assertEqual(detail.cell(26, 2).value, 'BG_Avg')
+        self.assertEqual(detail.cell(25, 3).value, 0.123)
+        self.assertEqual(detail.cell(25, 3).number_format, '0.000')
+        self.assertEqual(detail.cell(26, 3).number_format, '0.00000')
+        self.assertEqual(len(detail._charts), 1)
+        chart = detail._charts[0]
+        titles = [s.tx.v for s in chart.series]
+        self.assertEqual(titles, ['BG', 'BG_Avg'])
+        raw, mean = chart.series
+        self.assertEqual(raw.marker.symbol, 'circle')
+        # openpyxl 读回把 <symbol val="none"/> 映射成 None（与「未设置」同形，
+        # 同 test_weight_xlsx_chart.py:148-152）⇒ 「均值无圆点」的真值看 XML 标记
+        self.assertIsNone(mean.marker.symbol)
+        self.assertIn('<symbol val="none"/>', _chart_xml(doc, show_mean=True))
+        self.assertTrue(mean.dLbls.showVal)
+        self.assertEqual(chart.x_axis.scaling.max, 2)
+        self.assertEqual((chart.x_axis.axPos, chart.y_axis.axPos), ('b', 'l'))
+
+    def test_show_mean_off_drops_mean_row_and_series(self):
+        doc = ws([b'double BG[2] = {0.1,0.2};\n'])
+        detail = _wb(doc, show_mean=False)['BG']
+        self.assertEqual([detail.cell(25, 2).value], ['BG'])
+        titles = [s.tx.v for s in detail._charts[0].series]
+        self.assertEqual(titles, ['BG'])
+
+    def test_more_than_four_series_charts_mean_only_but_keeps_all_rows(self):
+        text = ''.join(f'double A[{i}] = {{{",".join(["0.1"] * i)}}};\n' for i in range(1, 6)).encode()
+        doc = ws([text])
+        detail = _wb(doc, show_mean=False)['A']
+        row_names = [detail.cell(25 + i, 2).value for i in range(6)]
+        self.assertEqual(row_names[:5], ['A_1', 'A_2', 'A_3', 'A_4', 'A_5'])
+        self.assertEqual(row_names[5], 'A_Avg')
+        titles = [s.tx.v for s in detail._charts[0].series]
+        self.assertEqual(titles, ['A_Avg'])
+
+    def test_compare_mode_headers_group_column_and_two_mean_series(self):
+        doc = ws([b'double BG[2] = {0.1,0.2};\n', b'double BG[2] = {0.3,0.5};\n'], groups=[1, 2])
+        wb = _wb(doc, group_names={1: '旧版', 2: '新版'})
+        summary = wb['总览']
+        headers = [summary.cell(1, c).value for c in range(1, 13)]
+        self.assertIn('N_旧版', headers)
+        self.assertIn('N_新版', headers)
+        self.assertIn('MaxAbsDiff', headers)
+        detail = wb['BG']
+        self.assertEqual(detail.cell(24, 3).value, '组')
+        self.assertEqual([detail.cell(24, c).value for c in (4, 5)], [0, 1])
+        self.assertEqual(detail.cell(25, 3).value, 1)
+        self.assertEqual(detail.cell(26, 3).value, 2)
+        titles = [s.tx.v for s in detail._charts[0].series]
+        self.assertEqual(titles, ['旧版 均值', '新版 均值'])
+
+    def test_visible_items_filter_and_junk_degrade(self):
+        doc = ws([b'double BG[1] = {0.1};\ndouble OSC[1] = {0.2};\n'])
+        wb = _wb(doc, visible_items=[1, 'x'])
+        self.assertEqual(wb.sheetnames, ['总览', 'OSC'])
+        self.assertEqual(wb['总览'].cell(2, 2).value, 'OSC')
+
+    def test_palette_is_required_keyword(self):
+        doc = ws([b'double BG[1] = {0.1};\n'])
+        with self.assertRaises(TypeError):
+            build_workspace_workbook(doc)  # type: ignore[call-arg]
