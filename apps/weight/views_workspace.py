@@ -189,8 +189,10 @@ class WeightWorkspaceExportTrimTableView(APIView):
             return err
         payload = ctx['payload']
         scope = payload.get('scope', 'all')
-        if scope not in ('all', 1, 2, '1', '2'):
+        if (isinstance(scope, bool) or not isinstance(scope, (int, str))
+                or scope not in ('all', 1, 2, '1', '2')):
             return bad_input(field='scope')
+        scope = str(scope)
         allow_missing = payload.get('allow_missing', False)
         if not isinstance(allow_missing, bool):
             return bad_input(field='allow_missing')
@@ -201,10 +203,10 @@ class WeightWorkspaceExportTrimTableView(APIView):
             doc = parse_workspace(ctx['requests'], ctx['blobs'],
                                   exclude_outliers=ctx['exclude_outliers'])
             names = _group_names(payload)
-            basis = ('全部曲线' if str(scope) == 'all'
-                     else (names[1 if str(scope) == '1' else 2] or f'组{scope}'))
+            basis = ('全部曲线' if scope == 'all'
+                     else (names[1 if scope == '1' else 2] or f'组{scope}'))
             content = build_trim_table(
-                doc, scope=str(scope), allow_missing=allow_missing,
+                doc, scope=scope, allow_missing=allow_missing,
                 meta={**_export_meta(), 'basis': basis})
         except WeightError as exc:
             return weight_error_response(exc)

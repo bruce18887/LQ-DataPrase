@@ -302,6 +302,13 @@ class ExportEndpointTests(TestCase):
         self.assertEqual(r2.status_code, 200)
         self.assertIn('NAN', _body(r2).decode('utf-8'))
 
+    def test_trimtable_scope_guard_rejects_bool_and_float(self):
+        for bad in (True, 1.0, 3, 'x'):
+            r = self._post(TRIM_URL, [OLD], {'scope': bad, 'allow_missing': False})
+            self.assertEqual(r.status_code, 400, bad)
+            self.assertEqual(r.json()['code'], 'param_required', bad)
+            self.assertEqual(r.json()['field'], 'scope', bad)
+
     def test_compare_csv_happy_and_group_names(self):
         r = self._post(CSV_URL, [OLD, NEW], {
             'kind': 'compare', 'group_names': {'1': '旧版', '2': '新版'},
