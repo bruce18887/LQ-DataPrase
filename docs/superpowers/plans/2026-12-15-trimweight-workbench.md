@@ -452,6 +452,15 @@ class SignFlipTests(SimpleTestCase):
         self.assertEqual(flip['index'], 32)
         self.assertIn(flip['kind'], ('slope-reversal', 'sign-reset'))
 
+    def test_same_sign_tent_is_slope_reversal(self):
+        # 全程同为正、无符号跳变，只能命中形态①（覆盖率由评审补钉：上方夹具实际走 sign-reset 分支）
+        vals = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8,
+                0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0.0]
+        flip = detect_sign_flip(vals)
+        self.assertIsNotNone(flip)
+        self.assertEqual((flip['kind'], flip['index'], flip['rising']),
+                         ('slope-reversal', 8, True))
+
     def test_short_or_all_missing_returns_none(self):
         self.assertIsNone(detect_sign_flip([0.0, 0.1, 0.2]))
         self.assertIsNone(detect_sign_flip([None] * 16))
