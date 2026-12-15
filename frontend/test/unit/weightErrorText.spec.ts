@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  TEXT_CHAR_LIMIT,
+  MAX_TEXT_BYTES,
   describeExportError,
   describeWeightError,
 } from '../../src/pages/weight/composables/weightErrorText'
@@ -31,8 +31,8 @@ describe('describeWeightError', () => {
     expect(describeWeightError(new Error('boom'))).toBe('boom')
   })
 
-  it('上限常量与后端一致（2_000_000）', () => {
-    expect(TEXT_CHAR_LIMIT).toBe(2_000_000)
+  it('文本大小上限与后端 MAX_TEXT_BYTES 一致（20MB）', () => {
+    expect(MAX_TEXT_BYTES).toBe(20 * 1024 * 1024)
   })
 })
 

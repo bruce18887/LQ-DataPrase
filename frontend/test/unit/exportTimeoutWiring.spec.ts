@@ -63,10 +63,7 @@ describe('超时设置接到请求 config', () => {
   })
 
   it('权重 xlsx 导出带超时（这条此前恒 30s）', async () => {
-    await weightApi.export({
-      filename: 'w.csv', text: 'x', visible_group_indexes: [0],
-      show_mean: true, palette: [], mean_color: '#000',
-    })
+    await weightApi.exportXlsx(new FormData())
     expect(lastConfig()).toMatchObject({ responseType: 'blob', silent: true, timeout: 123_456 })
   })
 

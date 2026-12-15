@@ -1,0 +1,136 @@
+import { useEChartsTheme } from '../../../utils/echarts-theme'
+import { downloadBlob, extractFilenameFromContentDisposition } from '../../../utils/download'
+import { buildWorkspaceForm, weightApi } from '../../../api/weight'
+import { useWeightStore } from '../../../stores/weight'
+import {
+  MAX_TEXT_BYTES, MAX_XLSX_BYTES, describeExportError, describeWeightError,
+  extractErrorPayload,
+} from './weightErrorText'
+
+export function useWeightWorkspace() {
+  const store = useWeightStore()
+  const { colors } = useEChartsTheme()
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  function baseExtras() {
+    return { options: { exclude_outliers: store.excludeOutliers } }
+  }
+
+  async function reparseNow() {
+    if (!store.sources.length) { store.clear(); return }
+    store.busy = true
+    store.errorText = ''
+    try {
+      const form = buildWorkspaceForm(store.sources, baseExtras())
+      const r = await weightApi.workspaceParse(form)
+      store.setDoc(r.data)
+    } catch (e) {
+      store.errorText = describeWeightError(e)
+    } finally {
+      store.busy = false
+    }
+  }
+
+  function scheduleReparse() {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => { timer = null; void reparseNow() }, 300)
+  }
+
+  function filterOversize(files: File[]): File[] {
+    const ok: File[] = []
+    for (const f of files) {
+      const limit = f.name.toLowerCase().endsWith('.xlsx') ? MAX_XLSX_BYTES : MAX_TEXT_BYTES
+      if (f.size > limit) {
+        store.errorText = `${f.name} 超出大小上限（${Math.round(limit / 1024 / 1024)}MB）`
+        continue
+      }
+      ok.push(f)
+    }
+    return ok
+  }
+
+  async function addFiles(files: File[]) {
+    const accepted = filterOversize(files)
+    if (!accepted.length) return
+    store.addSources(accepted)
+    await reparseNow()
+  }
+
+  async function removeSource(id: string) {
+    store.removeSource(id)
+    if (store.sources.length) await reparseNow()
+  }
+
+  function setSourceGroup(id: string, group: 1 | 2) {
+    store.setSourceGroup(id, group)
+    scheduleReparse()
+  }
+
+  async function toggleOutliers() {
+    store.excludeOutliers = !store.excludeOutliers
+    await reparseNow()
+  }
+
+  async function saveBlob(r: any, fallback: string) {
+    const name = extractFilenameFromContentDisposition(r.headers?.['content-disposition']) ?? fallback
+    downloadBlob(r.data as Blob, name)
+  }
+
+  async function exportXlsx() {
+    if (!store.doc) return
+    store.busy = true
+    try {
+      const form = buildWorkspaceForm(store.sources, {
+        ...baseExtras(),
+        visible_items: store.visible,
+        visible_batches: store.visibleBatches,
+        show_mean: store.showMean,
+        palette: colors.value.seriesColors,
+        mean_color: colors.value.textColor,
+      })
+      await saveBlob(await weightApi.exportXlsx(form), 'weight-plot.xlsx')
+    } catch (e) {
+      store.errorText = await describeExportError(e)
+    } finally {
+      store.busy = false
+    }
+  }
+
+  async function exportTrimTable(
+    allowMissing = false, scope: 'all' | 1 | 2 = 'all',
+  ): Promise<'ok' | 'missing' | 'error'> {
+    store.busy = true
+    try {
+      const form = buildWorkspaceForm(store.sources, {
+        ...baseExtras(), scope, allow_missing: allowMissing,
+      })
+      await saveBlob(await weightApi.exportTrimTable(form), 'trim-table.txt')
+      return 'ok'
+    } catch (e) {
+      const payload = await extractErrorPayload(e)
+      if (payload?.code === 'weight_missing_values' && !allowMissing) return 'missing'
+      store.errorText = await describeExportError(e)
+      return 'error'
+    } finally {
+      store.busy = false
+    }
+  }
+
+  async function exportCsv(kind: 'compare' | 'datalog_weight') {
+    if (!store.doc) return
+    store.busy = true
+    try {
+      const form = buildWorkspaceForm(store.sources, { ...baseExtras(), kind })
+      await saveBlob(await weightApi.exportCsv(form), `${kind}.csv`)
+    } catch (e) {
+      store.errorText = await describeExportError(e)
+    } finally {
+      store.busy = false
+    }
+  }
+
+  return {
+    store, reparseNow, scheduleReparse, addFiles, removeSource, setSourceGroup,
+    toggleOutliers, exportXlsx, exportTrimTable, exportCsv,
+  }
+}

@@ -128,3 +128,16 @@ export function isCompareMode(doc: WeightWorkspaceDocDto): boolean {
 export function maxSeriesCount(doc: WeightWorkspaceDocDto): number {
   return doc.items.reduce((m, it) => Math.max(m, it.series.length), 0)
 }
+
+export function assignSourceId(existing: { id: string }[]): string {
+  const used = new Set(existing.map((s) => s.id))
+  let n = 1
+  while (used.has(`s${n}`)) n++
+  return `s${n}`
+}
+
+export function toggleOverlay(list: string[], key: string, limit = OVERLAY_LIMIT): string[] {
+  if (list.includes(key)) return list.filter((k) => k !== key)
+  if (list.length >= limit) return list
+  return [...list, key]
+}
