@@ -20,6 +20,10 @@
  */
 import type { EChartsOption } from 'echarts'
 import { chartFontSize } from '../../theme/typography'
+import { groupLabel } from './weightWorkspaceTypes'
+import type {
+  GroupNames, WeightFlipDto, WeightItemDto,
+} from './weightWorkspaceTypes'
 
 export interface WeightSeriesDto {
   name: string
@@ -229,6 +233,161 @@ export function buildWeightOption(group: WeightGroupDto, o: BuildOptions): EChar
     // x 只到**全组**最长系列（不看槽位可见性）：每个测试项独立缩放，短组不会被最长组拖成一根竖线；
     // 隐藏最长那条时轴也不收缩，14 张图在勾选过程中保持可横向对齐。
     xAxis: [{ ...axis(), min: 0, max: groupCodeMax(group), splitLine: { show: false } }],
+    yAxis: [{ ...axis(), scale: true, axisLine: { show: false } }],
+    series,
+  } as EChartsOption
+}
+
+export interface OverlaySeries {
+  key: string
+  name: string
+  group: 1 | 2
+  values: (number | null)[]
+}
+
+export interface ItemBuildOptions {
+  mode: 'single' | 'compare'
+  showMean: boolean
+  showLegend?: boolean
+  visibleSlots?: number[]
+  showRawLines: boolean
+  overlays: OverlaySeries[]
+  groupNames: GroupNames
+  colors: string[]
+  meanColor: string
+  textColor: string
+  axisLineColor: string
+  splitLineColor?: string
+  labelColor?: string
+  titleText: string
+  itemColor?: string
+}
+
+function flipMarkLine(flip: WeightFlipDto, color: string) {
+  return {
+    silent: true,
+    symbol: 'none',
+    lineStyle: { type: 'dashed', color },
+    label: {
+      show: true,
+      formatter: `flip@${flip.index}`,
+      position: 'insideEndTop',
+      color,
+      fontSize: chartFontSize.micro,
+    },
+    data: [{ xAxis: flip.index }],
+  }
+}
+
+function overlaySeries(name: string, values: (number | null)[], color: string) {
+  return {
+    name,
+    type: 'line',
+    showSymbol: false,
+    connectNulls: false,
+    lineStyle: { type: 'solid', width: 1, color },
+    itemStyle: { color },
+    data: toPairs(values),
+  }
+}
+
+export function buildItemOption(item: WeightItemDto, o: ItemBuildOptions): EChartsOption {
+  const axisColor = o.axisLineColor
+  const series: any[] = []
+
+  if (o.mode === 'single') {
+    const baseColor = o.itemColor ?? o.colors[0]
+    if (o.showRawLines) {
+      item.series
+        .map((s, within) => ({ s, within }))
+        .filter(({ within }) => o.visibleSlots === undefined || o.visibleSlots.includes(within))
+        .forEach(({ s, within }) => {
+          series.push(lineSeries(s.name, s.values, {
+            type: DASH_BY_WITHIN_GROUP[within % DASH_BY_WITHIN_GROUP.length],
+            width: LINE_WIDTH, color: baseColor,
+          }))
+        })
+    }
+    if (o.showMean) {
+      series.push({
+        ...lineSeries(`${item.name}_Avg`, item.combined.mean, {
+          type: MEAN_DASH, width: MEAN_WIDTH, color: o.meanColor,
+        }, { symbolSize: 0, labels: true, labelColor: o.labelColor ?? o.textColor }),
+        ...(item.combined.flip ? { markLine: flipMarkLine(item.combined.flip, o.meanColor) } : {}),
+      })
+    }
+    o.overlays.forEach((ov) => series.push(overlaySeries(ov.name, ov.values, baseColor)))
+  } else {
+    const g1 = groupLabel(o.groupNames, 1)
+    const g2 = groupLabel(o.groupNames, 2)
+    const scopes = [
+      { name: `${g1} 均值`, scope: item.groups['1'], color: o.colors[0] },
+      { name: `${g2} 均值`, scope: item.groups['2'], color: o.colors[1 % o.colors.length] },
+    ]
+    scopes.forEach(({ name, scope, color }) => {
+      series.push({
+        ...lineSeries(name, scope.mean, { type: 'solid', width: 1.75, color },
+          { symbolSize: 3 }),
+        ...(scope.flip ? { markLine: flipMarkLine(scope.flip, color) } : {}),
+      })
+    })
+    o.overlays.forEach((ov) => {
+      series.push(overlaySeries(ov.name, ov.values, o.colors[(ov.group - 1) % o.colors.length]))
+    })
+  }
+
+  const axis = () => ({
+    type: 'value' as const,
+    axisLine: { lineStyle: { color: axisColor } },
+    axisTick: { show: false },
+    splitLine: { lineStyle: { color: o.splitLineColor ?? axisColor } },
+    axisLabel: { color: o.textColor, fontSize: chartFontSize.micro },
+  })
+  const showLegend = o.showLegend !== false
+
+  const tooltip = o.mode === 'single'
+    ? {
+        trigger: 'item' as const,
+        formatter: (p: { seriesName?: string; value?: (number | null)[] }) =>
+          `${p.seriesName ?? ''}<br/>code ${p.value?.[0] ?? '-'} · ${formatWeightLabel(p.value?.[1])}`,
+      }
+    : {
+        trigger: 'axis' as const,
+        formatter: (params: any) => {
+          const first = Array.isArray(params) ? params[0] : params
+          const code = first?.value?.[0]
+          if (code == null) return ''
+          const g1 = groupLabel(o.groupNames, 1)
+          const g2 = groupLabel(o.groupNames, 2)
+          const v1 = item.groups['1'].mean[code]
+          const v2 = item.groups['2'].mean[code]
+          const delta = v1 != null && v2 != null ? formatWeightLabel(v2 - v1) : '-'
+          const lines = [`code ${code}`, `${g1}: ${formatWeightLabel(v1)}`,
+            `${g2}: ${formatWeightLabel(v2)}`, `Δ: ${delta}`]
+          for (const p of params) {
+            if (p.seriesName === `${g1} 均值` || p.seriesName === `${g2} 均值`) continue
+            lines.push(`${p.seriesName}: ${formatWeightLabel(p.value?.[1])}`)
+          }
+          return lines.join('<br/>')
+        },
+      }
+
+  return {
+    backgroundColor: 'transparent',
+    animation: false,
+    title: { show: false, text: o.titleText, textStyle: { color: o.textColor, fontSize: chartFontSize.dense } },
+    legend: {
+      show: showLegend,
+      bottom: 0,
+      type: 'scroll',
+      textStyle: { color: o.textColor, fontSize: chartFontSize.micro },
+      formatter: o.mode === 'single' ? (name: string) => legendLabel(name, item.name) : undefined,
+      itemWidth: 24,
+      itemHeight: 10,
+    },
+    tooltip,
+    grid: { left: 8, right: 34, top: 20, bottom: showLegend ? 40 : 16, containLabel: true },
+    xAxis: [{ ...axis(), min: 0, max: Math.max(item.width - 1, 0), splitLine: { show: false } }],
     yAxis: [{ ...axis(), scale: true, axisLine: { show: false } }],
     series,
   } as EChartsOption
