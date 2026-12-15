@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { buildWorkspaceForm, weightApi } from '../../src/api/weight'
 import { downloadBlob } from '../../src/utils/download'
-import { assignSourceId, toggleOverlay } from '../../src/pages/weight/weightWorkspaceTypes'
+import { assignSourceId, compareMetrics, toggleOverlay } from '../../src/pages/weight/weightWorkspaceTypes'
 import { useWeightStore } from '../../src/stores/weight'
 import { MAX_TEXT_BYTES, describeSourceError } from '../../src/pages/weight/composables/weightErrorText'
 import { useWeightWorkspace } from '../../src/pages/weight/composables/useWeightWorkspace'
@@ -185,5 +185,45 @@ describe('useWeightWorkspace', () => {
     const ws = useWeightWorkspace()
     await ws.addFiles([oversize('big.txt'), mkFile('ok.txt')])
     expect(ws.store.errorText).toBe('boom')
+  })
+})
+
+describe('compareMetrics', () => {
+  it('computes max/mean abs diff and max relative diff', () => {
+    const scope = (mean: (number | null)[]) => ({
+      mean,
+      stats: { n: mean.map(() => 1), mean, std: mean.map(() => null),
+        min: mean, max: mean, missing: mean.map(() => 0) },
+      flip: null,
+    })
+    const item = {
+      name: 'A', width: 2, unit: '', flip_hint: null, excluded_chips: [],
+      series: [
+        { name: 'a', display: 'a', source_id: 's1', group: 1 as const, values: [0.1, 0.2], decimals: 5 },
+        { name: 'b', display: 'b', source_id: 's2', group: 2 as const, values: [0.3, 0.5], decimals: 5 },
+      ],
+      combined: scope([0.2, 0.35]),
+      groups: { '1': scope([0.1, 0.2]), '2': scope([0.3, 0.5]) },
+    }
+    const m = compareMetrics(item)!
+    expect(m.n1).toBe(1)
+    expect(m.n2).toBe(1)
+    expect(m.maxAbsDiff).toBeCloseTo(0.3)
+    expect(m.meanAbsDiff).toBeCloseTo(0.25)
+    expect(m.maxRelDiffPct).toBeCloseTo(66.6667, 2)
+  })
+  it('returns null when one group has no data', () => {
+    const scope = (mean: (number | null)[]) => ({
+      mean,
+      stats: { n: mean.map(() => 1), mean, std: mean.map(() => null),
+        min: mean, max: mean, missing: mean.map(() => 0) },
+      flip: null,
+    })
+    const item = {
+      name: 'A', width: 1, unit: '', flip_hint: null, excluded_chips: [],
+      series: [{ name: 'a', display: 'a', source_id: 's1', group: 1 as const, values: [0.1], decimals: 5 }],
+      combined: scope([0.1]), groups: { '1': scope([0.1]), '2': scope([null]) },
+    }
+    expect(compareMetrics(item)).toBeNull()
   })
 })

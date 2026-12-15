@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ArrowDown } from '@element-plus/icons-vue'
 import type { WorkspaceSourceInput } from '../../../api/weight'
 import type { GroupNames, WeightSourceDto, WeightWorkspaceDocDto } from '../weightWorkspaceTypes'
+import { groupLabel, isCompareMode } from '../weightWorkspaceTypes'
 import WeightActionButton from './WeightActionButton.vue'
 import WeightSourceList from './WeightSourceList.vue'
 
@@ -22,7 +24,7 @@ const emit = defineEmits<{
   (e: 'toggle-mean'): void
   (e: 'toggle-legend'): void
   (e: 'clear-all'): void
-  (e: 'export-xlsx'): void
+  (e: 'export-command', command: string): void
 }>()
 
 /** 概要行：v2 的计数都在 `doc.counters` 上，DUT 只有 datalog 才有。 */
@@ -31,6 +33,10 @@ const summary = computed(() => {
   const dut = d.counters.dut ? ` · ${d.counters.dut} DUT` : ''
   return `${d.counters.items} 项 · ${d.counters.series} 系列 · ${d.code_max + 1} Code${dut}`
 })
+
+/** 对比模式才出现「按组导出 Trim Table」与可用的对比 CSV；datalog CSV 需要至少一个 datalog 源。 */
+const compareMode = computed(() => isCompareMode(props.doc))
+const hasDatalog = computed(() => props.doc.sources.some((s) => s.kind === 'datalog'))
 
 /** 组名是受控输入：逐字 emit 新对象，父级写入 store（导出与图例共用）。 */
 function onName(group: 1 | 2, value: string | number) {
@@ -110,19 +116,31 @@ function onName(group: 1 | 2, value: string | number) {
           清空文件
         </WeightActionButton>
 
-        <WeightActionButton
-          variant="primary"
-          data-testid="weight-export-xlsx"
-          :disabled="busy"
-          @click="emit('export-xlsx')"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3v12" />
-            <path d="m7 10 5 5 5-5" />
-            <path d="M4 19h16" />
-          </svg>
-          导出 Excel
-        </WeightActionButton>
+        <el-dropdown trigger="click" :disabled="busy" @command="(cmd: string) => emit('export-command', cmd)">
+          <WeightActionButton variant="primary" data-testid="weight-export-menu" :disabled="busy">
+            导出<el-icon aria-hidden="true"><ArrowDown /></el-icon>
+          </WeightActionButton>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="xlsx" data-testid="weight-export-xlsx">导出 Excel</el-dropdown-item>
+              <el-dropdown-item command="trimtable-all" data-testid="weight-export-trimtable">
+                导出 Trim Table（全部）
+              </el-dropdown-item>
+              <el-dropdown-item v-if="compareMode" command="trimtable-1" data-testid="weight-export-trimtable-g1">
+                导出 Trim Table（{{ groupLabel(groupNames, 1) }}）
+              </el-dropdown-item>
+              <el-dropdown-item v-if="compareMode" command="trimtable-2" data-testid="weight-export-trimtable-g2">
+                导出 Trim Table（{{ groupLabel(groupNames, 2) }}）
+              </el-dropdown-item>
+              <el-dropdown-item command="compare-csv" :disabled="!compareMode" data-testid="weight-export-compare-csv">
+                导出对比 CSV
+              </el-dropdown-item>
+              <el-dropdown-item command="datalog-csv" :disabled="!hasDatalog" data-testid="weight-export-datalog-csv">
+                导出 datalog 权重 CSV
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
     </div>
 

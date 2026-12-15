@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
-import { List, TrendCharts } from '@element-plus/icons-vue'
+import { ElMessageBox } from 'element-plus'
+import { Connection, DataAnalysis, List, TrendCharts } from '@element-plus/icons-vue'
 import { useWeightWorkspace } from './composables/useWeightWorkspace'
 import { useEChartsTheme } from '../../utils/echarts-theme'
-import { isCompareMode, maxSeriesCount } from './weightWorkspaceTypes'
+import { compareMetrics, isCompareMode, maxSeriesCount } from './weightWorkspaceTypes'
 import WeightChartPanel from './components/WeightChartPanel.vue'
+import WeightCompareOverview from './components/WeightCompareOverview.vue'
 import WeightEmptyState from './components/WeightEmptyState.vue'
 import WeightFilterChips from './components/WeightFilterChips.vue'
+import WeightQualityPanel from './components/WeightQualityPanel.vue'
+import WeightStatsTable from './components/WeightStatsTable.vue'
 import WeightTableView from './components/WeightTableView.vue'
 import WeightWorkspaceCard from './components/WeightWorkspaceCard.vue'
 
@@ -19,11 +23,18 @@ const {
 } = storeToRefs(store)
 const { colors } = useEChartsTheme()
 
-const view = ref<'chart' | 'table'>('chart')
+const view = ref<'chart' | 'table' | 'stats' | 'compare'>('chart')
 const fileInput = ref<HTMLInputElement | null>(null)
 
 /** 双组对比模式：任两项都带两组系列才成立（spec §3.3）——图恒画两组均值。 */
 const mode = computed(() => (doc.value && isCompareMode(doc.value) ? 'compare' : 'single'))
+
+watch(mode, (m) => { if (m !== 'compare' && view.value === 'compare') view.value = 'chart' })
+
+/** 对比总览页签徽标：两组都有数据的测试项数。 */
+const compareCount = computed(() => doc.value
+  ? doc.value.items.filter((it) => compareMetrics(it)).length
+  : 0)
 
 /** 每个可见测试项一张图（顺序跟文件里的项序，不跟勾选顺序）。 */
 const visibleItems = computed(() => doc.value
@@ -56,6 +67,30 @@ async function onFileChange(e: Event) {
   const files = Array.from(input.files ?? [])
   if (files.length) await ws.addFiles(files)
   input.value = ''            // 允许再次选择同一批文件
+}
+
+/** 对比总览点卡片：保证该项在图表画廊里可见，再切回图表页签。 */
+function jumpToItem(itemIndex: number) {
+  if (!visible.value.includes(itemIndex)) store.visible = [...visible.value, itemIndex]
+  view.value = 'chart'
+}
+
+async function onExportCommand(cmd: string) {
+  if (cmd === 'xlsx') return ws.exportXlsx()
+  if (cmd === 'compare-csv') return ws.exportCsv('compare')
+  if (cmd === 'datalog-csv') return ws.exportCsv('datalog_weight')
+  const scope = cmd === 'trimtable-1' ? 1 : cmd === 'trimtable-2' ? 2 : 'all'
+  if (cmd.startsWith('trimtable')) {
+    const r = await ws.exportTrimTable(false, scope)
+    if (r !== 'missing') return
+    try {
+      await ElMessageBox.confirm(
+        '存在缺失 code（缺失值会写为 NAN，不会填 0）。确认仍要导出？',
+        '导出 Trim Table', { type: 'warning', confirmButtonText: '仍要导出', cancelButtonText: '取消' },
+      )
+    } catch { return }
+    await ws.exportTrimTable(true, scope)
+  }
 }
 </script>
 
@@ -97,7 +132,7 @@ async function onFileChange(e: Event) {
         @toggle-legend="store.showLegend = !store.showLegend"
         @toggle-mean="store.showMean = !store.showMean"
         @clear-all="store.clear()"
-        @export-xlsx="ws.exportXlsx"
+        @export-command="onExportCommand"
       />
 
       <WeightFilterChips
@@ -127,6 +162,12 @@ async function onFileChange(e: Event) {
         </el-tab-pane>
         <el-tab-pane name="table">
           <template #label><el-icon aria-hidden="true"><List /></el-icon>数值明细<span class="tab-badge">{{ rowCount }}</span></template>
+        </el-tab-pane>
+        <el-tab-pane name="stats">
+          <template #label><el-icon aria-hidden="true"><DataAnalysis /></el-icon>统计与质量<span class="tab-badge">{{ doc.items.length }}</span></template>
+        </el-tab-pane>
+        <el-tab-pane v-if="mode === 'compare'" name="compare">
+          <template #label><el-icon aria-hidden="true"><Connection /></el-icon>对比总览<span class="tab-badge">{{ compareCount }}</span></template>
         </el-tab-pane>
       </el-tabs>
 
@@ -164,6 +205,25 @@ async function onFileChange(e: Event) {
         :group-names="groupNames"
         :visible-batches="visibleBatches"
       />
+
+      <main v-if="view === 'stats'" class="weight-stats-view" data-testid="weight-stats-view">
+        <WeightStatsTable :doc="doc" :mode="mode" :group-names="groupNames" :visible-batches="visibleBatches" />
+        <WeightQualityPanel
+          :doc="doc"
+          :exclude-outliers="store.excludeOutliers"
+          :busy="busy"
+          @toggle-outliers="ws.toggleOutliers"
+        />
+      </main>
+
+      <section v-if="view === 'compare'">
+        <WeightCompareOverview
+          :doc="doc"
+          :group-names="groupNames"
+          @open="jumpToItem"
+          @export-csv="ws.exportCsv('compare')"
+        />
+      </section>
     </template>
 
     <WeightEmptyState v-else @pick="pickFile" />
@@ -180,6 +240,12 @@ async function onFileChange(e: Event) {
 
 .weight-error {
   flex: 0 0 auto;
+}
+
+.weight-stats-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .weight-tabs :deep(.el-tabs__header) {

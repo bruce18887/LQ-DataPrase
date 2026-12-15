@@ -141,3 +141,38 @@ export function toggleOverlay(list: string[], key: string, limit = OVERLAY_LIMIT
   if (list.length >= limit) return list
   return [...list, key]
 }
+
+export interface CompareMetrics {
+  n1: number
+  n2: number
+  maxAbsDiff: number
+  meanAbsDiff: number
+  maxRelDiffPct: number
+}
+
+export const COMPARE_DIFF_THRESHOLD_PCT = 0.5
+
+export function compareMetrics(item: WeightItemDto): CompareMetrics | null {
+  const n1 = item.series.filter((s) => s.group === 1).length
+  const n2 = item.series.filter((s) => s.group === 2).length
+  if (!n1 || !n2) return null
+  const m1 = item.groups['1'].mean
+  const m2 = item.groups['2'].mean
+  let maxAbs = 0
+  let sumAbs = 0
+  let count = 0
+  let maxRel = 0
+  for (let b = 0; b < item.width; b++) {
+    const a = m1[b]
+    const c = m2[b]
+    if (a == null || c == null) continue
+    const ad = Math.abs(c - a)
+    sumAbs += ad
+    count++
+    if (ad > maxAbs) maxAbs = ad
+    const scale = Math.max(Math.abs(a), Math.abs(c))
+    if (scale > 1e-12) maxRel = Math.max(maxRel, (ad / scale) * 100)
+  }
+  if (!count) return null
+  return { n1, n2, maxAbsDiff: maxAbs, meanAbsDiff: sumAbs / count, maxRelDiffPct: maxRel }
+}
