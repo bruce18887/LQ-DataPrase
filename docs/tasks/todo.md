@@ -3704,3 +3704,12 @@ fix round 里已闭合的项（探针补齐、`TierMark` 两处、裸 U+26A0/U+2
 - Nathan Edge 158 / RTX 5070 Ti / ANGLE D3D11。测试账号首页为 SVG，未观测到请求 WebGL。固定高度 900，宽度/DPR 为 1920/1、1280/1.5、1280/1、1920/1.5、1600/1、1440/1，Site 首绘配置从两次变一次，同尺寸 resize 从一次变零。未复现 Intel GPU 进程退出，不能将重复刷新认定为根因。
 - 首次单测暴露行数和探测位置问题，已拆分测试并保留模块级探测。最终 npm run test:e2e:affected PASS，lint、2503 项单测、构建、四槽 100753-12252 全量 684 项，662 通过、22 跳过、0 unexpected/0 flaky。新增两例首跑 passed，八个端口已释放。后端 3824 项 OK（跳过 17）。
 - 证据留在此工作树 tasks/，包括 matrix.jsonl、affected.log、backend2.log。构建文件 Site3DChart-BPuxl_Tj.js。代码已提交 eaf70867，未部署、未合并。线上对照和剩余验收见 [WebGL 真机验收规格](../superpowers/specs/2026-12-15-webgl-stability-validation-design.md)。
+
+## rc.2 基线移植（2026-12-16，fix/webgl-stability-rc2）
+
+- 线上基线确认：`da9a8c56`（v1.0.0-rc.2，2026-12-07 部署），`ee46670a` 比线上多 61 个未发布提交（个人中心/缩略图/临时文件 P0），故在 `da9a8c56` 单独移植修复。
+- 工作树 `LQ-DataPrase-fix-webgl-rc2`（分支 `fix/webgl-stability-rc2`）：cherry-pick `eaf70867` → `1aac74d9`，diff 与原始修复逐字节一致（7 文件，+213/−41）。
+- 门禁：lint:e2e 通过；vitest 146 文件 / 2432 例通过；build（vue-tsc -b + vite）通过；`node scripts/intro/check.mjs` PASS（版本 v1.0.0-rc.2 同源）；后端全套 `.venv` `python manage.py test test.backend apps.*`（13 label）→ `Ran 3655 tests in 979.170s · OK (skipped=17)`，0 FAIL/ERROR；四槽全量池（`LQDP_E2E_ROOT=C:\lqdp-e2e-rc2`，run `095835-12112`）→ 143 文件 / 679 例 / 8.7min / 单价 2.64s/例 / 效率 3.35 / unexpected 0 / flaky 0 / skipped 22 / `MEASURED`，slot 端口已释放；新增两例（`analysis/site3d.spec.ts` 与 `dashboard/site-yield-resize.spec.ts`）均在池内跑过且不在 skip 名单。
+- rc.2 基线构建登记：入口 `index-CHZRnawG.js`（sha256 `90cc0805c06b9995aea4df4b…`）、3D 分包 `Site3DChart-Df5NwYAL.js`；产物与 feat 基线不同（`index-vSdCAipP.js` / `Site3DChart-BPuxl_Tj.js`），规格 §1 已同时登记两套。
+- 共享模板缓存污染：首轮池复用 `C:\lqdp-e2e\template\db.sqlite3`（12-15 由 feat-webgl 会话铸出，含 `accounts 0016` 的 `artifact_retention_days NOT NULL` 与 `personal 0001`），rc.2 代码无该迁移 → 建 UserSetting 报 NOT NULL 约束失败（6 个红文件全为环境假红）。已中止该轮并用 `LQDP_E2E_ROOT=C:\lqdp-e2e-rc2` 全新铸模板重跑通过；未删共享模板、未碰 `Data/`。
+- 未做：未提交文档改动（todo/规格/lessons）；未部署、未合并、未 push。下一步按规格 §2 准备隔离候选入口（需部署授权）。
