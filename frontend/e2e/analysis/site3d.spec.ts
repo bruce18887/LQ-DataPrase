@@ -37,6 +37,18 @@ async function enter3D(page: import('@playwright/test').Page) {
  * 读宿主上的 __echartsInstance__。getOption() 会把组件归一成**数组**（grid3D/xAxis3D 都是），
  * 先 pick 首项再取路径；直接按对象读会静默拿到 undefined。
  */
+function readView(page: import('@playwright/test').Page) {
+  return page.evaluate((sel) => {
+    const dom = document.querySelector(sel) as any
+    const inst = dom?.__echartsInstance__
+    const view = inst?.getViewOfComponentModel?.(inst.getModel().getComponent('grid3D'))
+    const c = view?._control
+    return c
+      ? { alpha: c.getAlpha(), beta: c.getBeta(), distance: c.getDistance(), ortho: c.getOrthographicSize() }
+      : null
+  }, HOST)
+}
+
 function grid3DStyleState(page: import('@playwright/test').Page) {
   return page.evaluate((sel) => {
     const dom = document.querySelector(sel) as any
@@ -58,6 +70,45 @@ function grid3DStyleState(page: import('@playwright/test').Page) {
 
 test.describe('@p1 3D 站点柱阵', { tag: ['@p1', '@analysis'] }, () => {
   test.describe.configure({ timeout: 120_000 })
+
+  test('WebGL 丢失停止绘制，恢复后重建柱阵', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', e => errors.push(e.message))
+    try {
+      await enter3D(page)
+      const host = page.locator(HOST)
+      await expect.poll(() => grid3DStyleState(page)).not.toBeNull()
+      const before = await readView(page)
+      expect(before).not.toBeNull()
+      const lose = () => host.evaluate(el => {
+        for (const canvas of el.querySelectorAll('canvas')) {
+          const gl = canvas.getContext('webgl') || canvas.getContext('webgl2')
+          const ext = gl?.getExtension('WEBGL_lose_context')
+          if (!ext) continue
+          ;(window as any).__lost3D = { ext, el }
+          ext.loseContext()
+          return true
+        }
+        return false
+      })
+      expect(await lose()).toBe(true)
+      const retry = page.getByRole('button', { name: '重新加载 3D 图表' })
+      await expect(retry).toBeVisible()
+      await expect(host).toHaveCount(0)
+      await expect(page.locator('.chart-panel[data-chart-key="hist"]')).toBeVisible()
+      await page.evaluate(() => (window as any).__lost3D.ext.restoreContext())
+      await expect.poll(() => grid3DStyleState(page)).not.toBeNull()
+      expect(await host.evaluate(el => el !== (window as any).__lost3D.el)).toBe(true)
+      await expect.poll(async () => (await readView(page))?.alpha).toBeCloseTo(before!.alpha, 2)
+      expect(await lose()).toBe(true)
+      await expect(retry).toBeVisible()
+      await retry.click()
+      await expect.poll(() => grid3DStyleState(page)).not.toBeNull()
+      expect(errors).toEqual([])
+    } finally {
+      await ensureChartToggles(page, { site3d: false })
+    }
+  })
 
   test('勾选后 dock 出真 WebGL 画布且实测有尺寸', async ({ page }) => {
     try {
@@ -117,23 +168,12 @@ test.describe('@p1 3D 站点柱阵', { tag: ['@p1', '@analysis'] }, () => {
   test('视角在切参数与刷新后保持', async ({ page }) => {
     try {
       await enter3D(page)
-      const readView = () =>
-        page.evaluate((sel) => {
-          const dom = document.querySelector(sel) as any
-          const inst = dom?.__echartsInstance__
-          const view = inst?.getViewOfComponentModel?.(inst.getModel().getComponent('grid3D'))
-          const c = view?._control
-          return c
-            ? { alpha: c.getAlpha(), beta: c.getBeta(), distance: c.getDistance(), ortho: c.getOrthographicSize() }
-            : null
-        }, HOST)
-
       const host = page.locator(HOST)
       await host.scrollIntoViewIfNeeded()
       const bb = (await host.boundingBox())!
       const cx = bb.x + bb.width / 2
       const cy = bb.y + bb.height / 2
-      const before = (await readView())!
+      const before = (await readView(page))!
       const viewPut = page.waitForResponse(
         (r) => {
           if (!r.url().includes('/auth/settings/') || r.request().method() !== 'PUT') return false
@@ -152,13 +192,13 @@ test.describe('@p1 3D 站点柱阵', { tag: ['@p1', '@analysis'] }, () => {
       await page.mouse.move(cx + 140, cy - 60, { steps: 12 })
       await page.mouse.up()
       await page.waitForTimeout(800) // damping 余量
-      const rotated = (await readView())!
+      const rotated = (await readView(page))!
       expect(Math.abs(rotated.alpha - before.alpha), '拖拽应改变机位').toBeGreaterThan(1)
 
       await viewPut // 视角已落库
 
       // 滚轮缩放：gl 的阻尼在后续帧才落到相机，事件当刻读不到变化 ⇒ 必须等落库后的 ortho
-      const beforeZoom = (await readView())!
+      const beforeZoom = (await readView(page))!
       const zoomPut = page.waitForResponse(
         (r) => {
           if (!r.url().includes('/auth/settings/') || r.request().method() !== 'PUT') return false
@@ -176,10 +216,10 @@ test.describe('@p1 3D 站点柱阵', { tag: ['@p1', '@analysis'] }, () => {
       await page.mouse.move(cx, cy)
       await page.mouse.wheel(0, -300)
       await expect
-        .poll(async () => (await readView())!.ortho, { timeout: 5_000, message: '滚轮应改变正交视口尺寸' })
+        .poll(async () => (await readView(page))!.ortho, { timeout: 5_000, message: '滚轮应改变正交视口尺寸' })
         .not.toBeCloseTo(beforeZoom.ortho, 1)
       await zoomPut
-      const zoomed = (await readView())!
+      const zoomed = (await readView(page))!
 
       // 切到另一个参数：重渲染必须带着同一机位（含 ortho，钉住 base 1 的换算）
       const params = await listParams(page)
@@ -187,7 +227,7 @@ test.describe('@p1 3D 站点柱阵', { tag: ['@p1', '@analysis'] }, () => {
       await selectParam(page, next)
       await waitLoadingGone(page.locator(SINGLE))
       await page.waitForTimeout(1200)
-      const afterSwitch = (await readView())!
+      const afterSwitch = (await readView(page))!
       expect(afterSwitch.alpha).toBeCloseTo(zoomed.alpha, 0)
       expect(afterSwitch.beta).toBeCloseTo(zoomed.beta, 0)
       expect(afterSwitch.ortho).toBeCloseTo(zoomed.ortho, 0)
@@ -196,7 +236,7 @@ test.describe('@p1 3D 站点柱阵', { tag: ['@p1', '@analysis'] }, () => {
       await page.reload()
       await enter3D(page)
       await page.waitForTimeout(1200)
-      const afterReload = (await readView())!
+      const afterReload = (await readView(page))!
       expect(afterReload.alpha).toBeCloseTo(zoomed.alpha, 0)
       expect(afterReload.beta).toBeCloseTo(zoomed.beta, 0)
       expect(afterReload.ortho).toBeCloseTo(zoomed.ortho, 0)
@@ -217,7 +257,7 @@ test.describe('@p1 3D 站点柱阵', { tag: ['@p1', '@analysis'] }, () => {
       )
       await page.getByLabel('回到默认视角').click()
       await resetPut
-      const afterReset = (await readView())!
+      const afterReset = (await readView(page))!
       expect(afterReset.alpha).toBeCloseTo(28, 0)
       expect(afterReset.beta).toBeCloseTo(30, 0)
     } finally {

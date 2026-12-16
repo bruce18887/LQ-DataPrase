@@ -1439,3 +1439,11 @@
 - **规则①**：任何自写图示捕获都要与内置 saveAsImage 对齐：`excludeComponents` 显式传；需要底色时沿 DOM 祖先合成不透明背景（`resolveChartBackdrop`，处理半透明卡片与 `color(srgb …)`），双主题跟随屏幕，别写单主题常量。
 - **规则②**：`ExtensionAPI` 在初始化时就 `bind(ecInstance[method])` 固定方法引用——e2e 要观测 toolbox 实际取图调用，必须包装 `inst._api.getDataURL`（或更底层 painter），包装 `chart.getDataURL` 观测不到。
 - **回查**：`frontend/src/utils/chart-clipboard.ts`、`frontend/src/utils/chart-png.ts`、`frontend/e2e/analysis/chart-copy-image.spec.ts`、`frontend/e2e/analysis/spc.spec.ts`。
+
+## 2026-12-16 E2E 池 × 旧基线：共享模板库被新分支迁移污染，报 NOT NULL 约束失败
+
+- **现象**：在 `da9a8c56`（rc.2）基线的修复工作树上跑 `node scripts/e2e_pool.mjs --slots=4`，主跑 6 个红文件全报 `IntegrityError('NOT NULL constraint failed: accounts_user_setting.artifact_retention_days')`，形状像真回归。
+- **根因**：池的模板固定在 `C:\lqdp-e2e\template`（不随 worktree 隔离），`buildTemplate()` 每次都 `migrate` 但**不回滚**——12-15 的 feat-webgl 会话已经把它铸成含 `accounts 0016`（新列 NOT NULL）与 `personal 0001` 的新 schema；rc.2 代码没有这两个迁移 ⇒ `migrate` 无事可做，旧模型写 `UserSetting` 时撞上新列。
+- **规则**：在**旧于当前共享模板**的基线上跑池，必须用独立的短池根：`LQDP_E2E_ROOT=C:\lqdp-e2e-rc2`（池会从零铸模板；`gc_categories.py` / `restore_sample_data.py` 认同一环境变量）。不要删共享模板（别的分支会话正靠它）；不要为这个改代码或用例。
+- **判据**：池启动后看模板 mtime 确实新建，并核对模板库 schema：`PRAGMA table_info(accounts_user_setting)` 不应有该基线没有的列、`django_migrations` 不应有基线没有的迁移。
+- **回查**：`scripts/e2e_pool.mjs:89-107`、`scripts/gc_categories.py:37`、`C:\lqdp-e2e-rc2\template\db.sqlite3`。

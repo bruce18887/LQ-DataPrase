@@ -2,15 +2,18 @@
      3D 站点柱阵的薄壳：容器 + useChart(canvas) + 两种降级 + 图下提示条。
      业务计算全在 composables/site3dOption.ts（纯函数，由 T2 钉），这里不写算法。 -->
 <template>
-  <div class="site3d-chart">
+  <div class="site3d-chart" @webglcontextlost.capture="onContextLost">
     <el-alert
       v-if="!webglAvailable"
       class="site3d-alert"
       type="warning"
       show-icon
       :closable="false"
-      title="当前环境不支持 WebGL，无法显示 3D 站点柱阵；同屏直方图不受影响"
-    />
+      :title="lost ? '3D 图形上下文已丢失，同屏直方图不受影响' : '当前环境不支持 WebGL，无法显示 3D 站点柱阵；同屏直方图不受影响'"
+    >
+      <p>若重试后仍无法显示，请保存工作并重启浏览器。</p>
+      <el-button size="small" @click="retry">重新加载 3D 图表</el-button>
+    </el-alert>
     <el-alert
       v-else-if="!hasSites"
       class="site3d-alert"
@@ -34,7 +37,7 @@
 
 <script lang="ts">
 /**
- * 模块级一次性探测（不进 setup：每个实例都探一次 = 每勾选一次就建一张 canvas）。
+ * 模块级缓存，丢失上下文后失效（不进 setup：每个实例都探一次 = 每勾选一次就建一张 canvas）。
  * 探不到就**不建图**、只出提示——用户 2026-11-04 拍板不做「退化成 2D 分组柱」的
  * 第二条渲染路径，两条路径的口径/主题/tooltip 都要各维护一份，维护成本高于它的价值。
  */
@@ -46,7 +49,11 @@ function detectWebGL(): boolean {
     return false
   }
 }
-const webglProbe = detectWebGL()
+let webglProbe = detectWebGL()
+function refreshWebGL(): boolean {
+  webglProbe = detectWebGL()
+  return webglProbe
+}
 </script>
 
 <script setup lang="ts">
@@ -59,6 +66,7 @@ import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 // 本组件自身已经是 defineAsyncComponent 的异步块 ⇒ 这行天然落在同一异步 chunk 里，
 // 冷启动入口不会加载它（spec §2「冷启动字节不变」）。
 import 'echarts-gl'
+import { site3dRecovery } from '../composables/site3dRecovery'
 import { useChart } from '../../../composables/useChart'
 import { useEChartsTheme } from '../../../utils/echarts-theme'
 import {
@@ -88,7 +96,9 @@ const props = defineProps<{
 }>()
 
 // 模块级探测结果的 setup 别名（模板只认 setup 绑定；探测本体见上方普通 <script> 块）
-const webglAvailable = webglProbe
+const webglAvailable = ref(webglProbe)
+const lost = ref(false)
+const recovery = site3dRecovery(retry)
 
 const { colors, isDark, grid3DTheme } = useEChartsTheme()
 
@@ -130,13 +140,30 @@ function buildOption() {
 // 渲染器恒为 canvas：gl 只吃 canvas（不传第 4 参时全局默认是 svg，会被 useChart
 // 的 ensureRenderer 判成「渲染器不符」反复 dispose 重建）。主题切换不必自己挂——
 // useChart 已 watch themeStore.currentTheme 重渲染。
-const { chartRef, chartInstance } = useChart(
+const { chartRef, chartInstance, releaseChart } = useChart(
   buildOption,
   [() => props.result, () => props.outlierHandling, () => props.rangeType, () => props.param],
   'chartRef',
   () => 'canvas',
 )
-void chartRef // 绑模板 <div ref="chartRef">（noUnusedLocals 需要显式消费一次）
+// WebGL 事件不冒泡，通过捕获定位动态创建的 GL 层，不假设画布顺序。
+function onContextLost(event: Event) {
+  const canvas = event.target
+  if (!(canvas instanceof HTMLCanvasElement) || !chartRef.value?.contains(canvas) || lost.value) return
+  event.preventDefault()
+  flushView()
+  webglProbe = false
+  lost.value = true
+  webglAvailable.value = false
+  recovery.waitForRestore(canvas)
+  releaseChart()
+}
+
+function retry() {
+  recovery.cancel()
+  lost.value = false
+  webglAvailable.value = refreshWebGL()
+}
 
 /** 读一次实时相机并落账号记忆（防抖在记忆模块内，这里只管 400ms 静置） */
 let settleTimer: ReturnType<typeof setTimeout> | null = null
@@ -190,8 +217,12 @@ watch(
 )
 
 // keep-alive 切页/组件销毁：立即冲刷最后一段机位（实例此时还在，可读）
-onDeactivated(flushView)
+onDeactivated(() => {
+  recovery.cancel()
+  flushView()
+})
 onBeforeUnmount(() => {
+  recovery.cancel()
   chartRef.value?.removeEventListener('pointerup', onInteractionSettled)
   chartRef.value?.removeEventListener('wheel', onWheel)
   flushView()
