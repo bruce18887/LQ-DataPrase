@@ -3752,3 +3752,31 @@ Task 19 终审两处 Important 已修正：① `docs/intro` 导出可见性文�
 - rc.2 基线构建登记：入口 `index-CHZRnawG.js`（sha256 `90cc0805c06b9995aea4df4b…`）、3D 分包 `Site3DChart-Df5NwYAL.js`；产物与 feat 基线不同（`index-vSdCAipP.js` / `Site3DChart-BPuxl_Tj.js`），规格 §1 已同时登记两套。
 - 共享模板缓存污染：首轮池复用 `C:\lqdp-e2e\template\db.sqlite3`（12-15 由 feat-webgl 会话铸出，含 `accounts 0016` 的 `artifact_retention_days NOT NULL` 与 `personal 0001`），rc.2 代码无该迁移 → 建 UserSetting 报 NOT NULL 约束失败（6 个红文件全为环境假红）。已中止该轮并用 `LQDP_E2E_ROOT=C:\lqdp-e2e-rc2` 全新铸模板重跑通过；未删共享模板、未碰 `Data/`。
 - 未做：未提交文档改动（todo/规格/lessons）；未部署、未合并、未 push。下一步按规格 §2 准备隔离候选入口（需部署授权）。
+
+# 任务：相关性矩阵密集优化 + 散点明细 limit/单位（2026-12-14）
+
+## 背景
+
+用户反馈两点：① 相关性矩阵参数多（上限 50）时格内数字/轴标签挤成一团，不可用；② 散点明细缺少对应测试项的规格限（limit）与单位。经梳理（brainstorming 有界路径）拍板：矩阵走「缩放 + 自适应标签」（保持卡高、inside zoom、按可见窗口数自动显隐格内数字）；散点走「图上规格限虚线 + 卡底文本注记 + 轴名/tooltip 带单位」。
+
+## 计划
+
+- [x] T1 后端：`compute_correlation_scatter` 响应补 `x_meta`/`y_meta`（`{unit, lower_limit, upper_limit}`，RDL 规格限、缺失侧 null）；T1 测试（服务级 + 视图契约）
+- [x] T2 矩阵：`matrix-option.ts` 加双轴 inside dataZoom + `showLabels` 入参；新增 `matrix-zoom.ts`（可见数换算/阈值/事件绑定，局部 setOption 不重置缩放）；`CorrelationToolsTab.vue` 接线
+- [x] T3 散点：轴名 `param (unit)`、tooltip 带单位、规格限 markLine 独立 series、`formatSpecNote` 卡底注记
+- [x] T4 测试与门禁：vitest 新增矩阵/散点 spec；`correlation-inline.spec.ts` 补规格注记断言；affected analysis 档 + 后端定向 + 双主题核对
+
+## 完成
+
+- 后端：`compute_correlation_scatter` 新增 `x_meta`/`y_meta`（unit + RDL 限，`round(_, 6)` 与直方图同口径，缺失侧 null）；新增 `test/backend/test_correlation_scatter_meta.py` 与 `tests_api_contract.py` 契约类。
+- 矩阵：`matrix-option.ts` 双轴 inside dataZoom + `showLabels` 入参；新增 `matrix-zoom.ts`（可见数换算/阈值/事件绑定，跨阈值局部 setOption；窗口每次从 `getOption()` 现读，notMerge 重建后不失真）；`CorrelationToolsTab.vue` 接线（初始 N≤16 显字，放大到两轴各 ≤16 自动恢复）。
+- 散点：轴名 `param (unit)`、tooltip 数值带单位；`规格限` silent series 画 LSL/USL 虚线（仅可视范围内、双主题色）；`formatSpecNote` 卡底注记（`[data-corr-spec-note]`，两轴都无限值时整行隐藏）。
+- 介绍书：`docs/intro/guide/05-analysis.md` 相关性章节同步（散点规格/单位、矩阵缩放与自适应标签）。
+
+## 验证
+
+- T1：`manage.py test test.backend.test_correlation_scatter_meta apps.analysis.tests_api_contract.CorrelationScatterMetaContractTests` → 5 例绿。
+- T2：`npm run test:unit` → 151 文件 / 2526 例绿（含新增 `matrixZoomLabels.spec.ts` 12 例、`scatterSpecMeta.spec.ts` 12 例）；`npm run build`（vue-tsc -b + vite）绿；`npm run lint:e2e` 绿；`node scripts/intro/check.mjs` PASS。
+- affected 门禁（`tasks/corr-matrix-scatter-affected.log`）：`RESULT: PASS · 计划 5 档全部执行`——lint:e2e / vitest / backend / e2e:analysis（212 例 · 真红 0 · 2 例负载抖动复跑转绿）/ 附带 P0（14 例）。
+- 600 行约束：`CorrelationToolsTab.vue` 588 行；新文件 `matrix-zoom.ts` 75 行。
+- 未做：未提交/推送（等用户指令）；介绍书截图未重拍（行为增量为注记行与缩放交互，现有截图不含可读细节差异）。

@@ -1,4 +1,5 @@
 import { chartFontSize } from '../../../theme/typography'
+import { MATRIX_ZOOM_IDS } from './matrix-zoom'
 /**
  * 相关性矩阵热力图 option 构建（从 CorrelationToolsTab.vue 外移）。
  *
@@ -45,6 +46,9 @@ export interface MatrixOptionTheme {
 export function buildCorrelationMatrixOption(
   data: any,
   { textColor, isDark, brandColor }: MatrixOptionTheme,
+  /** 格内数字显隐：参数多（可见窗口 > MATRIX_LABEL_MAX）时关掉防叠字，
+   *  由 matrix-zoom 的 dataZoom 监听在缩放跨阈值时局部切换 */
+  showLabels = true,
 ) {
   const params: string[] = data.params || []
   const matrix: number[][] = data.matrix || []
@@ -95,6 +99,12 @@ export function buildCorrelationMatrixOption(
       },
     },
     grid: { left: '15%', right: '10%', top: '10%', bottom: '15%' },
+    // 密集矩阵的放大镜：两轴各一条 inside（无 slider，与散点同款）；
+    // id 供 matrix-zoom 从 dataZoom 事件里认领 x/y 窗口
+    dataZoom: [
+      { id: MATRIX_ZOOM_IDS.x, type: 'inside', xAxisIndex: 0 },
+      { id: MATRIX_ZOOM_IDS.y, type: 'inside', yAxisIndex: 0 },
+    ],
     xAxis: { type: 'category', data: params, splitArea: { show: true }, axisLabel: { rotate: 45, fontSize: chartFontSize.micro, color: textColor } },
     yAxis: { type: 'category', data: params, splitArea: { show: true }, axisLabel: { fontSize: chartFontSize.micro, color: textColor } },
     visualMap: {
@@ -106,7 +116,7 @@ export function buildCorrelationMatrixOption(
     series: [{
       name: rLabel, type: 'heatmap', data: heatmapData,
       label: {
-        show: true, fontSize: chartFontSize.micro,
+        show: showLabels, fontSize: chartFontSize.micro,
         formatter: (p: any) => {
           const [pi, pj, r] = p.value as [number, number, number]
           // 格内空间只容得下 2 位小数，完整 4 位看 tooltip；null → 'N/A'

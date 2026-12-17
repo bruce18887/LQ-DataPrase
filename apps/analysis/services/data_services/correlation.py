@@ -22,6 +22,20 @@ from apps.analysis.services.statistics.downsample import (
 )
 
 
+def _axis_meta(stats: dict) -> dict:
+    """单轴 meta：单位 + RDL 规格限。
+
+    缺失侧为 None（前端不画该侧线/注记显示无限制）；round(_, 6) 与直方图
+    ``lower_limit``/``upper_limit`` 同口径。
+    """
+    lower, upper = stats['rdl'][0], stats['rdl'][1]
+    return {
+        'unit': stats.get('unit') or '',
+        'lower_limit': round(lower, 6) if lower is not None else None,
+        'upper_limit': round(upper, 6) if upper is not None else None,
+    }
+
+
 def compute_correlation_scatter(df, param_x, param_y, metadata=None,
                                 iqr_multiplier: float = 1.5):
     """Build scatter-point series and Pearson r for two parameters.
@@ -61,11 +75,19 @@ def compute_correlation_scatter(df, param_x, param_y, metadata=None,
     # Detect outliers for both axes, respecting spec limits (RDL)
     x_spec_limits = None
     y_spec_limits = None
+    empty_meta = {'unit': '', 'lower_limit': None, 'upper_limit': None}
+    x_meta = dict(empty_meta)
+    y_meta = dict(empty_meta)
     if metadata:
         x_stats = compute_range_statistics(x_vals, metadata, param_x)
         y_stats = compute_range_statistics(y_vals, metadata, param_y)
         x_spec_limits = (x_stats['rdl'][0], x_stats['rdl'][1])
         y_spec_limits = (y_stats['rdl'][0], y_stats['rdl'][1])
+        # 单位 + RDL 规格限（散点卡注记与 LSL/USL 线的数据源）。缺失侧为
+        # None（JSON null），前端据此不画该侧；round(_, 6) 与直方图
+        # lower_limit/upper_limit 同口径，挡掉浮点尾数噪声。
+        x_meta = _axis_meta(x_stats)
+        y_meta = _axis_meta(y_stats)
 
     # iqr_multiplier 跟随用户的「敏感度 (IQR 倍数)」：旧写法两轴都写死 1.5，
     # 调敏感度后直方图的异常值集合变了而散点图两轴仍按 1.5 标记，同屏矛盾。
@@ -147,6 +169,8 @@ def compute_correlation_scatter(df, param_x, param_y, metadata=None,
         # 0.0，前端 formatPValue 的科学计数法分支吃不到真值。
         'p_value': p_value if p_value is not None else None,
         'series_data': series_data,
+        'x_meta': x_meta,
+        'y_meta': y_meta,
         'x_outlier_info': x_outlier_info,
         'y_outlier_info': y_outlier_info,
         'dedupe': dedupe,

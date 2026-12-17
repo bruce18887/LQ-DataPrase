@@ -127,6 +127,8 @@
           <el-empty v-else description="选择 X/Y 轴参数或点击矩阵格以分析相关性" :image-size="72" />
         </div>
         <div v-if="sampledText" class="sample-note">{{ sampledText }}</div>
+        <!-- 两轴测试项的 RDL 规格限 + 单位（两轴都无限制时整行隐藏） -->
+        <div v-if="specNoteText" class="sample-note" data-corr-spec-note>{{ specNoteText }}</div>
         <!-- CP 重测去重提示：卡底同一位置，仅 dedupe.applied 时渲染 -->
         <div v-if="scatterDedupeNote" class="sample-note" data-corr-dedupe-note>{{ scatterDedupeNote }}</div>
       </div>
@@ -157,7 +159,8 @@ import { useCorrelationMatrix } from '../composables/useCorrelationMatrix'
 import { matrixCapSuffix as buildMatrixCapSuffix } from '../composables/matrixCapHint'
 import { useTabFileParams } from '../composables/useTabFileParams'
 import { buildCorrelationMatrixOption, formatPValue, getSignificanceStars } from '../composables/matrix-option'
-import { buildCorrelationScatterOption, linearRegression } from '../composables/scatter-option'
+import { attachMatrixZoomLabelToggle, shouldShowMatrixLabels } from '../composables/matrix-zoom'
+import { buildCorrelationScatterOption, formatSpecNote, linearRegression } from '../composables/scatter-option'
 import CorrelationScatterAxisCard from './CorrelationScatterAxisCard.vue'
 import ErrorBanner from '../../../components/common/ErrorBanner.vue'
 import { useChart } from '../../../composables/useChart'
@@ -264,6 +267,10 @@ const sampledText = computed(() => {
 // 坐标去重提示（散点卡）：仅 corrResult.dedupe.applied 时非空
 const scatterDedupeNote = computed(() => formatDedupeNote(corrResult.value?.dedupe))
 
+/** 卡底规格注记：两轴 RDL 限 + 单位；两轴都无限制时为空串（隐藏该行） */
+const specNoteText = computed(() =>
+  formatSpecNote(corrResult.value?.x_meta, corrResult.value?.y_meta))
+
 // 大数据量（≥5000 点）启用 large 模式 + canvas：上万散点不再产生上万
 // DOM 节点（与 SerialChart/QQPlotChart 一致）
 const isLarge = computed(() => {
@@ -336,6 +343,7 @@ const { chartRef: scatterChartRef } = useChart(() => buildCorrelationScatterOpti
     tooltipText: colors.value.tooltipText,
     regressionColor: colors.value.seriesColors[3],
     siteColors: getSiteColors8(isDark.value),
+    limitColor: isDark.value ? '#ef5350' : '#C62828',
   },
   isLarge: isLarge.value,
   showRegression: showRegression.value,
@@ -427,11 +435,12 @@ const matrixMeta = computed(() => {
 
 function buildMatrixOption() {
   if (!matrixData.value) return {}
+  const n = matrixData.value.params?.length ?? 0
   return buildCorrelationMatrixOption(matrixData.value, {
     textColor: colors.value.textColor,
     isDark: isDark.value,
     brandColor: colors.value.brandColor,
-  })
+  }, shouldShowMatrixLabels(n, n))
 }
 
 const { chartRef: matrixChartRef, chartInstance: matrixChartInstance } = useChart(
@@ -443,7 +452,12 @@ void matrixChartRef
 // 既有 watch([localX, localY]) 自动加载，不新造请求逻辑。矩阵参数本就 ⊆
 // 散点参数列表（同一 params 源），无失效对。实例可能因渲染器切换被重建，
 // 故 watch chartInstance 重挂前先 off 防重复绑定。
-watch(matrixChartInstance, (chart) => {
+// dataZoom 同挂：矩阵重建（notMerge）或新数据后缩放窗口复位，标签显隐
+// 监听也要按新的参数数重绑（见 matrix-zoom）。
+let detachMatrixZoom: (() => void) | null = null
+watch([matrixChartInstance, matrixData], ([chart]) => {
+  detachMatrixZoom?.()
+  detachMatrixZoom = null
   if (!chart) return
   chart.off('click')
   chart.on('click', (p: any) => {
@@ -457,6 +471,8 @@ watch(matrixChartInstance, (chart) => {
     localX.value = x
     localY.value = y
   })
+  detachMatrixZoom = attachMatrixZoomLabelToggle(
+    chart, matrixData.value?.params?.length ?? 0)
 })
 void matrixChartInstance
 </script>

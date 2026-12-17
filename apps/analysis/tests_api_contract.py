@@ -330,3 +330,35 @@ class CorrelationParamTypeGuardTests(_PatchedViewMixin, SimpleTestCase):
 
         self.assertEqual(response.status_code, 400, response.content)
         self.assertEqual(response.data.get('code'), 'param_not_found')
+
+
+class CorrelationScatterMetaContractTests(_PatchedViewMixin, SimpleTestCase):
+    """/analysis/correlation/ 必须回传两轴单位与 RDL 规格限。
+
+    散点卡底的规格注记与图上 LSL/USL 线直接消费 x_meta/y_meta；字段缺失时
+    前端只能静默不画，这条契约测试钉住通路（服务级细则见
+    test.backend.test_correlation_scatter_meta）。
+    """
+
+    def test_response_carries_axis_meta(self):
+        from apps.analysis.views import AnalysisViewSet
+
+        df = pd.DataFrame({'P': [1.0, 2.0, 3.0], 'Q': [4.0, 5.0, 6.0]})
+        meta = {
+            'format': 'CTA8290D',
+            'mins': {'P': '0', 'Q': '0'},
+            'maxs': {'P': '10', 'Q': '10'},
+            'units': {'P': 'V', 'Q': 'A'},
+        }
+        factory, force_authenticate = self._patch(df, metadata=meta)
+        request = self._post(
+            factory, force_authenticate, '/api/v1/analysis/correlation/',
+            {'file_id': 1, 'param_x': 'P', 'param_y': 'Q'})
+        response = AnalysisViewSet.as_view({'post': 'correlation'})(request)
+        response.render()
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.data['x_meta'],
+                         {'unit': 'V', 'lower_limit': 0.0, 'upper_limit': 10.0})
+        self.assertEqual(response.data['y_meta'],
+                         {'unit': 'A', 'lower_limit': 0.0, 'upper_limit': 10.0})

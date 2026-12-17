@@ -74,7 +74,7 @@ test.describe('@p2 相关性同屏新增能力', { tag: ['@p2', '@analysis'] }, 
     await pickAxisOption(page, 'x', 0)
     await page.waitForTimeout(600)
     await pickAxisOption(page, 'y', 1)
-    await respPromise
+    const body = await (await respPromise).json()
 
     const head = layout.locator(`${SCATTER_CARD} .inline-card-h`)
     await expect(head.locator('.head-metric').filter({ hasText: 'r=' })).toBeVisible({ timeout: 15_000 })
@@ -84,6 +84,19 @@ test.describe('@p2 相关性同屏新增能力', { tag: ['@p2', '@analysis'] }, 
     await expect(head.locator('.head-eq')).toBeVisible()
     // 卡头出现「散点明细 · X × Y」
     await expect(head).toContainText(/散点明细 · .+ × .+/)
+    // 规格注记：显示与否严格跟随响应 meta——两轴都无限值时整行隐藏，
+    // 任一轴有限值时必须出现（参数列表是纯数值列口径，首个参数可能只带
+    // 'Min'/'Max' 占位限值，故不能硬断言必有）。精确文案由 T2
+    // （scatterSpecMeta.spec.ts）承重，这里只证接线。
+    const hasLimits = (m: any) =>
+      !!m && (m.lower_limit != null || m.upper_limit != null)
+    const specNote = layout.locator(`${SCATTER_CARD} [data-corr-spec-note]`)
+    if (hasLimits(body.x_meta) || hasLimits(body.y_meta)) {
+      await expect(specNote).toBeVisible()
+      await expect(specNote).toContainText('规格:')
+    } else {
+      await expect(specNote).toHaveCount(0)
+    }
   })
 
   test('散点图只有 inside 缩放：slider 条已移除', async ({ page }) => {
