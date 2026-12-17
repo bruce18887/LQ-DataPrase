@@ -1447,3 +1447,10 @@
 - **规则**：在**旧于当前共享模板**的基线上跑池，必须用独立的短池根：`LQDP_E2E_ROOT=C:\lqdp-e2e-rc2`（池会从零铸模板；`gc_categories.py` / `restore_sample_data.py` 认同一环境变量）。不要删共享模板（别的分支会话正靠它）；不要为这个改代码或用例。
 - **判据**：池启动后看模板 mtime 确实新建，并核对模板库 schema：`PRAGMA table_info(accounts_user_setting)` 不应有该基线没有的列、`django_migrations` 不应有基线没有的迁移。
 - **回查**：`scripts/e2e_pool.mjs:89-107`、`scripts/gc_categories.py:37`、`C:\lqdp-e2e-rc2\template\db.sqlite3`。
+
+## 2026-12-17 Edge 最小化弹回：vue-router 4.6.x 的 visibilitychange→replaceState，不是 GPU
+
+- **现象**：Windows Edge 159 停在 SPA 页面（数据分析页、无 3D），切到其它应用再切回后点最小化，窗口立即弹回原状态（可连续数次）；`edge://gpu` 导出 `GPU process crash count: 0`，硬件加速正常。
+- **根因**：vue-router 4.6.x 的 `createWebHistory()` 在 `document` 上注册 `visibilitychange` 监听，`visibilityState === 'hidden'`（最小化）时调用 `history.replaceState` 保存滚动位置；Edge 把这个调用当作页面激活，恢复刚最小化的窗口（vuejs/router#2644、#2693，PR #2704）。4.6.5 仍带该监听，5.7.2 才移除只保留 `pagehide`；应用自身无 visibility/focus 监听或 `window.focus`/`alert` 路径。
+- **规则**：页面脚本无法直接恢复最小化窗口时，先查第三方路由/状态库在 `visibilitychange` / `pagehide` 里是否调用 `history.replaceState`（或其它触发浏览器“页面激活”的 API），再怀疑浏览器/GPU；升级修复后加 T2 桩断言实际注册事件（`vueRouterHistoryEvents.spec.ts`），防止依赖回退。
+- **回查**：`frontend/test/unit/vueRouterHistoryEvents.spec.ts`、`frontend/package.json`（vue-router ^5.7.2）、`frontend/node_modules/vue-router/dist/`。

@@ -3780,3 +3780,28 @@ Task 19 终审两处 Important 已修正：① `docs/intro` 导出可见性文�
 - affected 门禁（`tasks/corr-matrix-scatter-affected.log`）：`RESULT: PASS · 计划 5 档全部执行`——lint:e2e / vitest / backend / e2e:analysis（212 例 · 真红 0 · 2 例负载抖动复跑转绿）/ 附带 P0（14 例）。
 - 600 行约束：`CorrelationToolsTab.vue` 588 行；新文件 `matrix-zoom.ts` 75 行。
 - 未做：未提交/推送（等用户指令）；介绍书截图未重拍（行为增量为注记行与缩放交互，现有截图不含可读细节差异）。
+
+# 任务：修复 Edge 最小化回弹 — 升级 vue-router 5.7.2（2026-12-17）
+
+## 背景
+
+用户复现：数据分析页停留（无 3D）→ 切到其它应用 → 切回 Edge 159 后点最小化，窗口弹回原界面；`edge://gpu` 导出显示 `GPU process crash count: 0`，排除 GPU 进程崩溃。根因为 vue-router 4.6.x 的 `createWebHistory` 注册 `document.visibilitychange` 监听：窗口最小化（`hidden`）时调用 `history.replaceState` 保存滚动位置，Windows Edge 将其视为页面激活并恢复最小化窗口（vuejs/router#2644、#2693、PR #2704；4.6.5 仍带监听，5.7.2 已移除只留 `pagehide`）。
+
+## 计划
+
+- [x] 升级 `vue-router` `^4.6.4` → `^5.7.2`（lockfile 同步；v5 对未使用文件路由的 v4 项目无破坏性变更）
+- [x] 新增 T2 回归门 `frontend/test/unit/vueRouterHistoryEvents.spec.ts`：最小 DOM 桩验证 `createWebHistory` 不注册 `visibilitychange`、保留 `pagehide`/`popstate`
+- [x] 验证：vitest / build / lint:e2e / affected 全量门禁
+- [x] 记录并本地提交（分支 `fix/vue-router-v5`，不 push）
+
+## 验证
+
+- T2：`npm run test:unit` → 155 文件 / 2527 例绿（新增回归门 1 例）；`npm run build`（vue-tsc -b + vite）绿；`npm run lint:e2e` 绿；新测试文件 61 行。
+- affected 门禁（`tasks/vue-router-v5-affected-2.log`）：`RESULT: PASS · 计划 3 档全部执行`；全量 e2e 146 文件 / 684 例 / 8.5min / 真红 0（2 例负载抖动复跑转绿，skipped 22）。
+- 首轮门禁（`tasks/vue-router-v5-affected.log`）唯一真红 `analysis/wafer-multi.spec.ts` 为环境缺料：`Data/SampleData/CP/` 下无 csv（此前恢复脚本把该样例落在 `Batch/Restored/`）。从 `Data/SampleData/Batch/Restored/BN281R4CYCAB_2611120007_A091315-CP1_CP1_20261125110119.csv` 复制到 `Data/SampleData/CP/`（原文件未动）后单 spec 复跑绿（1 passed）。
+
+## Review
+
+- 新版本安装产物只注册 `pagehide`（`pageHideListener`），不再注册 `visibilitychange`，与上游 PR #2704 修复一致；T2 回归门直接对 `createWebHistory('/')` 的注册事件断言，依赖回退到 4.6.x 会红。
+- 未在用户故障机（Edge 159 / Intel / Windows 11）实机复验最小化；需拉取/部署新前端构建后按原步骤确认。
+- 已本地提交并合并入 master；未 push。
