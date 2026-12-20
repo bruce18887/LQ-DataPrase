@@ -132,7 +132,9 @@ describe('被收走的纯文字 label 不许回来（反向钉形状，不钉某
     [EGC]: ['上移', '下移', '删除分类', '删除条件', '+ 条件', '+ 添加分类'],
     [FLT]: ['清除全部'],
     [SSP]: ['清除已结束'],
-    [CTB]: ['重命名', 'Gage 配置', 'Buyoff 配置'],
+    // 2026-12-17 组合管理主从工作台重构：Gage/Buyoff 从纯图标升为「图标 + 文字」主操作，
+    // 形态判据移至 selectorIconGate 的 text 档；这里只继续把守仍为纯图标的「重命名」。
+    [CTB]: ['重命名'],
     [PSEL]: ['上一个', '下一个', '◀ 上一个', '下一个 ▶'],
   }
   for (const [file, words] of Object.entries(REMOVED)) {

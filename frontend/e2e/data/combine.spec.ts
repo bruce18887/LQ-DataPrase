@@ -11,7 +11,7 @@ import { cleanupQuiet, deleteFilesByNameQuiet } from '../helpers/cleanup'
  * 组合功能（2026-08-29 需求 2 + 二轮增强 + 2026-11-25 两类组合改造）：
  * - 勾选多个单文件 → 工具栏「组合」打开统一弹窗 → 选「批次组合（工厂数据）」→ 新建批次
  * - 组合成功后：自动切到「组合管理」并激活该批次组合，单文件列表里原文件消失
- * - 组合管理里的来源批次目录仍表格化显示批次文件（行×列/大小/产品可见）
+ * - 组合管理里的来源批次目录仍表格化显示批次文件（双行文件表：文件/行列/大小/元信息可见）
  * - 误组合的文件可「移出批次」→ 还原为单文件
  * - 追加语义：单文件可加入已有批次
  *
@@ -60,13 +60,11 @@ async function uploadSingles(page: Page, prefix: string, count: number): Promise
   }
 }
 
-/** 展开默认折叠的来源批次目录，不改产品的默认折叠行为 */
+/** 切到组合管理页内的「批次来源」二级页签 */
 async function expandSourceDirectory(page: Page) {
-  const collapseHeader = page.getByTestId('batch-directory-section').locator('.el-collapse-item__header')
-  if ((await collapseHeader.getAttribute('aria-expanded')) !== 'true') {
-    await collapseHeader.click()
-  }
-  await expect(collapseHeader).toHaveAttribute('aria-expanded', 'true')
+  await page.getByTestId('combination-view-sources').click()
+  await expect(page.getByTestId('combination-sources-view')).toBeVisible()
+  await expect(page.getByTestId('batch-directory-section')).toBeVisible()
 }
 
 /** 单文件列表行定位：必须限定在可见面板（批次 Tab 的隐藏表格行会污染全局 .el-table__row） */
@@ -135,8 +133,9 @@ test.describe('数据管理 → 组合（批次组合）/ 批次文件管理', {
       await expect(rows).toHaveCount(2, { timeout: 10_000 })
       await expect(rows.first()).toContainText('×')  // 行列
       await expect(rows.first()).toContainText(/KB|MB|B/)  // 大小
-      await expect(rows.first()).toContainText('FT1')  // 阶段（文件名解析）
-      await expect(rows.first()).toContainText('BPD60320')  // 测试程序
+      const meta = rows.first().locator('.bf-file-meta')
+      await expect(meta).toContainText('FT1')  // 阶段（文件名解析）
+      await expect(meta).toContainText('BPD60320')  // 测试程序
       await expect(rows.first().locator('.batch-filename-wrap')).toBeVisible()  // 文件名换行（设置默认开）
 
       // 移出 1 个文件 → 还原为单文件

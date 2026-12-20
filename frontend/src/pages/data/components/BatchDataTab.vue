@@ -1,37 +1,42 @@
 <template>
   <div class="batch-data-tab">
-    <!-- 汇总条 -->
-    <BatchSummaryBar
-      v-if="batchDirs.length > 0"
-      :batch-count="batchGroups.length"
-      :file-count="totalFileCount"
-      :total-size="totalByteSize"
-      :pending-dirs="unregisteredDirs.length"
-      @refresh="loadBatchDirs"
-    />
-
-    <!-- 批次搜索 -->
-    <div v-if="batchDirs.length > 0" class="batch-search-bar">
-      <el-input
-        v-model="batchSearch"
-        placeholder="按批次名称过滤…"
-        clearable
-        size="small"
-        :data-testid="'batch-search'"
-        style="width: 240px"
-      >
-        <template #prefix>
-          <el-icon><Search /></el-icon>
-        </template>
-      </el-input>
-      <span v-if="batchSearch" class="batch-search-hint">
-        匹配 {{ filteredUnregisteredDirs.length + filteredBatchGroups.length }} 条
-      </span>
+    <!-- 汇总 + 批次搜索：与文件列表同一形态的平铺工具栏 -->
+    <div v-if="batchDirs.length > 0" class="batch-source-toolbar">
+      <div class="batch-toolbar-left">
+        <span class="section-title">
+          <el-icon aria-hidden="true"><Folder /></el-icon> 来源批次目录（ZIP / SFTP）
+        </span>
+        <BatchSummaryBar
+          :batch-count="batchGroups.length"
+          :file-count="totalFileCount"
+          :total-size="totalByteSize"
+          :pending-dirs="unregisteredDirs.length"
+          @refresh="loadBatchDirs"
+        />
+      </div>
+      <div class="batch-search-bar">
+        <el-input
+          v-model="batchSearch"
+          placeholder="按批次名称过滤…"
+          clearable
+          :data-testid="'batch-search'"
+        >
+          <template #prefix>
+            <el-icon><Search /></el-icon>
+          </template>
+        </el-input>
+        <span v-if="batchSearch" class="batch-search-hint">
+          匹配 {{ filteredUnregisteredDirs.length + filteredBatchGroups.length }} 条
+        </span>
+      </div>
     </div>
 
     <!-- Unregistered batch directories (from SFTP downloads) -->
     <template v-if="filteredUnregisteredDirs.length > 0">
-      <div class="section-label"><el-icon aria-hidden="true"><Folder /></el-icon> SFTP 下载目录（未导入）</div>
+      <div class="section-label-row">
+        <span class="section-label"><el-icon aria-hidden="true"><Folder /></el-icon> SFTP 下载目录（未导入）</span>
+        <span class="section-count">{{ filteredUnregisteredDirs.length }} 个目录</span>
+      </div>
       <UnregisteredDirCard
         v-for="dir in filteredUnregisteredDirs"
         :key="dir.name"
@@ -53,11 +58,15 @@
           :data-testid="'batch-toggle-all'"
           @click="toggleAllBatches"
         >
-          <el-icon><component :is="allBatchesExpanded ? ArrowUp : ArrowDown" /></el-icon>
-          {{ allBatchesExpanded ? '全部折叠' : '全部展开' }}
+          <el-icon aria-hidden="true"><component :is="allBatchesExpanded ? ArrowUp : ArrowDown" /></el-icon><span>{{ allBatchesExpanded ? '全部折叠' : '全部展开' }}</span>
         </el-button>
       </div>
-      <div v-for="group in filteredBatchGroups" :key="group.name" class="batch-group" :data-testid="`batch-group-${group.name}`">
+      <div
+        v-for="group in filteredBatchGroups"
+        :key="group.name"
+        class="batch-group"
+        :data-testid="`batch-group-${group.name}`"
+      >
         <div
           class="batch-header batch-header-clickable"
           role="button"
@@ -68,72 +77,92 @@
           @keydown.enter.prevent="toggleBatch(group.name)"
           @keydown.space.prevent="toggleBatch(group.name)"
         >
-          <el-icon class="batch-chevron" :class="{ 'batch-chevron-open': isBatchExpanded(group.name) }">
-            <ArrowRight />
-          </el-icon>
-          <span class="batch-name"><el-icon aria-hidden="true"><Box /></el-icon> {{ group.name }}</span>
-          <span class="batch-combination-status" data-testid="batch-combination-status">
-            {{ groupCombinationStatus(group) }}
-          </span>
-          <span class="batch-count">{{ groupFileCount(group) }} 个文件</span>
-          <!-- 明细封顶 500 条时的如实说明（大小/行数只覆盖已列出的明细，不冒充全量） -->
-          <span v-if="group.truncated" class="batch-cap-hint" data-batch-files-cap>
-            {{ groupFilesCapHint(group) }}
-          </span>
-          <span class="batch-size" :title="`总大小 ${formatSize(groupStats(group).totalSize)}`">
-            {{ formatSize(groupStats(group).totalSize) }}
-          </span>
-          <span class="batch-size" :title="`总行数 ${groupStats(group).totalRows}`">
-            {{ groupStats(group).totalRows }} 行
-          </span>
-          <span
-            v-for="fmt in groupStats(group).formats"
-            :key="fmt"
-            class="batch-flag batch-flag-format"
-          >{{ fmt }}</span>
-          <span
-            v-for="code in groupStats(group).products"
-            :key="code"
-            class="batch-flag batch-flag-product"
-          >{{ code }}</span>
-          <span
-            v-for="stg in groupStats(group).stages"
-            :key="stg"
-            class="batch-flag batch-flag-stage"
-          >{{ stg }}</span>
-          <span v-if="group.subBatchNames.length > 0" class="batch-flag">{{ group.subBatchNames.length }} 个子批次</span>
-          <div style="flex:1" />
-          <el-dropdown
-            v-if="group.subBatchNames.length > 0"
-            trigger="click"
-            @command="(sub: string) => deleteSubBatch(group.name, sub)"
-          >
-            <el-button size="small" type="danger" plain link @click.stop>
-              删子批次<el-icon><ArrowDown /></el-icon>
+          <div class="batch-header-main">
+            <el-icon class="batch-chevron" :class="{ 'batch-chevron-open': isBatchExpanded(group.name) }">
+              <ArrowRight />
+            </el-icon>
+            <span class="batch-name"><el-icon aria-hidden="true"><Box /></el-icon> {{ group.name }}</span>
+            <span class="batch-count">{{ groupFileCount(group) }} 个文件</span>
+            <div class="batch-spacer" />
+            <el-dropdown
+              v-if="group.subBatchNames.length > 0"
+              trigger="click"
+              @command="(sub: string) => deleteSubBatch(group.name, sub)"
+            >
+              <el-button size="small" type="danger" link @click.stop>
+                删子批次<el-icon><ArrowDown /></el-icon>
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-for="sub in group.subBatchNames" :key="sub" :command="sub">
+                    {{ sub }}（{{ groupFilesBySub(group, sub).length }} 个文件）
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <el-button size="small" type="danger" link @click.stop="deleteBatch(group)">
+              <el-icon aria-hidden="true"><Delete /></el-icon><span>删除批次</span>
             </el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item v-for="sub in group.subBatchNames" :key="sub" :command="sub">
-                  {{ sub }}（{{ groupFilesBySub(group, sub).length }} 个文件）
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-          <el-button size="small" type="danger" plain @click.stop="deleteBatch(group)">
-            <el-icon><Delete /></el-icon> 删除批次
-          </el-button>
+          </div>
+          <div class="batch-header-meta">
+            <span v-if="group.truncated" class="batch-cap-hint" data-batch-files-cap>
+              {{ groupFilesCapHint(group) }}
+            </span>
+            <span class="batch-combination-status" data-testid="batch-combination-status">
+              {{ groupCombinationStatus(group) }}
+            </span>
+            <span v-if="group.sharedManagedTags.length" class="batch-shared-tags">
+              <el-tag
+                v-for="tag in group.sharedManagedTags"
+                :key="tag"
+                size="small"
+                type="warning"
+                effect="plain"
+                class="batch-shared-tag"
+                data-testid="managed-tag"
+                title="由组合名/批次号自动维护"
+              >
+                <el-icon class="batch-shared-tag__lock" aria-hidden="true"><Lock /></el-icon>{{ tag }}
+              </el-tag>
+            </span>
+            <span class="batch-size" :title="`总大小 ${formatSize(groupStats(group).totalSize)}`">
+              {{ formatSize(groupStats(group).totalSize) }}
+            </span>
+            <span class="batch-size" :title="`总行数 ${groupStats(group).totalRows}`">
+              {{ groupStats(group).totalRows }} 行
+            </span>
+            <span
+              v-for="fmt in groupStats(group).formats"
+              :key="fmt"
+              class="batch-flag"
+            >{{ fmt }}</span>
+            <span
+              v-for="code in groupStats(group).products"
+              :key="code"
+              class="batch-flag"
+            >{{ code }}</span>
+            <span
+              v-for="stg in groupStats(group).stages"
+              :key="stg"
+              class="batch-flag"
+            >{{ stg }}</span>
+            <span v-if="group.subBatchNames.length > 0" class="batch-flag">
+              {{ group.subBatchNames.length }} 个子批次
+            </span>
+          </div>
         </div>
         <el-collapse-transition>
           <div v-show="isBatchExpanded(group.name)" class="batch-files" :data-testid="`batch-files-${group.name}`">
             <div v-if="selectedIds[group.name]?.length" class="batch-selection-bar">
               <span>已选 {{ selectedIds[group.name].length }} 个文件</span>
               <el-button size="small" type="warning" plain @click="uncombineSelected(group)">
-                <el-icon><Upload /></el-icon> 移出选中的 {{ selectedIds[group.name].length }} 个
+                <el-icon><Upload /></el-icon><span>移出选中的 {{ selectedIds[group.name].length }} 个</span>
               </el-button>
             </div>
             <BatchFilesTable
               :files="group.files"
               :active-file-id="activeFileId"
+              :shared-managed-tags="group.sharedManagedTags"
               @file-selected="emit('file-selected', $event)"
               @selection-change="(ids: number[]) => onBatchSelection(group.name, ids)"
               @remove-one="(row: any) => uncombineOne(group, row)"
@@ -145,6 +174,7 @@
 
     <el-empty
       v-if="batchDirs.length === 0"
+      :image-size="64"
       description="暂无批次数据 — 上传 ZIP 压缩包，或在文件列表勾选单文件「组合」并选择批次组合"
     />
   </div>
@@ -152,7 +182,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
-import { Upload, Delete, Search, ArrowRight, ArrowDown, ArrowUp, Folder, Box } from '@element-plus/icons-vue'
+import { Upload, Delete, Search, ArrowRight, ArrowDown, ArrowUp, Folder, Box, Lock } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { datafilesApi, type BatchDirInfo } from '../../../api/datafiles'
 import { useFilesStore } from '../../../stores/files'
@@ -163,6 +193,7 @@ import {
   sumListedByteSize, toBatchGroups, unregisteredDirsOf, type BatchGroup,
 } from '../composables/useBatchGroupStats'
 import { useBatchMutations } from '../composables/useBatchMutations'
+import { sharedManagedTags } from './combination/combinationGroups'
 import BatchFilesTable from './BatchFilesTable.vue'
 import BatchSummaryBar from './BatchSummaryBar.vue'
 import UnregisteredDirCard from './UnregisteredDirCard.vue'
@@ -196,7 +227,12 @@ const unregisteredDirs = computed(() => unregisteredDirsOf(batchDirs.value))
 
 const batchGroups = computed<BatchGroup[]>(() => toBatchGroups(batchDirs.value))
 
-const filteredBatchGroups = computed<BatchGroup[]>(() => filterBatchGroups(batchGroups, batchSearch.value))
+const filteredBatchGroups = computed<Array<BatchGroup & { sharedManagedTags: string[] }>>(() =>
+  filterBatchGroups(batchGroups, batchSearch.value).map((group) => ({
+    ...group,
+    sharedManagedTags: sharedManagedTags(group.files),
+  })),
+)
 
 const filteredUnregisteredDirs = computed(() => filterDirRows(unregisteredDirs.value, batchSearch.value))
 
@@ -313,188 +349,240 @@ defineExpose({ loadBatchDirs })
 
 <style scoped>
 .batch-data-tab {
-  margin-bottom: 16px;
+  min-width: 0;
 }
 
-.section-label {
-  font-size: var(--p-fs-base);
-  font-weight: 600;
-  color: var(--text-2);
-  margin-bottom: 12px;
-}
-
-.batch-group {
-  margin-bottom: 12px;
-  padding: 14px;
-  background: var(--bg-2);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-
-.batch-search-bar {
+.batch-source-toolbar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.batch-search-hint {
-  font-size: var(--p-fs-dense);
-  color: var(--text-3);
-}
-
-.batch-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
+  justify-content: space-between;
   flex-wrap: wrap;
+  gap: var(--p-space-2) var(--p-space-3);
+  margin-bottom: var(--p-space-4);
 }
 
-.batch-header-clickable {
-  cursor: pointer;
-  user-select: none;
-  padding: 4px 6px;
-  margin-left: -6px;
-  margin-right: -6px;
-  border-radius: 6px;
-  transition: background-color 0.15s ease;
+.batch-toolbar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--p-space-2) var(--p-space-3);
+  min-width: 0;
 }
 
-.batch-header-clickable:hover {
-  background: var(--bg);
-}
-
-.batch-header-clickable:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
-}
-
-.batch-chevron {
+.section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
   font-size: var(--p-fs-base);
-  color: var(--text-3);
-  transition: transform 0.2s ease, color 0.2s ease;
-  flex-shrink: 0;
+  font-weight: var(--p-fw-semibold);
+  white-space: nowrap;
 }
 
-.batch-chevron-open {
-  transform: rotate(90deg);
-  color: var(--brand);
+.section-title .el-icon {
+  color: var(--text-2);
+  font-size: var(--p-fs-base);
 }
+
+.batch-search-bar { display: flex; align-items: center; gap: var(--p-space-2); margin-left: auto; }
+.batch-search-bar .el-input { width: 220px; }
+.batch-search-hint { color: var(--text-2); font-size: var(--p-fs-dense); white-space: nowrap; }
 
 .section-label-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: var(--p-space-3);
+  margin-bottom: var(--p-space-2);
 }
 
-.section-label-row .section-label {
-  margin-bottom: 0;
+.section-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--p-fs-small);
+  font-weight: var(--p-fw-semibold);
+}
+
+.section-label .el-icon {
+  color: var(--text-2);
+  font-size: var(--p-fs-base);
+}
+
+.section-count {
+  color: var(--text-2);
+  font-size: var(--p-fs-dense);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .batch-toggle-all {
+  color: var(--text-2);
   font-size: var(--p-fs-dense);
+}
+
+.batch-toggle-all:hover {
+  color: var(--brand);
+}
+
+.batch-group {
+  margin-bottom: var(--p-space-3);
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--p-radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.batch-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--p-space-2) var(--p-space-3);
+}
+.batch-header-clickable {
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease;
+}
+.batch-header-clickable:hover {
+  background: color-mix(in srgb, var(--bg-2) 38%, transparent);
+}
+.batch-header-clickable[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--bg-2) 55%, var(--card));
+  border-bottom: 1px solid var(--border);
+}
+.batch-header-clickable:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.batch-header-main,
+.batch-header-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px var(--p-space-2);
+  min-width: 0;
+}
+
+.batch-header-meta {
+  padding-left: 22px;
+}
+
+.batch-chevron {
+  flex-shrink: 0;
+  color: var(--text-3);
+  font-size: var(--p-fs-base);
+  transition: transform 0.2s ease, color 0.2s ease;
+}
+
+.batch-chevron-open {
+  color: var(--brand);
+  transform: rotate(90deg);
 }
 
 .batch-name {
-  font-size: var(--p-fs-base);
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
   color: var(--text);
+  font-size: var(--p-fs-small);
+  font-weight: var(--p-fw-semibold);
+  overflow-wrap: anywhere;
 }
 
-.batch-combination-status {
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--p-radius-sm);
-  background: var(--bg);
+.batch-name .el-icon {
+  flex-shrink: 0;
   color: var(--text-2);
-  font-size: var(--p-fs-micro);
-  white-space: nowrap;
+  font-size: var(--p-fs-base);
 }
 
 .batch-count {
-  font-size: var(--p-fs-dense);
-  color: var(--text-3);
-  padding: 2px 8px;
-  background: var(--bg);
-  border-radius: 10px;
-}
-
-/* 明细截断说明：与 .param-count-hint / .preview-more 同族，两主题都只走语义 token */
-.batch-cap-hint {
-  font-size: var(--p-fs-micro);
   color: var(--text-2);
-}
-
-.batch-size {
   font-size: var(--p-fs-dense);
-  color: var(--text-3);
-  font-family: var(--font-mono);
-}
-
-.batch-flag {
-  font-size: var(--p-fs-micro);
-  padding: 1px 7px;
-  border-radius: 9px;
-  background: var(--bg);
-  color: var(--text-3);
-  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.batch-flag.product {
-  color: var(--info);
+.batch-spacer {
+  flex: 1;
 }
 
-.batch-flag.format {
-  color: var(--warn);
+.batch-combination-status,
+.batch-flag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  color: var(--text-2);
+  font-size: var(--p-fs-micro);
+  line-height: 1.5;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--text-2) 9%, transparent);
+  border-radius: var(--p-radius-sm);
 }
 
-.batch-flag.stage {
-  color: var(--brand);
-  background: color-mix(in srgb, var(--brand) 10%, var(--bg));
+.batch-shared-tags {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
 }
 
-.batch-files {
-  /* 折叠/展开动画期间让内容不溢出 */
-  overflow: hidden;
+.batch-shared-tag {
+  max-width: 100%;
+  margin: 0;
 }
+
+.batch-shared-tag__lock {
+  margin-right: 3px;
+  font-size: var(--p-fs-micro);
+  vertical-align: -1px;
+}
+
+.batch-cap-hint {
+  color: var(--text-2);
+  font-size: var(--p-fs-micro);
+}
+
+.batch-size {
+  color: var(--text-2);
+  font-size: var(--p-fs-dense);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.batch-files { overflow: hidden; padding: 0 var(--p-space-2) var(--p-space-2); }
 
 .batch-selection-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  margin-bottom: 8px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: var(--p-fs-dense);
+  gap: var(--p-space-2);
+  padding: var(--p-space-2);
+  margin: var(--p-space-2) 0 0;
   color: var(--text-2);
+  font-size: var(--p-fs-dense);
+  background: color-mix(in srgb, var(--bg-2) 55%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--p-radius-sm);
 }
 
-/* Night theme overrides */
-:root[data-theme="night"] .batch-group {
-  background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.08);
-}
+@media (max-width: 760px) {
+  .batch-search-bar {
+    width: 100%;
+    margin-left: 0;
+  }
 
-:root[data-theme="night"] .batch-header-clickable:hover {
-  background: rgba(255, 255, 255, 0.05);
-}
+  .batch-search-bar .el-input {
+    flex: 1;
+    width: auto;
+  }
 
-:root[data-theme="night"] .batch-chevron {
-  color: rgba(255, 255, 255, 0.6);
-}
-
-:root[data-theme="night"] .batch-chevron-open {
-  color: var(--brand);
-}
-
-:root[data-theme="night"] .batch-flag {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.1);
+  .batch-header-meta {
+    padding-left: 0;
+  }
 }
 </style>

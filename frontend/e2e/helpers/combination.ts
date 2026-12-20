@@ -126,7 +126,11 @@ export async function uploadCombinationFile(
 }
 
 export async function selectCombination(page: Page, name: string) {
-  await page.getByTestId('combination-manage-table').locator('.el-table__row')
+  const combinationsTab = page.getByTestId('combination-view-combinations')
+  if ((await combinationsTab.getAttribute('aria-selected')) !== 'true') {
+    await combinationsTab.click()
+  }
+  await page.getByTestId('combination-manage-table').locator('.combination-list-row')
     .filter({ hasText: name }).click()
   await expect(page.getByTestId('combination-current-name')).toHaveText(name)
 }

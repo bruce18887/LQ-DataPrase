@@ -35,9 +35,12 @@ const props = withDefaults(defineProps<{
   row: DataFile
   showManual?: boolean
   showClose?: boolean
+  /** 已在分组头集中展示的系统标签（大小写/首尾空白归一后比较），行内不再重复渲染 */
+  hiddenManagedTags?: string[]
 }>(), {
   showManual: true,
   showClose: true,
+  hiddenManagedTags: () => [],
 })
 
 const emit = defineEmits<{
@@ -55,7 +58,11 @@ function uniqueTags(tags: string[] | undefined) {
   })
 }
 
-const managedTags = computed(() => uniqueTags(props.row.managed_tags))
+const hiddenManaged = computed(() => new Set(
+  (props.hiddenManagedTags ?? []).map((tag) => tag.trim().toLowerCase()).filter(Boolean),
+))
+const managedTags = computed(() => uniqueTags(props.row.managed_tags)
+  .filter((tag) => !hiddenManaged.value.has(tag.trim().toLowerCase())))
 const manualTags = computed(() => (
   props.showManual ? uniqueTags(props.row.tags) : []
 ))

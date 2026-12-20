@@ -1,62 +1,64 @@
 <template>
   <div class="combination-data-tab" data-testid="combination-upload">
-    <CombinationStatBand :stats="stats" />
+    <CombinationPageHeader
+      :stats="stats"
+      :active-view="pageView"
+      @update:active-view="pageView = $event"
+      @create="openCreate"
+      @existing="openExistingAssignment"
+    />
 
-    <div class="combination-page-toolbar">
-      <span class="combination-page-toolbar__hint">组合文件与来源批次目录</span>
-      <div class="combination-page-toolbar__actions">
-        <el-button type="primary" data-testid="combination-create" @click="openCreate">
-          新建普通组合
-        </el-button>
-        <el-button
-          :disabled="ungroupedFiles.length === 0"
-          data-testid="combination-existing"
-          @click="openExistingAssignment"
-        >存量归组（{{ ungroupedFiles.length }}）</el-button>
-      </div>
+    <div
+      v-show="pageView === 'combinations'"
+      class="combination-combinations-view"
+      data-testid="combination-combinations-view"
+    >
+      <section class="combination-workspace" data-testid="combination-workspace">
+        <CombinationManagePanel
+          :combinations="combinations"
+          :active-id="activeId"
+          @select="activeId = $event"
+        />
+
+        <div class="combination-detail-shell">
+          <CombinationToolbar
+            :active-combination="activeCombination"
+            :total="total"
+            :is-batch-active="isBatchActive"
+            @rename="openRename"
+            @delete="removeActiveCombination"
+            @open-report="openReport"
+          />
+
+          <section v-if="activeId !== null" class="combination-files-panel" aria-label="组合文件">
+            <CombinationFileGroups
+              :files="visibleFiles"
+              :combination-name="activeCombination?.name ?? null"
+              :combination-kind="activeCombination?.kind ?? null"
+              :combination-id="activeId"
+              :active-file-id="activeFileId"
+              :show-remove-button="!isBatchActive"
+              @file-selected="emit('file-selected', $event)"
+              @remove-combination="unassignFile"
+            />
+          </section>
+        </div>
+      </section>
     </div>
 
-    <section class="combination-workspace" data-testid="combination-workspace">
-      <CombinationManagePanel
-        :combinations="combinations"
-        :active-id="activeId"
-        @select="activeId = $event"
-      />
-
-      <CombinationToolbar
-        :active-combination="activeCombination"
-        :total="total"
-        :is-batch-active="isBatchActive"
-        @rename="openRename"
-        @delete="removeActiveCombination"
-        @open-report="openReport"
-      />
-    </section>
-
-    <section v-if="activeId !== null" class="combination-files-panel" aria-label="组合文件">
-      <header v-if="activeCombination?.kind === 'batch'" class="combination-files-panel__header">
-        <strong>{{ activeCombination?.name }}</strong>
-        <span>{{ total }} 个文件</span>
-      </header>
-      <CombinationFileGroups
-        :files="visibleFiles"
-        :combination-name="activeCombination?.name ?? null"
-        :combination-kind="activeCombination?.kind ?? null"
-        :combination-id="activeId"
+    <div
+      v-show="pageView === 'sources'"
+      class="combination-sources-view"
+      data-testid="combination-sources-view"
+    >
+      <BatchDirectorySection
+        ref="batchDirectoryRef"
         :active-file-id="activeFileId"
-        :show-remove-button="!isBatchActive"
         @file-selected="emit('file-selected', $event)"
-        @remove-combination="unassignFile"
+        @changed="loadAll"
+        @combination-created="addCreatedCombination"
       />
-    </section>
-
-    <BatchDirectorySection
-      ref="batchDirectoryRef"
-      :active-file-id="activeFileId"
-      @file-selected="emit('file-selected', $event)"
-      @changed="loadAll"
-      @combination-created="addCreatedCombination"
-    />
+    </div>
 
     <CombinationEditDialog
       v-model:visible="dialogVisible"
@@ -83,7 +85,7 @@ import { useFilesStore } from '../../../../stores/files'
 import type { DataCombination, DataFile } from '../../../../types'
 import { filterLabCombinations, isBatchCombination } from '../../../../utils/combinationKind'
 import CombinationToolbar from './CombinationToolbar.vue'
-import CombinationStatBand from './CombinationStatBand.vue'
+import CombinationPageHeader from './CombinationPageHeader.vue'
 import { summarizeCombinations } from './combinationStats'
 import { FILES_PAGE_SIZE, refreshCombinationSnapshot } from './combinationSnapshot'
 import CombinationEditDialog from './CombinationEditDialog.vue'
@@ -116,6 +118,7 @@ const filesStore = useFilesStore()
 const combinations = ref<DataCombination[]>([])
 const files = ref<DataFile[]>([])
 const activeId = ref<number | null>(null)
+const pageView = ref<'combinations' | 'sources'>('combinations')
 const batchDirectoryRef = ref<InstanceType<typeof BatchDirectorySection> | null>(null)
 const dialogMode = ref<'create' | 'rename'>('create')
 const dialogVisible = ref(false)
@@ -148,6 +151,7 @@ const stats = computed(() => summarizeCombinations(combinations.value, files.val
 watch(total, (value) => emit('total-change', value), { immediate: true })
 watch(() => props.combinationToOpen, (combinationId) => {
   if (combinationId == null) return
+  pageView.value = 'combinations'
   activeId.value = combinationId
   emit('opened')
 })
@@ -195,6 +199,8 @@ function addCreatedCombination(combination: DataCombination) {
   if (!combinations.value.some(item => item.id === combination.id)) {
     combinations.value = [...combinations.value, combination]
   }
+  activeId.value = combination.id
+  pageView.value = 'combinations'
 }
 
 function openCreate() {
@@ -305,71 +311,31 @@ onActivated(loadAll)
   min-width: 0;
 }
 
-/* 统计带自身没有外边距，与工作台之间只保留这一份间距（勿在统计带上再加）。 */
-.combination-page-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--p-space-3);
-  margin: var(--p-space-4) 0;
-  padding: var(--p-space-2) var(--p-space-3);
-  background: var(--bg-3);
-  border: 1px solid var(--border-2);
-  border-radius: var(--p-radius-md);
-}
-
-.combination-page-toolbar__hint {
-  color: var(--text-2);
-  font-size: var(--p-fs-dense);
-}
-
-.combination-page-toolbar__actions {
-  display: flex;
-  gap: var(--p-space-2);
-  margin-left: auto;
-}
-
 .combination-workspace {
   display: grid;
-  grid-template-columns: minmax(360px, 0.95fr) minmax(0, 1.05fr);
+  grid-template-columns: minmax(240px, 260px) minmax(0, 1fr);
   gap: var(--p-space-4);
-  align-items: stretch;
+  align-items: start;
+}
+
+.combination-detail-shell {
+  min-width: 0;
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--p-radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
 .combination-files-panel {
   min-width: 0;
-  margin-top: var(--p-space-4);
 }
 
-.combination-files-panel__header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--p-space-3);
-  padding: var(--p-space-2) var(--p-space-3);
-  margin-bottom: var(--p-space-2);
-  background: color-mix(in srgb, var(--bg-2) 60%, var(--card));
-  border: 1px solid var(--border);
-  border-radius: var(--p-radius-md);
-}
-
-.combination-files-panel__header strong {
+.combination-sources-view {
   min-width: 0;
-  color: var(--text);
-  font-size: var(--p-fs-base);
-  font-weight: var(--p-fw-bold);
-  overflow-wrap: anywhere;
 }
 
-.combination-files-panel__header span {
-  flex-shrink: 0;
-  color: var(--text-2);
-  font-size: var(--p-fs-dense);
-  font-variant-numeric: tabular-nums;
-}
-
-@media (max-width: 1180px) {
+@media (max-width: 1280px) {
   .combination-workspace {
     grid-template-columns: minmax(0, 1fr);
   }

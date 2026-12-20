@@ -1,24 +1,23 @@
 <template>
   <div class="batch-summary">
-    <div class="summary-item">
+    <span class="summary-item">
       <span class="summary-label">批次</span>
-      <span class="summary-value">{{ batchCount }}</span>
-    </div>
-    <div class="summary-item">
+      <strong class="summary-value">{{ batchCount }}</strong>
+    </span>
+    <span class="summary-item">
       <span class="summary-label">文件</span>
-      <span class="summary-value">{{ fileCount }}</span>
-    </div>
-    <div class="summary-item">
+      <strong class="summary-value">{{ fileCount }}</strong>
+    </span>
+    <span class="summary-item">
       <span class="summary-label">总大小</span>
-      <span class="summary-value mono">{{ formatSize(totalSize) }}</span>
-    </div>
-    <div v-if="pendingDirs > 0" class="summary-item summary-warning">
+      <strong class="summary-value mono">{{ formatSize(totalSize) }}</strong>
+    </span>
+    <span v-if="pendingDirs > 0" class="summary-item summary-warning">
       <span class="summary-label">待导入目录</span>
-      <span class="summary-value">{{ pendingDirs }}</span>
-    </div>
-    <div style="flex:1" />
-    <el-button size="small" text @click="emit('refresh')">
-      <el-icon><Refresh /></el-icon> 刷新
+      <strong class="summary-value">{{ pendingDirs }}</strong>
+    </span>
+    <el-button size="small" text class="summary-refresh" @click="emit('refresh')">
+      <el-icon aria-hidden="true"><Refresh /></el-icon><span>刷新</span>
     </el-button>
   </div>
 </template>
@@ -43,39 +42,51 @@ const emit = defineEmits<{
 .batch-summary {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 10px 14px;
-  margin-bottom: 14px;
-  background: var(--bg-2);
-  border: 1px solid var(--border);
-  border-radius: 10px;
   flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
 
 .summary-item {
-  display: flex;
+  display: inline-flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 4px;
+  padding: 2px 8px;
+  white-space: nowrap;
+  background: var(--bg-2);
+  border-radius: 10px;
 }
 
 .summary-label {
+  color: var(--text-2);
   font-size: var(--p-fs-dense);
-  color: var(--text-3);
 }
 
 .summary-value {
-  font-size: var(--p-fs-base);
-  font-weight: 700;
-  color: var(--brand);
+  color: var(--text);
+  font-size: var(--p-fs-dense);
+  font-weight: var(--p-fw-semibold);
+  font-variant-numeric: tabular-nums;
 }
 
+.summary-warning {
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+
+.summary-warning .summary-label,
 .summary-warning .summary-value {
   color: var(--warn);
 }
 
-/* Night theme overrides */
-:root[data-theme="night"] .batch-summary {
-  background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.08);
+.summary-refresh {
+  color: var(--text-2);
+}
+
+.summary-refresh:hover {
+  color: var(--brand);
+}
+
+.mono {
+  font-family: var(--font-mono);
 }
 </style>
