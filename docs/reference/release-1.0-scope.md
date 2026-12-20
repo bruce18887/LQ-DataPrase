@@ -1,7 +1,7 @@
 # LQ-DataPrase 1.0 发布范围台账
 
-- 目标版本：`1.0.0-rc.1`
-- RC tag：`v1.0.0-rc.1`；**tag 指向的提交即 RC SHA**，用 `git rev-parse v1.0.0-rc.1^{commit}` 读取，不在本文复述（避免自引用漂移）
+- 目标版本：`1.0.0-rc.3`
+- RC tag：`v1.0.0-rc.3`；**tag 指向的提交即 RC SHA**，用 `git rev-parse v1.0.0-rc.3^{commit}` 读取，不在本文复述（避免自引用漂移）
 - 依据：`docs/reference/release-readiness-1.0.md`
 - 决策：2026-11-28 负责人确认“已实现但原标注开发中的能力全部纳入 1.0”；批次 Excel 实现真实导出；普通用户允许连接任意 SFTP 主机（见 `docs/reference/security-boundary-1.0.md`）。
 
