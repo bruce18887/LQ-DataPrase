@@ -4,12 +4,13 @@
       <span class="batch-name"><el-icon aria-hidden="true"><Folder /></el-icon> {{ dir.name }}</span>
       <span class="batch-count">{{ dir.file_count }} 个文件</span>
       <span class="batch-size">{{ formatSize(dir.total_size) }}</span>
-      <div style="flex:1" />
-      <el-button size="small" type="success" @click="optionsVisible = true" :loading="importing">
-        <el-icon><Upload /></el-icon> 导入
+      <el-tag size="small" type="warning" effect="plain" class="batch-flag">待导入</el-tag>
+      <div class="batch-spacer" />
+      <el-button size="small" type="primary" plain @click="optionsVisible = true" :loading="importing">
+        <el-icon aria-hidden="true"><Upload /></el-icon><span>导入</span>
       </el-button>
-      <el-button size="small" type="danger" plain @click="emit('delete', dir)">
-        <el-icon><Delete /></el-icon> 删除
+      <el-button size="small" type="danger" link @click="emit('delete', dir)">
+        <el-icon aria-hidden="true"><Delete /></el-icon><span>删除</span>
       </el-button>
     </div>
     <div v-if="dir.preview_files && dir.preview_files.length > 0" class="preview-list">
@@ -56,11 +57,11 @@ function submitImport(payload: { batchNo?: string }) {
 
 <style scoped>
 .batch-group {
-  margin-bottom: 12px;
-  padding: 14px;
-  background: var(--bg-2);
+  overflow: hidden;
+  background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--p-radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
 .batch-group.unregistered {
@@ -70,49 +71,65 @@ function submitImport(payload: { batchNo?: string }) {
 .batch-header {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
   flex-wrap: wrap;
+  gap: var(--p-space-1) var(--p-space-2);
+  padding: var(--p-space-2) var(--p-space-3);
+  background: color-mix(in srgb, var(--bg-2) 55%, var(--card));
+}
+
+.batch-spacer {
+  flex: 1;
 }
 
 .batch-name {
-  font-size: var(--p-fs-base);
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
   color: var(--text);
+  font-size: var(--p-fs-small);
+  font-weight: var(--p-fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+.batch-name .el-icon {
+  flex-shrink: 0;
+  color: var(--text-2);
 }
 
 .batch-count {
+  color: var(--text-2);
   font-size: var(--p-fs-dense);
-  color: var(--text-3);
-  padding: 2px 8px;
-  background: var(--bg);
-  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .batch-size {
+  color: var(--text-2);
   font-size: var(--p-fs-dense);
-  color: var(--text-3);
   font-family: var(--font-mono);
+  white-space: nowrap;
 }
 
-/* 未导入目录预览 */
+.batch-flag {
+  margin: 0;
+}
+
 .preview-list {
-  margin-top: 8px;
   max-height: 220px;
+  padding: var(--p-space-2) var(--p-space-3);
   overflow-y: auto;
-  border: 1px dashed var(--border);
-  border-radius: 8px;
-  padding: 4px 8px;
-  background: var(--bg);
+  border-top: 1px solid var(--border);
 }
 
 .preview-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 2px 0;
+  gap: var(--p-space-2);
+  padding: 1px 0;
   font-size: var(--p-fs-dense);
+  line-height: 1.5;
 }
 
 .preview-name {
@@ -123,28 +140,18 @@ function submitImport(payload: { batchNo?: string }) {
 }
 
 .preview-size {
+  flex-shrink: 0;
   color: var(--text-3);
   font-size: var(--p-fs-micro);
-  flex-shrink: 0;
 }
 
 .preview-more {
-  padding: 4px 0;
-  font-size: var(--p-fs-micro);
+  padding-top: 2px;
   color: var(--text-3);
+  font-size: var(--p-fs-micro);
 }
 
 .mono {
   font-family: var(--font-mono);
-}
-
-/* Night theme overrides */
-:root[data-theme="night"] .batch-group {
-  background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.08);
-}
-
-:root[data-theme="night"] .batch-group.unregistered {
-  border-left-color: var(--warn);
 }
 </style>

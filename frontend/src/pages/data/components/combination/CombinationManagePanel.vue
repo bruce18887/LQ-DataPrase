@@ -1,64 +1,76 @@
 <template>
-  <section class="combination-manage-panel" data-testid="combination-manage-panel">
-    <header class="combination-manage-header">
-      <div>
-        <h3>组合列表</h3>
-        <p>点击行切换当前范围</p>
+  <section
+    class="combination-manage-panel"
+    data-testid="combination-manage-panel"
+    aria-label="组合列表"
+  >
+    <div class="combination-manage-tools">
+      <el-input
+        v-model="keyword"
+        clearable
+        placeholder="搜索组合名称或批次名"
+        data-testid="combination-search"
+      >
+        <template #prefix>
+          <el-icon><Search /></el-icon>
+        </template>
+      </el-input>
+      <div class="combination-kind-filters" role="group" aria-label="按类型筛选组合">
+        <button
+          v-for="option in kindOptions"
+          :key="option.value"
+          type="button"
+          :class="['combination-kind-filter', { 'is-active': kind === option.value }]"
+          :aria-pressed="kind === option.value"
+          :data-testid="`combination-filter-${option.value}`"
+          @click="kind = option.value"
+        >{{ option.label }} <span class="combination-kind-filter__count">{{ option.count }}</span></button>
       </div>
-      <span class="combination-manage-count">{{ combinations.length }} 个组合</span>
-    </header>
-    <el-table
-      :data="rows"
-      row-key="key"
-      size="small"
-      highlight-current-row
-      :current-row-key="activeId ?? undefined"
-      data-testid="combination-manage-table"
-      @row-click="onRowClick"
-    >
-      <el-table-column label="名称" min-width="220">
-        <template #default="{ row }">
-          <button
-            type="button"
-            class="combination-row-select"
-            :data-testid="`combination-row-select-${row.id}`"
-            :aria-pressed="row.id === activeId"
-            @click.stop="emit('select', row.id)"
-          >
-            <CombinationKindBadge v-if="row.kind" :kind="row.kind" />
-            <span class="combination-row-name">{{ row.name }}</span>
-          </button>
-        </template>
-      </el-table-column>
-      <el-table-column label="批次目录" min-width="150">
-        <template #default="{ row }">
-          <span class="combination-batch-name" :title="row.batch_name || undefined">
-            {{ row.kind === 'batch' ? row.batch_name : '—' }}
-          </span>
-        </template>
-      </el-table-column>
-      <el-table-column label="文件数" width="90" align="right">
-        <template #default="{ row }">
-          <span class="combination-file-count">{{ row.file_count }}</span>
-        </template>
-      </el-table-column>
-    </el-table>
+    </div>
+
+    <div class="combination-list" data-testid="combination-manage-table">
+      <Empty
+        v-if="combinations.length === 0"
+        class="combination-list-empty"
+        description="还没有组合，点击上方「新建普通组合」开始"
+      />
+      <Empty
+        v-else-if="filteredRows.length === 0"
+        class="combination-list-empty"
+        description="没有匹配的组合"
+      />
+      <button
+        v-for="row in filteredRows"
+        :key="row.id"
+        type="button"
+        class="combination-list-row"
+        :class="{ 'is-active': row.id === activeId }"
+        :aria-pressed="row.id === activeId"
+        :data-testid="`combination-row-select-${row.id}`"
+        @click="emit('select', row.id)"
+      >
+        <CombinationKindBadge v-if="row.kind" :kind="row.kind" />
+        <span class="combination-row-body">
+          <span class="combination-row-name">{{ row.name }}</span>
+          <span
+            v-if="row.kind === 'batch' && row.batch_name"
+            class="combination-row-meta"
+            :title="row.batch_name"
+          >{{ row.batch_name }}</span>
+        </span>
+        <span class="combination-file-count" title="文件数">{{ row.file_count }}</span>
+      </button>
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { Search } from '@element-plus/icons-vue'
 import type { DataCombination } from '../../../../types'
+import Empty from '../../../../components/common/Empty.vue'
 import CombinationKindBadge from './CombinationKindBadge.vue'
-
-type CombinationRow = {
-  key: string
-  id: number
-  name: string
-  kind: DataCombination['kind']
-  batch_name: string
-  file_count: number
-}
+import { filterCombinations, type CombinationKindFilter } from './combinationList'
 
 const props = defineProps<{
   combinations: DataCombination[]
@@ -69,25 +81,35 @@ const emit = defineEmits<{
   select: [id: number]
 }>()
 
-const rows = computed<CombinationRow[]>(() =>
-  props.combinations.map((combination) => ({
-    key: `combination-${combination.id}`,
-    id: combination.id,
-    name: combination.name,
-    kind: combination.kind,
-    batch_name: combination.batch_name,
-    file_count: combination.file_count,
-  })),
-)
+const keyword = ref('')
+const kind = ref<CombinationKindFilter>('all')
 
-function onRowClick(row: CombinationRow) {
-  emit('select', row.id)
+const filteredRows = computed(() => filterCombinations(props.combinations, {
+  keyword: keyword.value,
+  kind: kind.value,
+}))
+
+const kindOptions = computed<Array<{
+  value: CombinationKindFilter
+  label: string
+  count: number
+}>>(() => [
+  { value: 'all', label: '全部', count: props.combinations.length },
+  { value: 'lab', label: '普通', count: countKind('lab') },
+  { value: 'batch', label: '批次', count: countKind('batch') },
+])
+
+function countKind(value: 'lab' | 'batch') {
+  return props.combinations.filter((row) => row.kind === value).length
 }
 </script>
 
 <style scoped>
 .combination-manage-panel {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
   background: var(--card);
   border: 1px solid var(--border);
@@ -95,88 +117,168 @@ function onRowClick(row: CombinationRow) {
   box-shadow: var(--shadow-sm);
 }
 
-.combination-manage-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--p-space-3);
-  min-height: var(--p-space-12);
-  padding: var(--p-space-3) var(--p-space-4);
-  background: color-mix(in srgb, var(--bg-2) 60%, var(--card));
+.combination-manage-tools {
+  display: grid;
+  gap: var(--p-space-2);
+  padding: var(--p-space-3);
   border-bottom: 1px solid var(--border);
 }
 
-.combination-manage-header h3 {
-  margin: 0;
-  color: var(--text);
-  font-size: var(--p-fs-base);
-  font-weight: var(--p-fw-bold);
+.combination-kind-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
-.combination-manage-header p,
-.combination-manage-count {
-  margin: var(--p-space-1) 0 0;
+.combination-kind-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 1px 8px;
   color: var(--text-2);
+  font: inherit;
   font-size: var(--p-fs-dense);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--p-radius-full);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
-.combination-manage-count {
-  margin: 0;
-  white-space: nowrap;
+.combination-kind-filter:hover {
+  color: var(--text);
+  background: var(--bg-2);
+}
+
+.combination-kind-filter.is-active {
+  color: var(--brand);
+  font-weight: var(--p-fw-semibold);
+  background: var(--active-bg);
+  border-color: color-mix(in srgb, var(--brand) 28%, transparent);
+}
+
+.combination-kind-filter__count {
   font-variant-numeric: tabular-nums;
+  opacity: 0.8;
 }
 
-.combination-row-select {
+.combination-kind-filter:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.combination-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 520px;
+  padding: var(--p-space-2);
+  overflow-y: auto;
+}
+
+.combination-list-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--p-space-2);
   width: 100%;
   min-width: 0;
-  padding: 0 0 0 var(--p-space-2);
+  padding: var(--p-space-2) var(--p-space-2) var(--p-space-2) var(--p-space-3);
   color: var(--text);
-  background: transparent;
-  border: 0;
-  border-left: 3px solid transparent;
-  border-radius: var(--p-radius-sm);
-  cursor: pointer;
   font: inherit;
   text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--p-radius-md);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
 }
 
-.combination-row-select[aria-pressed='true'] {
-  border-left-color: var(--brand);
-  background: color-mix(in srgb, var(--brand) 8%, transparent);
+.combination-list-row:hover {
+  background: color-mix(in srgb, var(--bg-2) 70%, transparent);
 }
 
-.combination-row-select:focus-visible {
+.combination-list-row.is-active {
+  background: var(--active-bg);
+}
+
+.combination-list-row.is-active::before {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 3px;
+  background: var(--brand);
+  border-radius: 0 2px 2px 0;
+  content: '';
+}
+
+.combination-list-row:focus-visible {
   outline: 2px solid var(--brand);
-  outline-offset: 2px;
+  outline-offset: -2px;
+}
+
+.combination-list-row :deep(.combination-kind-badge) {
+  flex-shrink: 0;
+}
+
+.combination-row-body {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
 }
 
 .combination-row-name {
   min-width: 0;
   overflow: hidden;
+  font-size: var(--p-fs-small);
+  font-weight: var(--p-fw-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.combination-row-select[aria-pressed='true'] .combination-row-name {
+.combination-list-row.is-active .combination-row-name {
   color: var(--brand);
-  font-weight: var(--p-fw-bold);
+  font-weight: var(--p-fw-semibold);
 }
 
-.combination-batch-name {
-  display: block;
+.combination-row-meta {
+  min-width: 0;
   overflow: hidden;
   color: var(--text-2);
   font-family: var(--font-mono);
-  font-size: var(--p-fs-dense);
+  font-size: var(--p-fs-micro);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .combination-file-count {
-  color: var(--text);
+  flex-shrink: 0;
+  min-width: 24px;
+  padding: 1px 6px;
+  color: var(--text-2);
+  font-size: var(--p-fs-micro);
+  font-weight: var(--p-fw-semibold);
   font-variant-numeric: tabular-nums;
+  text-align: center;
+  background: color-mix(in srgb, var(--text-2) 8%, transparent);
+  border-radius: var(--p-radius-sm);
+}
+
+.combination-list-row.is-active .combination-file-count {
+  color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+}
+
+.combination-list-empty {
+  padding: var(--p-space-5) var(--p-space-3);
+}
+
+@media (max-width: 1280px) {
+  .combination-list {
+    max-height: 240px;
+  }
 }
 </style>

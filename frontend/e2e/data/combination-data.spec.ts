@@ -234,7 +234,7 @@ test.describe('组合管理', { tag: ['@p2', '@data'] }, () => {
         const created = await (await uploadResponse).json() as Array<{ tags: string[] }>
         expect(created[0].tags).toEqual(['manual'])
 
-        // 组合管理里读该文件的只读系统标签
+        // 组合管理里读该文件的只读系统标签（共享标签上移到分组头显示一次）
         await openCombinationTab(page)
         await selectCombination(page, name)
         const files = page.getByTestId('combination-files')
@@ -242,15 +242,17 @@ test.describe('组合管理', { tag: ['@p2', '@data'] }, () => {
         const row = files.locator('.el-table__row').filter({ hasText: filename })
         await expect(row.getByTestId('manual-tag')).toHaveCount(1)
         await expect(row.getByTestId('manual-tag')).toHaveText('manual')
-        await expect(row.getByTestId('managed-tag')).toHaveText(name)
-        await expect(row.getByTestId('managed-tag')).toHaveCount(1)
-        await expect(row.getByTestId('managed-tag').locator('.el-tag__close')).toHaveCount(0)
-        await captureArea(page, testInfo, theme, 'managed-tags', row)
+        const groupHeader = files.locator('.combination-group-header')
+        await expect(groupHeader.getByTestId('managed-tag')).toHaveText(name)
+        await expect(groupHeader.getByTestId('managed-tag')).toHaveCount(1)
+        await expect(groupHeader.getByTestId('managed-tag').locator('.el-tag__close')).toHaveCount(0)
+        await expect(row.getByTestId('managed-tag')).toHaveCount(0)
+        await captureArea(page, testInfo, theme, 'managed-tags', files.locator('.combination-unbatched-group'))
 
         await page.getByTestId('combination-rename').click()
         await page.getByTestId('combination-name-input').fill(`${name}_lab`)
         await page.getByTestId('combination-save').click()
-        await expect(row.getByTestId('managed-tag').filter({ hasText: `${name}_lab` })).toBeVisible()
+        await expect(groupHeader.getByTestId('managed-tag').filter({ hasText: `${name}_lab` })).toBeVisible()
         await expect(row.getByTestId('manual-tag')).toHaveText('manual')
 
         // 页签可访问名 = 常驻正文 + `.tab-badge` 计数（`DataManagement.vue` 头注释与
@@ -458,6 +460,14 @@ test.describe('组合管理', { tag: ['@p2', '@data'] }, () => {
       const files = page.getByTestId('combination-files')
       const row = files.locator('.el-table__row').filter({ hasText: filename })
       await expect(row).toBeVisible()
+      const viewBtn = row.getByTestId('batch-file-action-view')
+      await expect(viewBtn).toHaveAttribute('aria-label', '查看')
+      await expect(viewBtn).not.toContainText('查看')
+      await expect(viewBtn.locator('.el-icon')).toHaveCount(1)
+      const removeBtn = row.getByTestId('batch-file-action-remove')
+      await expect(removeBtn).toHaveAttribute('aria-label', '解除组合')
+      await expect(removeBtn).not.toContainText('解除组合')
+      await expect(removeBtn.locator('.el-icon')).toHaveCount(1)
       await expect(row.getByRole('button', { name: '移出', exact: true })).toHaveCount(0)
       const assignRequest = page.waitForRequest((request) =>
         request.method() === 'POST' && request.url().endsWith('/files/assign_combination/'),

@@ -68,7 +68,7 @@ async function deleteCombinationByNameViaApi(page: Page, name: string) {
 }
 
 test.describe('组合管理', { tag: ['@p2', '@data'] }, () => {
-  test('1440px：主从工作台并排，列表承担选择且文件表不横向裁切', async ({ page }) => {
+  test('1440px：主从工作台并排，列表承担选择且文件表在自身容器内滚动不溢出页面', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await gotoApp(page, '/data')
     const stamp = `layout_${Date.now()}`
@@ -81,6 +81,9 @@ test.describe('组合管理', { tag: ['@p2', '@data'] }, () => {
       await openCombinationTab(page)
 
       await expect(page.getByTestId('combination-select')).toHaveCount(0)
+      const actionBar = page.locator('.combination-control-bar')
+      await expect(actionBar.getByTestId('combination-existing')).toBeVisible()
+      await expect(actionBar.getByTestId('combination-create')).toBeVisible()
       await expect(page.getByTestId('combination-workspace')).toHaveCSS('display', 'grid')
       const listBox = await page.getByTestId('combination-manage-panel').boundingBox()
       const detailBox = await page.getByTestId('combination-detail-panel').boundingBox()
@@ -111,8 +114,23 @@ test.describe('组合管理', { tag: ['@p2', '@data'] }, () => {
       expect(widths.bodyExists, '文件表应实际渲染 body').toBe(true)
       expect(widths.wrapper).toBeGreaterThan(0)
       expect(widths.body).toBeGreaterThan(0)
-      expect(widths.body, '表格 body 不应超过可见容器').toBeLessThanOrEqual(widths.wrapper + 1)
-      expect(widths.scroll, '表格容器自身不应横向溢出').toBeLessThanOrEqual(widths.client + 1)
+      // 主从工作台把文件表收进右栏（宽度窄于整页）：列总宽超出时必须在
+      // el-table 自己的横向滚动容器内消化，页面本身不得横向溢出。
+      if (widths.body > widths.wrapper + 1) {
+        const scrollWrap = table.locator('.el-scrollbar__wrap').first()
+        const scrollDims = await scrollWrap.evaluate((el) => ({
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        }))
+        expect(scrollDims.scrollWidth, '超出右栏的文件列应可在表格内部横向滚动')
+          .toBeGreaterThan(scrollDims.clientWidth)
+      }
+      const pageDims = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }))
+      expect(pageDims.scrollWidth, '页面自身不应横向溢出')
+        .toBeLessThanOrEqual(pageDims.clientWidth)
 
       // 组合页不再有「未分组文件」伪范围：顶部也没有重复的上传区
       await expect(page.getByTestId('combination-row-select-ungrouped')).toHaveCount(0)
@@ -219,7 +237,7 @@ test.describe('组合管理', { tag: ['@p2', '@data'] }, () => {
       // 上面那组断言照样绿。这里用同一页的 DOM 自算四个口径去逐格比（不钉种子绝对数）：
       // 行数 / 行内「批次组合」徽标数 / 行内文件数之和 / 「存量归组（N）」里的 N，
       // 与 summarizeCombinations（total/batch/files/ungrouped）逐一对应，任一格接错键即红。
-      const rows = page.getByTestId('combination-manage-table').locator('.el-table__row')
+      const rows = page.getByTestId('combination-manage-table').locator('.combination-list-row')
       const rowCount = await rows.count()
       const fileCounts = await rows.locator('.combination-file-count').allTextContents()
       const filesSum = fileCounts.reduce((sum, text) => sum + Number.parseInt(text, 10), 0)
@@ -295,7 +313,7 @@ test.describe('组合管理', { tag: ['@p2', '@data'] }, () => {
         const ungroupedCount = (await existingButton.textContent())?.match(/\d+/)?.[0]
         expect(ungroupedCount).toBeTruthy()
 
-        await table.locator('tr', { hasText: batchName }).click()
+        await table.locator('.combination-list-row', { hasText: batchName }).click()
         await page.getByTestId('combination-delete').click()
         await page.getByRole('button', { name: '确认删除组合', exact: true }).click()
         await expect(table).not.toContainText(batchName)
@@ -330,7 +348,7 @@ test.describe('组合管理', { tag: ['@p2', '@data'] }, () => {
     const paths = await uploadSingles(page, 'f3', 2)
     const names = paths.map((p) => path.basename(p))
     const batchName = `E2E_F3_${Date.now()}`
-    const comboRow = page.getByTestId('combination-manage-table').locator('.el-table__row')
+    const comboRow = page.getByTestId('combination-manage-table').locator('.combination-list-row')
       .filter({ hasText: batchName })
     const filesPanel = page.getByTestId('combination-files')
     try {
@@ -346,9 +364,9 @@ test.describe('组合管理', { tag: ['@p2', '@data'] }, () => {
       await expect(comboRow.locator('.combination-file-count')).toHaveText('2')
       await expect(filesPanel.locator('.batch-file-row')).toHaveCount(2)
 
+      await page.getByTestId('combination-view-sources').click()
       const section = page.getByTestId('batch-directory-section')
-      const collapse = section.locator('.el-collapse-item__header')
-      if ((await collapse.getAttribute('aria-expanded')) !== 'true') await collapse.click()
+      await expect(section).toBeVisible()
       const header = page.getByTestId(`batch-header-${batchName}`)
       await expect(header).toBeVisible()
       await header.click()

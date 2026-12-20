@@ -42,3 +42,25 @@ export function groupCombinationFiles(files: DataFile[]): CombinationFileGroups 
     unbatched,
   }
 }
+
+/**
+ * 分组内**所有文件共有**的系统标签（按首个文件的原始顺序与写法，大小写/首尾空白归一去重）。
+ * 组合详情里同一分组共享的系统标签上移到分组头只显示一次，行内只保留该文件独有的部分。
+ */
+export function sharedManagedTags(files: DataFile[]): string[] {
+  if (files.length === 0) return []
+  const keyOf = (tag: string) => tag.trim().toLowerCase()
+  const sets = files.map((file) => new Set(
+    (file.managed_tags ?? []).map(keyOf).filter(Boolean),
+  ))
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const raw of files[0].managed_tags ?? []) {
+    const value = raw.trim()
+    const key = keyOf(value)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    if (sets.every((set) => set.has(key))) result.push(value)
+  }
+  return result
+}

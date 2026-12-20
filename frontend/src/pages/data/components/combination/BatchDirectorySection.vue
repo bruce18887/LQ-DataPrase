@@ -20,26 +20,25 @@
           :loading="creating === dir.name"
           data-testid="batch-create-combination"
           @click="createCombination(dir)"
-        >创建批次组合</el-button>
+        ><el-icon aria-hidden="true"><Plus /></el-icon><span>创建批次组合</span></el-button>
       </div>
     </section>
 
-    <el-collapse class="batch-directory-section" data-testid="batch-directory-section">
-      <el-collapse-item name="source-directories" title="来源批次目录（ZIP / SFTP）">
-        <BatchDataTab
-          :active-file-id="activeFileId"
-          @file-selected="emit('file-selected', $event)"
-          @import-success="onBatchChanged"
-          @changed="onBatchChanged"
-        />
-      </el-collapse-item>
-    </el-collapse>
+    <section class="batch-directory-section" data-testid="batch-directory-section">
+      <BatchDataTab
+        :active-file-id="activeFileId"
+        @file-selected="emit('file-selected', $event)"
+        @import-success="onBatchChanged"
+        @changed="onBatchChanged"
+      />
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Plus } from '@element-plus/icons-vue'
 import { combinationsApi } from '../../../../api/combinations'
 import { datafilesApi, type BatchDirInfo } from '../../../../api/datafiles'
 import type { DataCombination } from '../../../../types'
@@ -109,16 +108,21 @@ defineExpose({ loadDirs })
 <style scoped>
 .batch-directory-wrap {
   display: grid;
-  gap: var(--p-space-3);
-  margin-top: var(--p-space-5);
+  gap: var(--p-space-4);
+  min-width: 0;
+}
+
+.batch-directory-section {
+  min-width: 0;
 }
 
 .unassociated-batches {
-  padding: var(--p-space-3);
-  border: 1px solid var(--border-2);
-  border-radius: var(--p-radius-md);
-  /* 比 --bg-2 更淡：与统计带/工作台卡的 --card 底衔接，不再抢视觉重量 */
-  background: color-mix(in srgb, var(--bg-2) 60%, var(--card));
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--p-radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
 .unassociated-header {
@@ -126,9 +130,11 @@ defineExpose({ loadDirs })
   align-items: center;
   justify-content: space-between;
   gap: var(--p-space-3);
-  margin-bottom: var(--p-space-2);
+  padding: var(--p-space-2) var(--p-space-3);
   color: var(--text-2);
   font-size: var(--p-fs-dense);
+  background: color-mix(in srgb, var(--bg-2) 55%, var(--card));
+  border-bottom: 1px solid var(--border);
 }
 
 .unassociated-header strong {
@@ -142,38 +148,17 @@ defineExpose({ loadDirs })
   align-items: center;
   justify-content: space-between;
   gap: var(--p-space-3);
-  padding: var(--p-space-2) 0;
-  border-top: 1px solid var(--border-2);
-  font-size: var(--p-fs-dense);
+  padding: var(--p-space-2) var(--p-space-3);
+  font-size: var(--p-fs-small);
+}
+
+.unassociated-row + .unassociated-row {
+  border-top: 1px solid var(--border);
 }
 
 .unassociated-name {
   min-width: 0;
   color: var(--text);
   overflow-wrap: anywhere;
-}
-
-.batch-directory-section {
-  border: 1px solid var(--border-2);
-  border-radius: var(--p-radius-md);
-  background: color-mix(in srgb, var(--bg-2) 60%, var(--card));
-}
-
-/* 卡头字号已在本轮目标档位（--p-fs-small），这里只锁住不再回涨到 base。 */
-.batch-directory-section :deep(.el-collapse-item__header) {
-  min-height: var(--p-space-10);
-  padding: 0 var(--p-space-3);
-  color: var(--text);
-  font-size: var(--p-fs-small);
-  font-weight: var(--p-fw-semibold);
-  border-bottom-color: var(--border-2);
-}
-
-.batch-directory-section :deep(.el-collapse-item__content) {
-  padding: var(--p-space-3);
-}
-
-.batch-directory-section :deep(.el-collapse-item__wrap) {
-  border-bottom-color: var(--border-2);
 }
 </style>

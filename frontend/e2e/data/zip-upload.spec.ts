@@ -21,22 +21,20 @@ const MIN_CSV = [
   '',
 ].join('\n')
 
-/** 批次区已从文件列表 Tab 独立到「组合管理」Tab（来源批次目录默认折叠） */
+/** 批次区已从文件列表 Tab 独立到「组合管理」Tab 下的「批次来源」二级页签 */
 async function gotoBatchTab(page: Page) {
   const batchTab = page.locator('.tabs-nav .tab-btn').filter({ hasText: '组合管理' })
   await batchTab.click()
   await expect(page.locator('.tab-btn.active')).toContainText('组合管理')
-  const collapseHeader = page.getByTestId('batch-directory-section').locator('.el-collapse-item__header')
-  if ((await collapseHeader.getAttribute('aria-expanded')) !== 'true') {
-    await collapseHeader.click()
-  }
-  await expect(collapseHeader).toHaveAttribute('aria-expanded', 'true')
+  await page.getByTestId('combination-view-sources').click()
+  await expect(page.getByTestId('batch-directory-section')).toBeVisible()
 }
 
 async function gotoCombinationTab(page: Page) {
   await page.locator('.tabs-nav .tab-btn').filter({ hasText: '组合管理' }).click()
   await expect(page.locator('.tab-btn.active')).toContainText('组合管理')
   await expect(page.getByTestId('combination-upload')).toBeVisible()
+  await page.getByTestId('combination-view-combinations').click()
 }
 
 async function createCombination(page: Page, name: string): Promise<number> {
@@ -67,7 +65,7 @@ async function deleteCombinationQuiet(page: Page, id: number | null) {
 }
 
 async function selectCombination(page: Page, name: string) {
-  await page.getByTestId('combination-manage-table').locator('.el-table__row')
+  await page.getByTestId('combination-manage-table').locator('.combination-list-row')
     .filter({ hasText: name }).click()
   await expect(page.getByTestId('combination-current-name')).toHaveText(name)
 }
@@ -113,7 +111,7 @@ test.describe('ZIP 压缩包上传：自动解析为批次数据', { tag: ['@p2'
       await expect(header).toBeVisible({ timeout: 15_000 })
       await expect(header.locator('.batch-count')).toHaveText('2 个文件')
 
-      // 展开批次 → 2 个文件（表格行；含子批次列）
+      // 展开批次 → 2 个文件（双行文件表的表格行）
       await header.click()
       const files = page.locator(`[data-testid="batch-files-${zipBase}"] .batch-file-row`)
       await expect(files).toHaveCount(2, { timeout: 10_000 })
@@ -230,10 +228,12 @@ test.describe('ZIP 压缩包上传：自动解析为批次数据', { tag: ['@p2'
       const files = page.getByTestId('combination-files')
       await expect(files).toContainText('root.csv', { timeout: 60_000 })
       const row = files.locator('.el-table__row').filter({ hasText: 'root.csv' })
-      await expect(row.getByTestId('managed-tag')).toHaveText([
+      const groupHeader = files.locator('.combination-batch-group .combination-group-header')
+      await expect(groupHeader.getByTestId('managed-tag')).toHaveText([
         zipBase,
         `${zipBase} / ${batchNo}`,
       ])
+      await expect(row.getByTestId('managed-tag')).toHaveCount(0)
 
       // 服务端事实：批次目录挂着自动创建的批次组合，成员系统标签来自批次组合而非手动选中的普通组合
       const dir = await page.evaluate(async (batchName) => {
@@ -305,7 +305,9 @@ test.describe('ZIP 压缩包上传：自动解析为批次数据', { tag: ['@p2'
       const files = page.getByTestId('combination-files')
       await expect(files).toContainText(filename)
       const row = files.locator('.el-table__row').filter({ hasText: filename })
-      await expect(row.getByTestId('managed-tag')).toHaveText([comboName])
+      await expect(files.locator('.combination-group-header').getByTestId('managed-tag'))
+        .toHaveText([comboName])
+      await expect(row.getByTestId('managed-tag')).toHaveCount(0)
     } finally {
       await deleteFilesByNameQuiet(page, prefix)
       await deleteCombinationQuiet(page, combinationId)

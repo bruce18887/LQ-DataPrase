@@ -3805,3 +3805,91 @@ Task 19 终审两处 Important 已修正：① `docs/intro` 导出可见性文�
 - 新版本安装产物只注册 `pagehide`（`pageHideListener`），不再注册 `visibilitychange`，与上游 PR #2704 修复一致；T2 回归门直接对 `createWebHistory('/')` 的注册事件断言，依赖回退到 4.6.x 会红。
 - 未在用户故障机（Edge 159 / Intel / Windows 11）实机复验最小化；需拉取/部署新前端构建后按原步骤确认。
 - 已本地提交并合并入 master；未 push。
+
+# 任务：组合管理 UI 主从工作台重构（2026-12-17）
+
+## 背景
+
+用户反馈组合管理页「太难看而且不方便使用」，确认走主从工作台方向：左侧组合导航（搜索 + 全部/普通/批次筛选 + 列表行），右侧单一工作区卡片承载组合头与文件表；批次目录改为页内二级页签「组合 / 批次来源」；去嵌套卡片与染底表头，统一排版/间距/选中态；保留现有功能与 data-testid。
+
+## 计划
+
+- [x] T2 先写筛选纯函数 `combinationList.ts` 与单测（搜索 + 类型筛选）
+- [x] 新增页头组件 `CombinationPageHeader.vue`（紧凑统计 + 新建普通组合/存量归组 + 二级页签），移出 `CombinationStatBand.vue`
+- [x] 重写 `CombinationManagePanel.vue`：搜索、类型筛选、语义列表行与明确选中态
+- [x] 重写 `CombinationToolbar.vue` 与 `CombinationFileGroups.vue`：右栏单卡片，文件表紧跟表头，Gage/Buyoff 图标+文字
+- [x] 重写 `BatchDirectorySection.vue`：去折叠壳，作为「批次来源」页签全宽内容
+- [x] 重组 `CombinationDataTab.vue`（主从工作台 + 二级页签）
+- [x] 同步单测门禁（selectorIconGate / cardActionIconGate 形态）与 e2e 选择器/批次页签导航
+- [x] 同步介绍书章节（`docs/intro/guide/04-data.md` 补二级页签说明）
+- [x] 验证：vitest、build、受影响的组合 e2e、affected 全量门禁、intro 检查
+- [x] 本地提交、并入 `master` 并删除原分支（`feat/combination-ui-redesign`，不 push）
+
+## 验证
+
+- T2：`npm run test:unit` → 156 文件 / 2532 例绿（新增 `combinationList.spec.ts` 5 例；`selectorIconGate` / `cardActionIconGate` / `lineLimit` 全绿）；`npm run build`（vue-tsc -b + vite）绿；`npm run lint:e2e` 绿。
+- 定向 T3：`combination-management.spec.ts` 8 passed；`combination-data` + `combination-final-fixes` + `combine` + `zip-upload` 36 passed；`data.spec.ts` 已导入批次展开/折叠 2 passed / 4 skipped（环境无已注册批次跳过）。
+- affected 门禁（`tasks/combination-ui-affected.log`）：`RESULT: PASS · 计划 4 档全部执行`（lint:e2e、vitest、intro-check、e2e:全量）。全量 e2e 684 例 / 8.9min / 真红 0（2 例负载抖动独占复跑转绿：analysis/histogram-degraded、exports/quick-fail-export；flaky 1、skipped 22）。
+- 介绍书：`node scripts/intro/check.mjs` → `INTRO-CHECK PASS`；`npm run intro:build` 绿。
+- 600 行约束：最大改动文件 `CombinationDataTab.vue` 343 行；新增 `CombinationPageHeader.vue` 184 行、`combinationList.ts` 22 行、`combinationList.spec.ts` 57 行。
+
+## Review
+
+- 布局：1440px 主从并排（左导航 240–280px + 右工作区卡片），720px 上下堆叠；文件表位于右栏窄容器时在 el-table 内部横向滚动、页面无横向溢出——同步更新 `combination-management.spec.ts` 的 1440px 断言（原「表格 body 不得超出容器」改为「容器内可横向滚动 + 页面不溢出」）。
+- 交互：组合列表整行按钮可点（保留 `combination-row-select-<id>` + aria-pressed），新增搜索与全部/普通/批次筛选（`combinationList.ts` 纯函数 + T2）；批次来源改为二级页签，`BatchDirectorySection` 不再折叠。
+- 图标门禁：Gage/Buyoff 从纯图标升为「图标+文字」主操作，`selectorIconGate.spec.ts` 对应条目改 `kind: 'text'`；`cardActionIconGate.spec.ts` 的 CTB 反向判据只保留仍为纯图标的「重命名」。
+- 未做：未修改两个弹窗的提交流程（仅页面与主组件重构）；未提交/未 push（等用户指令）。
+
+### 第二批：紧凑文件表 + 共享系统标签上移到组头
+
+- [x] 新增 `sharedManagedTags` 交集纯函数（`combinationGroups.ts`）与 4 条 T2 单测（空集/大小写空白归一/交集/首文件去重）
+- [x] `FileTagsCell.vue` 增 `hiddenManagedTags`：组头已展示的共享系统标签不在每行重复
+- [x] `BatchFilesTable.vue` 紧凑表格：选中列仅批次模式显示；操作列宽按模式计算；文件名/阶段/程序/产品/行列/大小等列宽与右对齐、数值 `tabular-nums`、表内横向滚动
+- [x] `CombinationFileGroups.vue` 组头展示共享系统标签并传给文件表；批次/未分组节头合并
+- [x] 定向验证：`test:unit` 全绿；受影响组合 e2e 42 例通过；双主题截图核查
+
+### 第三批：来源批次目录改版 + 与全站 UI 语言对齐（用户反馈细节不够/格格不入后）
+
+- 计划与落地：
+  - `CombinationPageHeader.vue`：去掉内容区重复 `<h2>组合管理</h2>`，改为与 `FileListToolbar` 同形单行工具条（标题 + 4 格统计胶囊 + 分段视图切换 + 存量归组/新建普通组合）；修复分段控件被 grid 拉成整行灰带（`justify-self` 拉伸）问题。
+  - `CombinationManagePanel.vue`：去重复卡头，搜索/类型筛选直接进卡；行激活态改侧栏同款左指示条 + 品牌浅底（无边框半径撕裂），文件数胶囊化；空态/无匹配改用公共 `Empty`（指南 §10.8）。
+  - `CombinationToolbar.vue`：无选中组合时展示居中 `Empty` 空态（移除整排禁用红按钮）；详情头改 §10.4 浅底带卡头（批次目录 meta + 当前范围大数）；操作条统一 small 按钮层级；批次提示改标准 `el-alert`。
+  - `CombinationFileGroups.vue`：共享系统标签改 `el-tag` warning plain（与 `FileTagsCell` 同形），行内不再重复；空文件态用 `el-empty`。
+  - `BatchDirectorySection.vue`：去外层嵌套卡片与重复大标题，直接承载平铺的批次来源；未关联批次组合改浅底带卡头（保留在来源内容上方）。
+  - `BatchDataTab.vue`：工具条平铺（标题 + 汇总胶囊 + 搜索 + 刷新）；组卡改 §10.4 圆角/浅底带，主行只留批次名/文件数/删除动作，组合状态与共享系统标签移到元信息行；`BatchSummaryBar.vue` 改统计胶囊；`UnregisteredDirCard.vue` 统一卡片/浅底带 + `el-tag` 待导入。
+  - `BatchFilesTable.vue`：接入全局表格主题（`stripe` + 全局表头底色 + `scrollbar-always-on`），文件图标、阶段/产品 `el-tag` 与文件列表统一；列宽按 1440 右栏实测重排，普通组合隐藏子批次、组合明细隐藏测试日期（日期进文件名 title），行内数值不再被截断；720px 仍保持表内横向滚动。
+  - `CombinationDataTab.vue`：主从列宽 240–260px，≤1280px 上下堆叠。
+- 验证：
+  - `npm run test:unit` → 156 文件 / 2536 例绿；`npm run build`（vue-tsc -b + vite）绿；`npm run lint:e2e` 绿；`node scripts/line-limit.mjs` exit 0（`BatchDataTab.vue` 588 行、`BatchFilesTable.vue` 320 行，全部 <600）。
+  - 定向 T3（`--project=P2 --workers=1`）：`combination-data` + `combination-management` + `combination-final-fixes` + `combine` + `zip-upload` → 42 passed（2.4min）；`data.spec.ts` P1 批次目录契约 2 passed / 2 skipped（环境无已注册批次）。
+  - 视觉复核（无头浏览器截图，双主题）：组合空态/已选批次组合/普通组合/720 窄屏/来源批次折叠+展开/未注册目录夜主题；确认表格列不再截断、卡片层级/工具栏/标签/空态与文件列表和仪表板一致。
+  - 最终 affected 全量门禁（`tasks/combination-ui-affected-final.log`）：`RESULT: PASS · 计划 4 档全部执行`（lint:e2e / vitest / intro-check / e2e:全量）；全量 e2e 684 例 / 8.2min / 真红 0（2 例负载抖动独占复跑转绿：`analysis/histogram-degraded`、`exports/quick-fail-export`；unexpected 2、flaky 0、skipped 22），skip 台账对账通过。上一轮背景门禁 `b9w8xmid5` 的失败为无关 `sftp/search.spec.ts` 串行用例在并发负载下 `page.goto` 偶发 `ERR_HTTP_RESPONSE_CODE_FAILURE`，导致后续 8 条 serial skip 触发 30≠22 台账对账；本轮未复现。
+- Review：
+  - 本轮只调整展示结构/样式，保留全部 `data-testid`、文案与动作契约；42 例组合 e2e 通过说明功能未回退。
+  - 表格列取舍：1440px 主从右栏约 776px，组合明细隐藏「测试日期」列并写入文件名 `title`（批次来源全宽表仍保留全部列）；普通组合本身无批次维度，隐藏「子批次」列，两者均有源码注释说明。
+  - 未做：未提交/未 push（分支 `feat/combination-ui-redesign`，按用户指令）；介绍书页面截图未重拍（本轮以结构/样式收口为主，发布前如需再补）。
+
+### 第四批：操作列纯图标化（用户反馈「操作列不要用文字，改成 icon」）
+
+- 计划与落地：
+  - `BatchFilesTable.vue` 操作列改为 `text circle size="small"` 纯图标圆钮：查看用 `View`，移出/解除组合用 `Remove`（warning 色），均带 `el-tooltip` + `aria-label` 同文案与 `data-testid="batch-file-action-{view|remove}"`；`removeLabel` 统一供 tooltip 与可访问名使用。
+  - 列宽按 2 颗 24px 圆钮 + 2px 间距 + 单元格内边距重算：双按钮 84px，仅「查看」一颗时 60px；相邻按钮 12px 的 EP 默认外边距清零。
+  - `combination-data.spec.ts` 增断言：操作列两颗按钮均渲染 `.el-icon`、正文无文字、`aria-label` 仍为「查看 / 解除组合」。
+- 验证：
+  - 图标门禁 4 文件 520 例绿；`node scripts/line-limit.mjs` 通过；`npm run lint:e2e` 绿；`npm run build` 绿。
+  - 定向 T3：`combination-data.spec.ts -g "解除组合只清组合并保留手动标签"` → 3 passed（含 setup，18.5s）。
+  - 无头浏览器实测（1440px，当前 3000 端口）：组合明细与来源批次的按钮均为 24×24 图标、无文字、无溢出，操作列 84px 恰好容纳；tooltip 分别显示「查看 / 解除组合 / 移出」，页面无 console/page error。
+
+### 第五批：顶部操作分段胶囊 + 双行文件表（用户反馈：右上两按钮突兀、文件表再美观些）
+
+- 确认口径：用户指明「右上角两个按钮」=「存量归组 / 新建普通组合」，选择「分段胶囊」与「双行文件表」。
+- 计划与落地：
+  - `CombinationPageHeader.vue`：视图标签与「存量归组」「新建普通组合」并入同一个 `.combination-control-bar` 分段胶囊（高 32、`--bg-2` + `--border`，中间竖分隔）；两个操作改为 `text size="small"` 分段，主操作走 `--grad-brand` + `--on-brand`，禁用态 `--text-3`；保留 `combination-existing` / `combination-create` testid 与文案。
+  - `BatchFilesTable.vue`：文件列改双行文件单元格——主行文件名（图标 + 两行 clamp + 原 `.batch-filename-wrap`），次行 `.bf-file-meta` 收纳阶段/产品标签、测试程序、子批次、测试日期与行标签；右侧只保留 `行列`（96）、`大小`（84）、`操作`；文件列 min-width 480；去 `stripe` 斑马纹与 3 行截断，保留全局主题分隔线/悬停；1440 无表内横向溢出，720 仍表内滚动。
+  - e2e：`combine.spec.ts` 增 `.bf-file-meta` 断言并更新注释；`combination-management.spec.ts` 钉住两按钮位于 `.combination-control-bar`；`zip-upload.spec.ts` 注释同步。
+- 验证：
+  - `npm run test:unit` → 156 文件 / 2536 例绿；`npm run build` 绿；`npm run lint:e2e` 绿；`node scripts/line-limit.mjs` 通过（`BatchFilesTable.vue` 367 行、`CombinationPageHeader.vue` 280 行）。
+  - 定向 T3（`--project=P2 --workers=1`）：`combination-data` + `combination-management` + `combination-final-fixes` + `combine` + `zip-upload` → 42 passed（3.8min）。
+  - 无头浏览器实测（当前 3000 端口）：1440 文件表 776px 无横向溢出，行高 75→57px、文件名单行；720 表内滚动（744>508）且页面不溢出；组合页与分段胶囊 light/night 截图复核；无 console/page error。
+  - 最终 affected 全量门禁（`tasks/combination-ui-affected-closeout.log`）：`RESULT: PASS · 计划 4 档全部执行`（lint:e2e / vitest / intro-check / e2e:全量）；全量 e2e 684 例 / 8.1min / 真红 0（2 例负载抖动独占复跑转绿：`analysis/histogram-degraded.spec.ts`、`exports/quick-fail-export.spec.ts`；unexpected 2、flaky 0、skipped 22）。
+  - 后端代码树与 `acb1bf04` 无差异（本批只改前端 / e2e / 文档），沿用已通过的 3816 例后端全套记录（`tasks/vue-router-v5-full-backend.log`，`OK (skipped=17)`）。

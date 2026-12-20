@@ -794,8 +794,8 @@ test.describe('数据管理 /data 已导入批次展开/折叠', { tag: ['@data'
   async function gotoBatchTab(page: import('@playwright/test').Page) {
     await gotoApp(page, '/data'); const batchTab = page.locator('.tabs-nav .tab-btn').filter({ hasText: '组合管理' })
     await batchTab.click(); await expect(page.locator('.tab-btn.active')).toContainText('组合管理')
-    const collapseHeader = page.getByTestId('batch-directory-section').locator('.el-collapse-item__header'); if ((await collapseHeader.getAttribute('aria-expanded')) !== 'true') await collapseHeader.click()
-    await expect(collapseHeader).toHaveAttribute('aria-expanded', 'true')
+    await page.getByTestId('combination-view-sources').click()
+    await expect(page.getByTestId('batch-directory-section')).toBeVisible()
   }
 
   test('@p1 默认折叠：进入页面后所有已导入批次不展示文件 tag', async ({ page }) => {

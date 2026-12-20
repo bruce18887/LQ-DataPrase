@@ -55,7 +55,11 @@ async function openCombinationTab(page: Page) {
 }
 
 async function selectCombination(page: Page, name: string) {
-  await page.getByTestId('combination-manage-table').locator('.el-table__row')
+  const combinationsTab = page.getByTestId('combination-view-combinations')
+  if ((await combinationsTab.getAttribute('aria-selected')) !== 'true') {
+    await combinationsTab.click()
+  }
+  await page.getByTestId('combination-manage-table').locator('.combination-list-row')
     .filter({ hasText: name }).click()
   await expect(page.getByTestId('combination-current-name')).toHaveText(name)
 }
@@ -320,9 +324,9 @@ test.describe('组合管理终审回归', { tag: ['@p2', '@data'] }, () => {
       seedBatchDir(batch, [`${prefix}.csv`])
       await gotoApp(page, '/data')
       await openCombinationTab(page)
+      await page.getByTestId('combination-view-sources').click()
       const section = page.getByTestId('batch-directory-section')
-      const header = section.locator('.el-collapse-item__header')
-      if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click()
+      await expect(section).toBeVisible()
       const card = section.locator('.batch-group.unregistered').filter({ hasText: batch })
       await expect(card).toBeVisible()
       await card.getByRole('button', { name: '导入', exact: true }).click()
@@ -379,9 +383,9 @@ test.describe('组合管理终审回归', { tag: ['@p2', '@data'] }, () => {
     })
     await gotoApp(page, '/data')
     await openCombinationTab(page)
+    await page.getByTestId('combination-view-sources').click()
     const section = page.getByTestId('batch-directory-section')
-    const header = section.locator('.el-collapse-item__header')
-    if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click()
+    await expect(section).toBeVisible()
     for (const item of cases) {
       await expect(section.getByTestId(`batch-group-${item.name}`)
         .getByTestId('batch-combination-status')).toHaveText(item.expected)
