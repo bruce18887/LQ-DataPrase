@@ -153,6 +153,17 @@ _hiddenimports += [
     'apps.weight.export_trimtable',
     'apps.weight.export_csv',
     'apps.weight.xlsx_workspace',
+    # 个人中心：INSTALLED_APPS 与 /api/v1/personal/ 路由都是字符串引用，
+    # PyInstaller 静态分析看不见 urls/views（services/quota 虽被静态 import，仍显式收集）。
+    'apps.personal',
+    'apps.personal.apps',
+    'apps.personal.models',
+    'apps.personal.views',
+    'apps.personal.urls',
+    'apps.personal.services',
+    'apps.personal.pruning',
+    'apps.personal.quota',
+    'apps.personal.admin',
     'apps.common',
     'apps.common.file_loading',
     'apps.common.params',
