@@ -59,6 +59,7 @@ from .filters import (
 
 # ── computations ─────────────────────────────────────────────────────
 from .computations import (
+    CorrelationMethodUnavailable,
     compute_cpk,
     compute_correlation_matrix,
     compute_boxplot_stats,
@@ -125,6 +126,7 @@ __all__ = [
     'compute_low_cpk_test_items',
     'filter_test_items',
     # computations
+    'CorrelationMethodUnavailable',
     'compute_cpk',
     'compute_correlation_matrix',
     'compute_boxplot_stats',

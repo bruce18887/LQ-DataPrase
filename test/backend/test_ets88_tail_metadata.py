@@ -124,6 +124,41 @@ class Ets88TailMetadataParserTests(TestCase):
         self.assertEqual(meta['start_time'], '05/24/2026 16:53:46')
         self.assertEqual(meta['end_time'], '05/24/2026 16:59:06')
 
+    def test_short_rows_pad_missing_columns_in_one_shot(self):
+        """ETS88 短行（数据列 << 表头列且差 >100）一次补齐，不触发碎片化告警。"""
+        import warnings
+        from pandas.errors import PerformanceWarning
+
+        n_cols = 140
+        header = ['Test Name', '', '', '', 'Date', 'Time', 'Active_site'] + [
+            f'T{i}' for i in range(1, n_cols - 6)]
+        def _padded(first):
+            return ','.join([first] + [''] * (n_cols - 1))
+        marker = ['Site #', 'Serial #', 'Bin', 'XCoord', 'YCoord'] + [''] * (n_cols - 5)
+        lines = [
+            ','.join(header),
+            _padded('Test Number'),
+            _padded('Lower Limit'),
+            _padded('Upper Limit'),
+            _padded('Units'),
+            ','.join(marker),
+            '1,1,1,101,201,20260524,100',
+            '2,2,1,102,202,20260524,101',
+        ]
+        path = os.path.join(self.tmpdir, 'ets88_short_rows.csv')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines) + '\n')
+
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', PerformanceWarning)
+            df, meta = ETS88Parser().parse(path)
+        self.assertIsNotNone(df)
+        self.assertEqual(df.shape, (2, n_cols))
+        self.assertEqual(list(df.columns[:5]),
+                         ['Site #', 'Serial #', 'Bin', 'XCoord', 'YCoord'])
+        self.assertTrue(df[f'T{n_cols - 7}'].isna().all())
+        self.assertEqual(meta['format'], 'ETS88')
+
     def test_windows_data_sheet_file_keeps_basename_only(self):
         """``Data Sheet File`` 的 Windows 反斜杠路径只留文件名（与平台无关）。
 

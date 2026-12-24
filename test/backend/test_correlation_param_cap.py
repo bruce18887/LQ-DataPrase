@@ -7,7 +7,9 @@
 
 runner: ``python -X utf8 manage.py test test.backend.test_correlation_param_cap``
 """
+import sys
 import types
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -80,3 +82,37 @@ class CorrelationParamCapTests(SimpleTestCase):
         for key in ('params', 'matrix', 'sample_size', 'method', 'total_params', 'truncated',
                     'file_id', 'filename'):
             self.assertIn(key, data)
+
+
+class CorrelationMethodUnavailableTests(SimpleTestCase):
+    def _post(self, payload, n=4):
+        from apps.analysis.views.statistics_views import StatisticsViewSet
+
+        restore = patch_df_loader(_frame(n), fake_datafile(), _metadata(n))
+        self.addCleanup(restore)
+        request = APIRequestFactory().post(
+            '/api/v1/statistics/correlation_matrix/', payload, format='json')
+        force_authenticate(request, user=types.SimpleNamespace(
+            pk=1, is_authenticated=True, is_active=True, is_anonymous=False,
+            is_staff=False, is_superuser=False))
+        with mock.patch.dict(sys.modules, {'scipy': None}):
+            resp = StatisticsViewSet.as_view({'post': 'correlation_matrix'})(request)
+        resp.render()
+        return resp
+
+    def test_kendall_without_scipy_returns_422_not_500(self):
+        """无 scipy 时 Kendall 必须走结构化 422（method_unavailable），不能抛 500。"""
+        resp = self._post({'file_id': 1, 'params': ['P000', 'P001'], 'method': 'kendall'})
+        self.assertEqual(resp.status_code, 422, resp.content)
+        self.assertEqual(resp.data.get('code'), 'method_unavailable')
+        self.assertIn('scipy', resp.data.get('message') or '')
+
+    def test_pearson_still_works_without_scipy(self):
+        resp = self._post({'file_id': 1, 'params': ['P000', 'P001'], 'method': 'pearson'})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.data.get('method'), 'pearson')
+
+    def test_spearman_still_works_without_scipy(self):
+        resp = self._post({'file_id': 1, 'params': ['P000', 'P001'], 'method': 'spearman'})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.data.get('method'), 'spearman')

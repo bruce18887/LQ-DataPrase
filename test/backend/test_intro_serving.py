@@ -111,3 +111,62 @@ class IntroFaviconTests(SimpleTestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.headers['Content-Type'], 'image/svg+xml')
         self.assertEqual(self._body(resp), PUBLIC_FAVICON_SVG.read_bytes())
+
+
+class FrontendFileCacheHeadersTests(SimpleTestCase):
+    """``_serve_frontend_file`` 的条件请求与缓存策略（静态资源不再每次整包 200）。"""
+
+    def setUp(self):
+        self.dist = Path(tempfile.mkdtemp(prefix='static-cache-dist-'))
+        self.addCleanup(shutil.rmtree, self.dist, ignore_errors=True)
+        (self.dist / 'assets').mkdir()
+        (self.dist / 'assets' / 'app-abc123.js').write_bytes(
+            b'console.log(1)\n')
+        (self.dist / 'intro').mkdir()
+        (self.dist / 'intro' / 'index.html').write_text(
+            '<html>booklet</html>', encoding='utf-8')
+        templates = [dict(settings.TEMPLATES[0])]
+        templates[0]['DIRS'] = [str(self.dist)]
+        override = override_settings(TEMPLATES=templates)
+        override.enable()
+        self.addCleanup(override.disable)
+        self.client = Client()
+
+    @staticmethod
+    def _body(resp) -> bytes:
+        if hasattr(resp, 'streaming_content'):
+            return b''.join(resp.streaming_content)
+        return resp.content
+
+    def test_hashed_asset_gets_immutable_cache_and_etag_304(self):
+        resp = self.client.get('/assets/app-abc123.js')
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(
+            resp.headers.get('Cache-Control'), 'public, max-age=31536000, immutable')
+        self.assertTrue(resp.headers.get('ETag'), '缺少 ETag')
+        self.assertTrue(resp.headers.get('Last-Modified'), '缺少 Last-Modified')
+        body = self._body(resp)
+        self.assertEqual(body, b'console.log(1)\n')
+        again = self.client.get('/assets/app-abc123.js',
+                                HTTP_IF_NONE_MATCH=resp.headers['ETag'])
+        self.assertEqual(again.status_code, 304)
+
+    def test_hashed_asset_last_modified_304(self):
+        resp = self.client.get('/assets/app-abc123.js')
+        lm = resp.headers['Last-Modified']
+        self._body(resp)
+        again = self.client.get('/assets/app-abc123.js', HTTP_IF_MODIFIED_SINCE=lm)
+        self.assertEqual(again.status_code, 304)
+
+    def test_intro_files_revalidate_not_immutable(self):
+        resp = self.client.get('/intro/index.html')
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.headers.get('Cache-Control'), 'no-cache')
+        self.assertEqual(self._body(resp), b'<html>booklet</html>')
+        again = self.client.get('/intro/index.html',
+                                HTTP_IF_NONE_MATCH=resp.headers['ETag'])
+        self.assertEqual(again.status_code, 304)
+
+    def test_missing_asset_still_404_even_with_if_none_match(self):
+        resp = self.client.get('/assets/nope.js', HTTP_IF_NONE_MATCH='"deadbeef"')
+        self.assertEqual(resp.status_code, 404)

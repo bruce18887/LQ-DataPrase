@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
 from apps.analysis.services.statistics import (
+    CorrelationMethodUnavailable,
     detect_fail_data,
     calculate_fail_bin_statistics,
     calculate_fail_test_item_statistics,
@@ -328,6 +329,8 @@ class StatisticsViewSet(HeavyActionMixin, viewsets.GenericViewSet):
 
         try:
             result = compute_correlation_matrix(df, params, method)
+        except CorrelationMethodUnavailable as e:
+            return error_response('method_unavailable', str(e), status=422)
         except (TypeError, ValueError) as e:
             return error_response('correlation_failed', str(e))
 

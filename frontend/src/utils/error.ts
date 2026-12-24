@@ -42,6 +42,7 @@ export const ERROR_CODE_MAP: Record<string, string> = {
   need_two_files: '至少需要两个文件',
   need_at_least_2_files: '至少需要 2 个文件',
   invalid_method: '不支持的分析方法',
+  method_unavailable: '当前分析环境不支持该相关性方法，请改用 Pearson 或 Spearman',
   correlation_failed: '相关性分析失败',
   internal_error: '服务器内部错误',
   out_of_memory: '服务器内存不足，请关闭其他任务后重试',

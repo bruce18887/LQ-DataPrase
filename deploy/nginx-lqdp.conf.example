@@ -17,6 +17,15 @@ server {
     ssl_certificate_key /etc/nginx/ssl/lqdp.key;
     ssl_protocols TLSv1.2 TLSv1.3;
 
+    # Django 侧不装 GZipMiddleware（config/settings/base.py 的 D4：大 JSON 压缩 CPU 不划算）；
+    # 静态 JS/CSS 与 API JSON 由 nginx 在 TLS 代理层压缩，指令只作用于本 server 块。
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_min_length 1024;
+    gzip_comp_level 5;
+    gzip_types text/css application/javascript text/javascript application/json image/svg+xml;
+
     # 整个请求体（可含多个文件）的上限，不是单文件上限：上传视图一次可收多个文件；
     # 超限由 nginx 直接回 413，Django 侧没有日志，浏览器只看到通用错误 —— 先查这一行。
     client_max_body_size 2g;

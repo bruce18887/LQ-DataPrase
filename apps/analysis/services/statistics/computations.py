@@ -95,6 +95,10 @@ def compute_cpk(mean_val: float, std_val: float, cpk_lower: Optional[float], cpk
 
 
 
+class CorrelationMethodUnavailable(RuntimeError):
+    """相关性方法缺少可选运行时依赖（Kendall 需要 scipy；打包 spec 刻意未收录）。"""
+
+
 def compute_correlation_matrix(df: pd.DataFrame, params: List[str], method: str = 'pearson') -> Dict[str, Any]:
     """
     Compute pairwise correlation matrix for selected parameters.
@@ -154,7 +158,13 @@ def compute_correlation_matrix(df: pd.DataFrame, params: List[str], method: str 
         }
 
     # Compute correlation matrix
-    corr_matrix = df_clean.corr(method=method)
+    try:
+        corr_matrix = df_clean.corr(method=method)
+    except ImportError as exc:
+        if method == 'kendall':
+            raise CorrelationMethodUnavailable(
+                'Kendall 相关需要 scipy，当前运行环境未安装；请改用 Pearson 或 Spearman') from exc
+        raise
     corr_values = corr_matrix.values.astype(float)
     # 自相关恒为 1，即使该列是常量（std=0 → corr 给 NaN）。对角线为 0
     # 会让热力图显示「参数与自己零相关」（实测常量列 A → matrix[0][0]=0.0）。

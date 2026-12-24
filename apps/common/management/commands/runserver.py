@@ -41,6 +41,11 @@ class Command(StaticfilesCommand):
         bind_host = getattr(self, 'addr', None) or options.get('addrport') or '::'
         bootstrap_guard.enforce_bootstrap_interlocks(bind_host)
         self._sweep_staging_residue()
+        # 与 standalone.py 同一份停机路径：没有它，停 runserver 时 spawn 出来的作业池
+        # worker 会变成 PPID=1 的孤儿（服务器日志实测 14 个 / 2.2GB）。
+        from apps.common.shutdown import install_signal_handlers
+
+        install_signal_handlers()
         super().run(**options)
 
     @staticmethod

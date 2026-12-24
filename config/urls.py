@@ -1,9 +1,11 @@
+from datetime import datetime, timezone as dt_timezone
 from pathlib import Path
 
 from django.conf import settings
 from django.contrib import admin
 from django.http import FileResponse, Http404
 from django.urls import include, path, re_path
+from django.views.decorators.http import condition
 from django.views.generic import RedirectView, TemplateView
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
@@ -72,9 +74,12 @@ def _serve_frontend_file(rel_path: str):
     For directory mounts (e.g. ``assets/``), the trailing portion of the URL
     path is appended to ``rel_path`` so that ``/assets/foo.js`` resolves to
     ``frontend_dist/assets/foo.js``.
+
+    Vite 的 ``/assets/**`` 文件名带内容哈希，按 immutable 长缓存并支持 304；
+    其余（介绍书/intro、favicon）只给 ``no-cache`` + 条件校验，发布后可即时刷新。
     """
 
-    def view(request, path: str = ''):
+    def _resolve_file(path: str = '') -> Path:
         dist = _frontend_dist()
         if not dist:
             raise Http404('frontend_dist not configured')
@@ -89,7 +94,30 @@ def _serve_frontend_file(rel_path: str):
             raise Http404('invalid path')
         if not file_path.is_file():
             raise Http404('file not found')
-        return FileResponse(open(file_path, 'rb'))
+        return file_path
+
+    def _etag(request, path: str = ''):
+        try:
+            st = _resolve_file(path).stat()
+        except Http404:
+            return None
+        return f'"{st.st_size:x}-{st.st_mtime_ns:x}"'
+
+    def _last_modified(request, path: str = ''):
+        try:
+            st = _resolve_file(path).stat()
+        except Http404:
+            return None
+        return datetime.fromtimestamp(st.st_mtime, tz=dt_timezone.utc)
+
+    @condition(etag_func=_etag, last_modified_func=_last_modified)
+    def view(request, path: str = ''):
+        file_path = _resolve_file(path)
+        response = FileResponse(open(file_path, 'rb'))
+        response['Cache-Control'] = (
+            'public, max-age=31536000, immutable' if rel_path == 'assets'
+            else 'no-cache')
+        return response
 
     return view
 

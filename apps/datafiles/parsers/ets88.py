@@ -1,4 +1,7 @@
-from .base import BaseATEParser, DATA_FORMAT_CONFIG, NON_NUMERIC_COLUMNS, program_basename
+from .base import (
+    BaseATEParser, DATA_FORMAT_CONFIG, NON_NUMERIC_COLUMNS, pad_missing_columns,
+    program_basename,
+)
 import pandas as pd
 from collections import deque
 from typing import Optional, Tuple, Dict
@@ -132,9 +135,7 @@ class ETS88Parser(BaseATEParser):
             df = df.iloc[:, :len(columns)]
             df.columns = columns
         else:
-            cols_to_pad = len(columns) - len(df.columns)
-            for _ in range(cols_to_pad):
-                df[len(df.columns)] = None
+            df = pad_missing_columns(df, len(columns))
             df.columns = columns
         
         non_numeric = NON_NUMERIC_COLUMNS.get(self.format_type, [])

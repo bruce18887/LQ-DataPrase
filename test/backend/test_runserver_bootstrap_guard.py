@@ -162,6 +162,23 @@ class RunserverCommandResolutionTests(unittest.TestCase):
         self.assertIn('enforce_bootstrap_interlocks', source)
         self.assertIn('super().run', source, '钩子必须在扫描之后把命令交回 Django')
 
+    def test_runserver_installs_graceful_shutdown_handlers_before_serving(self):
+        """ad-hoc runserver 也要在监听前装停机处理器，否则 SetReloader 重启/停服会漏收作业池。"""
+        _, command_cls = resolved_runserver()
+        events = []
+
+        def _install():
+            events.append('install_shutdown')
+
+        def _sentinel(self, **_kwargs):
+            events.append('serve')
+
+        with mock.patch('apps.common.shutdown.install_signal_handlers', side_effect=_install):
+            with mock.patch.object(CoreRunserverCommand, 'run', _sentinel):
+                command_cls().run(addrport='127.0.0.1:8000', **RUNSERVER_BASE_OPTIONS)
+        self.assertEqual(events, ['install_shutdown', 'serve'],
+                         'install_signal_handlers 必须在 super().run() 之前调用')
+
 
 class SharedImplementationTests(unittest.TestCase):
     """两个入口共用一份实现（任务硬性要求：不许复制判据）。"""

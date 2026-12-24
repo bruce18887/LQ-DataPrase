@@ -39,6 +39,26 @@ def program_basename(value: str) -> str:
     return (value or '').replace('\\', '/').rsplit('/', 1)[-1]
 
 
+def pad_missing_columns(df: pd.DataFrame, total_columns: int) -> pd.DataFrame:
+    """一次性补齐末尾缺失列，保持原逐列 ``df[col] = None`` 的 object/None 语义。
+
+    逐列 insert 会让宽表缺列时每次复制整份 block（O(n²)）并刷 pandas
+    ``PerformanceWarning: DataFrame is highly fragmented``；这里一次构造缺失列块
+    再 concat 一次。2026-12-24 服务器日志实测该告警 575 次（base.py 路径）。
+    """
+    missing = total_columns - len(df.columns)
+    if missing <= 0:
+        return df
+    first_new = len(df.columns)
+    pad = pd.DataFrame(
+        [[None] * missing for _ in range(len(df))],
+        index=df.index,
+        columns=range(first_new, total_columns),
+        dtype=object,
+    )
+    return pd.concat([df, pad], axis=1)
+
+
 class BaseATEParser(ABC):
     format_type: str = ''
     
@@ -252,8 +272,7 @@ class BaseAteCsvParser(BaseATEParser):
             df = df.iloc[:, :len(columns)]
             df.columns = columns
         else:
-            for _ in range(len(columns) - len(df.columns)):
-                df[len(df.columns)] = None
+            df = pad_missing_columns(df, len(columns))
             df.columns = columns
 
         non_numeric = NON_NUMERIC_COLUMNS.get(self.format_type, [])

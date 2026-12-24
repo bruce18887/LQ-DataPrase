@@ -8,8 +8,10 @@ neutral.
 """
 import os
 import tempfile
+import warnings
 
 import pandas as pd
+from pandas.errors import PerformanceWarning
 from django.test import SimpleTestCase
 
 from apps.datafiles.parsers.base import program_basename
@@ -220,3 +222,34 @@ SITE_NUM,PART_ID,PASSFG,SOFT_BIN,T_TIME,TestA
         df, meta = STS8200Parser().parse(self.write_csv('no marker here\n'))
         self.assertIsNone(df)
         self.assertIsNone(meta)
+
+    def test_short_rows_pad_missing_columns_in_one_shot(self):
+        """数据列远少于表头（>100 列）时一次补齐，不得逐列 insert 触发碎片化告警。"""
+        n_cols = 140
+        header = ['SITE_NUM', 'PART_ID', 'PASSFG', 'SOFT_BIN'] + [
+            f'Test{i}' for i in range(1, n_cols - 3)]
+        padding = ',' * (n_cols - 1)
+        content = '\n'.join([
+            'STS8200-43 StationA',
+            'Beginning Time: 2026-01-03 09:00:00',
+            'Ending Time: 2026-01-03 09:05:00',
+            'Total Testing Time: 9.5',
+            'Program: /remote/path/JAVBN281R3CYCAAV1.6.pgs',
+            ','.join(header),
+            padding + 'V',
+            padding + '0',
+            padding + '5',
+            '# end of limits',
+            '1,P1,1,1,0.5',
+            '2,P2,1,1,1.5',
+        ]) + '\n'
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', PerformanceWarning)
+            df, meta = STS8200Parser().parse(self.write_csv(content))
+        self.assertIsNotNone(df)
+        self.assertEqual(df.shape, (2, n_cols))
+        self.assertEqual(list(df.columns), header)
+        self.assertEqual(df['SITE_NUM'].tolist(), [1, 2])
+        self.assertTrue(df['Test1'].notna().all())
+        self.assertTrue(df[f'Test{n_cols - 4}'].isna().all())
+        self.assertEqual(meta['units'][f'Test{n_cols - 4}'], 'V')
